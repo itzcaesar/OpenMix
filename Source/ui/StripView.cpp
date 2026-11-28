@@ -178,7 +178,7 @@ StripView::StripView (MixerEngine& e, int i)
     muteButton.onClick = [this]
     {
         strip.mute.store (muteButton.getToggleState());
-        forOtherSelected ([on = muteButton.getToggleState()] (StripView& o) { o.muteButton.setToggleState (on, juce::sendNotification); });
+        forLinked ([on = muteButton.getToggleState()] (StripView& o) { o.muteButton.setToggleState (on, juce::sendNotification); });
     };
     muteButton.addMouseListener (this, false);   // drag across strips
     addAndMakeVisible (muteButton);
@@ -208,7 +208,7 @@ StripView::StripView (MixerEngine& e, int i)
     {
         const float before = strip.faderDb.load();
         strip.faderDb.store ((float) faderSection.fader.getValue());
-        forOtherSelected ([d = strip.faderDb.load() - before] (StripView& o)
+        forLinked ([d = strip.faderDb.load() - before] (StripView& o)
         {
             auto& f = o.faderSection.fader;
             f.setValue (juce::jlimit (f.getMinimum(), f.getMaximum(), f.getValue() + d), juce::sendNotificationSync);
@@ -285,6 +285,40 @@ void StripView::forOtherSelected (const std::function<void (StripView&)>& fn)
     for (auto* v : allStrips)
         if (v != nullptr && v != this && v->selected && v->isVisible())
             fn (*v);
+}
+
+void StripView::forLinked (const std::function<void (StripView&)>& fn)
+{
+    if (linking)
+        return;
+    const juce::ScopedValueSetter<bool> guard (linking, true);
+    const int group = strip.linkGroup.load();
+    for (auto* v : allStrips)
+        if (v != nullptr && v != this && v->isVisible()
+            && ((selected && v->selected) || (group > 0 && v->strip.linkGroup.load() == group)))
+            fn (*v);
+}
+
+void StripView::showSyncDelayDialog()
+{
+    auto* w = new juce::AlertWindow ("Sync delay for " + displayName(),
+                                     "Delays this strip so it lines up with video, for example a camera that "
+                                     "runs behind the mic. 0 to " + juce::String ((int) ChannelStrip::maxSyncDelayMs) + " ms.",
+                                     juce::MessageBoxIconType::NoIcon, this);
+    w->addTextEditor ("ms", juce::String (juce::roundToInt (strip.syncDelayMs.load())), "Milliseconds");
+    w->getTextEditor ("ms")->setInputRestrictions (4, "0123456789");
+    w->addButton ("Set", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<StripView> safe (this);
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w] (int result)
+    {
+        if (safe == nullptr || result != 1)
+            return;
+        const float ms = juce::jlimit (0.0f, ChannelStrip::maxSyncDelayMs, w->getTextEditorContents ("ms").getFloatValue());
+        safe->strip.syncDelayMs.store (ms);
+        Session::save (safe->engine);
+    }), true);
 }
 
 void StripView::mouseDown (const juce::MouseEvent& e)
@@ -608,6 +642,43 @@ void StripView::showStripMenu()
     {
         strip.setSoloSafe (! strip.isSoloSafe());
         refreshFromStrip();
+    });
+    const int syncMs = juce::roundToInt (strip.syncDelayMs.load());
+    menu.addItem (syncMs > 0 ? "Sync delay (" + juce::String (syncMs) + " ms)..." : juce::String ("Sync delay..."),
+                  true, syncMs > 0, [this] { showSyncDelayDialog(); });
+    menu.addItem ("Automix (share level with other automix mics)", true, strip.automix.load(), [this]
+    {
+        strip.automix.store (! strip.automix.load());
+        Session::save (engine);
+    });
+
+    juce::PopupMenu groups;
+    for (int g = 0; g <= ChannelStrip::numLinkGroups; ++g)
+        groups.addItem (g == 0 ? juce::String ("None") : "Group " + juce::String (g), true, strip.linkGroup.load() == g, [this, g]
+        {
+            strip.linkGroup.store (g);
+            Session::save (engine);
+        });
+    menu.addSubMenu ("Link group (fader and mute move together)", groups);
+    menu.addSeparator();
+
+    // Mix-minus: this strip is a caller; the chosen bus gets everyone but them.
+    juce::PopupMenu minus;
+    for (int b : engine.getBusDisplayOrder())
+        if (engine.getBus (b).active.load())
+            minus.addItem (engine.getBusName (b), [this, b]
+            {
+                engine.applyMixMinus (b, index);
+                engine.externalChanges.fetch_add (1);   // every strip's send keys change
+                Session::save (engine);
+            });
+    menu.addSubMenu ("Make a mix-minus for this caller on", minus);
+    menu.addItem ("Talkback mic", true, engine.talkbackStrip.load() == index, [this]
+    {
+        engine.talkbackOn.store (false);
+        engine.talkbackStrip.store (engine.talkbackStrip.load() == index ? -1 : index);
+        engine.externalChanges.fetch_add (1);   // the header shows or hides Talk
+        Session::save (engine);
     });
     menu.addSeparator();
 

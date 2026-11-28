@@ -23,7 +23,9 @@ public:
         StopSounds,
         ToggleRecord,
         SaveReplay,
-        RecallScene       // index = scene
+        RecallScene,      // index = scene
+        Talkback,         // talkback on while held
+        ToggleDim         // dim the monitor bus on/off
     };
 
     struct Keys

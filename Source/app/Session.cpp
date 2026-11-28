@@ -519,6 +519,9 @@ static void writeStripSettings (juce::XmlElement& xs, ChannelStrip& strip)
     xs.setAttribute ("soloSafe", strip.soloSafe.load());
     xs.setAttribute ("mono", strip.mono.load());
     xs.setAttribute ("invertPolarity", strip.invertPolarity.load());
+    xs.setAttribute ("syncDelayMs", strip.syncDelayMs.load());
+    xs.setAttribute ("automix", strip.automix.load());
+    xs.setAttribute ("linkGroup", strip.linkGroup.load());
     writePadXml (xs, strip.pad);
 
     for (int b = 0; b < kNumBuses; ++b)
@@ -543,6 +546,9 @@ static void readStripSettings (const juce::XmlElement& xs, ChannelStrip& strip, 
     strip.soloSafe.store (xs.getBoolAttribute ("soloSafe", false));
     strip.mono.store (xs.getBoolAttribute ("mono", false));
     strip.invertPolarity.store (xs.getBoolAttribute ("invertPolarity", false));
+    strip.syncDelayMs.store ((float) juce::jlimit (0.0, (double) ChannelStrip::maxSyncDelayMs, xs.getDoubleAttribute ("syncDelayMs", 0.0)));
+    strip.automix.store (xs.getBoolAttribute ("automix", false));
+    strip.linkGroup.store (juce::jlimit (0, ChannelStrip::numLinkGroups, xs.getIntAttribute ("linkGroup", 0)));
     readPadXml (xs, strip.pad);
 
     for (int b = 0; b < kNumBuses; ++b)
@@ -621,6 +627,7 @@ std::unique_ptr<juce::XmlElement> Session::captureScene (MixerEngine& engine)
         x->setAttribute ("mute", bus.mute.load());
         x->setAttribute ("normOn", bus.normOn.load());
         x->setAttribute ("normTarget", bus.normTargetLufs.load());
+        x->setAttribute ("tpLimit", bus.tpLimitOn.load());
         writeFeedsXml (*x, bus);
         saveProcessing (*x, bus.fx);
         saveSlots (*x, bus.inserts);
@@ -674,6 +681,7 @@ void Session::applyScene (const juce::XmlElement& root, MixerEngine& engine)
         bus.mute.store (x->getBoolAttribute ("mute", bus.mute.load()));
         bus.normOn.store (x->getBoolAttribute ("normOn", bus.normOn.load()));
         bus.normTargetLufs.store ((float) x->getDoubleAttribute ("normTarget", bus.normTargetLufs.load()));
+        bus.tpLimitOn.store (x->getBoolAttribute ("tpLimit", bus.tpLimitOn.load()));
         loadProcessing (x->getChildByName ("Processing"), bus.fx);
         loadSlots (*x, bus.inserts);
     }
@@ -699,6 +707,9 @@ void Session::save (MixerEngine& engine, bool reusePluginState)
     root.setAttribute ("version", sessionVersion);
     root.setAttribute ("theme", Theme::isDark() ? "dark" : "light");
     root.setAttribute ("soloPfl", engine.soloPreFader.load());
+    root.setAttribute ("talkbackStrip", engine.talkbackStrip.load());
+    root.setAttribute ("monitorAltPair", engine.monitorAltPair.load());
+    root.setAttribute ("monitorDimDb", engine.monitorDimDb.load());
 
     if (auto device = engine.getDeviceManager().createStateXml())
         root.addChildElement (device.release());
@@ -738,6 +749,9 @@ void Session::save (MixerEngine& engine, bool reusePluginState)
         xb->setAttribute ("mute", bus.mute.load());
         xb->setAttribute ("normOn", bus.normOn.load());
         xb->setAttribute ("normTarget", bus.normTargetLufs.load());
+        xb->setAttribute ("tpLimit", bus.tpLimitOn.load());
+        xb->setAttribute ("tpCeiling", bus.tpCeilingDb.load());
+        xb->setAttribute ("talkback", engine.talkbackBus[(size_t) b].load());
         xb->setAttribute ("output", bus.outputPair.load());
         xb->setAttribute ("target", bus.target.load());
         xb->setAttribute ("device", bus.deviceName);
@@ -833,6 +847,9 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
 {
     const int version = root.getIntAttribute ("version", 1);
     engine.soloPreFader.store (root.getBoolAttribute ("soloPfl", false));
+    engine.talkbackStrip.store (juce::jlimit (-1, kNumStrips - 1, root.getIntAttribute ("talkbackStrip", -1)));
+    engine.monitorAltPair.store (juce::jmax (-1, root.getIntAttribute ("monitorAltPair", -1)));
+    engine.monitorDimDb.store ((float) juce::jlimit (-60.0, -6.0, root.getDoubleAttribute ("monitorDimDb", -20.0)));
 
     // Only strips present in the file are active (version 1 files list exactly the 3 defaults).
     for (int s = 0; s < kNumStrips; ++s)
@@ -888,6 +905,9 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
         bus.faderDb.store ((float) xb->getDoubleAttribute ("fader", 0.0));
         bus.mute.store (xb->getBoolAttribute ("mute", false));
         bus.normOn.store (xb->getBoolAttribute ("normOn", false));
+        bus.tpLimitOn.store (xb->getBoolAttribute ("tpLimit", false));
+        bus.tpCeilingDb.store ((float) juce::jlimit (-6.0, 0.0, xb->getDoubleAttribute ("tpCeiling", -1.0)));
+        engine.talkbackBus[(size_t) b].store (xb->getBoolAttribute ("talkback", false));
         bus.normTargetLufs.store ((float) xb->getDoubleAttribute ("normTarget", -14.0));
         loadProcessing (xb->getChildByName ("Processing"), bus.fx);
         if (loadPlugins)

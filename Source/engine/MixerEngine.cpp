@@ -285,6 +285,12 @@ void MixerEngine::removeStrip (int s)
     undoAppRedirect (s);
     strip.resetToDefaults();
 
+    if (talkbackStrip.load() == s)
+    {
+        talkbackOn.store (false);
+        talkbackStrip.store (-1);
+    }
+
     // Strips that ducked under this one stop ducking.
     for (auto& other : strips)
         if (other->fx.duckSource.load() == s)
@@ -316,6 +322,9 @@ void MixerEngine::removeBus (int b)
     bus.normOn.store (false);
     bus.normTargetLufs.store (-14.0f);
     bus.normGain.store (1.0f);
+    bus.tpLimitOn.store (false);
+    bus.tpCeilingDb.store (-1.0f);
+    talkbackBus[(size_t) b].store (false);
     bus.inserts.removeAllPlugins();
     bus.customName.clear();
     bus.borrowed = false;
@@ -372,6 +381,19 @@ void MixerEngine::setMonitorBus (int b)
 {
     for (int i = 0; i < kNumBuses; ++i)
         buses[(size_t) i].monitor.store (i == b);
+}
+
+bool MixerEngine::applyMixMinus (int bus, int caller)
+{
+    if (! juce::isPositiveAndBelow (bus, kNumBuses) || ! juce::isPositiveAndBelow (caller, kNumStrips))
+        return false;
+    for (int s = 0; s < kNumStrips; ++s)
+        if (strips[(size_t) s]->active.load())
+            strips[(size_t) s]->busOn[bus].store (s != caller);
+    for (int src = 0; src < kNumBuses; ++src)
+        if (buses[(size_t) src].feedOn[(size_t) bus].load())
+            setBusFeed (src, bus, false);
+    return true;
 }
 
 int MixerEngine::getNumActiveStrips() const
@@ -796,6 +818,8 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
         g.setCurrentAndTargetValue (0.0f);
     }
     sourceBuffer.setSize (2, maxBlock);
+    talkBuffer.setSize (2, maxBlock);
+    automixer.reset();
     busBuffer.setSize (kNumBuses * 2, maxBlock);
     busDry.setSize (2, maxBlock);
 
@@ -812,6 +836,13 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
         for (auto* mix : { &busEqMix[(size_t) b], &busCompMix[(size_t) b] })
             mix->reset (sr, 0.02);
         busEqMix[(size_t) b].setCurrentAndTargetValue (buses[(size_t) b].fx.eqOn.load() ? 1.0f : 0.0f);
+        busTp[(size_t) b].prepare (sr);
+        for (auto* v : { &busTpMix[(size_t) b], &monitorDimGain[(size_t) b], &monitorMonoMix[(size_t) b], &talkGain[(size_t) b] })
+            v->reset (sr, 0.02);
+        busTpMix[(size_t) b].setCurrentAndTargetValue (buses[(size_t) b].tpLimitOn.load() ? 1.0f : 0.0f);
+        monitorDimGain[(size_t) b].setCurrentAndTargetValue (1.0f);
+        monitorMonoMix[(size_t) b].setCurrentAndTargetValue (0.0f);
+        talkGain[(size_t) b].setCurrentAndTargetValue (0.0f);
         busCompMix[(size_t) b].setCurrentAndTargetValue (buses[(size_t) b].fx.compOn.load() ? 1.0f : 0.0f);
         buses[(size_t) b].inserts.prepare (sr, maxBlock);
         for (auto& g : feedGain[(size_t) b])
@@ -882,7 +913,26 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
             anySolo = anySolo || st->solo.load();
         }
     for (auto& st : strips)
-        st->alignDelay.store (maxLatency - st->latencySamples.load (std::memory_order_relaxed), std::memory_order_relaxed);
+        st->alignDelay.store (maxLatency - st->latencySamples.load (std::memory_order_relaxed)
+                                  + (int) std::lround (st->syncDelayMs.load (std::memory_order_relaxed) * 0.001 * sr),
+                              std::memory_order_relaxed);
+
+    // Automix: muted or inactive mics leave the group, so they don't take a share.
+    {
+        std::array<float, kNumStrips> levels {}, gains {};
+        bool in[kNumStrips] {};
+        for (int s = 0; s < kNumStrips; ++s)
+        {
+            const auto& st = *strips[(size_t) s];
+            in[s] = st.active.load() && st.automix.load() && ! st.mute.load();
+            levels[(size_t) s] = st.automixLevel.load (std::memory_order_relaxed);
+        }
+        automixer.process (levels.data(), in, n / sr, gains.data());
+        for (int s = 0; s < kNumStrips; ++s)
+            strips[(size_t) s]->automixTarget.store (gains[(size_t) s], std::memory_order_relaxed);
+    }
+    const int talkStrip = talkbackStrip.load();
+    const bool talking = talkbackOn.load() && juce::isPositiveAndBelow (talkStrip, kNumStrips);
 
     // Ducking: a strip gets quieter while its source strip had signal in the last block.
     for (auto& st : strips)
@@ -948,8 +998,23 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
                 break;
         }
 
-        strip.process (inL, inR, stripBuffer, preBuffer, n);
+        const bool talker = s == talkStrip;
+        strip.process (inL, inR, stripBuffer, preBuffer, n, talker ? &talkBuffer : nullptr);
         recorder.writeStrip (s, stripBuffer.getReadPointer (0), stripBuffer.getReadPointer (1), n);
+
+        if (talker)
+            for (int b = 0; b < kNumBuses; ++b)
+            {
+                auto& g = talkGain[(size_t) b];
+                g.setTargetValue (talking && talkbackBus[(size_t) b].load() && buses[(size_t) b].active.load() ? 1.0f : 0.0f);
+                if (! g.isSmoothing() && g.getTargetValue() == 0.0f)
+                    continue;
+                const float startGain = g.getCurrentValue();
+                g.skip (n);
+                const float endGain = g.getCurrentValue();
+                busBuffer.addFromWithRamp (b * 2,     0, talkBuffer.getReadPointer (0), n, startGain, endGain);
+                busBuffer.addFromWithRamp (b * 2 + 1, 0, talkBuffer.getReadPointer (1), n, startGain, endGain);
+            }
 
         for (int b = 0; b < kNumBuses; ++b)
         {
@@ -1114,6 +1179,40 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
         busBuffer.applyGainRamp (b * 2,     0, n, start, end);
         busBuffer.applyGainRamp (b * 2 + 1, 0, n, start, end);
 
+        // Monitor section: dim and mono check, on the monitor bus only.
+        {
+            const bool isMonitor = bus.monitor.load();
+            auto& dim = monitorDimGain[(size_t) b];
+            dim.setTargetValue (isMonitor && monitorDim.load() ? dbToGain (monitorDimDb.load()) : 1.0f);
+            if (dim.isSmoothing() || dim.getTargetValue() != 1.0f)
+            {
+                const float d0 = dim.getCurrentValue();
+                dim.skip (n);
+                busBuffer.applyGainRamp (b * 2,     0, n, d0, dim.getCurrentValue());
+                busBuffer.applyGainRamp (b * 2 + 1, 0, n, d0, dim.getCurrentValue());
+            }
+            auto& mono = monitorMonoMix[(size_t) b];
+            mono.setTargetValue (isMonitor && monitorMono.load() ? 1.0f : 0.0f);
+            if (mono.isSmoothing() || mono.getTargetValue() != 0.0f)
+                for (int i = 0; i < n; ++i)
+                {
+                    const float m = mono.getNextValue(), mid = 0.5f * (L[i] + R[i]);
+                    L[i] += m * (mid - L[i]);
+                    R[i] += m * (mid - R[i]);
+                }
+        }
+
+        // True-peak limiter (a short lookahead, so switching it crossfades like the EQ).
+        auto& tp = busTp[(size_t) b];
+        if (bus.tpLimitOn.load() && busTpMix[(size_t) b].getCurrentValue() == 0.0f)
+            tp.reset();
+        runFaded (busTpMix[(size_t) b], bus.tpLimitOn.load(), [&]
+        {
+            const float gr = tp.process (L, R, n, juce::Decibels::decibelsToGain (juce::jlimit (-6.0f, 0.0f, bus.tpCeilingDb.load())));
+            if (gr < bus.limiterGain.load())
+                bus.limiterGain.store (gr);
+        });
+
         // RMS meters (sustained level, post-fader).
         bus.rmsL.store (busRmsL[(size_t) b].push (L, n));
         bus.rmsR.store (busRmsR[(size_t) b].push (R, n));
@@ -1164,7 +1263,9 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
         {
             case BusTarget::MainPair:
             {
-                const int outL = bus.outputPair.load() * 2, outR = outL + 1;
+                const int altPair = monitorAltPair.load();
+                const bool alt = bus.monitor.load() && monitorAlt.load() && altPair >= 0;
+                const int outL = (alt ? altPair : bus.outputPair.load()) * 2, outR = outL + 1;
                 if (outL < 0 || outL >= numOutputs || outputs[outL] == nullptr)
                     break;
 

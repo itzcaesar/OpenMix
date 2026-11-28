@@ -45,6 +45,9 @@ from 1.
 | `/openmix/bus/<bus>/fader` | dB |
 | `/openmix/bus/<bus>/mute` | 0 or 1 |
 | `/openmix/bus/<bus>/norm` | 0 or 1 (loudness normalisation on/off) |
+| `/openmix/bus/<bus>/truepeak` | 0 or 1 (true-peak limiter on/off) |
+| `/openmix/monitor/dim`, `/mono`, `/alt` | 0 or 1 (monitor controls) |
+| `/openmix/talkback` | 1 talks, 0 stops |
 | `/openmix/soundboard/<n>/play` | none (plays or stops pad n) |
 | `/openmix/record` | 1 starts, 0 stops |
 | `/openmix/replay/save` | none |

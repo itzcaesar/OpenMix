@@ -100,12 +100,12 @@ AnalyserPanel::AnalyserPanel (const juce::String& busName, std::shared_ptr<BusAn
     setTitle (title);
     levels.fill (-100.0f);
 
-    resetButton.setTooltip ("Start measuring integrated loudness from now.");
-    resetButton.onClick = [this] { analysis->loudness.reset(); repaint(); };
+    resetButton.setTooltip ("Start measuring integrated loudness and the highest true peak from now.");
+    resetButton.onClick = [this] { analysis->loudness.reset(); analysis->truePeak.reset(); repaint(); };
     makeClickable (resetButton);
     addAndMakeVisible (resetButton);
 
-    setSize (460, 330);
+    setSize (580, 330);
     startTimerHz (30);
 }
 
@@ -180,7 +180,7 @@ void AnalyserPanel::paint (juce::Graphics& g)
     auto r = numbersArea;
     const auto& l = analysis->loudness;
     const std::pair<const char*, double> values[] { { "Momentary", l.momentary() }, { "Short-term", l.shortTerm() }, { "Integrated", l.integrated() } };
-    const int w = r.getWidth() / 3;
+    const int w = r.getWidth() / 5;
     for (const auto& [label, value] : values)
     {
         auto cell = r.removeFromLeft (w);
@@ -188,6 +188,24 @@ void AnalyserPanel::paint (juce::Graphics& g)
         g.setColour (t.text);
         g.setFont (Theme::mono (14.0f));
         g.drawText (lufsText (value), cell, juce::Justification::centredLeft);
+    }
+
+    // True peak since the reset (streaming asks for -1 dBTP or lower) and phase correlation.
+    {
+        auto cell = r.removeFromLeft (w);
+        Theme::drawLegend (g, "True peak", cell.removeFromTop (16));
+        const double tp = analysis->truePeak.peakDb();
+        g.setColour (t.text);
+        g.setFont (Theme::mono (14.0f));
+        g.drawText (tp <= -99.0 ? juce::String ("--") : juce::String (tp, 1) + " dBTP", cell, juce::Justification::centredLeft);
+    }
+    {
+        auto cell = r;
+        Theme::drawLegend (g, "Correlation", cell.removeFromTop (16));
+        const double c = analysis->correlation.value();
+        g.setColour (t.text);
+        g.setFont (Theme::mono (14.0f));
+        g.drawText ((c >= 0.0 ? "+" : "") + juce::String (c, 2), cell, juce::Justification::centredLeft);
     }
 }
 

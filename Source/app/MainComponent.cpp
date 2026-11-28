@@ -540,6 +540,25 @@ MainComponent::MainComponent()
     engine.getScanner().addChangeListener (this);
     engine.getScanner().startScan();   // background, crash-safe; only new or changed plugins
 
+    // Talkback: on while the button is held (or the Talkback hotkey).
+    makeLamp (talkButton, "solokey");
+    talkButton.setClickingTogglesState (false);
+    talkButton.setTitle ("Talkback");
+    talkButton.setTooltip ("Hold to talk to the buses picked in each bus's menu (Talkback goes to this bus). "
+                           "The talkback mic is set in a strip's menu.");
+    talkButton.onStateChange = [this]
+    {
+        const bool down = talkButton.isDown();
+        if (down != talkHeld)
+        {
+            talkHeld = down;
+            engine.talkbackOn.store (down);
+        }
+        talkButton.setToggleState (engine.talkbackOn.load(), juce::dontSendNotification);
+    };
+    addChildComponent (talkButton);
+    talkButton.setVisible (engine.talkbackStrip.load() >= 0);
+
     // Creator tools in the header
     makeLamp (recordButton, "mute");
     recordButton.setClickingTogglesState (false);
@@ -1320,6 +1339,7 @@ void MainComponent::updateStatus()
 
 void MainComponent::timerCallback()
 {
+    stepSceneGlide();
     for (auto& s : console->strips) if (s->isVisible()) s->tick();
     for (auto& b : console->buses)  if (b->isVisible()) b->tick();
 
@@ -1338,6 +1358,12 @@ void MainComponent::timerCallback()
         console->soundboard.refresh();
         console->media.refresh();
         updateSceneButton();
+        if (const bool show = engine.talkbackStrip.load() >= 0; show != talkButton.isVisible())
+        {
+            talkButton.setVisible (show);
+            resized();
+        }
+        talkButton.setToggleState (engine.talkbackOn.load(), juce::dontSendNotification);
     }
 
     // A mic or device input that gives digital silence for 10 s is unplugged, muted at the
@@ -1361,7 +1387,7 @@ void MainComponent::timerCallback()
     }
 
     // Undo history: a new step whenever the mix changed, but not mid-drag.
-    if (ticks % 10 == 0 && ! juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown())
+    if (ticks % 10 == 0 && sceneGlide.empty() && ! juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown())
         history.offer (captureMixText());
 
     // Push the new state to phone / WebSocket clients.
@@ -1757,10 +1783,51 @@ void MainComponent::recallScene (int index)
     if (! juce::isPositiveAndBelow (index, (int) engine.scenes.size()))
         return;
 
+    // Scene fade: remember the levels now, apply the scene, then glide from the old levels to
+    // the new ones in the timer. Everything else (mutes, routing, processing) switches at once.
+    const int fadeMs = AppSettings::get().sceneFadeMs();
+    std::vector<Glide> glide;
+    if (fadeMs > 0)
+    {
+        for (int s = 0; s < kNumStrips; ++s)
+        {
+            auto& strip = engine.getStrip (s);
+            glide.push_back ({ &strip.faderDb, strip.faderDb.load(), 0.0f });
+            for (int b = 0; b < kNumBuses; ++b)
+                glide.push_back ({ &strip.sendDb[b], strip.sendDb[b].load(), 0.0f });
+        }
+        for (int b = 0; b < kNumBuses; ++b)
+            glide.push_back ({ &engine.getBus (b).faderDb, engine.getBus (b).faderDb.load(), 0.0f });
+    }
+
     Session::applyScene (*engine.scenes[(size_t) index].state, engine);
+
+    sceneGlide.clear();
+    for (auto g : glide)
+    {
+        g.to = g.value->load();
+        if (g.to == g.from)
+            continue;
+        g.value->store (g.from);
+        sceneGlide.push_back (g);
+    }
+    sceneGlideStart = juce::Time::getMillisecondCounter();
+    sceneGlideMs = (juce::uint32) fadeMs;
     engine.currentScene = index;
     updateSceneButton();
     showNote ("Scene: " + engine.scenes[(size_t) index].name);
+}
+
+void MainComponent::stepSceneGlide()
+{
+    if (sceneGlide.empty())
+        return;
+    const float t = juce::jlimit (0.0f, 1.0f, (float) (juce::Time::getMillisecondCounter() - sceneGlideStart) / (float) juce::jmax (1u, sceneGlideMs));
+    for (const auto& g : sceneGlide)
+        g.value->store (g.from + (g.to - g.from) * t);   // dB, like a moving fader
+    if (t >= 1.0f)
+        sceneGlide.clear();
+    engine.externalChanges.fetch_add (1);   // the faders on screen follow
 }
 
 void MainComponent::saveScene (int index)
@@ -1898,6 +1965,12 @@ void MainComponent::showSceneMenu()
         menu.addItem ("Delete \"" + name + "\"...", [this, c] { deleteScene (c); });
     }
 
+    juce::PopupMenu fade;
+    for (const int ms : { 0, 500, 1000, 2000, 5000 })
+        fade.addItem (ms == 0 ? juce::String ("Off (switch at once)") : juce::String (ms / 1000.0, ms % 1000 == 0 ? 0 : 1) + " s",
+                      true, AppSettings::get().sceneFadeMs() == ms, [ms] { AppSettings::get().setSceneFadeMs (ms); });
+    menu.addSubMenu ("Fade time (faders and send levels)", fade);
+
     menu.addSeparator();
     menu.addItem ("Hotkeys...", [this] { showHotkeys(); });
 
@@ -1944,6 +2017,15 @@ void MainComponent::handleHotkey (const GlobalHotkeys::Binding& b, bool down)
         case A::RecallScene:
             if (down) recallScene (b.index);
             return;
+
+        case A::Talkback:
+            engine.talkbackOn.store (down);
+            break;
+
+        case A::ToggleDim:
+            if (! down) return;
+            engine.monitorDim.store (! engine.monitorDim.load());
+            break;
     }
 
     engine.externalChanges.fetch_add (1);   // mute changes show on the strip
@@ -2426,6 +2508,12 @@ void MainComponent::resized()
     header.removeFromRight (2);
     recordButton.setBounds (header.removeFromRight (recordW).withSizeKeepingCentre (recordW, h));
     header.removeFromRight (Theme::s3);
+    if (talkButton.isVisible())
+    {
+        const int talkW = narrowHeader ? 56 : 64;
+        talkButton.setBounds (header.removeFromRight (talkW).withSizeKeepingCentre (talkW, h));
+        header.removeFromRight (Theme::s3);
+    }
 
     // Scene stepper in the middle of what's left.
     const int sceneW = juce::jlimit (120, 220, header.getWidth() - 2 * h - 2 * 56 - 4 * Theme::s1);

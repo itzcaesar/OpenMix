@@ -32,7 +32,13 @@ BusView::BusView (MixerEngine& e, int i)
 
     makeLamp (monButton, "key");
     monButton.setClickingTogglesState (true);
-    monButton.setTooltip ("Monitor bus: the bus you listen on. Soloed strips are heard here.");
+    monButton.setTooltip ("Monitor bus: the bus you listen on. Soloed strips are heard here. "
+                          "Right-click for dim, mono and alt speakers.");
+    monButton.onSecondary = [this]
+    {
+        if (bus.monitor.load())
+            monitorMenu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (monButton));
+    };
     monButton.onClick = [this]
     {
         engine.setMonitorBus (monButton.getToggleState() ? index : -1);
@@ -237,6 +243,19 @@ void BusView::showBusMenu()
         engine.setMonitorBus (bus.monitor.load() ? -1 : index);
         if (onLayoutChanged) onLayoutChanged();
     });
+    if (bus.monitor.load())
+        menu.addSubMenu ("Monitor controls", monitorMenu());
+    menu.addItem ("True-peak limiter (-1 dBTP)", true, bus.tpLimitOn.load(), [this]
+    {
+        bus.tpLimitOn.store (! bus.tpLimitOn.load());
+        Session::save (engine);
+    });
+    menu.addItem ("Talkback goes to this bus", engine.talkbackStrip.load() >= 0,
+                  engine.talkbackBus[(size_t) index].load(), [this]
+    {
+        engine.talkbackBus[(size_t) index].store (! engine.talkbackBus[(size_t) index].load());
+        Session::save (engine);
+    });
     menu.addSeparator();
     menu.addItem ("Remove bus...", engine.getNumActiveBuses() > 1, false, [this]
     {
@@ -256,6 +275,41 @@ void BusView::showBusMenu()
             });
     });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (menuButton));
+}
+
+juce::PopupMenu BusView::monitorMenu()
+{
+    juce::PopupMenu m;
+    juce::Component::SafePointer<BusView> safe (this);
+    auto toggle = [safe] (std::atomic<bool>& flag)
+    {
+        return [safe, &flag]
+        {
+            flag.store (! flag.load());
+            if (safe != nullptr) safe->refreshFromBus();
+        };
+    };
+    m.addItem ("Dim (" + juce::String ((int) engine.monitorDimDb.load()) + " dB)", true, engine.monitorDim.load(), toggle (engine.monitorDim));
+    m.addItem ("Mono check", true, engine.monitorMono.load(), toggle (engine.monitorMono));
+
+    const auto pairs = engine.getActiveOutputPairNames();
+    const int alt = engine.monitorAltPair.load();
+    const bool canAlt = bus.target.load() == (int) BusTarget::MainPair && juce::isPositiveAndBelow (alt, pairs.size());
+    m.addItem (canAlt ? "Alt speakers (" + pairs[alt] + ")" : juce::String ("Alt speakers"), canAlt, engine.monitorAlt.load(), toggle (engine.monitorAlt));
+
+    juce::PopupMenu altMenu;
+    altMenu.addItem ("None", true, alt < 0, [&eng = engine] { eng.monitorAlt.store (false); eng.monitorAltPair.store (-1); Session::save (eng); });
+    for (int i = 0; i < pairs.size(); ++i)
+        altMenu.addItem (pairs[i], true, alt == i, [&eng = engine, i] { eng.monitorAltPair.store (i); Session::save (eng); });
+    if (pairs.isEmpty())
+        altMenu.addItem ("No outputs enabled on the main device", false, false, nullptr);
+    m.addSubMenu ("Alt speakers output (main device)", altMenu);
+
+    juce::PopupMenu dimMenu;
+    for (const float db : { -10.0f, -20.0f, -30.0f, -40.0f })
+        dimMenu.addItem (juce::String ((int) db) + " dB", true, engine.monitorDimDb.load() == db, [&eng = engine, db] { eng.monitorDimDb.store (db); Session::save (eng); });
+    m.addSubMenu ("Dim level", dimMenu);
+    return m;
 }
 
 void BusView::renameBus()
@@ -296,7 +350,11 @@ void BusView::refreshFromBus()
     faderSection.fader.setValue (bus.faderDb.load(), juce::dontSendNotification);
     muteButton.setToggleState (bus.mute.load(), juce::dontSendNotification);
     monButton.setToggleState (bus.monitor.load(), juce::dontSendNotification);
-    monButton.setTitle ("Monitor bus " + busName() + (bus.monitor.load() ? ", on" : ", off"));
+    const bool dim = bus.monitor.load() && engine.monitorDim.load(), mono = bus.monitor.load() && engine.monitorMono.load();
+    monButton.setButtonText (dim ? "DIM" : mono ? "MONO" : "MON");
+    monButton.setTitle ("Monitor bus " + busName() + (bus.monitor.load() ? ", on" : ", off")
+                        + (dim ? ", dimmed" : "") + (mono ? ", mono" : "")
+                        + (bus.monitor.load() && engine.monitorAlt.load() ? ", alt speakers" : ""));
     updateKeys();
     inserts.refresh();
     refreshDevice();

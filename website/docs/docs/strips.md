@@ -167,6 +167,48 @@ strip onto another: the name, colour, levels, processing, voice pad,
 sends and plugins with their settings. The source, mute and solo stay as
 they are.
 
+## Sync delay
+
+**Sync delay...** in the three-dot menu delays the strip by 0 to 1000 ms,
+for example to line a mic up with a webcam or capture card that runs
+behind it. It adds to the plugin latency alignment, so strips that meet on
+a bus stay in time.
+
+## Automix
+
+Switch on **Automix** on every mic of a podcast or panel. The automix mics
+share one level between them: the mic someone talks into stays near 0 dB
+and the others drop (to -60 dB at most), so their room noise and bleed
+don't pile up. With nobody talking, they share the level evenly, so the
+noise floor stays the same however many mics are open. A muted mic leaves
+the group. It works after the strip's processing and before its mute and
+fader, like ducking.
+
+## Link groups
+
+**Link group** puts the strip in group 1 to 4. Moving the fader of any
+strip in a group moves the others by the same amount, so their balance
+stays the same, and muting one mutes them all. Faders moved over OSC or
+MIDI move only their own strip.
+
+## Mix-minus for a caller
+
+A caller (Discord, a phone line) should hear everyone but themselves. In
+the caller's strip menu, **Make a mix-minus for this caller on** and pick
+the bus that goes back to them: every other strip is sent to that bus, the
+caller isn't, and any bus feed into it is switched off (a feed would carry
+the caller back). The send keys show the result; strips added later need
+their key for that bus turned on.
+
+## Talkback
+
+**Talkback mic** in a strip's menu makes it the talkback mic, and a
+**Talk** button appears in the header. In each bus's menu, **Talkback goes
+to this bus** picks who hears it (the guests' headphones, say). While you
+hold Talk (or the Talkback hotkey), the mic is heard on those buses at
+full level, before its mute and fader, so you can mute it on the stream
+and still talk to the guests.
+
 ## Working on several strips
 
 - Click a strip (its name plate or any empty part) to select it.
@@ -179,5 +221,5 @@ they are.
   set them all the same way.
 
 **Signal path:** gain, polarity/mono, DC blocker, noise removal, gate,
-HPF/LPF, EQ, compressor, de-esser, inserts, voice pad, ducking, latency
-alignment, mute, fader, sends.
+HPF/LPF, EQ, compressor, de-esser, inserts, voice pad, ducking and automix, latency
+alignment and sync delay, mute, fader, sends.

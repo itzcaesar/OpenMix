@@ -194,6 +194,7 @@ private:
     StatusDisplay statusDisplay;
     StatusBar statusBar;
     juce::TextButton fixButton { "Open audio settings" };
+    StripKey talkButton { "Talk" };   // talkback while held; shown once a talkback mic is picked
     StripKey recordButton { "Record" };
     MenuDotsButton recordMenuButton;
     juce::TextButton replayButton { "Save replay" };
@@ -216,6 +217,12 @@ private:
     juce::String note;
     juce::uint32 noteUntilMs = 0;
     int lastExternalChanges = 0;
+    bool talkHeld = false;
+    // Scene fade: faders and send levels glide from where they were to the recalled scene.
+    struct Glide { std::atomic<float>* value; float from, to; };
+    std::vector<Glide> sceneGlide;
+    juce::uint32 sceneGlideStart = 0, sceneGlideMs = 0;
+    void stepSceneGlide();
     MixHistory history;
     juce::Viewport consoleView;
     std::unique_ptr<ConsoleContent> console;

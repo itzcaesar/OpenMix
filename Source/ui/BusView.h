@@ -36,6 +36,7 @@ public:
 private:
     void showTargetMenu();
     void showBusMenu();
+    juce::PopupMenu monitorMenu();   // dim, mono, alt speakers (the monitor bus only)
     void renameBus();
     void openProcessorPanel (Processor);
     void updateKeys();

@@ -2,11 +2,14 @@
 
 #include <JuceHeader.h>
 #include "dsp/Loudness.h"
+#include "dsp/TruePeak.h"
 
 // Analysis state of one bus, fed by BusView from the bus's analysis FIFO (message thread).
 struct BusAnalysis
 {
     omx::LoudnessMeter loudness;
+    omx::TruePeakMeter truePeak;         // highest since the panel's reset
+    omx::CorrelationMeter correlation;
     std::vector<float> history = std::vector<float> (4096, 0.0f);   // mono, for the spectrum
     int historyPos = 0;
     double sampleRate = 0.0;
@@ -14,6 +17,8 @@ struct BusAnalysis
     void push (const float* left, const float* right, int numSamples)
     {
         loudness.push (left, right, numSamples);
+        truePeak.push (left, right, numSamples);
+        correlation.push (left, right, numSamples, sampleRate);
         for (int i = 0; i < numSamples; ++i)
         {
             history[(size_t) historyPos] = 0.5f * (left[i] + right[i]);

@@ -10,6 +10,8 @@
 #include "dsp/Denoiser.h"
 #include "dsp/Loudness.h"
 #include "dsp/Metering.h"
+#include "dsp/TruePeak.h"
+#include "dsp/Automix.h"
 
 #include <cmath>
 #include <cstdio>
@@ -747,6 +749,83 @@ int main()
         std::vector<float> l2 (128, 1.0f), r2 (128, 1.0f);
         d.process (l2.data(), r2.data(), 128, 100);
         CHECK (std::abs (l2[0] - 1.0f) < 1e-5f, "delay transition clicked at sample 0: %f", l2[0]);
+    });
+
+    run ("TruePeak: finds the peak between samples, and the limiter holds the ceiling", []
+    {
+        // A sine at fs/4, sampled 45 degrees off its peaks: every sample reads 0.707, the
+        // waveform between them reaches 1.0 (+3 dB over the sample peak).
+        std::vector<float> l (4800), r (4800);
+        for (size_t i = 0; i < l.size(); ++i)
+            l[i] = r[i] = (float) std::sin (std::numbers::pi / 2.0 * (double) i + std::numbers::pi / 4.0);
+        omx::TruePeakMeter meter;
+        meter.push (l.data(), r.data(), (int) l.size());
+        CHECK (std::abs (meter.peakDb()) < 0.3, "true peak %.2f dB, expected about 0", meter.peakDb());
+
+        omx::TruePeakLimiter lim;
+        lim.prepare (48000.0);
+        const float ceiling = std::pow (10.0f, -1.0f / 20.0f);
+        for (int block = 0; block < 10; ++block)
+            lim.process (l.data() + block * 480, r.data() + block * 480, 480, ceiling);
+        // Measure the whole output (so the detector's own start-up ringing stays out), keeping
+        // only what comes after the limiter's start.
+        omx::TruePeakDetector det;
+        float peak = 0.0f;
+        for (size_t i = 0; i < l.size(); ++i)
+            if (const float p = det.push (l[i]); i > 960)
+                peak = std::max (peak, p);
+        const double peakDb = 20.0 * std::log10 ((double) peak);
+        CHECK (peakDb < -0.9, "limited true peak %.2f dBTP, ceiling -1", peakDb);
+        CHECK (peakDb > -2.0, "limiter pulled down too far: %.2f dBTP", peakDb);
+
+        std::vector<float> quiet (480, 0.1f), quiet2 (480, 0.1f);
+        omx::TruePeakLimiter lim2;
+        lim2.prepare (48000.0);
+        lim2.process (quiet.data(), quiet2.data(), 480, ceiling);
+        CHECK (quiet[0] == 0.0f && std::abs (quiet[100] - 0.1f) < 1e-6f, "under the ceiling: only the lookahead delay");
+    });
+
+    run ("Correlation meter: mono reads +1, inverted reads -1, silence reads 0", []
+    {
+        std::vector<float> a (4800), b (4800), c (4800);
+        for (size_t i = 0; i < a.size(); ++i)
+        {
+            a[i] = (float) std::sin (0.05 * (double) i);
+            b[i] = -a[i];
+        }
+        omx::CorrelationMeter same, inv, none;
+        for (int k = 0; k < 10; ++k)
+        {
+            same.push (a.data(), a.data(), 4800, 48000.0);
+            inv.push (a.data(), b.data(), 4800, 48000.0);
+            none.push (c.data(), c.data(), 4800, 48000.0);
+        }
+        CHECK (same.value() > 0.99, "mono %.3f", same.value());
+        CHECK (inv.value() < -0.99, "inverted %.3f", inv.value());
+        CHECK (none.value() == 0.0, "silence %.3f", none.value());
+    });
+
+    run ("Automixer: the talking mic stays up, the others drop, power adds up to 1", []
+    {
+        omx::Automixer<3> mix;
+        float levels[3] { 0.01f, 0.00001f, 0.5f };
+        bool in[3] { true, true, false };
+        float gains[3] {};
+        for (int k = 0; k < 100; ++k)
+            mix.process (levels, in, 0.01, gains);
+        CHECK (gains[0] > 0.99f, "talker %.3f", gains[0]);
+        CHECK (gains[1] < 0.05f, "quiet mic %.3f", gains[1]);
+        CHECK (gains[2] == 1.0f, "a strip outside the group is untouched");
+        CHECK (std::abs (gains[0] * gains[0] + gains[1] * gains[1] - 1.0f) < 0.01f, "power sum %.3f", gains[0] * gains[0] + gains[1] * gains[1]);
+
+        float equal[3] { 0.01f, 0.01f, 0.0f };
+        for (int k = 0; k < 100; ++k)
+            mix.process (equal, in, 0.01, gains);
+        CHECK (std::abs (gains[0] - 0.7071f) < 0.01f && std::abs (gains[1] - 0.7071f) < 0.01f, "two equal mics %.3f %.3f", gains[0], gains[1]);
+
+        bool alone[3] { true, false, false };
+        mix.process (equal, alone, 0.01, gains);
+        CHECK (gains[0] == 1.0f, "a single automix mic stays at unity");
     });
 
     run ("Biquad: extreme frequencies above Nyquist are clamped and stay stable", []
