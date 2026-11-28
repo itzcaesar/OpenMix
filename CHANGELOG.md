@@ -4,6 +4,32 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.0] - 2026-11-28
+
+### Added
+
+- **Mix-minus:** a strip's menu makes a mix-minus for a caller on any bus:
+  every other strip goes to that bus, the caller doesn't, and bus feeds into
+  it stop so the caller never hears themselves.
+- **Automix:** strips marked Automix share their level (gain sharing, the
+  Dugan method). The mic someone talks into stays up, the others drop, and
+  the room noise stays the same however many mics are open.
+- **Talkback:** pick a talkback mic in its strip menu and the buses it talks
+  to in each bus menu, then hold **Talk** in the header (or a hotkey). The
+  mic is heard on those buses before its mute and fader.
+- **Monitor controls** on the monitor bus (right-click MON): dim (-10 to
+  -40 dB), mono check, and alt speakers on another output pair.
+- **True-peak limiter** per bus (-1 dBTP, 4x oversampled detection), and
+  true peak and phase correlation in the analyser.
+- **Sync delay** per strip (0 to 1000 ms) to line a mic up with video.
+- **Link groups:** strips in the same group (1-4) move their faders
+  together, keeping their balance, and mute together.
+- **Scene fade time** (0.5 to 5 s): faders and send levels glide to the
+  recalled scene.
+- Hotkeys for talkback (while held) and dimming the monitor bus; OSC
+  `/monitor/dim`, `/monitor/mono`, `/monitor/alt`, `/talkback` and
+  `/bus/<bus>/truepeak`.
+
 ## [0.1.0] - 2026-11-27 (first release)
 
 This is OpenMix's first public release. There was no earlier release:

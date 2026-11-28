@@ -17,6 +17,10 @@ hotkeys and MIDI buttons of later scenes up with them. Scenes are saved with
 the session. Over OSC, `/openmix/scene/<n>` switches to scene n (counting
 from 1).
 
+**Fade time** in the Scene menu (off, 0.5, 1, 2 or 5 s) makes faders and
+send levels glide from where they are to the scene's levels, like moving
+faders. Mutes, routing and processing still switch at once.
+
 ## Global hotkeys
 
 **Settings > Hotkeys** (or **Hotkeys...** in the Scene menu). These work
@@ -28,7 +32,8 @@ app, so pick combinations it doesn't use (for example with Ctrl+Alt).
   A combination can only be used once.
 - Actions: mute or unmute a strip, **push to talk** on a strip (open while
   you hold the keys, muted when you let go), play a soundboard pad, stop
-  all sounds, start or stop recording, save the replay, switch to a scene.
+  all sounds, start or stop recording, save the replay, switch to a scene,
+  **talkback** (while you hold the keys) and **dim** the monitor bus.
 - Keys sent by other software (macro tools, remote desktop) are ignored
   on purpose.
 

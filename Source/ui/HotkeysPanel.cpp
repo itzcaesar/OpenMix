@@ -141,6 +141,9 @@ void HotkeysPanel::showAddMenu()
     menu.addItem ("Start or stop recording", [add] { add (A::ToggleRecord, 0); });
     menu.addItem ("Save replay", [add] { add (A::SaveReplay, 0); });
     menu.addSeparator();
+    menu.addItem ("Talkback (while held)", [add] { add (A::Talkback, 0); });
+    menu.addItem ("Dim the monitor bus", [add] { add (A::ToggleDim, 0); });
+    menu.addSeparator();
     if (sceneNames.isEmpty())
         scenes.addItem ("No scenes yet (save one from the Scene menu in the header)", false, false, nullptr);
     for (int i = 0; i < sceneNames.size(); ++i)

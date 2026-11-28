@@ -49,7 +49,19 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
         if (p[2] == "fader")      bus.faderDb.store (juce::jlimit (-60.0f, 12.0f, v));
         else if (p[2] == "mute")  bus.mute.store (v > 0.5f);
         else if (p[2] == "norm")  bus.normOn.store (v > 0.5f);
+        else if (p[2] == "truepeak") bus.tpLimitOn.store (v > 0.5f);
         else changed = false;
+    }
+    else if (p[0] == "monitor" && p.size() >= 2)
+    {
+        if (p[1] == "dim")       engine.monitorDim.store (v > 0.5f);
+        else if (p[1] == "mono") engine.monitorMono.store (v > 0.5f);
+        else if (p[1] == "alt")  engine.monitorAlt.store (v > 0.5f);
+        else changed = false;
+    }
+    else if (p[0] == "talkback")
+    {
+        engine.talkbackOn.store (v > 0.5f);
     }
     else if (p[0] == "soundboard" && p.size() >= 3 && p[2] == "play")
     {
@@ -119,6 +131,7 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters)
             o->setProperty ("peakDb", (double) juce::Decibels::gainToDecibels (juce::jmax (bus.peakL.load(), bus.peakR.load()), -100.0f));
         o->setProperty ("normOn", bus.normOn.load());
         o->setProperty ("normTargetLufs", (double) bus.normTargetLufs.load());
+        o->setProperty ("truePeakLimit", bus.tpLimitOn.load());
         buses.add (juce::var (o.get()));
     }
     root->setProperty ("buses", buses);
@@ -138,6 +151,10 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters)
         scenes.add (scene.name);
     root->setProperty ("scenes", scenes);
     root->setProperty ("recording", engine.getRecorder().isRecording());
+    root->setProperty ("monitorDim", engine.monitorDim.load());
+    root->setProperty ("monitorMono", engine.monitorMono.load());
+    root->setProperty ("monitorAlt", engine.monitorAlt.load());
+    root->setProperty ("talkback", engine.talkbackOn.load());
 
     return juce::JSON::toString (juce::var (root.get()));
 }

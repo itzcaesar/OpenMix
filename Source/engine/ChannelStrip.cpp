@@ -32,7 +32,7 @@ void ChannelStrip::prepare (double newSampleRate, int maxBlockSize)
     denoiseWasOn = false;
 
     // Latency compensation: up to 500 ms per strip.
-    alignLine.prepare ((int) (sampleRate * 0.5));
+    alignLine.prepare ((int) (sampleRate * (0.5 + maxSyncDelayMs / 1000.0)));   // plugin latency + sync delay
 
     for (auto* g : { &inGain, &muteGain, &faderGain })
         g->reset (sampleRate, 0.02);
@@ -74,6 +74,9 @@ void ChannelStrip::resetToDefaults()
     soloSafe.store (false);
     mono.store (false);
     invertPolarity.store (false);
+    syncDelayMs.store (0.0f);
+    automix.store (false);
+    linkGroup.store (0);
     for (int b = 0; b < kNumBuses; ++b)
     {
         busOn[b].store (b == 0);
@@ -268,7 +271,8 @@ bool ChannelStrip::pullExternal (float* l, float* r, int numSamples, double rate
 // Audio
 
 void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffer<float>& out,
-                            juce::AudioBuffer<float>& preOut, int numSamples) noexcept
+                            juce::AudioBuffer<float>& preOut, int numSamples,
+                            juce::AudioBuffer<float>* preMuteOut) noexcept
 {
     auto* L = out.getWritePointer (0);
     auto* R = out.getWritePointer (1);
@@ -407,8 +411,16 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
         gate.reset(); eq.reset(); comp.reset(); deesser.reset(); denoiser.reset();
     }
 
-    // 5. Ducking (target set by the engine from the source strip's level)
-    duckGain.setTargetValue (fx.duckOn.load() ? duckTarget.load() : 1.0f);
+    // Automix level: before ducking and the automix gain itself, so it never feeds back.
+    if (automix.load (std::memory_order_relaxed))
+    {
+        const float rl = omx::blockRms (L, numSamples), rr = omx::blockRms (R, numSamples);
+        automixLevel.store (0.5f * (rl * rl + rr * rr), std::memory_order_relaxed);
+    }
+
+    // 5. Ducking (target set by the engine from the source strip's level) and the automix gain
+    duckGain.setTargetValue ((fx.duckOn.load() ? duckTarget.load() : 1.0f)
+                             * (automix.load() ? automixTarget.load (std::memory_order_relaxed) : 1.0f));
     if (duckGain.isSmoothing() || duckGain.getTargetValue() < 1.0f)
     {
         const float start = duckGain.getCurrentValue();
@@ -425,6 +437,12 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
     // (muting the mic on the desk shouldn't stop it from ducking the music).
     sidechainLevel.store (juce::jmax (out.getMagnitude (0, 0, numSamples), out.getMagnitude (1, 0, numSamples)),
                           std::memory_order_relaxed);
+
+    if (preMuteOut != nullptr)
+    {
+        preMuteOut->copyFrom (0, 0, out, 0, 0, numSamples);
+        preMuteOut->copyFrom (1, 0, out, 1, 0, numSamples);
+    }
 
     // 7. Mute (applies to pre- and post-fader sends), then the pre-fader tap, then the fader
     muteGain.setTargetValue (mute.load() ? 0.0f : 1.0f);

@@ -6,6 +6,8 @@
 #include "engine/ExternalIO.h"
 #include "engine/PluginScanner.h"
 #include "dsp/Metering.h"
+#include "dsp/TruePeak.h"
+#include "dsp/Automix.h"
 #include "creator/Recorder.h"
 #include "creator/Soundboard.h"
 #include "creator/MediaPlayer.h"
@@ -36,6 +38,11 @@ struct Bus
     std::atomic<bool>  normOn { false };
     std::atomic<float> normTargetLufs { -14.0f };
     std::atomic<float> normGain { 1.0f };
+
+    // True-peak limiter (off by default): after the fader, holds the bus under tpCeilingDb dBTP
+    // (streaming platforms ask for -1). The safety limiter after it stays as the last net.
+    std::atomic<bool>  tpLimitOn { false };
+    std::atomic<float> tpCeilingDb { -1.0f };
 
     // Bus-to-bus feeds: feedOn[d] sends this bus, after its fader and limiter, into bus d at
     // feedDb[d]. Set feedOn through MixerEngine::setBusFeed, which refuses loops.
@@ -126,6 +133,25 @@ public:
     std::atomic<bool> soloPreFader { false };
     bool isSoloActive() const noexcept;
     bool isStripMutedBySolo (int strip) const noexcept;
+
+    // Monitor section (any thread): acts on the monitor bus only. Dim drops it by
+    // monitorDimDb, mono sums it to check how the mix folds down, and alt speakers send it to
+    // another output pair of the main device (monitorAltPair, -1 = none set) instead of its own.
+    std::atomic<bool>  monitorDim { false }, monitorMono { false }, monitorAlt { false };
+    std::atomic<float> monitorDimDb { -20.0f };
+    std::atomic<int>   monitorAltPair { -1 };
+
+    // Talkback (any thread): while talkbackOn, talkbackStrip is heard at unity on every bus
+    // with talkbackBus set, before its mute and fader, so a host can talk to the guests'
+    // headphones with the mic muted on the stream.
+    std::atomic<bool> talkbackOn { false };
+    std::atomic<int>  talkbackStrip { -1 };
+    std::array<std::atomic<bool>, kNumBuses> talkbackBus {};
+
+    // Mix-minus (message thread): routes every active strip except `caller` to `bus` and the
+    // caller off it, and stops feeds from other buses into it (they would carry the caller
+    // back). The caller then hears everyone but themselves. Returns false for bad indices.
+    bool applyMixMinus (int bus, int caller);
 
     // Bus names and groups (message thread). 8 fixed slots: A1-A4 hardware and
     // B1-B4 virtual (omx::isVirtualBusSlot). Once B1-B4 are taken, a virtual bus
@@ -239,7 +265,11 @@ private:
     juce::AudioBuffer<float> mediaBuffer;
     std::array<juce::SmoothedValue<float>, kNumBuses> soundSend;
 
-    juce::AudioBuffer<float> stripBuffer, preBuffer, busBuffer, sourceBuffer, soundBuffer;
+    juce::AudioBuffer<float> stripBuffer, preBuffer, busBuffer, sourceBuffer, soundBuffer, talkBuffer;
+    std::array<juce::SmoothedValue<float>, kNumBuses> talkGain;
+    std::array<omx::TruePeakLimiter, kNumBuses> busTp;
+    std::array<juce::SmoothedValue<float>, kNumBuses> busTpMix, monitorDimGain, monitorMonoMix;
+    omx::Automixer<kNumStrips> automixer;
     std::array<juce::SmoothedValue<float>, kNumBuses> busGain;
     std::array<AudioSafety::SafetyLimiter, kNumBuses> busLimiter;
     std::array<omx::LoudnessNormaliser, kNumBuses> busNorm;

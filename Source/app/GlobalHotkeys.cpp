@@ -257,6 +257,8 @@ juce::String GlobalHotkeys::describeAction (Action a, int index, const juce::Str
         case Action::RecallScene:
             return juce::isPositiveAndBelow (index, sceneNames.size()) ? "Recall scene \"" + sceneNames[index] + "\""
                                                                        : juce::String ("Recall scene (deleted)");
+        case Action::Talkback:     return "Talkback (while held)";
+        case Action::ToggleDim:    return "Dim the monitor bus";
     }
     return {};
 }
@@ -276,7 +278,7 @@ void GlobalHotkeys::load()
             b.keys.shift = e->getBoolAttribute ("shift");
             b.keys.alt = e->getBoolAttribute ("alt");
             b.keys.win = e->getBoolAttribute ("win");
-            b.action = (Action) juce::jlimit (0, (int) Action::RecallScene, e->getIntAttribute ("action"));
+            b.action = (Action) juce::jlimit (0, (int) Action::ToggleDim, e->getIntAttribute ("action"));
             b.index = e->getIntAttribute ("index");
             if (b.keys.isValid())
                 loaded.push_back (b);

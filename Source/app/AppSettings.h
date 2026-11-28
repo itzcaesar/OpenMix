@@ -28,6 +28,9 @@ public:
 
     // Locks the desk against mouse changes (menus, scenes and hotkeys still work).
     bool lockControls() const                 { return props->getBoolValue ("lockControls", false); }
+    // Scene fade time in ms (0 = scenes switch at once).
+    int sceneFadeMs() const                   { return juce::jlimit (0, 10000, props->getIntValue ("sceneFadeMs", 0)); }
+    void setSceneFadeMs (int ms)              { props->setValue ("sceneFadeMs", ms); props->saveIfNeeded(); }
     void setLockControls (bool b)             { props->setValue ("lockControls", b); props->saveIfNeeded(); }
 
     // A settings file loaded at every start instead of the last session (empty = off).

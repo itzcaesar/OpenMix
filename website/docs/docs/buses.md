@@ -44,7 +44,16 @@ slots A1–A4 are always **Hardware**, B1–B4 always **Virtual**.
   limiter is working hard.
 - **MON** is lit on the **monitor bus**, the bus where soloed strips are
   heard. Click MON on another bus to move it there, or on the lit one to
-  have no monitor bus.
+  have no monitor bus. Right-click it for the monitor controls: **Dim**
+  (-20 dB by default, set under Dim level), **Mono check** (hear how the
+  mix folds down to mono) and **Alt speakers** (the monitor bus plays on
+  another output pair of the main device, set under Alt speakers output).
+  The key reads DIM or MONO while those are on.
+- **True-peak limiter** (bus menu): holds the bus at -1 dBTP, the level
+  streaming platforms ask for. It looks for peaks between samples (4x
+  oversampling), so the audio stays under -1 dB after it's encoded or
+  played. It adds about 0.15 ms of delay and fades in and out without a
+  click. The safety limiter still runs after it.
 - **Loudness** is the short-term LUFS (the number streaming platforms
   normalise to), with the normalisation target and gain when normalisation
   is on. The bus strip shows the live spectrum only; the full analyser
@@ -70,12 +79,16 @@ The compressor has adjustable Threshold, Ratio, Knee (0–18 dB), Attack
 Switching EQ or Comp fades over about 20 ms, so it never clicks.
 
 **Bus path:** sum, EQ, compressor, inserts, loudness normalisation,
-fader, safety limiter.
+fader, monitor dim and mono (monitor bus only), true-peak limiter, safety
+limiter.
 
 ## Analyser
 
 A live spectrum on the bus column. Click it for the full **analyser**:
-spectrum plus momentary, short-term and integrated loudness.
+spectrum plus momentary, short-term and integrated loudness, the highest
+true peak (dBTP) and phase correlation (+1 is mono, 0 is wide stereo,
+below 0 cancels when summed to mono). **Reset integrated** also resets the
+true peak.
 
 ## Routing matrix
 
@@ -97,4 +110,5 @@ Feeds are saved with the session and in scenes.
 ## Bus menu
 
 The three-dot menu: rename the bus, analyser, loudness normalisation,
-monitor bus (where solo plays), remove the bus.
+monitor bus (where solo plays) and its monitor controls, true-peak
+limiter, talkback to this bus, remove the bus.

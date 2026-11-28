@@ -250,6 +250,51 @@ int main (int argc, char** argv)
         CHECK (events.size() == 4 && events[3] == std::make_pair (2, false), "PTT not released when bindings changed");
     });
 
+    run ("Mix-minus: the caller's bus gets everyone but the caller", []
+    {
+        MixerEngine engine;
+        for (int s = 0; s < 3; ++s)
+            engine.addStrip();
+        engine.addBus (3, true);   // B1
+        engine.addBus (0);
+        CHECK (engine.setBusFeed (0, 3, true), "feed A1 into B1");
+        engine.getStrip (1).busOn[3].store (true);
+        CHECK (engine.applyMixMinus (3, 1), "mix-minus refused");
+        CHECK (engine.getStrip (0).busOn[3].load() && engine.getStrip (2).busOn[3].load(), "others not routed");
+        CHECK (! engine.getStrip (1).busOn[3].load(), "the caller still hears themselves");
+        CHECK (! engine.getBus (0).feedOn[3].load(), "a bus feed would carry the caller back");
+        CHECK (! engine.applyMixMinus (kNumBuses, 0) && ! engine.applyMixMinus (3, kNumStrips), "bad indices accepted");
+    });
+
+    run ("Session: sync delay, automix, link group, true-peak and talkback round-trip", []
+    {
+        MixerEngine engine;
+        engine.addStrip();
+        auto& a = engine.getStrip (0);
+        a.syncDelayMs.store (120.0f);
+        a.automix.store (true);
+        a.linkGroup.store (2);
+        auto copied = Session::copyStrip (engine, 0);
+        engine.addStrip();
+        Session::pasteStrip (*copied, engine, 1);
+        auto& b = engine.getStrip (1);
+        CHECK (b.syncDelayMs.load() == 120.0f && b.automix.load() && b.linkGroup.load() == 2, "strip settings lost in copy");
+
+        const auto xml = juce::parseXML (R"(<OpenMixSession version="2" talkbackStrip="1" monitorAltPair="1" monitorDimDb="-30">
+            <Strip index="0" active="1" syncDelayMs="5000" linkGroup="9"/>
+            <Bus name="B1" active="1" tpLimit="1" tpCeiling="-2" talkback="1"/></OpenMixSession>)");
+        MixerEngine fresh;
+        Session::apply (*xml, fresh, false);
+        CHECK (fresh.talkbackStrip.load() == 1 && fresh.talkbackBus[3].load(), "talkback not loaded");
+        CHECK (fresh.monitorAltPair.load() == 1 && fresh.monitorDimDb.load() == -30.0f, "monitor settings not loaded");
+        CHECK (fresh.getBus (3).tpLimitOn.load() && fresh.getBus (3).tpCeilingDb.load() == -2.0f, "true-peak limiter not loaded");
+        CHECK (fresh.getStrip (0).syncDelayMs.load() == ChannelStrip::maxSyncDelayMs, "sync delay not clamped");
+        CHECK (fresh.getStrip (0).linkGroup.load() == ChannelStrip::numLinkGroups, "link group not clamped");
+
+        fresh.removeStrip (1);
+        CHECK (fresh.talkbackStrip.load() == -1, "removing the talkback mic left it set");
+    });
+
     run ("Session: a bus keeps its output device when it can't be opened", []
     {
         const auto xml = juce::parseXML (R"(<OpenMixSession version="2">

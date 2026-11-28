@@ -138,8 +138,10 @@ public:
 
     // Audio thread. Writes the post-fader signal into `out` and the pre-fader (post-mute) signal
     // into `preOut` (both 2 channels). inL/inR may be the same pointer (mono source) or nullptr.
+    // preMuteOut (optional): the signal before mute and fader, for talkback.
     void process (const float* inL, const float* inR, juce::AudioBuffer<float>& out,
-                  juce::AudioBuffer<float>& preOut, int numSamples) noexcept;
+                  juce::AudioBuffer<float>& preOut, int numSamples,
+                  juce::AudioBuffer<float>* preMuteOut = nullptr) noexcept;
 
     // Audio thread: pulls from the external source, if any. Returns false if there's none.
     bool pullExternal (float* l, float* r, int numSamples, double sampleRate) noexcept;
@@ -173,6 +175,20 @@ public:
     // noise removal); the engine delays every strip to match the slowest.
     std::atomic<int> latencySamples { 0 };
     std::atomic<int> alignDelay { 0 };
+    // Sync delay: extra delay to line this strip up with video (e.g. a camera that runs late).
+    static constexpr float maxSyncDelayMs = 1000.0f;
+    std::atomic<float> syncDelayMs { 0.0f };
+
+    // Automix (gain sharing between open mics, see omx::Automixer): the engine sets
+    // automixTarget each block from every member's automixLevel (mean square before ducking).
+    std::atomic<bool>  automix { false };
+    std::atomic<float> automixTarget { 1.0f };
+    std::atomic<float> automixLevel { 0.0f };
+
+    // Link group (message thread / UI): 0 = none, 1-4. Strips in the same group move their
+    // faders together (keeping their balance) and mute together.
+    std::atomic<int> linkGroup { 0 };
+    static constexpr int numLinkGroups = 4;
 
     // Parameters (written by UI, read by audio thread)
     std::atomic<int>   inputChannel { -1 };       // main device input, -1 = none

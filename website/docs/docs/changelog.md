@@ -5,6 +5,12 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.0 (2026-11-28)
+
+Mix-minus for callers, automix for several mics, talkback, monitor dim /
+mono / alt speakers, a true-peak limiter with true peak and correlation
+in the analyser, per-strip sync delay, link groups, and scene fade time.
+
 ## 0.1.0: first release (2026-11-27)
 
 OpenMix's first public release. There was no earlier release: `0.1.0`
