@@ -815,6 +815,7 @@ void Session::save (MixerEngine& engine, bool reusePluginState)
 
     auto root = std::make_unique<juce::XmlElement> ("OpenMixSession");
     root->setAttribute ("version", sessionVersion);
+    root->setAttribute ("virtualCableMigrated", true);
     root->setAttribute ("theme", Theme::isDark() ? "dark" : "light");
     root->setAttribute ("soloPfl", engine.soloPreFader.load());
     root->setAttribute ("talkbackStrip", engine.talkbackStrip.load());
@@ -827,12 +828,13 @@ void Session::save (MixerEngine& engine, bool reusePluginState)
     for (int s = 0; s < kNumStrips; ++s)
     {
         auto& strip = engine.getStrip (s);
-        if (! strip.active.load())
+        const bool active = strip.active.load();
+        if (! active && ! isReservedVirtualStrip (s))
             continue;
 
         auto* xs = root->createNewChildElement ("Strip");
         xs->setAttribute ("index", s);
-        xs->setAttribute ("active", true);
+        xs->setAttribute ("active", active);
         xs->setAttribute ("input", strip.inputChannel.load());
         xs->setAttribute ("inputRight", strip.inputChannelRight.load());
         xs->setAttribute ("sourceType", strip.sourceType.load());

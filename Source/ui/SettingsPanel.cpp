@@ -191,7 +191,7 @@ SettingsPanel::SettingsPanel (MixerEngine& e, std::function<void()> themeFn, std
     wsPort.onFocusLost = commitWsPort;
 
     wsUrlBox.setReadOnly (true);
-    wsUrlBox.setFont (Theme::mono (12.0f));
+    wsUrlBox.setFont (Theme::mono (11.5f));
     wsUrlBox.setIndents (6, 4);
     wsUrlBox.setTitle ("Phone remote URL");
     content.addAndMakeVisible (wsUrlBox);
@@ -432,7 +432,11 @@ void SettingsPanel::updatePhoneLinkUi()
     const bool enabled = AppSettings::get().wsEnabled();
     const int port = AppSettings::get().wsPort();
     const auto primary = RemoteServer::getPrimaryUrl (port);
-    wsUrlBox.setText (enabled ? primary : ("Enable above to serve " + primary), false);
+    wsUrlBox.setColour (juce::TextEditor::textColourId, enabled ? Theme::p().text : Theme::p().textDim);
+    wsUrlBox.setText (primary, false);
+    wsUrlBox.applyColourToAllText (enabled ? Theme::p().text : Theme::p().textDim);
+    wsUrlBox.setCaretPosition (0);
+    wsUrlBox.setTooltip (enabled ? primary : ("Enable above to serve " + primary));
     copyPhoneUrlButton.setEnabled (enabled);
     qrPhoneButton.setEnabled (enabled);
 }
@@ -609,11 +613,12 @@ void SettingsPanel::layoutContent()
         portRow (wsEnabled, wsPort, wsPortLabelArea);
         {
             auto linkRow = c.removeFromTop (rowH).withTrimmedLeft (28);
-            qrPhoneButton.setBounds (linkRow.removeFromRight (82));
+            qrPhoneButton.setBounds (linkRow.removeFromRight (78));
             linkRow.removeFromRight (6);
-            copyPhoneUrlButton.setBounds (linkRow.removeFromRight (76));
+            copyPhoneUrlButton.setBounds (linkRow.removeFromRight (72));
             linkRow.removeFromRight (6);
             wsUrlBox.setBounds (linkRow);
+            wsUrlBox.setCaretPosition (0);
         }
         c.removeFromTop (6);
         wsNoteArea = c.removeFromTop (44).withTrimmedLeft (28).reduced (0, 2);

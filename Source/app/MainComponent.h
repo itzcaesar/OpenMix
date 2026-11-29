@@ -57,8 +57,8 @@ private:
 
     MixerEngine& engine;
     juce::TextButton addStripButton { "+" }, addBusButton { "+" };
-    juce::Rectangle<int> inputsLegend, outputsLegend, hardwareLegend, virtualLegend;
-    int dividerX = 0, groupDividerX = 0, groupDividerTop = 0, groupDividerBottom = 0, deskBottom = 0;
+    juce::Rectangle<int> virtualStripLegend, inputsLegend, outputsLegend, hardwareLegend, virtualLegend;
+    int inputGroupDividerX = 0, dividerX = 0, groupDividerX = 0, groupDividerTop = 0, groupDividerBottom = 0, deskBottom = 0;
 };
 
 // The bottom status bar: a LIVE indicator, the engine's CPU and background work on the left,

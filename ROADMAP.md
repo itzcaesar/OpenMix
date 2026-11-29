@@ -141,8 +141,9 @@ Built-in so the basics work without third-party plugins:
 
 ## Phase 7 - Own virtual audio driver  *(~1-2 months, kernel work)*
 
-This removes the need for VB-Cable on virtual (`B`) buses (and optionally adds
-VoiceMeeter-style virtual playback inputs). **One** installed driver exposes a
+This removes the need for VB-Cable on virtual (`B`) buses and replaces the
+reserved **Virtual Cable** strip (slot 9, Workaround #1, kept only until
+OpenMix can afford EV driver signing). **One** installed driver exposes a
 set of virtual endpoints; adding buses in the mixer never requires adding extra
 drivers per bus. Full architecture and engineering checklist:
 [`docs/VIRTUAL_DRIVER.md`](docs/VIRTUAL_DRIVER.md).

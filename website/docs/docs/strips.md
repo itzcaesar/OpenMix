@@ -1,7 +1,10 @@
 # Strips & voice processing
 
-Up to 8 input strips, added with **+ Strip** (or **Mixer > Add strip**) and
-removed from a strip's three-dot menu. Every strip is the same narrow
+Up to 8 regular input strips (added with **+ Strip** / **Mixer > Add strip**),
+plus a dedicated **Virtual Cable** strip pinned on the left for a virtual-cable
+input (Workaround #1 until OpenMix can afford EV driver signing in
+[Phase 7](roadmap.md); hide or restore it under **Mixer > Virtual Cable
+strip**). Every strip is the same narrow
 column, top to bottom in the order the audio flows: INPUT, PROCESSING,
 INSERT, SENDS, the **Voice pad** button, then the fader bay with the name
 plate at the bottom.

@@ -54,7 +54,11 @@ private:
     void setStatus (const juce::String& text, bool isError = false);
     void updatePaginationControls();
 
-    void startFetchJob (const juce::String& url, const juce::String& description);
+    void startFetchJob (const juce::String& url,
+                        const juce::String& description,
+                        int targetPage,
+                        int rollbackPage,
+                        bool fromSearchInput);
     void startDownloadJob (JobKind kind, const MyinstantsSound& sound, int row, int targetPad);
     void startBatchFillJob (std::vector<MyinstantsSound> items, std::vector<int> targetPads);
     void cancelActiveJob();
@@ -82,6 +86,7 @@ private:
 
     std::vector<MyinstantsSound> sounds;
     int currentPage = 1;
+    bool hasNextPage = false;
     bool usingSearchOrUrl = false;
     bool isDirectAudioResult = false;
     int previewingRow = -1;

@@ -539,10 +539,7 @@ void BusView::showTargetMenu()
 
 bool BusView::isVirtualCable (const juce::String& deviceName)
 {
-    // Names used by the common virtual-cable drivers: VB-Audio Virtual Cable ("CABLE Input"),
-    // VoiceMeeter ("Voicemeeter Input"), VAC ("Line 1 (Virtual Audio Cable)") and similar.
-    const auto n = deviceName.toLowerCase();
-    return n.contains ("cable") || n.contains ("vb-audio") || n.contains ("voicemeeter") || n.contains ("virtual");
+    return isVirtualCableDeviceName (deviceName);
 }
 
 void BusView::paint (juce::Graphics& g)

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(OpenMix VERSION 0.2.3 LANGUAGES C CXX)
+project(OpenMix VERSION 0.2.4 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,6 +17,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Checked here, before JUCE is fetched, so a missing SDK fails fast.
 option(OPENMIX_ENABLE_VST2 "Enable VST2 plugin hosting (requires a licensed VST2 SDK supplied via VST2_SDK_DIR)" OFF)
 option(OPENMIX_ENABLE_DEEPFILTERNET "Build the DeepFilterNet 3 high-quality denoiser runtime (requires Cargo)" ON)
+option(OPENMIX_ENABLE_LTO "Enable whole-program link-time optimization (/GL /LTCG) for Release builds (slower incremental builds)" OFF)
 set(VST2_SDK_DIR "" CACHE PATH "Path to a licensed VST2 SDK (folder containing pluginterfaces/vst2.x/aeffect.h)")
 if(OPENMIX_ENABLE_VST2)
     if(NOT VST2_SDK_DIR OR NOT EXISTS "${VST2_SDK_DIR}/pluginterfaces/vst2.x/aeffect.h")
@@ -56,6 +57,7 @@ endif()
 # JUCE lives in external/JUCE (pinned to 9.0.5). If it's missing, fetch it.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/JUCE/CMakeLists.txt")
     add_subdirectory(external/JUCE)
+    set(OPENMIX_JUCE_MODULES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/JUCE/modules")
 else()
     include(FetchContent)
     FetchContent_Declare(JUCE
@@ -63,7 +65,44 @@ else()
         GIT_TAG 9.0.5
         GIT_SHALLOW TRUE)
     FetchContent_MakeAvailable(JUCE)
+    set(OPENMIX_JUCE_MODULES_DIR "${juce_SOURCE_DIR}/modules")
 endif()
+
+# JUCE's module translation units define module guards and Win32 headers themselves, so
+# skip OpenMix's precompiled header on them when target_precompile_headers is enabled.
+file(GLOB OPENMIX_JUCE_MODULE_SOURCES
+    "${OPENMIX_JUCE_MODULES_DIR}/*/*.cpp"
+    "${OPENMIX_JUCE_MODULES_DIR}/*/*.c")
+if(OPENMIX_JUCE_MODULE_SOURCES)
+    set_source_files_properties(${OPENMIX_JUCE_MODULE_SOURCES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+endif()
+
+# These files explicitly order <windows.h> / WASAPI headers ahead of <JuceHeader.h>.
+set_source_files_properties(
+    Source/engine/AppCapture.cpp
+    Source/engine/AppRouting.cpp
+    PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+
+# Forward JUCE module headers and compile definitions to downstream targets while keeping JUCE .cpp/.c compilation once in OpenMixShared.
+function(openmix_add_juce_headers_only target visibility)
+    set(_visited "")
+    set(_queue ${ARGN})
+    while(_queue)
+        list(POP_FRONT _queue _mod)
+        if(_mod IN_LIST _visited OR NOT TARGET "${_mod}")
+            continue()
+        endif()
+        list(APPEND _visited "${_mod}")
+        target_include_directories(${target} ${visibility}
+            $<TARGET_PROPERTY:${_mod},INTERFACE_INCLUDE_DIRECTORIES>)
+        target_compile_definitions(${target} ${visibility}
+            $<TARGET_PROPERTY:${_mod},INTERFACE_COMPILE_DEFINITIONS>)
+        get_target_property(_deps ${_mod} INTERFACE_LINK_LIBRARIES)
+        if(_deps)
+            list(APPEND _queue ${_deps})
+        endif()
+    endwhile()
+endfunction()
 
 # RNNoise v0.1.1 (BSD-3-Clause), the noise-removal network. The submodule is used as-is except
 # pitch.c and celt_lpc.c, which come from Source/third_party/rnnoise (VLAs replaced for MSVC).
@@ -82,6 +121,109 @@ if(MSVC)
     target_compile_options(rnnoise PRIVATE /W0)   # third-party code: don't flood the build log
 endif()
 
+# Shared build options: keep Release builds fast to iterate on (/MP, /Zf, /Zc:inline, /GF, PCH)
+# while preserving full /Ox optimizations, IEEE floating-point safety, and baseline x64 compatibility.
+# Deliberately no /fp:fast (breaks NaN/Inf safety checks) and no /arch:AVX2 (must run on any x64 CPU).
+add_library(openmix_build_options INTERFACE)
+target_compile_options(openmix_build_options INTERFACE
+    $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /MP /Zf /Zc:inline $<$<NOT:$<CONFIG:Debug>>:/GF>>)
+
+set(OPENMIX_COMMON_COMPILE_DEFS
+    OPENMIX_DEEPFILTERNET_ENABLED=$<BOOL:${OPENMIX_ENABLE_DEEPFILTERNET}>
+    JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_ASIO=1                 # uses JUCE's bundled ASIO headers
+    JUCE_WASAPI=1
+    JUCE_DIRECTSOUND=1
+    JUCE_PLUGINHOST_VST3=1
+    JUCE_PLUGINHOST_VST=${OPENMIX_VST2_HOST}
+    OPENMIX_VST2_ENABLED=${OPENMIX_VST2_HOST}
+    JUCE_PLUGINHOST_LADSPA=0
+    JUCE_PLUGINHOST_LV2=0
+    JUCE_USE_MP3AUDIOFORMAT=1   # soundboard pads (Windows Media decoders are not used)
+    JUCE_APPLICATION_NAME_STRING="OpenMix"
+    JUCE_APPLICATION_VERSION_STRING="${CMAKE_PROJECT_VERSION}")
+
+# Generate a standalone JuceHeader.h for OpenMixShared so it builds independently of the final executables
+# and compiles all shared engine/app/creator/DSP sources only once (for both OpenMix and OpenMixAppTests).
+math(EXPR OPENMIX_VERSION_NUMBER
+    "(${PROJECT_VERSION_MAJOR} << 16) + (${PROJECT_VERSION_MINOR} << 8) + ${PROJECT_VERSION_PATCH}")
+set(OPENMIX_SHARED_HEADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/OpenMixShared/JuceLibraryCode")
+file(MAKE_DIRECTORY "${OPENMIX_SHARED_HEADER_DIR}")
+file(WRITE "${OPENMIX_SHARED_HEADER_DIR}/JuceHeader.h"
+"#pragma once
+#include <juce_audio_utils/juce_audio_utils.h>
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_gui_extra/juce_gui_extra.h>
+#include <juce_dsp/juce_dsp.h>
+#include <juce_osc/juce_osc.h>
+#include <juce_cryptography/juce_cryptography.h>
+#if ! DONT_SET_USING_JUCE_NAMESPACE
+ using namespace juce;
+#endif
+#if ! JUCE_DONT_DECLARE_PROJECTINFO
+namespace ProjectInfo
+{
+    const char* const projectName   = \"OpenMix\";
+    const char* const companyName   = \"OpenMix\";
+    const char* const versionString = \"${CMAKE_PROJECT_VERSION}\";
+    const int         versionNumber = ${OPENMIX_VERSION_NUMBER};
+}
+#endif
+")
+
+add_library(OpenMixShared STATIC
+    Source/app/AppSettings.cpp
+    Source/app/GlobalHotkeys.cpp
+    Source/app/Session.cpp
+    Source/app/RemoteCommands.cpp
+    Source/app/UpdateChecker.cpp
+    Source/app/MidiControl.cpp
+    Source/engine/MixerEngine.cpp
+    Source/engine/ChannelStrip.cpp
+    Source/engine/VoicePad.cpp
+    Source/engine/ExternalIO.cpp
+    Source/engine/AppCapture.cpp
+    Source/engine/AppRouting.cpp
+    Source/engine/PluginScanner.cpp
+    Source/creator/Recorder.cpp
+    Source/creator/Soundboard.cpp
+    Source/creator/MyinstantsClient.cpp
+    Source/creator/MediaDecode.cpp
+    Source/dsp/Denoiser.cpp
+    Source/ui/Widgets.cpp
+    Source/ui/OpenMixLookAndFeel.cpp)
+target_include_directories(OpenMixShared PRIVATE Source "${OPENMIX_SHARED_HEADER_DIR}")
+target_compile_definitions(OpenMixShared
+    PUBLIC
+        ${OPENMIX_COMMON_COMPILE_DEFS}
+    PRIVATE
+        JUCE_STANDALONE_APPLICATION=1
+        JUCE_MODAL_LOOPS_PERMITTED=1)
+openmix_add_juce_headers_only(OpenMixShared PUBLIC
+    juce::juce_audio_utils
+    juce::juce_audio_processors
+    juce::juce_gui_extra
+    juce::juce_dsp
+    juce::juce_osc
+    juce::juce_cryptography)
+target_precompile_headers(OpenMixShared PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/Source/pch/OpenMixPch.h>")
+target_link_libraries(OpenMixShared
+    PUBLIC
+        rnnoise
+    PRIVATE
+        juce::juce_audio_utils
+        juce::juce_audio_processors
+        juce::juce_gui_extra
+        juce::juce_dsp
+        juce::juce_osc
+        juce::juce_cryptography
+        openmix_build_options
+        juce::juce_recommended_config_flags
+        $<$<BOOL:${OPENMIX_ENABLE_LTO}>:juce::juce_recommended_lto_flags>
+        juce::juce_recommended_warning_flags)
+
 juce_add_gui_app(OpenMix
     PRODUCT_NAME "OpenMix"
     COMPANY_NAME "OpenMix"
@@ -99,41 +241,17 @@ endif()
 juce_generate_juce_header(OpenMix)
 
 target_sources(OpenMix PRIVATE
-    # app shell: window, settings, session, remote control
+    # app shell
     Source/app/Main.cpp
     Source/app/MainComponent.cpp
-    Source/app/AppSettings.cpp
-    Source/app/Session.cpp
     Source/app/OscControl.cpp
-    Source/app/RemoteCommands.cpp
     Source/app/RemoteServer.cpp
-    Source/app/UpdateChecker.cpp
-    Source/app/MidiControl.cpp
-    Source/app/GlobalHotkeys.cpp
 
-    # audio engine and device I/O
-    Source/engine/MixerEngine.cpp
-    Source/engine/ChannelStrip.cpp
+    # plugin host (built separately in OpenMixAppTests with sandbox test macros)
     Source/engine/PluginChain.cpp
     Source/engine/PluginSandbox.cpp
-    Source/engine/VoicePad.cpp
-    Source/engine/ExternalIO.cpp
-    Source/engine/AppCapture.cpp
-    Source/engine/AppRouting.cpp
-    Source/engine/PluginScanner.cpp
-
-    # creator tools
-    Source/creator/Recorder.cpp
-    Source/creator/Soundboard.cpp
-    Source/creator/MyinstantsClient.cpp
-    Source/creator/MediaDecode.cpp
-
-    # DSP (the rest is header-only)
-    Source/dsp/Denoiser.cpp
 
     # interface
-    Source/ui/OpenMixLookAndFeel.cpp
-    Source/ui/Widgets.cpp
     Source/ui/StripView.cpp
     Source/ui/BusView.cpp
     Source/ui/Panels.cpp
@@ -153,22 +271,10 @@ if(OPENMIX_ENABLE_VST2)
     target_include_directories(OpenMix PRIVATE ${VST2_SDK_DIR})
 endif()
 
-target_compile_definitions(OpenMix PRIVATE
-    OPENMIX_DEEPFILTERNET_ENABLED=$<BOOL:${OPENMIX_ENABLE_DEEPFILTERNET}>
-    JUCE_WEB_BROWSER=0
-    JUCE_USE_CURL=0
-    JUCE_ASIO=1                 # uses JUCE's bundled ASIO headers
-    JUCE_WASAPI=1
-    JUCE_DIRECTSOUND=1
-    JUCE_PLUGINHOST_VST3=1
-    JUCE_PLUGINHOST_VST=${OPENMIX_VST2_HOST}
-    OPENMIX_VST2_ENABLED=${OPENMIX_VST2_HOST}
-    JUCE_PLUGINHOST_LADSPA=0
-    JUCE_PLUGINHOST_LV2=0
-    JUCE_USE_MP3AUDIOFORMAT=1   # soundboard pads (Windows Media decoders are not used)
-    JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:OpenMix,JUCE_PRODUCT_NAME>"
-    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:OpenMix,JUCE_VERSION>")
-target_compile_options(OpenMix PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+target_compile_definitions(OpenMix PRIVATE ${OPENMIX_COMMON_COMPILE_DEFS})
+target_precompile_headers(OpenMix PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/Source/pch/OpenMixPch.h>")
+target_link_options(OpenMix PRIVATE
+    $<$<AND:$<CXX_COMPILER_ID:MSVC>,$<NOT:$<CONFIG:Debug>>>:$<IF:$<BOOL:${OPENMIX_ENABLE_LTO}>,/cgthreads:8,/OPT:REF /OPT:ICF>>)
 
 # Core unit tests (plain C++, no JUCE). Run with: ctest --test-dir build -C Release
 option(OPENMIX_BUILD_TESTS "Build the unit tests" ON)
@@ -177,79 +283,45 @@ if(OPENMIX_BUILD_TESTS)
     add_executable(OpenMixCoreTests tests/CoreTests.cpp Source/dsp/Denoiser.cpp)
     target_include_directories(OpenMixCoreTests PRIVATE Source)
     target_compile_definitions(OpenMixCoreTests PRIVATE OPENMIX_DEEPFILTERNET_ENABLED=$<BOOL:${OPENMIX_ENABLE_DEEPFILTERNET}>)
-    target_compile_options(OpenMixCoreTests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
-    target_link_libraries(OpenMixCoreTests PRIVATE rnnoise)
+    target_link_libraries(OpenMixCoreTests PRIVATE rnnoise openmix_build_options juce::juce_recommended_config_flags)
     add_test(NAME OpenMixCoreTests COMMAND OpenMixCoreTests)
 
-    add_executable(OpenMixAppTests
+    juce_add_console_app(OpenMixAppTests
+        PRODUCT_NAME "OpenMixAppTests"
+        COMPANY_NAME "OpenMix"
+        NEEDS_WEB_BROWSER FALSE
+        NEEDS_CURL FALSE)
+    juce_generate_juce_header(OpenMixAppTests)
+    target_sources(OpenMixAppTests PRIVATE
         tests/AppTests.cpp
-        Source/app/AppSettings.cpp
-        Source/app/GlobalHotkeys.cpp
-        Source/app/Session.cpp
-        Source/app/RemoteCommands.cpp
-        Source/app/UpdateChecker.cpp
-        Source/app/MidiControl.cpp
-        Source/engine/MixerEngine.cpp
-        Source/engine/ChannelStrip.cpp
         Source/engine/PluginChain.cpp
-        Source/engine/PluginSandbox.cpp
-        Source/engine/VoicePad.cpp
-        Source/engine/ExternalIO.cpp
-        Source/engine/AppCapture.cpp
-        Source/engine/AppRouting.cpp
-        Source/engine/PluginScanner.cpp
-        Source/creator/Recorder.cpp
-        Source/creator/Soundboard.cpp
-        Source/creator/MyinstantsClient.cpp
-        Source/creator/MediaDecode.cpp
-        Source/dsp/Denoiser.cpp
-        Source/ui/Widgets.cpp
-        Source/ui/OpenMixLookAndFeel.cpp)
-    target_include_directories(OpenMixAppTests PRIVATE Source $<TARGET_PROPERTY:OpenMix,BINARY_DIR>/OpenMix_artefacts/JuceLibraryCode)
-    target_compile_options(OpenMixAppTests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
-    add_dependencies(OpenMixAppTests OpenMix)
+        Source/engine/PluginSandbox.cpp)
+    target_include_directories(OpenMixAppTests PRIVATE Source)
     target_compile_definitions(OpenMixAppTests PRIVATE
-        OPENMIX_DEEPFILTERNET_ENABLED=$<BOOL:${OPENMIX_ENABLE_DEEPFILTERNET}>
+        ${OPENMIX_COMMON_COMPILE_DEFS}
         OPENMIX_DISABLE_PLUGINCHAIN_SANDBOX=1
         OPENMIX_ENABLE_SANDBOX_TEST_HOOKS=1
-        JUCE_MODAL_LOOPS_PERMITTED=1   # tests run the message loop to deliver async callbacks
-        JUCE_WEB_BROWSER=0
-        JUCE_USE_CURL=0
-        JUCE_ASIO=1
-        JUCE_WASAPI=1
-        JUCE_DIRECTSOUND=1
-        JUCE_PLUGINHOST_VST3=1
-        JUCE_PLUGINHOST_VST=${OPENMIX_VST2_HOST}
-        OPENMIX_VST2_ENABLED=${OPENMIX_VST2_HOST}
-        JUCE_PLUGINHOST_LADSPA=0
-        JUCE_PLUGINHOST_LV2=0
-        JUCE_USE_MP3AUDIOFORMAT=1
-        JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:OpenMix,JUCE_PRODUCT_NAME>"
-        JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:OpenMix,JUCE_VERSION>")
+        JUCE_MODAL_LOOPS_PERMITTED=1)   # tests run the message loop to deliver async callbacks
+    target_precompile_headers(OpenMixAppTests PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/Source/pch/OpenMixPch.h>")
+    target_link_options(OpenMixAppTests PRIVATE
+        $<$<AND:$<CXX_COMPILER_ID:MSVC>,$<NOT:$<CONFIG:Debug>>>:/OPT:REF /OPT:ICF>)
     target_link_libraries(OpenMixAppTests PRIVATE
-        juce::juce_audio_utils
-        juce::juce_audio_processors
-        juce::juce_dsp
-        juce::juce_osc
-        rnnoise
+        OpenMixShared
+        openmix_build_options
         mmdevapi
         avrt
-        runtimeobject)
+        runtimeobject
+        iphlpapi
+        ws2_32
+        juce::juce_recommended_config_flags
+        $<$<BOOL:${OPENMIX_ENABLE_LTO}>:juce::juce_recommended_lto_flags>)
     add_test(NAME OpenMixAppTests COMMAND OpenMixAppTests)
 endif()
 
-# Deliberately no /fp:fast (it lets the compiler assume NaN/Inf never happen, which breaks the
-# safety checks) and no /arch:AVX2 (the released .exe must run on any x64 CPU).
-
 target_link_libraries(OpenMix
     PRIVATE
-        juce::juce_audio_utils
-        juce::juce_audio_processors
-        juce::juce_gui_extra        # tray icon
-        juce::juce_dsp
-        juce::juce_osc              # remote control
-        juce::juce_cryptography    # pinned model archive verification
-        rnnoise
+        OpenMixShared
+        openmix_build_options
         mmdevapi            # ActivateAudioInterfaceAsync (per-app capture)
         avrt                # MMCSS thread priority for capture threads
         runtimeobject       # RoGetActivationFactory (per-app output device)
@@ -257,5 +329,5 @@ target_link_libraries(OpenMix
         ws2_32
     PUBLIC
         juce::juce_recommended_config_flags
-        juce::juce_recommended_lto_flags
+        $<$<BOOL:${OPENMIX_ENABLE_LTO}>:juce::juce_recommended_lto_flags>
         juce::juce_recommended_warning_flags)

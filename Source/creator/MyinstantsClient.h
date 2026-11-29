@@ -48,6 +48,7 @@ public:
     static juce::String buildFeedUrl (Feed feed, int page = 1);
     static juce::String buildSearchUrl (const juce::String& query, int page = 1);
     static juce::String resolveInputUrl (const juce::String& input, int page, bool& isDirectAudio);
+    static juce::String resolveRedirectUrl (const juce::String& currentUrl, const juce::String& locationHeader);
 
     // Pure HTML parsing (tested offline).
     static juce::String decodeHtmlEntities (const juce::String& text);
@@ -66,7 +67,8 @@ public:
     static bool fetchSoundsFromUrl (const juce::String& url,
                                     std::vector<MyinstantsSound>& outSounds,
                                     juce::String& outError,
-                                    std::atomic<bool>* cancelFlag = nullptr);
+                                    std::atomic<bool>* cancelFlag = nullptr,
+                                    int* outHttpStatus = nullptr);
 
     static bool downloadSound (const MyinstantsSound& sound,
                                const juce::File& cacheDir,

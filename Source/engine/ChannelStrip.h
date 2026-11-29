@@ -11,16 +11,28 @@
 #include "dsp/Denoiser.h"
 #include "dsp/Metering.h"
 
-// Capacity. Strips and buses are allocated up front (real-time safe) and switched on/off by the
-// user; only active ones are processed and shown.
-constexpr int kNumStrips = 8;
-constexpr int kNumBuses  = 8;                     // A1-A4 hardware, B1-B4 virtual
+// Capacity. Slots 0..kNumUserStrips-1 are the 8 regular input strips; the last slot
+// (kVirtualCableStrip) is reserved solely for the temporary Workaround #1 virtual-cable
+// desktop input until OpenMix can afford EV driver signing for Phase 7's native driver.
+// All strips are allocated up front (real-time safe) and switched on/off by the user.
+constexpr int kNumUserStrips     = 8;
+constexpr int kVirtualCableStrip = 8;
+constexpr int kNumStrips         = kNumUserStrips + 1;
+constexpr int kNumBuses          = 8;                     // A1-A4 hardware, B1-B4 virtual
 // A4 and B4 came later, so they take the last slots: saved sessions, scenes, hotkeys and
 // OSC/MIDI mappings keep pointing at the same buses. Show buses in kBusOrder.
 inline const char* const kBusNames[kNumBuses] { "A1", "A2", "A3", "B1", "B2", "B3", "A4", "B4" };
 inline constexpr int kBusOrder[kNumBuses] { 0, 1, 2, 6, 3, 4, 5, 7 };
-constexpr int kDefaultStrips = 3;
+constexpr int kDefaultStrips     = 3;
 inline bool isDefaultBus (int b) { return b == 0 || b == 1 || b == 3; }   // A1, A2, B1
+inline bool isReservedVirtualStrip (int s) noexcept { return s == kVirtualCableStrip; }
+
+// Names used by common virtual-cable drivers (VB-Audio Virtual Cable, VoiceMeeter, VAC, etc.).
+inline bool isVirtualCableDeviceName (const juce::String& deviceName)
+{
+    const auto n = deviceName.toLowerCase();
+    return n.contains ("cable") || n.contains ("vb-audio") || n.contains ("voicemeeter") || n.contains ("virtual");
+}
 
 // Fader/gain dB to gain; -60 dB and below is silence.
 inline float dbToGain (float db) noexcept { return db <= -60.0f ? 0.0f : juce::Decibels::decibelsToGain (db); }

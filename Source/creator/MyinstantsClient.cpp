@@ -21,6 +21,64 @@ namespace
         return url + (url.containsChar ('?') ? "&page=" : "?page=") + juce::String (page);
     }
 
+    juce::String findHeaderCaseInsensitive (const juce::StringPairArray& headers, const juce::String& name)
+    {
+        const auto& keys = headers.getAllKeys();
+        const auto& vals = headers.getAllValues();
+        for (int i = 0; i < keys.size(); ++i)
+            if (keys[i].equalsIgnoreCase (name))
+                return vals[i].trim();
+        return {};
+    }
+
+    // Resolve HTTP 3xx manually because JUCE's Windows WebInputStream rewrites root-relative
+    // Location headers with query strings (e.g. "/en/trending/us/?page=2") into "%3Fpage%3D2".
+    std::unique_ptr<juce::InputStream> openHttpStreamFollowingRedirects (const juce::String& initialUrl,
+                                                                         int timeoutMs,
+                                                                         int& outStatusCode,
+                                                                         juce::String& outFinalUrl,
+                                                                         std::atomic<bool>* cancelFlag)
+    {
+        outStatusCode = 0;
+        outFinalUrl = initialUrl;
+        auto currentUrl = initialUrl;
+
+        for (int hop = 0; hop <= 5; ++hop)
+        {
+            if (cancelFlag != nullptr && cancelFlag->load (std::memory_order_acquire))
+                return nullptr;
+
+            int statusCode = 0;
+            juce::StringPairArray responseHeaders;
+            const auto opts = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+                                  .withConnectionTimeoutMs (timeoutMs)
+                                  .withExtraHeaders (kUserAgentHeaders)
+                                  .withStatusCode (&statusCode)
+                                  .withResponseHeaders (&responseHeaders)
+                                  .withNumRedirectsToFollow (0);
+
+            auto stream = juce::URL (currentUrl).createInputStream (opts);
+            outStatusCode = statusCode;
+            outFinalUrl = currentUrl;
+
+            const bool isRedirect = (statusCode == 301 || statusCode == 302 || statusCode == 303
+                                     || statusCode == 307 || statusCode == 308);
+            if (! isRedirect)
+                return stream;
+
+            const auto loc = findHeaderCaseInsensitive (responseHeaders, "Location");
+            const auto nextUrl = MyinstantsClient::resolveRedirectUrl (currentUrl, loc);
+            const auto nextLower = nextUrl.toLowerCase();
+            if (nextUrl.isEmpty() || nextUrl == currentUrl
+                || (! nextLower.startsWith ("https://") && ! nextLower.startsWith ("http://")))
+                return stream;
+
+            currentUrl = nextUrl;
+        }
+
+        return nullptr;
+    }
+
     bool hasSupportedAudioExtension (const juce::String& urlOrPath)
     {
         const auto clean = urlOrPath.upToFirstOccurrenceOf ("?", false, false)
@@ -304,6 +362,9 @@ const std::vector<MyinstantsClient::FeedInfo>& MyinstantsClient::getFeeds()
 
 juce::String MyinstantsClient::buildFeedUrl (Feed feed, int page)
 {
+    if (feed == Feed::Trending && page > 1)
+        return appendPageParam (juce::String (kBaseUrl) + "/en/trending/us/", page);
+
     const auto& feeds = getFeeds();
     for (const auto& f : feeds)
         if (f.feed == feed)
@@ -315,6 +376,46 @@ juce::String MyinstantsClient::buildSearchUrl (const juce::String& query, int pa
 {
     const auto escaped = juce::URL::addEscapeChars (query.trim(), true);
     return appendPageParam (juce::String (kBaseUrl) + "/en/search/?name=" + escaped, page);
+}
+
+juce::String MyinstantsClient::resolveRedirectUrl (const juce::String& currentUrl, const juce::String& locationHeader)
+{
+    const auto loc = locationHeader.trim();
+    if (loc.isEmpty())
+        return {};
+
+    const auto lower = loc.toLowerCase();
+    if (lower.startsWith ("https://") || lower.startsWith ("http://"))
+        return loc;
+
+    const int schemeEnd = currentUrl.indexOf ("://");
+    if (schemeEnd < 0)
+        return {};
+
+    const auto scheme = currentUrl.substring (0, schemeEnd);
+    if (loc.startsWith ("//"))
+        return scheme + ":" + loc;
+
+    const int authStart = schemeEnd + 3;
+    const int slashPos = currentUrl.indexOfChar (authStart, '/');
+    const int queryPos = currentUrl.indexOfChar (authStart, '?');
+    int authEnd = currentUrl.length();
+    if (slashPos >= 0) authEnd = juce::jmin (authEnd, slashPos);
+    if (queryPos >= 0) authEnd = juce::jmin (authEnd, queryPos);
+    const auto origin = currentUrl.substring (0, authEnd);
+
+    if (loc.startsWithChar ('/'))
+        return origin + loc;
+
+    const auto baseNoQuery = currentUrl.upToFirstOccurrenceOf ("?", false, false);
+    if (loc.startsWithChar ('?'))
+        return baseNoQuery + loc;
+
+    const int lastSlash = baseNoQuery.lastIndexOfChar ('/');
+    if (lastSlash >= authEnd)
+        return baseNoQuery.substring (0, lastSlash + 1) + loc;
+
+    return origin + "/" + loc;
 }
 
 juce::String MyinstantsClient::resolveInputUrl (const juce::String& rawInput, int page, bool& isDirectAudio)
@@ -639,10 +740,13 @@ std::vector<MyinstantsSound> MyinstantsClient::listCachedSounds (const juce::Fil
 bool MyinstantsClient::fetchSoundsFromUrl (const juce::String& url,
                                            std::vector<MyinstantsSound>& outSounds,
                                            juce::String& outError,
-                                           std::atomic<bool>* cancelFlag)
+                                           std::atomic<bool>* cancelFlag,
+                                           int* outHttpStatus)
 {
     outSounds.clear();
     outError.clear();
+    if (outHttpStatus != nullptr)
+        *outHttpStatus = 0;
 
     const auto lower = url.trim().toLowerCase();
     if (! lower.startsWith ("https://") && ! lower.startsWith ("http://"))
@@ -652,13 +756,10 @@ bool MyinstantsClient::fetchSoundsFromUrl (const juce::String& url,
     }
 
     int statusCode = 0;
-    const auto opts = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
-                          .withConnectionTimeoutMs (12000)
-                          .withExtraHeaders (kUserAgentHeaders)
-                          .withStatusCode (&statusCode)
-                          .withNumRedirectsToFollow (5);
-
-    auto stream = juce::URL (url).createInputStream (opts);
+    juce::String finalUrl = url;
+    auto stream = openHttpStreamFollowingRedirects (url, 12000, statusCode, finalUrl, cancelFlag);
+    if (outHttpStatus != nullptr)
+        *outHttpStatus = statusCode;
     if (cancelFlag != nullptr && cancelFlag->load (std::memory_order_acquire))
     {
         outError = "Cancelled.";
@@ -668,7 +769,9 @@ bool MyinstantsClient::fetchSoundsFromUrl (const juce::String& url,
     {
         outError = statusCode == 403 || statusCode == 429
                  ? "Myinstants temporarily blocked the request (HTTP " + juce::String (statusCode) + ")."
-                 : "Couldn't connect to Myinstants (check your internet connection).";
+                 : (statusCode != 0
+                    ? "Myinstants returned HTTP " + juce::String (statusCode) + "."
+                    : "Couldn't connect to Myinstants (check your internet connection).");
         return false;
     }
     if (statusCode != 0 && statusCode != 200)
@@ -688,7 +791,7 @@ bool MyinstantsClient::fetchSoundsFromUrl (const juce::String& url,
         return false;
     }
 
-    outSounds = parsePageHtml (html, kBaseUrl, url);
+    outSounds = parsePageHtml (html, kBaseUrl, finalUrl);
     return true;
 }
 
@@ -733,13 +836,8 @@ bool MyinstantsClient::downloadSound (const MyinstantsSound& sound,
     }
 
     int statusCode = 0;
-    const auto opts = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
-                          .withConnectionTimeoutMs (15000)
-                          .withExtraHeaders (kUserAgentHeaders)
-                          .withStatusCode (&statusCode)
-                          .withNumRedirectsToFollow (5);
-
-    auto stream = juce::URL (sound.audioUrl).createInputStream (opts);
+    juce::String finalAudioUrl;
+    auto stream = openHttpStreamFollowingRedirects (sound.audioUrl, 15000, statusCode, finalAudioUrl, cancelFlag);
     if (cancelFlag != nullptr && cancelFlag->load (std::memory_order_acquire))
     {
         outError = "Cancelled.";

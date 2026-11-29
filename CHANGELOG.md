@@ -4,6 +4,35 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.4] - 2026-11-30
+
+### Added
+
+- **Pinned `Virtual Cable` strip:** dedicated 9th input strip pinned on the
+  left of the Inputs bank with a separator, scoped to virtual-cable capture /
+  loopback sources while hiding virtual cables from regular strip pickers.
+
+### Changed
+
+- **Manual audio device startup (`<none>`):** fresh launches and driver switches
+  leave Output and Input at `<none>` instead of automatically opening the
+  system default audio device.
+- **Faster CMake / MSVC builds:** shared `OpenMixShared` static target
+  deduplicating JUCE modules and shared sources across targets, C++ precompiled
+  header (`Source/pch/OpenMixPch.h`), parallel `OpenMixAppTests`, `/MP /Zf /Zc:inline /GF`
+  and `/OPT:REF /OPT:ICF` flags, plus opt-in `OPENMIX_ENABLE_LTO` (`release-lto`
+  preset).
+
+### Fixed
+
+- **Soundboard Myinstants pagination & redirects:** fixed HTTP `302` root-relative
+  redirects with query parameters (`Location: /en/trending/us/?page=2`) being
+  mangled into `%3Fpage%3D2` (`HTTP 404`) on Windows, kept current page results and
+  disabled **Next >** at the end of pages, and handled empty searches cleanly.
+- **Settings phone remote URL box:** stopped left-edge text clipping in `wsUrlBox`
+  by shortening disabled text, adjusting font/button widths, and resetting caret
+  position to `0`.
+
 ## [0.2.3] - 2026-11-30
 
 ### Added

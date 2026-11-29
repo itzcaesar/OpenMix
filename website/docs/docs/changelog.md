@@ -5,6 +5,14 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.4 (2026-11-30)
+
+Pinned `Virtual Cable` strip on the left of the Inputs bank, `<none>` default
+audio device selection on fresh startup and driver switches, Myinstants
+soundboard browser redirect/pagination `404` fixes, clipped phone URL box fix in
+Settings, and faster deduplicated/PCH CMake builds (`OPENMIX_ENABLE_LTO=OFF` by
+default).
+
 ## 0.2.3 (2026-11-30)
 
 In-app update downloader and silent installer/portable self-updater,
