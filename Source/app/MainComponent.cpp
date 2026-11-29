@@ -1,6 +1,7 @@
 #include "app/MainComponent.h"
 #include "ui/RoutingPanel.h"
-#include "ui/MediaPlayerPanel.h"
+#include "ui/Panels.h"
+#include "ui/UpdatePanel.h"
 #include "app/Session.h"
 #include "app/AppSettings.h"
 #include "ui/Theme.h"
@@ -36,10 +37,9 @@ static int consolePad() { return Theme::isCompact() ? 12 : 16; }
 //==============================================================================
 // ConsoleContent
 
-ConsoleContent::ConsoleContent (MixerEngine& e) : soundboard (e), media (e), engine (e)
+ConsoleContent::ConsoleContent (MixerEngine& e) : soundboard (e), engine (e)
 {
     addChildComponent (soundboard);
-    addChildComponent (media);
 
     for (int s = 0; s < kNumStrips; ++s)
     {
@@ -162,7 +162,7 @@ int ConsoleContent::minimumWidth() const
     const int desk = ns * StripView::minWidth() + (ns - 1) * stripGap()
                    + sectionGap()
                    + juce::jmax (nb * BusView::minWidth() + (nb - 1) * stripGap() + gap, 150);
-    return consolePad() * 2 + (soundboard.isVisible() || media.isVisible() ? juce::jmax (desk, SoundboardPanel::minWidth) : desk);
+    return consolePad() * 2 + (soundboard.isVisible() ? juce::jmax (desk, SoundboardPanel::minWidth) : desk);
 }
 
 void ConsoleContent::paint (juce::Graphics& g)
@@ -210,18 +210,13 @@ void ConsoleContent::resized()
     const int inputsW = ns * stripW + (ns - 1) * stripGap();
     const int outputsW = juce::jmax (nb * busW + (nb - 1) * stripGap() + busGroupGap, 150);
     const int deskW = inputsW + sectionGap() + soundW + outputsW;
-    r = r.withSizeKeepingCentre (juce::jmin (r.getWidth(), juce::jmax (deskW, soundboard.isVisible() || media.isVisible() ? SoundboardPanel::minWidth : 0)),
+    r = r.withSizeKeepingCentre (juce::jmin (r.getWidth(), juce::jmax (deskW, soundboard.isVisible() ? SoundboardPanel::minWidth : 0)),
                                  r.getHeight());
 
     // Soundboard: a bar under the whole desk, so the strips and buses keep one fader line.
     if (soundboard.isVisible())
     {
         soundboard.setBounds (r.removeFromBottom (SoundboardPanel::barHeight()));
-        r.removeFromBottom (Theme::s2);
-    }
-    if (media.isVisible())
-    {
-        media.setBounds (r.removeFromBottom (MediaPlayerPanel::barHeight()));
         r.removeFromBottom (Theme::s2);
     }
     deskBottom = r.getBottom();
@@ -368,6 +363,8 @@ void StatusBar::paint (juce::Graphics& g)
     area.removeFromLeft (Theme::s3);
 
     // Right: one lamp per switched-on remote service, lit while it is listening.
+    serviceBounds.clear();
+    serviceBounds.resize (services.size());
     {
         const auto nameFont = Theme::ui (11.5f, true), detailFont = Theme::mono (11.0f);
         for (int i = (int) services.size(); --i >= 0;)
@@ -380,6 +377,7 @@ void StatusBar::paint (juce::Graphics& g)
                 break;   // the left side keeps room for the engine readout
 
             auto cell = area.removeFromRight (w);
+            serviceBounds[(size_t) i] = cell;
             area.removeFromRight (Theme::s4);
             g.setColour (s.running ? t.meterLow : t.mute);
             g.fillEllipse (cell.removeFromLeft (10).withSizeKeepingCentre (7, 7).toFloat());
@@ -416,6 +414,34 @@ void StatusBar::paint (juce::Graphics& g)
             area.removeFromLeft (Theme::s3);
         }
     }
+}
+
+int StatusBar::hitTestService (juce::Point<int> p) const
+{
+    for (int i = 0; i < (int) serviceBounds.size() && i < (int) services.size(); ++i)
+        if (serviceBounds[(size_t) i].expanded (4, 4).contains (p))
+            return i;
+    return -1;
+}
+
+void StatusBar::mouseMove (const juce::MouseEvent& e)
+{
+    const int idx = hitTestService (e.getPosition());
+    setMouseCursor (idx >= 0 && services[(size_t) idx].name == "Phone"
+                        ? juce::MouseCursor::PointingHandCursor
+                        : juce::MouseCursor::NormalCursor);
+}
+
+void StatusBar::mouseExit (const juce::MouseEvent&)
+{
+    setMouseCursor (juce::MouseCursor::NormalCursor);
+}
+
+void StatusBar::mouseUp (const juce::MouseEvent& e)
+{
+    const int idx = hitTestService (e.getPosition());
+    if (idx >= 0 && onServiceClicked)
+        onServiceClicked (services[(size_t) idx].name);
 }
 
 //==============================================================================
@@ -483,6 +509,11 @@ MainComponent::MainComponent()
 
     statusDisplay.onClick = [this] { showAudioSettings(); };
     addAndMakeVisible (statusDisplay);
+    statusBar.onServiceClicked = [this] (const juce::String& name)
+    {
+        if (name == "Phone")
+            showPhoneRemote (&statusBar);
+    };
 
     // Window buttons (the header is the window's title bar).
     minimiseDot.onClick = [this] { if (auto* w = window()) w->setMinimised (true); };
@@ -585,33 +616,50 @@ MainComponent::MainComponent()
     soundboardButton.setTooltip ("Show or hide the soundboard column: eight pads you can play into any bus.");
     soundboardButton.onClick = [this] { setSoundboardShown (! console->soundboard.isVisible()); };
     addAndMakeVisible (soundboardButton);
-    makeLamp (mediaButton, "key");
-    mediaButton.setClickingTogglesState (false);
-    mediaButton.setTitle ("Show the media player");
-    mediaButton.setTooltip ("Show or hide the media player bar: a playlist of audio and video files any strip can play.");
-    mediaButton.onClick = [this] { setMediaShown (! console->media.isVisible()); };
-    addAndMakeVisible (mediaButton);
     console->soundboard.onChanged = [this] { Session::save (engine); };
     console->soundboard.onOpenBrowser = [this] (int pad, int page) { showSoundboardBrowser (pad, page); };
-    for (auto& s : console->strips)
-        s->onOpenMediaPlayer = [this] { setMediaShown (true); };
     setSoundboardShown (AppSettings::get().soundboardShown());
-    console->media.onChanged = [this] { Session::save (engine); };
-    setMediaShown (AppSettings::get().mediaShown());
 
-    updateButton.onClick = [this] { updatePage.launchInDefaultBrowser(); };
-    makeClickable (updateButton);
+    makeLamp (updateButton, "accent");
+    updateButton.setToggleState (true, juce::dontSendNotification);
+    updateButton.setClickingTogglesState (false);
+    updateButton.onClick = [this] { showUpdateDialog(); };
     addChildComponent (updateButton);
-    updater.onUpdateAvailable = [this] (juce::String version, juce::URL page)
+    updater.onUpdateAvailable = [this] (const UpdateReleaseInfo& info)
     {
-        updatePage = page;
-        updateButton.setButtonText ("Update: " + version);
-        updateButton.setTooltip ("OpenMix " + version + " is available. Opens the release page on GitHub.");
+        latestUpdate = info;
+        updateButton.setButtonText ("Update: " + info.version);
+        updateButton.setTooltip ("OpenMix " + info.version + " is available. Click to view release notes and install.");
+        if (! updateButton.isVisible())
+            showNote ("OpenMix " + info.version + " is available. Click Update in the top bar to install.");
         updateButton.setVisible (true);
+        if (auto* sp = dynamic_cast<SettingsPanel*> (settingsPanelRef.getComponent()))
+            sp->setUpdateStatus ("Update " + info.version + " is ready to install.", true, info.version);
         resized();
     };
+    updater.onCheckFinished = [this] (bool hasUpdate, const UpdateReleaseInfo& info, const juce::String& error)
+    {
+        auto* sp = dynamic_cast<SettingsPanel*> (settingsPanelRef.getComponent());
+        if (error.isNotEmpty())
+        {
+            if (sp != nullptr)
+                sp->setUpdateStatus (error, latestUpdate.isValid(), latestUpdate.version);
+            else
+                showNote ("Update check failed: " + error);
+            return;
+        }
+        if (! hasUpdate)
+        {
+            const auto msg = "Up to date (v" + juce::String (JUCE_APPLICATION_VERSION_STRING)
+                           + (info.version.isNotEmpty() ? ", latest " + info.version : "") + ").";
+            if (sp != nullptr)
+                sp->setUpdateStatus (msg, false, {});
+            else
+                showNote (msg);
+        }
+    };
     if (AppSettings::get().checkForUpdates())
-        updater.checkInBackground();
+        updater.checkInBackground (false);
 
     osc.onRecord = [this] (bool on) { if (on != engine.getRecorder().isRecording()) toggleRecording(); };
     osc.onSaveReplay = [this] { saveReplay(); };
@@ -1247,9 +1295,14 @@ void MainComponent::showAudioSettings()
 
 void MainComponent::showSettings()
 {
-    auto* panel = new SettingsPanel (engine, [this] { toggleTheme(); }, [this] { applyRemote(); }, [this] { showHotkeys(); }, &midiControl,
-                                     // Accent or compact changed: repaint everything and re-run the layout.
-                                     [this] { applyTheme(); resized(); });
+    auto* panel = new SettingsPanel (
+        engine, [this] { toggleTheme(); }, [this] { applyRemote(); }, [this] { showHotkeys(); }, &midiControl,
+        // Accent or compact changed: repaint everything and re-run the layout.
+        [this] { applyTheme(); resized(); },
+        [this] { updater.checkInBackground (true); },
+        [this] { showUpdateDialog(); },
+        latestUpdate.isValid(), latestUpdate.version);
+    settingsPanelRef = panel;
     // Fits inside the main window (it scrolls only when the window is smaller than the panel).
     const auto inside = getScreenBounds().reduced (24, 40);
     panel->setSize (juce::jmin (SettingsPanel::preferredWidth, inside.getWidth()),
@@ -1264,6 +1317,51 @@ void MainComponent::showSettings()
     o.resizable = true;
     o.componentToCentreAround = this;
     o.launchAsync();
+}
+
+void MainComponent::showPhoneRemote (juce::Component* anchor)
+{
+    const int port = remoteServer.isRunning() ? remoteServer.getPort() : AppSettings::get().wsPort();
+    const auto urls = RemoteServer::getReachableUrls (port);
+    auto panel = std::make_unique<PhoneRemotePanel> (
+        urls, remoteServer.isRunning(), port,
+        [this] { showSettings(); });
+
+    const auto targetBounds = anchor != nullptr
+        ? getLocalArea (anchor, anchor->getLocalBounds().withLeft (juce::jmax (0, anchor->getWidth() - 180)))
+        : getLocalBounds().withSizeKeepingCentre (10, 10);
+    juce::CallOutBox::launchAsynchronously (std::move (panel), targetBounds, this);
+}
+
+void MainComponent::showUpdateDialog()
+{
+    if (! latestUpdate.isValid())
+    {
+        updater.checkInBackground (true);
+        return;
+    }
+
+    if (updateWindow != nullptr)
+    {
+        updateWindow->toFront (true);
+        return;
+    }
+
+    auto* panel = new UpdatePanel (latestUpdate, [this]
+    {
+        if (updateWindow != nullptr)
+            updateWindow->exitModalState (0);
+    });
+
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (panel);
+    o.dialogTitle = "Update OpenMix";
+    o.dialogBackgroundColour = Theme::p().window;
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = false;
+    o.resizable = false;
+    o.componentToCentreAround = this;
+    updateWindow = o.launchAsync();
 }
 
 void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
@@ -1481,6 +1579,14 @@ uint64_t fastMixHash (const MixerEngine& engine) noexcept
         hashFloat (h, bus.fx.compKneeDb.load());
         hashFloat (h, bus.fx.compAttackMs.load());
         hashFloat (h, bus.fx.compReleaseMs.load());
+        hashFloat (h, bus.pad.x.load());
+        hashFloat (h, bus.pad.y.load());
+        hashCombine (h, (uint64_t) bus.pad.mode.load());
+        for (int m = 0; m < VoicePadParams::numModes; ++m)
+        {
+            hashFloat (h, bus.pad.modeX[(size_t) m].load());
+            hashFloat (h, bus.pad.modeY[(size_t) m].load());
+        }
     }
     return h;
 }
@@ -1505,7 +1611,6 @@ void MainComponent::timerCallback()
         for (auto& s : console->strips) if (s->isVisible()) s->refreshFromStrip();
         for (auto& b : console->buses)  if (b->isVisible()) b->refreshFromBus();
         console->soundboard.refresh();
-        console->media.refresh();
         updateSceneButton();
         if (const bool show = engine.talkbackStrip.load() >= 0; show != talkButton.isVisible())
         {
@@ -1549,6 +1654,10 @@ void MainComponent::timerCallback()
 
     // Push the new state to phone / WebSocket clients.
     remoteServer.broadcastStateIfChanged();
+
+    // Re-check GitHub every ~30 minutes while running so new releases show up live.
+    if (ticks % (30 * 60 * 30) == 0 && AppSettings::get().checkForUpdates())
+        updater.checkInBackground (false);
 
     if (ticks % 60 == 0)
     {
@@ -1869,16 +1978,6 @@ void MainComponent::setSoundboardShown (bool shown)
     AppSettings::get().setSoundboardShown (shown);
     soundboardButton.setToggleState (shown, juce::dontSendNotification);
     console->soundboard.setVisible (shown);
-    console->relayout();
-}
-
-void MainComponent::setMediaShown (bool shown)
-{
-    AppSettings::get().setMediaShown (shown);
-    mediaButton.setToggleState (shown, juce::dontSendNotification);
-    console->media.setVisible (shown);
-    if (shown)
-        console->media.refresh();
     console->relayout();
 }
 
@@ -2409,7 +2508,6 @@ void MainComponent::showViewMenu()
     juce::PopupMenu menu;
     menu.addItem ("Soundboard", true, console->soundboard.isVisible(), [this] { setSoundboardShown (! console->soundboard.isVisible()); });
     menu.addItem ("Soundboard browser...", [this] { showSoundboardBrowser (-1, 0); });
-    menu.addItem ("Media player", true, console->media.isVisible(), [this] { setMediaShown (! console->media.isVisible()); });
     menu.addItem ("Compact desk", true, Theme::isCompact(), [this]
     {
         AppSettings::get().setCompactMode (! Theme::isCompact());
@@ -2432,12 +2530,6 @@ void MainComponent::showSetupMenu()
     for (int m = 0; m < 3; ++m)
         autoRestart.addItem (modes[m], true, settings.autoRestart() == m, [m] { AppSettings::get().setAutoRestart (m); });
     menu.addSubMenu ("Auto restart audio engine", autoRestart);
-    menu.addItem ("Release media file", engine.getMediaPlayer().getCurrentIndex() >= 0, false, [this]
-    {
-        engine.getMediaPlayer().eject();
-        console->media.refresh();
-        showNote ("Media file released");
-    });
     menu.addSeparator();
     menu.addItem ("Load settings...", [this] { loadSettings(); });
     menu.addItem ("Save settings...", [this] { saveSettings(); });
@@ -2696,7 +2788,6 @@ void MainComponent::resized()
     const bool narrowHeader = getWidth() < 1140;
     const int updateW     = narrowHeader ? 104 : 124;
     const int soundboardW = narrowHeader ? 92  : 104;
-    const int mediaW      = narrowHeader ? 64  : 76;
     const int replayW     = narrowHeader ? 88  : 100;
     const int recordW     = narrowHeader ? 80  : 92;
     for (auto* d : { &closeDot, &maximiseDot, &minimiseDot })
@@ -2711,8 +2802,6 @@ void MainComponent::resized()
         header.removeFromRight (Theme::s1);
     }
     soundboardButton.setBounds (header.removeFromRight (soundboardW).withSizeKeepingCentre (soundboardW, h));
-    header.removeFromRight (Theme::s1);
-    mediaButton.setBounds (header.removeFromRight (mediaW).withSizeKeepingCentre (mediaW, h));
     header.removeFromRight (Theme::s3);
     transportDividerX = header.getRight() + Theme::s3 / 2;
     replayButton.setBounds (header.removeFromRight (replayW).withSizeKeepingCentre (replayW, h));

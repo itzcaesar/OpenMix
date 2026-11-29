@@ -52,7 +52,7 @@ public:
     // Audition a sound file on the monitor bus without touching any pad.
     bool previewFile (const juce::File&, juce::String& error);
     void stopPreview();
-    bool isPreviewPlaying() const noexcept      { return previewPad.playingFlag.load(); }
+    bool isPreviewPlaying() const noexcept      { return previewPad.playingFlag.load() || previewPad.command.load() == 1; }
 
     // Device thread (before audio starts).
     void prepare (double sampleRate);

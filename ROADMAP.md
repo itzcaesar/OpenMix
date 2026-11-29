@@ -15,9 +15,9 @@ stands:
 
 | Feature | Phase | Status |
 |---|---|---|
-| Strips and buses added and removed at runtime (up to 8 and 6) instead of fixed layouts | 3 | Done |
+| Strips and buses added and removed at runtime (up to 8 and 8, A1-A4 / B1-B4) instead of fixed layouts | 3 | Done |
 | VST3 chains on every strip **and** every bus, drag to reorder, wet/dry, per-slot bypass | 1, 5 | Done |
-| Crash-safe plugin scanning and processing | 5 | Done (audio render workers; editors remain in the app) |
+| Crash-safe plugin scanning and processing | 5 | Done (process probe + NaN/exception guard in-process by default; optional worker isolation in Settings) |
 | Built-in neural-network denoise, no plugin needed | 4 | RNNoise and DeepFilterNet 3 done |
 | Built-in pitch correction and voice changer (formant shift, robot, radio) | 4 | Open |
 | **Per-app routing**: Spotify, a game or Discord on its own strip without changing the Windows default device | 3 | Done |
@@ -108,7 +108,7 @@ Built-in so the basics work without third-party plugins:
 - [ ] Built-in pitch correction (YIN/McLeod pitch detection + PSOLA shift, key/scale, speed)
       and voice changer presets (formant shift, robot, radio, megaphone)
 - [x] Replay buffer: keep the last 30-120 s of one bus in RAM, save on Ctrl+Shift+S
-- [x] Soundboard: 8 pads (WAV/MP3/FLAC/Ogg), keys 1-8, own volume and bus sends
+- [x] Soundboard: 32 pads across 4 pages (WAV/MP3/FLAC/Ogg/AIFF + MediaFoundation M4A/AAC), keys 1-8, own volume and bus sends, plus built-in Myinstants browser & local cache
 - [x] Spectrum analyzer per bus (FFT on a UI-side FIFO copy, never on the audio thread)
 - [x] Per-strip HPF/LPF (20 Hz-1 kHz / 1-20 kHz) with on/off, before the EQ; saved in sessions and strip presets
 - [x] Per-strip presets: save/recall a strip's sound under a name (missing plugins skipped on recall)
@@ -129,13 +129,7 @@ Built-in so the basics work without third-party plugins:
       block). A plugin that crashes or hangs while starting is blacklisted instead of taking
       the mixer down. On by default (Settings), and a failed probe is retried from
       "Retry skipped plugins".
-- [x] **Out-of-process audio rendering:** each insert chain renders in a child process using
-      a non-blocking shared-memory block ring. A watchdog kills a hung worker or detects a
-      crash, disables the offending slot, and restarts the remaining chain. Missing worker
-      output falls back to latency-matched dry audio. The existing in-process plugin instance
-      still owns the editor and session state; parameter values are forwarded to the render
-      copy. The two-block pipeline adds two device callback blocks of latency while inserts
-      are present.
+- [x] **Optional out-of-process audio rendering:** in Settings (*Isolate plugin audio in separate worker processes*), each insert chain can run in a child process using a non-blocking shared-memory block ring. A watchdog kills a hung worker or detects a crash, disables the offending slot, and restarts the remaining chain with latency-matched dry fallback (+2 callback blocks latency). Default hosting runs zero-IPC-latency in-process across parallel audio workers with per-slot NaN/exception isolation.
 
 ## Phase 6 - XY pad extensions  *(~1-2 weeks)*
 

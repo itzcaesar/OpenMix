@@ -4,6 +4,37 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.3] - 2026-11-30
+
+### Added
+
+- **In-app auto-update system:** automatic startup and periodic background
+  release checks (on by default), manual **Check for updates** in Settings, and
+  an **Update OpenMix** dialog with release notes, download progress bar, and
+  one-click silent Inno Setup or self-extracting portable zip install + relaunch.
+- **VoicePad on output buses:** every bus (`A1`–`A4`, `B1`–`B4`) now has a
+  **Voice pad** key and `VoicePadProcessor` (after inserts, before loudness
+  normalisation) with full session, scene, undo, and OSC/WebSocket persistence.
+- **Upgraded Phone / Browser Remote & QR links:** displays live LAN IPv4 links
+  with **Copy link**, **QR / Open...** popover (pure-C++ scannable QR code), and
+  a clickable **Phone** lamp in the bottom status bar. Replaced the phone web UI
+  with tabbed **Mixer / Sends & Pad / Soundboard / Scenes** views, live meters,
+  touch XY VoicePad, bus sends, talkback/dim/mono/record/replay controls, and
+  drag-safe slider updates.
+
+### Fixed
+
+- **Soundboard browser preview:** strictly isolated preview playback to active,
+  unmuted, non-`Off` hardware buses (`A1`–`A4`) — fixing preview playback when
+  `MON` was inactive/virtual and preventing leaks into virtual `B` buses or raw
+  outputs.
+
+### Removed
+
+- **Media player:** removed the built-in Media Player bar, strip `Media` source,
+  and related menu/session playlist entries for now (MediaFoundation audio decoding
+  for Soundboard pads remains intact).
+
 ## [0.2.2] - 2026-11-29
 
 ### Added

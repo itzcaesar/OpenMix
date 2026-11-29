@@ -1,4 +1,5 @@
 #include "ui/Panels.h"
+#include "app/QrCode.h"
 #include "ui/Theme.h"
 #include "dsp/Biquad.h"
 #include "dsp/Dynamics.h"
@@ -2429,4 +2430,163 @@ void SendPanel::layoutExtra (juce::Rectangle<int>& r)
 {
     preButton.setBounds (r.removeFromTop (30).withWidth (120));
     r.removeFromTop (Theme::s3);
+}
+
+//==============================================================================
+// PhoneRemotePanel
+
+struct PhoneRemotePanel::QrCanvas : public juce::Component
+{
+    omx::QrMatrix qr;
+
+    void paint (juce::Graphics& g) override
+    {
+        auto box = getLocalBounds().toFloat();
+        g.setColour (juce::Colours::white);
+        g.fillRoundedRectangle (box, 6.0f);
+        g.setColour (Theme::p().line);
+        g.drawRoundedRectangle (box.reduced (0.5f), 6.0f, 1.0f);
+
+        if (qr.size <= 0)
+            return;
+
+        constexpr int quiet = 3;
+        const int total = qr.size + quiet * 2;
+        const float cell = juce::jmin (box.getWidth(), box.getHeight()) / (float) total;
+        const float ox = box.getCentreX() - 0.5f * cell * (float) total;
+        const float oy = box.getCentreY() - 0.5f * cell * (float) total;
+
+        g.setColour (juce::Colours::black);
+        for (int y = 0; y < qr.size; ++y)
+            for (int x = 0; x < qr.size; ++x)
+                if (qr.isDark (x, y))
+                    g.fillRect (ox + (float) (x + quiet) * cell, oy + (float) (y + quiet) * cell,
+                                std::ceil (cell), std::ceil (cell));
+    }
+};
+
+PhoneRemotePanel::PhoneRemotePanel (const juce::StringArray& urlsIn, bool running, int port, std::function<void()> onOpenSettings)
+    : urls (urlsIn), serverRunning (running), serverPort (port), openSettings (std::move (onOpenSettings))
+{
+    qrCanvas = std::make_unique<QrCanvas>();
+    addAndMakeVisible (*qrCanvas);
+
+    for (int i = 0; i < urls.size(); ++i)
+        urlBox.addItem (urls[i], i + 1);
+    if (urls.size() > 0)
+        urlBox.setSelectedId (1, juce::dontSendNotification);
+    urlBox.onChange = [this]
+    {
+        urlReadout.setText (selectedUrl(), false);
+        rebuildQr();
+    };
+    addChildComponent (urlBox);
+    urlBox.setVisible (urls.size() > 1);
+
+    urlReadout.setReadOnly (true);
+    urlReadout.setFont (Theme::mono (12.0f));
+    urlReadout.setText (selectedUrl(), false);
+    addAndMakeVisible (urlReadout);
+
+    makeClickable (copyButton);
+    copyButton.onClick = [this]
+    {
+        const auto u = selectedUrl();
+        if (u.isNotEmpty())
+        {
+            juce::SystemClipboard::copyTextToClipboard (u);
+            copyButton.setButtonText ("Copied!");
+            juce::Component::SafePointer<PhoneRemotePanel> safe (this);
+            juce::Timer::callAfterDelay (1400, [safe]
+            {
+                if (safe != nullptr)
+                    safe->copyButton.setButtonText ("Copy link");
+            });
+        }
+    };
+    addAndMakeVisible (copyButton);
+
+    makeClickable (openButton);
+    openButton.onClick = [this]
+    {
+        const auto u = selectedUrl();
+        if (u.isNotEmpty())
+            juce::URL (u).launchInDefaultBrowser();
+    };
+    addAndMakeVisible (openButton);
+
+    makeClickable (settingsButton);
+    settingsButton.onClick = [this]
+    {
+        if (openSettings)
+            openSettings();
+    };
+    addChildComponent (settingsButton);
+    settingsButton.setVisible (openSettings != nullptr);
+
+    hintLabel.setFont (Theme::ui (11.5f));
+    hintLabel.setColour (juce::Label::textColourId, serverRunning ? Theme::p().textDim : Theme::p().mute);
+    hintLabel.setText (serverRunning
+        ? "Scan with your phone camera (same Wi-Fi / LAN) or open the link below."
+        : ("Server is not listening on TCP port " + juce::String (serverPort) + ". Enable Phone remote in Settings."),
+        juce::dontSendNotification);
+    addAndMakeVisible (hintLabel);
+
+    rebuildQr();
+    setSize (310, 316 + (urls.size() > 1 ? 30 : 0) + (openSettings != nullptr ? 30 : 0));
+}
+
+juce::String PhoneRemotePanel::selectedUrl() const
+{
+    if (urls.isEmpty())
+        return "http://localhost:" + juce::String (serverPort) + "/";
+    const int idx = juce::jlimit (0, urls.size() - 1, urlBox.getSelectedId() - 1);
+    return urls[idx];
+}
+
+void PhoneRemotePanel::rebuildQr()
+{
+    qrCanvas->qr = omx::encodeQr (selectedUrl().toStdString());
+    qrCanvas->repaint();
+}
+
+void PhoneRemotePanel::paint (juce::Graphics& g)
+{
+    const auto& t = Theme::p();
+    g.fillAll (t.panel);
+    g.setFont (Theme::ui (14.0f, true));
+    g.setColour (t.text);
+    g.drawText ("Phone & browser remote", getLocalBounds().reduced (12, 10).removeFromTop (20), juce::Justification::centredLeft);
+}
+
+void PhoneRemotePanel::resized()
+{
+    auto r = getLocalBounds().reduced (12);
+    r.removeFromTop (24);
+    hintLabel.setBounds (r.removeFromTop (32));
+    r.removeFromTop (6);
+
+    qrCanvas->setBounds (r.removeFromTop (168).withSizeKeepingCentre (168, 168));
+    r.removeFromTop (8);
+
+    if (urlBox.isVisible())
+    {
+        urlBox.setBounds (r.removeFromTop (24));
+        r.removeFromTop (6);
+    }
+
+    urlReadout.setBounds (r.removeFromTop (24));
+    r.removeFromTop (8);
+
+    auto row = r.removeFromTop (26);
+    const int bw = (row.getWidth() - 8) / 2;
+    copyButton.setBounds (row.removeFromLeft (bw));
+    row.removeFromLeft (8);
+    openButton.setBounds (row);
+
+    if (settingsButton.isVisible())
+    {
+        r.removeFromTop (6);
+        settingsButton.setBounds (r.removeFromTop (24));
+    }
 }

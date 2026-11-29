@@ -12,7 +12,7 @@ Download the release from the
 [releases page](https://github.com/itzcaesar/OpenMix/releases):
 
 - `OpenMix-windows-x64.zip`: the app, README and licence, in a zip.
-- `OpenMix-0.1.0-setup.exe`: the installer (first release, v0.1.0).
+- `OpenMix-<version>-setup.exe`: the Windows installer.
 
 Or, for the latest `main` build, open the latest run under **Actions** in
 the repository and download the `OpenMix-windows-x64` artifact.
@@ -45,9 +45,10 @@ ctest --test-dir build -C Release
   the soundboard bar), and the window buttons. Drag the header to move the
   window; double-click it to maximise. **Settings** is in the Setup menu.
 - **Inputs** on the left, **buses** on the right. **+ Strip** and **+ Bus**
-  sit next to the section names. Buses are grouped **Hardware** (A1 to A3)
-  and **Virtual** (B1 to B3); **+ Bus** asks for the group first, then an
-  optional custom name, and takes the next free slot in that group.
+  sit next to the section names. Buses are grouped **Hardware** (A1 to A4)
+  and **Virtual** (B1 to B4, up to 8 buses total); **+ Bus** asks for the
+  group first, then an optional custom name, and takes the next free slot in
+  that group.
 - Every strip and bus ends in the same **fader bay**, so faders, meters and
   keys line up across the desk. The number above each meter is the held
   peak; a red bar under it marks 0 dBFS or more.
@@ -131,7 +132,7 @@ these settings across your **Playback** and **Recording** devices:
 ## Settings
 
 Settings holds: light or dark theme, compact mode, hotkeys, start with Windows, start minimized, keep running
-in the tray when the window closes, plugin scanning and crash-safe loading,
+in the tray when the window closes, plugin scanning, crash-safe probing and optional audio worker isolation,
 presets and VST3 folders, the update check, OSC, phone / WebSocket and MIDI
 remote control, and the log folder. In the tray, double-click opens the
 mixer; right-click to quit.
@@ -147,6 +148,7 @@ button that opens the release page. It doesn't download or install anything.
 | Session (devices, theme, strips, plugins and their settings, buses, soundboard) | `%APPDATA%\OpenMix\session.xml`, every 10 seconds (plugin state at most once a minute) and on exit |
 | Scenes | inside the session |
 | App settings (startup, tray, OSC, phone/WebSocket, MIDI, hotkeys, recording options) | `%APPDATA%\OpenMix\settings.xml` |
+| Soundboard cache | `%APPDATA%\OpenMix\SoundboardCache` |
 | Log and crash reports | `%APPDATA%\OpenMix\openmix.log`, `crash-<time>.txt` |
 | Recordings and replays | `Documents\OpenMix Recordings` |
 | Plugin presets | `Documents\OpenMix Presets` |

@@ -7,7 +7,7 @@ headphones, the stream and the call.
 
 ![The OpenMix desk: three input strips (Mic, Music, Room mic) and three buses (Phones, Stream, Call), each with a fader, a meter and a coloured name plate.](../assets/openmix-desk.png){ .desk-shot width="1220" height="900" }
 
-This wiki covers **OpenMix 0.1.0**, the first public release. OpenMix is
+This wiki covers **OpenMix 0.2.3**. OpenMix is
 written in C++20 with JUCE 9 and licensed under the GNU AGPLv3.
 
 ## Quick start: mic to Discord, music to your headphones
@@ -45,7 +45,6 @@ Everything is saved automatically.
 
 Every push to `main` is built by GitHub Actions: open the latest
 successful run under **Actions** in the repository and download
-`OpenMix-windows-x64`. Version tags will also publish a release with the zip
+`OpenMix-windows-x64`. Version tags publish releases with the zip
 and an installer on the
-[releases page](https://github.com/itzcaesar/OpenMix/releases); the first
-is v0.1.0.
+[releases page](https://github.com/itzcaesar/OpenMix/releases).

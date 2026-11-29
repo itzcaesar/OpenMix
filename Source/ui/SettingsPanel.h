@@ -11,8 +11,14 @@ public:
     static constexpr int preferredWidth = 880;   // two columns
     SettingsPanel (MixerEngine&, std::function<void()> toggleTheme, std::function<void()> oscChanged = {},
                    std::function<void()> openHotkeys = {}, MidiControl* midi = nullptr,
-                   std::function<void()> appearanceChanged = {});
+                   std::function<void()> appearanceChanged = {},
+                   std::function<void()> checkUpdatesNow = {},
+                   std::function<void()> openUpdater = {},
+                   bool updateAvailable = false,
+                   juce::String updateVersion = {});
     ~SettingsPanel() override;
+
+    void setUpdateStatus (const juce::String& status, bool available = false, const juce::String& version = {});
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -33,13 +39,14 @@ private:
     void timerCallback() override;
     void updateScanText();
     void updateMidiText();
+    void updatePhoneLinkUi();
     void refreshMidiDevices();
     int midiBoxHeight() const;
     int contentHeight() const;   // both columns laid out, for the dialog size
 
     MixerEngine& engine;
     MidiControl* midiControl;
-    std::function<void()> toggleTheme, oscChanged, openHotkeys, appearanceChanged;
+    std::function<void()> toggleTheme, oscChanged, openHotkeys, appearanceChanged, checkUpdatesNow, openUpdater;
 
     juce::Viewport viewport;
     Content content { *this };
@@ -57,11 +64,15 @@ private:
     juce::TextButton pluginsButton { "Open plugin folders" };
     juce::ToggleButton pluginProbe { "Probe plugins in a separate process before loading them" };
     juce::ToggleButton pluginSandbox { "Isolate plugin audio in separate worker processes (+latency)" };
-    juce::ToggleButton checkUpdates { "Check GitHub for new versions at startup" };
+    juce::ToggleButton checkUpdates { "Automatically check GitHub for new releases" };
+    juce::TextButton checkNowButton { "Check for updates" };
     juce::ToggleButton oscEnabled { "Remote control over OSC, UDP port" };
     juce::TextEditor oscPort;
     juce::ToggleButton wsEnabled { "Phone / browser remote and WebSocket API, TCP port" };
     juce::TextEditor wsPort;
+    juce::TextEditor wsUrlBox;
+    juce::TextButton copyPhoneUrlButton { "Copy link" };
+    juce::TextButton qrPhoneButton { "QR / Open..." };
     juce::ToggleButton midiEnabled { "MIDI controller" };
     juce::ComboBox midiDeviceBox;
     juce::Array<juce::MidiDeviceInfo> midiDevices;
@@ -71,9 +82,10 @@ private:
     juce::TextButton midiClearButton { "Clear mappings" };
     juce::TextButton logsButton { "Open log folder" };
 
-    juce::String scanText, midiText;
+    juce::String scanText, midiText, updateStatusText, availableVersion;
+    bool hasAvailableUpdate = false;
     juce::Rectangle<int> startupCard, themeCard, pluginsCard, networkCard, aboutCard, updatesCard,
                          startupLegend, themeLegend, pluginsLegend, networkLegend, aboutLegend, updatesLegend,
                          oscNoteArea, scanTextArea, aboutArea, wsNoteArea, midiTextArea,
-                         oscPortLabelArea, wsPortLabelArea;
+                         oscPortLabelArea, wsPortLabelArea, updateStatusArea;
 };

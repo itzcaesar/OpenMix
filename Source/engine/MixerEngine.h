@@ -10,7 +10,6 @@
 #include "dsp/Automix.h"
 #include "creator/Recorder.h"
 #include "creator/Soundboard.h"
-#include "creator/MediaPlayer.h"
 
 // Where a bus goes.
 enum class BusTarget : int
@@ -49,11 +48,12 @@ struct Bus
     std::array<std::atomic<bool>, kNumBuses> feedOn {};
     std::array<std::atomic<float>, kNumBuses> feedDb {};
 
-    // Bus processing, in order: EQ -> compressor -> VST3 inserts -> loudness normalisation
+    // Bus processing, in order: EQ -> compressor -> VST3 inserts -> VoicePad -> loudness normalisation
     // -> fader -> safety limiter.
     // Only the EQ and compressor fields of `fx` are used on a bus.
     ProcessingParams fx;
     PluginChain inserts;
+    VoicePadParams pad;
 
     // Analysis feed for the UI (loudness, spectrum): the audio thread writes, the UI reads.
     juce::AbstractFifo analysisFifo { 32768 };
@@ -91,7 +91,6 @@ public:
     Recorder& getRecorder() noexcept { return recorder; }
     ReplayBuffer& getReplay() noexcept { return replay; }
     Soundboard& getSoundboard() noexcept { return soundboard; }
-    MediaPlayer& getMediaPlayer() noexcept { return mediaPlayer; }
 
     // Bumped when something outside the UI (OSC remote control) changes a setting.
     std::atomic<int> externalChanges { 0 };
@@ -192,7 +191,6 @@ public:
     bool setStripSourceDevice (int strip, const juce::String& deviceName, juce::String& error);
     bool setStripSourceApp (int strip, const juce::String& exeName, juce::String& error);
     bool setStripSourceLoopback (int strip, const juce::String& endpointId, const juce::String& name, juce::String& error);
-    void setStripSourceMedia (int strip);    // the built-in media player
 
     // Output devices OpenMix itself plays into (main device and bus devices). Capturing one of
     // them on a strip that feeds a bus would loop the sound back on itself.
@@ -259,12 +257,16 @@ private:
 
     std::array<std::unique_ptr<ChannelStrip>, kNumStrips> strips;
     std::array<Bus, kNumBuses> buses;
+    std::array<VoicePadProcessor, kNumBuses> busPad {
+        VoicePadProcessor { buses[0].pad }, VoicePadProcessor { buses[1].pad },
+        VoicePadProcessor { buses[2].pad }, VoicePadProcessor { buses[3].pad },
+        VoicePadProcessor { buses[4].pad }, VoicePadProcessor { buses[5].pad },
+        VoicePadProcessor { buses[6].pad }, VoicePadProcessor { buses[7].pad }
+    };
 
     Recorder recorder;
     ReplayBuffer replay;
     Soundboard soundboard;
-    MediaPlayer mediaPlayer;
-    juce::AudioBuffer<float> mediaBuffer;
     std::array<juce::SmoothedValue<float>, kNumBuses> soundSend;
 
     std::array<juce::AudioBuffer<float>, kNumStrips> stripBuffers, preBuffers, sourceBuffers;

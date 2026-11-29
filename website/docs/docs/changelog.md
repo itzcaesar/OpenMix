@@ -5,6 +5,28 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.3 (2026-11-30)
+
+In-app update downloader and silent installer/portable self-updater,
+VoicePad on every output bus (`A1`–`A4`, `B1`–`B4`), upgraded phone remote
+with live LAN URLs, scannable QR code, tabbed touch UI (Mixer, Sends & Pad,
+Soundboard, Scenes), hardware-only preview routing fix, and removal of the
+Media Player.
+
+## 0.2.2 (2026-11-29)
+
+Myinstants soundboard browser with local caching and monitor-safe preview,
+default zero-IPC-latency in-process plugin hosting (with optional isolated
+worker mode in Settings), multi-core parallel strip and bus-wave audio
+workers, DSP/sinc/delay fast paths, lazy DeepFilterNet worker with 4-frame
+lead, and background revision-cached session saving.
+
+## 0.2.1 (2026-11-29)
+
+Redesigned *Voice* pad mode (3-band constant-Q peaking EQ + low-passed
+slapback echo) and persistent stacked *Voice*, *Color*, *Space* and *Pan*
+modules across mode switches.
+
 ## 0.2.0 (2026-11-28)
 
 Mix-minus for callers, automix for several mics, talkback, monitor dim /

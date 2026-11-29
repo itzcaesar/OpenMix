@@ -1,4 +1,5 @@
 #include "creator/Soundboard.h"
+#include "creator/MediaDecode.h"
 
 Soundboard::Soundboard()
 {
@@ -55,8 +56,10 @@ bool Soundboard::decodeToPad (Pad& pad, const juce::File& file, juce::String& er
 {
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
     if (reader == nullptr)
+        reader = createMediaFoundationReader (file);
+    if (reader == nullptr)
     {
-        error = file.getFileName() + " isn't an audio file OpenMix can read (WAV, MP3, FLAC, Ogg or AIFF).";
+        error = file.getFileName() + " isn't an audio file OpenMix can read (WAV, MP3, FLAC, Ogg, AIFF or AAC).";
         return false;
     }
 
@@ -99,7 +102,7 @@ bool Soundboard::previewFile (const juce::File& file, juce::String& error)
 
 void Soundboard::stopPreview()
 {
-    if (previewPad.playingFlag.load())
+    if (isPreviewPlaying())
         previewPad.command.store (2);
 }
 

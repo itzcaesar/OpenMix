@@ -36,6 +36,10 @@ public:
     bool isRunning() const noexcept { return running.load(); }
     int getPort() const noexcept { return port; }
 
+    // Discovers local LAN URLs (e.g. http://192.168.1.42:8080/) a phone can open.
+    static juce::StringArray getReachableUrls (int port);
+    static juce::String getPrimaryUrl (int port);
+
     // Called from the UI timer: sends the state to every WebSocket client when the
     // mix changed, wherever it changed (desktop UI, OSC, MIDI, hotkeys, another phone).
     void broadcastStateIfChanged();
@@ -89,4 +93,6 @@ private:
     mutable std::mutex stateLock;
     juce::String cachedStateJson;
     juce::String lastBroadcastMix;   // state without meters, as last sent (message thread)
+    juce::String lastBroadcastFull;  // full state incl. meters, for live meter updates
+    int meterTickCounter = 0;
 };

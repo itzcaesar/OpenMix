@@ -635,6 +635,7 @@ std::unique_ptr<juce::XmlElement> Session::captureScene (MixerEngine& engine)
         x->setAttribute ("normOn", bus.normOn.load());
         x->setAttribute ("normTarget", bus.normTargetLufs.load());
         x->setAttribute ("tpLimit", bus.tpLimitOn.load());
+        writePadXml (*x, bus.pad);
         writeFeedsXml (*x, bus);
         saveProcessing (*x, bus.fx);
         saveSlots (*x, bus.inserts);
@@ -689,6 +690,7 @@ void Session::applyScene (const juce::XmlElement& root, MixerEngine& engine)
         bus.normOn.store (x->getBoolAttribute ("normOn", bus.normOn.load()));
         bus.normTargetLufs.store ((float) x->getDoubleAttribute ("normTarget", bus.normTargetLufs.load()));
         bus.tpLimitOn.store (x->getBoolAttribute ("tpLimit", bus.tpLimitOn.load()));
+        readPadXml (*x, bus.pad);
         loadProcessing (x->getChildByName ("Processing"), bus.fx);
         loadSlots (*x, bus.inserts);
     }
@@ -863,6 +865,7 @@ void Session::save (MixerEngine& engine, bool reusePluginState)
         xb->setAttribute ("output", bus.outputPair.load());
         xb->setAttribute ("target", bus.target.load());
         xb->setAttribute ("device", bus.deviceName);
+        writePadXml (*xb, bus.pad);
         writeFeedsXml (*xb, bus);
         saveProcessing (*xb, bus.fx);
         saveChain (*xb, bus.inserts);
@@ -887,16 +890,6 @@ void Session::save (MixerEngine& engine, bool reusePluginState)
             xp->setAttribute ("mode", info.mode);
             xp->setAttribute ("colour", info.colour);
         }
-    }
-
-    {
-        auto& player = engine.getMediaPlayer();
-        auto* xm = root->createNewChildElement ("MediaPlayer");
-        xm->setAttribute ("current", player.getCurrentIndex());
-        xm->setAttribute ("repeat", (int) player.repeat);
-        xm->setAttribute ("shuffle", player.shuffle);
-        for (auto& f : player.getPlaylist())
-            xm->createNewChildElement ("Track")->setAttribute ("file", f.getFullPathName());
     }
 
     if (! engine.scenes.empty())
@@ -975,11 +968,11 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
             case SourceType::Main:   engine.setStripSourceMain (s, xs->getIntAttribute ("input", -1), xs->getIntAttribute ("inputRight", -1)); break;
             case SourceType::Device: engine.setStripSourceDevice (s, xs->getStringAttribute ("sourceDevice"), error); break;
             case SourceType::App:    engine.setStripSourceApp (s, xs->getStringAttribute ("sourceApp"), error); break;
-            case SourceType::Media:  engine.setStripSourceMedia (s); break;
             case SourceType::Loopback:
                 if (! engine.setStripSourceLoopback (s, xs->getStringAttribute ("loopbackId"), xs->getStringAttribute ("loopbackName"), error))
                     juce::Logger::writeToLog ("Loopback " + strip.loopbackName + ": " + error);   // maintainSources() retries
                 break;
+            default:                 engine.setStripSourceNone (s); break;
         }
 
         strip.mute.store (xs->getBoolAttribute ("mute", false));
@@ -1008,6 +1001,7 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
         bus.tpCeilingDb.store ((float) juce::jlimit (-6.0, 0.0, xb->getDoubleAttribute ("tpCeiling", -1.0)));
         engine.talkbackBus[(size_t) b].store (xb->getBoolAttribute ("talkback", false));
         bus.normTargetLufs.store ((float) xb->getDoubleAttribute ("normTarget", -14.0));
+        readPadXml (*xb, bus.pad);
         loadProcessing (xb->getChildByName ("Processing"), bus.fx);
         if (loadPlugins)
             loadChain (*xb, bus.inserts, engine);
@@ -1073,20 +1067,5 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
             else
                 juce::Logger::writeToLog ("Soundboard pad " + juce::String (p + 1) + ": " + error);
         }
-    }
-
-    // The media player's playlist comes back paused at the track it was on.
-    if (auto* xm = root.getChildByName ("MediaPlayer"))
-    {
-        auto& player = engine.getMediaPlayer();
-        player.clearPlaylist();
-        juce::Array<juce::File> files;
-        for (auto* xt : xm->getChildWithTagNameIterator ("Track"))
-            files.add (juce::File (xt->getStringAttribute ("file")));
-        player.addFiles (files);   // files that are gone are left out
-        player.repeat = (MediaPlayer::Repeat) juce::jlimit (0, 2, xm->getIntAttribute ("repeat", MediaPlayer::RepeatAll));
-        player.shuffle = xm->getBoolAttribute ("shuffle", false);
-        juce::String error;
-        player.loadIndex (juce::jlimit (0, juce::jmax (0, player.getPlaylist().size() - 1), xm->getIntAttribute ("current", 0)), error);
     }
 }

@@ -14,17 +14,21 @@ them up, and send a separate mix to your headphones, the stream and the call.
 ## Features
 
 - **Inputs:** up to 8 strips. Each takes a channel of your audio interface (ASIO, WASAPI or
-  DirectSound), any other Windows input, one app's audio, everything an output device plays,
-  or the built-in media player.
-- **Voice processing on every strip:** RNNoise and DeepFilterNet 3 noise removal, gate,
-  filters, 8-band EQ, compressor, de-esser, ducking, and a voice pad.
-- **VST3 plugins** on every strip and bus, with crash-safe scanning and loading.
+  DirectSound), any other Windows input, one app's audio, or everything an output device plays.
+- **Voice processing on every strip & bus:** RNNoise and DeepFilterNet 3 noise removal, gate,
+  filters, 8-band EQ, compressor, de-esser, ducking, and a voice pad on strips; EQ, compressor,
+  voice pad, inserts and limiter on buses.
+- **VST3 plugins** on every strip and bus, with crash-safe scanning/probing, zero-IPC
+  in-process rendering across parallel audio workers by default, and optional worker-process
+  audio isolation in Settings.
 - **Outputs:** up to 8 buses (A1-A4 hardware, B1-B4 virtual) to any output, each with EQ,
-  compressor, plugins and a safety limiter. A routing matrix shows every send in one grid.
-- **Creator tools:** multitrack recorder, replay buffer, soundboard, media player (audio and
-  video), spectrum and LUFS loudness on every bus.
+  compressor, voice pad, plugins and a true-peak safety limiter. A routing matrix shows every send in one
+  grid, plus mix-minus, automix, talkback and monitor controls.
+- **Creator tools:** multitrack recorder, replay buffer, 32-pad soundboard with built-in
+  Myinstants browser and local cache, spectrum, true peak, correlation and LUFS on every bus.
 - **Scenes and global hotkeys** that work while a game has focus.
-- **Remote control:** OSC, a phone/browser remote, MIDI controllers and Stream Deck.
+- **Remote control & updates:** OSC, a tabbed phone/browser remote with LAN link & QR code,
+  MIDI controllers, Stream Deck, and in-app release updates.
 
 ## Install
 
@@ -58,7 +62,7 @@ walks through the rest.
 | [Buses & outputs](https://itzcaesar.github.io/OpenMix/docs/buses/) | Hardware and virtual buses, virtual cables, routing, loudness |
 | [Plugins](https://itzcaesar.github.io/OpenMix/docs/plugins/) | VST3 hosting, presets, crash safety, VST2 (local builds) |
 | [Remote control](https://itzcaesar.github.io/OpenMix/docs/remote/) | OSC, phone remote, WebSocket API, MIDI, Stream Deck |
-| [Scenes, hotkeys & creator tools](https://itzcaesar.github.io/OpenMix/docs/creator/) | Scenes, global hotkeys, recorder, replay, soundboard, media player |
+| [Scenes, hotkeys & creator tools](https://itzcaesar.github.io/OpenMix/docs/creator/) | Scenes, global hotkeys, recorder, replay, soundboard & Myinstants browser |
 | [Troubleshooting](https://itzcaesar.github.io/OpenMix/docs/troubleshooting/) | Known limits, common problems, reliability |
 
 ## Build from source
@@ -80,16 +84,16 @@ to `OpenMix.exe` and press F5.
 
 | Folder | What's in it |
 |---|---|
-| `Source/app/` | Window, menus, session saving, settings, hotkeys, OSC/MIDI/phone remote |
-| `Source/engine/` | Mixer engine, strips, plugin hosting and sandbox, device and app capture |
-| `Source/creator/` | Recorder, replay buffer, soundboard, media player |
+| `Source/app/` | Window, menus, session saving, settings, auto-updater, hotkeys, OSC/MIDI/phone remote |
+| `Source/engine/` | Parallel mixer engine, strips, plugin hosting (in-process & optional sandbox), device and app capture |
+| `Source/creator/` | Recorder, replay buffer, soundboard, Myinstants browser client |
 | `Source/dsp/` | Real-time DSP: filters, dynamics, limiter, loudness, noise removal |
 | `Source/ui/` | Theme, widgets, strip and bus views, panels |
 | `tests/` | `CoreTests` (DSP, no JUCE) and `AppTests` (engine, sessions, remote), run by `ctest` |
 | `installer/` | Inno Setup installer and the signing script |
 | `docs/`, `website/` | Design notes, [code signing](docs/SIGNING.md), the [virtual driver plan](docs/VIRTUAL_DRIVER_PLAN.md), and the user guide source |
 
-**Releases:** push a version tag (`git tag v0.2.0`, `git push origin v0.2.0`). CI builds and
+**Releases:** push a version tag (`git tag v0.2.3`, `git push origin v0.2.3`). CI builds and
 tests the app and attaches the zip and installer to a GitHub release.
 
 ## License

@@ -1,6 +1,6 @@
 # Troubleshooting & known limits
 
-## Known limits (v0.1.0)
+## Known limits (v0.2.3)
 
 Read these before using OpenMix live. They are honest limits, not bugs
 to work around silently.
@@ -9,12 +9,15 @@ to work around silently.
   microphone input from OpenMix need a virtual cable (VB-Audio Virtual
   Cable or similar) on a B bus. A native driver is Phase 7 in the
   [roadmap](roadmap.md).
-- Plugin audio rendering runs in a child process. A crash or stall disables
-  the active slot, restarts the chain worker without it, and switches to
-  latency-matched dry audio while it recovers. Plugin editors and state calls
-  remain in OpenMix, so faults in plugin UI code are not isolated. Chains with
-  inserts add two device callback blocks of latency and one extra plugin
-  instance of memory.
+- By default, plugin audio runs in-process with zero extra IPC latency
+  (catching NaN/Inf output and processing exceptions, though a native
+  access violation in a buggy plugin's audio callback can still affect
+  OpenMix). Switching on **Isolate plugin audio in separate worker
+  processes (+latency)** in Settings moves insert audio to a child worker
+  and recovers from crashes/stalls with latency-matched dry audio, at the
+  cost of two device callback blocks of latency and an extra plugin
+  instance in memory. Plugin editors and state calls remain in OpenMix in
+  both modes.
 - **The phone / WebSocket remote has no password:** anyone on the same
   network can control the mixer while it is on. Only enable it on a
   network you trust. (Browser requests from other websites are refused.)
@@ -52,16 +55,18 @@ skipped: OpenMix asks whether to load it anyway.
 
 ### A plugin outputs bad audio
 
-A plugin that outputs invalid audio (NaN/Inf) is stopped automatically
-and marked, instead of breaking the mix. Click **Try again** in its menu
-to restart that slot in the render worker.
+A plugin that outputs invalid audio (NaN/Inf) or throws an exception is
+stopped automatically and marked, instead of breaking the mix. Click
+**Try again** in its menu to restart that slot.
 
 ### A plugin crashes or stalls while processing audio
 
-OpenMix removes the active slot from the worker chain and restarts the
-remaining inserts. The chain uses latency-matched dry audio during recovery.
-If the slot remains marked after the worker recovers, click **Try again** to
-reload it; if it faults again, leave it bypassed or remove it.
+When **Isolate plugin audio in separate worker processes (+latency)** is
+enabled in Settings, OpenMix removes the active slot from the worker chain
+and restarts the remaining inserts while using latency-matched dry audio
+during recovery. If the slot remains marked after the worker recovers,
+click **Try again** to reload it; if it faults again, leave it bypassed or
+remove it.
 
 ### OpenMix crashed while a session was loading
 
@@ -81,8 +86,11 @@ does not come back, re-pick it in the strip or bus source/output menu.
 
 ## Reliability
 
-- **Audio thread:** no allocation, no blocking locks, no I/O. Every UI
-  change is an atomic, smoothed per sample. Denormals are flushed.
+- **Audio thread & workers:** no allocation, no blocking locks, no I/O;
+  session autosave writes serialize on a background thread. Every UI change is
+  an atomic, smoothed per sample, and denormals are flushed. Strips and
+  independent bus waves run in parallel on high-priority `"Pro Audio"` workers
+  when multiple heavy chains or denoisers are active.
 - **Safety limiter** on every bus protects ears, speakers and apps fed by
   virtual buses.
 - **NaN/Inf guard** on every plugin, and a last guard on every strip.

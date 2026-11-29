@@ -159,7 +159,7 @@
   <div class="wrap hero">
     <h1>A mixing desk for your mic, music and calls.</h1>
     <p class="lede">OpenMix is a free, open-source audio mixer for Windows. Every source gets its own strip with noise removal, gate, EQ and compression, and every bus is its own mix: one for your headphones, one for the stream, one for the call.</p>
-    <p class="facts">Version 0.1.0 &middot; Windows 10 and 11 &middot; AGPLv3 &middot; C++ and JUCE</p>
+    <p class="facts">Version 0.2.3 &middot; Windows 10 and 11 &middot; AGPLv3 &middot; C++ and JUCE</p>
     <div class="actions">
       <a class="btn primary" href="#download">Download for Windows</a>
       <a class="btn" href="docs/getting-started/">Read the setup guide</a>
@@ -168,7 +168,7 @@
     <figure class="shot">
       <img src="assets/openmix-desk.png" width="1220" height="900" fetchpriority="high"
            alt="The OpenMix desk: three input strips named Mic, Music and Room mic, and three buses named Phones, Stream and Call, each with a fader, a level meter and a coloured name plate.">
-      <figcaption>Three inputs on the left, three mixes on the right. Music from Spotify plays into Phones and, quieter, into Stream; the mic goes everywhere. A screenshot of OpenMix 0.1.0.</figcaption>
+      <figcaption>Three inputs on the left, three mixes on the right. Music from Spotify plays into Phones and, quieter, into Stream; the mic goes everywhere.</figcaption>
     </figure>
   </div>
 
@@ -196,7 +196,7 @@
         <ul class="notes">
           <li><b>Any source</b><p>A channel of your audio interface (ASIO or Windows Audio), another Windows input, a single app such as Spotify or a game, or everything an output device plays. Unplug a device or close an app and the strip reconnects when it comes back.</p></li>
           <li><b>Voice clean-up</b><p>RNNoise or DeepFilterNet 3 noise removal, a gate with hold, high- and low-pass filters, an 8-band EQ, a compressor and a de-esser. Ducking lowers music while you talk.</p></li>
-          <li><b>Your plugins</b><p>Six VST3 slots per strip. Audio renders in a separate worker; a plugin that crashes or stalls is isolated and the rest of the mix keeps going. Editors stay available in the mixer.</p></li>
+          <li><b>Your plugins</b><p>Six VST3 slots per strip and bus, running zero-latency in-process across multi-core audio workers by default (with crash/NaN auto-bypass) or in optional isolated worker processes via Settings.</p></li>
           <li><b>Sends</b><p>A key and a level knob per bus decide where the strip goes and how loud. Right-click a send for pre-fader.</p></li>
         </ul>
       </div>
@@ -206,7 +206,7 @@
   <section aria-labelledby="mix-h">
     <div class="wrap">
       <h2 id="mix-h">Three mixes from one desk</h2>
-      <p class="intro">Buses are where the strips meet. A buses play into real outputs; B buses play into a virtual cable that Discord or OBS picks as its microphone. Up to six, named however you like.</p>
+      <p class="intro">Buses are where the strips meet. A buses play into real outputs; B buses play into a virtual cable that Discord or OBS picks as its microphone. Up to eight (A1&ndash;A4 hardware, B1&ndash;B4 virtual), named however you like.</p>
       <div class="mixes">
         <div class="mix">
           <span class="plate olive">Phones</span>
@@ -229,14 +229,14 @@
 
   <section aria-labelledby="more-h">
     <div class="wrap">
-      <h2 id="more-h">Also in 0.1.0</h2>
+      <h2 id="more-h">Also in 0.2.3</h2>
       <dl class="more">
-        <div><dt>Bus processing</dt><dd>EQ, compressor and VST3 inserts on every bus, a safety limiter at -0.3 dBFS, a spectrum analyser and short-term LUFS with optional normalisation to -14, -16 or -23 LUFS.</dd></div>
+        <div><dt>Bus processing</dt><dd>EQ, compressor, Voice pad and VST3 inserts on every bus, a true-peak safety limiter at -0.3 dBFS, a spectrum analyser, correlation meter and short-term LUFS with optional normalisation to -14, -16 or -23 LUFS.</dd></div>
         <div><dt>Recording</dt><dd>Multitrack WAV recording of every bus, every strip, or both, plus a replay buffer that keeps the last 30, 60 or 120 seconds of one bus.</dd></div>
-        <div><dt>Scenes and hotkeys</dt><dd>Save the whole mix as a scene and step through scenes from the header. Global hotkeys for mute, push to talk, the soundboard and scenes work while a game has focus.</dd></div>
-        <div><dt>Soundboard</dt><dd>Eight pads for WAV, MP3, FLAC or Ogg clips, played into whichever buses you choose.</dd></div>
-        <div><dt>Remote control</dt><dd>A phone page over Wi-Fi, OSC (<code>/openmix/strip/1/fader</code>), MIDI learn, and Stream Deck through its OSC plugin. All off until you switch them on.</dd></div>
-        <div><dt>Keyboard first</dt><dd>Every control is reachable with Tab. Faders and level knobs take console keys: arrows for 1 dB, Page Up and Down for 6 dB, Home for 0 dB.</dd></div>
+        <div><dt>Scenes and hotkeys</dt><dd>Save the whole mix as a scene and step through scenes from the header. Global hotkeys for mute, push to talk, talkback, the soundboard and scenes work while a game has focus.</dd></div>
+        <div><dt>Soundboard &amp; Myinstants</dt><dd>32 pads across 4 pages for WAV, MP3, FLAC, Ogg, AIFF and M4A/AAC clips, plus a built-in Myinstants browser with local caching and hardware-only preview.</dd></div>
+        <div><dt>Remote control</dt><dd>A tabbed phone remote over Wi-Fi with LAN link &amp; QR code (meters, faders, sends, VoicePad, soundboard, scenes), OSC (<code>/openmix/strip/1/fader</code>), MIDI learn, and Stream Deck. All off until you switch them on.</dd></div>
+        <div><dt>Auto-updates &amp; keyboard first</dt><dd>Built-in GitHub release checker with in-app installer/portable updater; every desk control is reachable with Tab and console keys.</dd></div>
       </dl>
     </div>
   </section>
@@ -246,7 +246,7 @@
       <h2 id="limits-h">Know this before you go live</h2>
       <ul class="limits">
         <li><b>No virtual driver of its own yet.</b> To feed Discord or OBS from a B bus, install a virtual cable such as VB-Audio Virtual Cable.</li>
-        <li><b>Plugin editors stay in the mixer process.</b> Audio rendering is isolated, with two device callback blocks of insert latency and some extra memory for the render copy.</li>
+        <li><b>Plugin editors stay in the mixer process.</b> Optional worker isolation in Settings protects audio processing (at two device callback blocks of latency and extra memory for the render copy); by default plugins run zero-latency in-process with NaN/exception auto-bypass.</li>
         <li><b>The phone remote has no password.</b> Anyone on the same network can use it while it is on, so only switch it on at home.</li>
       </ul>
     </div>
@@ -255,7 +255,7 @@
   <section id="download" aria-labelledby="dl-h">
     <div class="wrap">
       <h2 id="dl-h">Download</h2>
-      <p class="intro">0.1.0 has not been tagged as a release yet. Until it is, every change on <code>main</code> is built automatically.</p>
+      <p class="intro">Installers and portable zips are published on the <a href="https://github.com/itzcaesar/OpenMix/releases/latest">GitHub Releases page</a> (latest release: <code>v0.2.3</code>), and every push to <code>main</code> builds an automated CI artifact.</p>
       <div class="get">
         <div class="box">
           <h3>Latest build</h3>

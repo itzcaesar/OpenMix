@@ -14,10 +14,14 @@ They are off by default (Settings).
 ## Phone / browser remote and WebSocket API
 
 Settings > "Phone / browser remote and WebSocket API" (TCP port 8080
-unless you change it). Open `http://<this PC>:8080/` on your phone:
-faders, mutes, soundboard pads and scenes, live over the WebSocket
-(changes made in the app, from MIDI or from another phone show up too),
-with HTTP polling as a fallback if the WebSocket can't connect.
+unless you change it). Settings displays your PC's live LAN link (`http://<LAN IP>:8080/`)
+with **Copy link** and **QR / Open...** buttons, and clicking **Phone** in the bottom status bar
+opens the scannable QR code and URL switcher anytime.
+
+The phone UI gives you tabs for **Mixer** (live peak meters, dB readouts, faders, gain, mute,
+solo, bus Norm/Limit), **Sends & Pad** (bus sends and interactive XY VoicePad for strips and buses),
+**Soundboard** (pages A–D, volume, Stop all), **Scenes**, and a persistent bar for **Talk**,
+**Dim**, **Mono**, **Record**, and **Save Replay** over WebSocket (with HTTP polling fallback).
 
 The same port is the API:
 

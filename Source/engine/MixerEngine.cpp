@@ -289,14 +289,6 @@ void MixerEngine::setStripSourceNone (int s)
     strip.setExternalSource (nullptr);
 }
 
-void MixerEngine::setStripSourceMedia (int s)
-{
-    auto& strip = getStrip (s);
-    undoAppRedirect (s);
-    strip.sourceType.store ((int) SourceType::Media);
-    strip.setExternalSource (nullptr);
-}
-
 void MixerEngine::setStripSourceMain (int s, int channel, int rightChannel)
 {
     auto& strip = getStrip (s);
@@ -497,6 +489,8 @@ void MixerEngine::removeBus (int b)
     bus.fx.compOn.store (false); bus.fx.compThresholdDb.store (-18.0f); bus.fx.compRatio.store (3.0f);
     bus.fx.compKneeDb.store (6.0f);
     bus.fx.compAttackMs.store (5.0f); bus.fx.compReleaseMs.store (120.0f);
+    bus.pad.reset();
+    busPad[(size_t) b].reset();
     for (auto& s : strips)
         s->busOn[b].store (false);
     for (int o = 0; o < kNumBuses; ++o)
@@ -834,7 +828,6 @@ void MixerEngine::maintainSources()
 
             case SourceType::None:
             case SourceType::Main:
-            case SourceType::Media:
                 break;
         }
     }
@@ -975,8 +968,6 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     for (auto& buf : sourceBuffers) buf.setSize (2, maxBlock);
     soundBuffer.setSize (2, maxBlock);
     soundboard.prepare (sr);
-    mediaBuffer.setSize (2, maxBlock);
-    mediaPlayer.prepare (sr, maxBlock);
     if (replay.isEnabled())
         replay.configure (sr, replay.getSeconds());
     for (auto& g : soundSend)
@@ -1011,6 +1002,7 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
         talkGain[(size_t) b].setCurrentAndTargetValue (0.0f);
         busCompMix[(size_t) b].setCurrentAndTargetValue (buses[(size_t) b].fx.compOn.load() ? 1.0f : 0.0f);
         buses[(size_t) b].inserts.prepare (sr, maxBlock);
+        busPad[(size_t) b].prepare (sr, maxBlock);
         for (auto& g : feedGain[(size_t) b])
         {
             g.reset (sr, 0.02);
@@ -1036,7 +1028,6 @@ void MixerEngine::audioDeviceStopped()
         s->release();
     for (auto& b : buses)
         b.inserts.release();
-    mediaPlayer.release();
 }
 
 void MixerEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, int numInputs,
@@ -1097,11 +1088,6 @@ void MixerEngine::processStripTask (int s, const float* const* inputs, int numIn
             }
             break;
         }
-
-        case SourceType::Media:
-            inL = mediaBuffer.getReadPointer (0);
-            inR = mediaBuffer.getReadPointer (1);
-            break;
 
         case SourceType::None:
             break;
@@ -1170,6 +1156,11 @@ void MixerEngine::processBusTask (int b, int n) noexcept
     });
     int busLatency = 0;
     bus.inserts.process (L, R, n, busLatency);
+    {
+        float* chans[2] { L, R };
+        juce::AudioBuffer<float> busPair (chans, 2, n);
+        busPad[(size_t) b].process (busPair, n);
+    }
 
     // Loudness normalisation, before the fader so the fader still trims the result.
     {
@@ -1250,6 +1241,7 @@ void MixerEngine::processBusTask (int b, int n) noexcept
         busBuffer.clear (b * 2 + 1, 0, n);
         busEq[(size_t) b].reset();
         busComp[(size_t) b].reset();
+        busPad[(size_t) b].reset();
         busNorm[(size_t) b].reset();
     }
 
@@ -1330,9 +1322,6 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
         }
         st->duckTarget.store (target, std::memory_order_relaxed);
     }
-
-    // The media player runs every block (so its position moves on), whichever strips play it.
-    mediaPlayer.render (mediaBuffer.getWritePointer (0), mediaBuffer.getWritePointer (1), n);
 
     std::array<int, kNumStrips> activeStrips {};
     int numActiveStrips = 0;
@@ -1426,14 +1415,34 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
         busBuffer.addFromWithRamp (b * 2 + 1, 0, soundBuffer.getReadPointer (1), n, startGain, endGain);
     }
 
-    // Soundboard browser preview: monitor bus only (never sent to stream/call buses).
+    // Soundboard browser preview: hardware monitor bus only (never sent to virtual B1..B4
+    // buses, and never bypassing muted/Off buses to raw device outputs). If the monitor
+    // bus is virtual, off, or muted, fall back to the first routable hardware bus (A1..A4).
     soundBuffer.clear (0, n);
     if (soundboard.renderPreview (soundBuffer.getWritePointer (0), soundBuffer.getWritePointer (1), n))
     {
+        auto busRoutable = [this] (int b) noexcept
+        {
+            return juce::isPositiveAndBelow (b, kNumBuses)
+                && ! isVirtualBus (b)
+                && buses[(size_t) b].active.load()
+                && ! buses[(size_t) b].mute.load()
+                && (BusTarget) buses[(size_t) b].target.load() != BusTarget::Off;
+        };
+
         int mon = getMonitorBus();
-        if (mon < 0 && buses[0].active.load())
-            mon = 0;
-        if (mon >= 0 && buses[(size_t) mon].active.load())
+        if (! busRoutable (mon))
+        {
+            mon = -1;
+            for (int b : kBusOrder)
+                if (busRoutable (b))
+                {
+                    mon = b;
+                    break;
+                }
+        }
+
+        if (mon >= 0)
         {
             busBuffer.addFrom (mon * 2,     0, soundBuffer.getReadPointer (0), n);
             busBuffer.addFrom (mon * 2 + 1, 0, soundBuffer.getReadPointer (1), n);

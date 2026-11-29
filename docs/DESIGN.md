@@ -23,7 +23,7 @@ the channel's colour along the bottom, where your eyes are while mixing.
 
 | Decision | Reason |
 |---|---|
-| Narrow columns (about 106-132 px strips, 110-136 px buses), the desk centred past that | All 8 strips and 6 buses fit on a 1080p screen; wider columns only added empty space. |
+| Narrow columns (about 106-132 px strips, 110-136 px buses), the desk centred past that | Up to 8 strips and 8 buses stay readable side by side; wider columns only added empty space. |
 | The same sections on every column, labelled with small-caps legends and 1 px hairlines | A control is found by position, not by hunting; the label says what the section is. |
 | Signal-flow order: INPUT, PROCESSING, INSERT, SENDS, Voice pad, then the fader bay | It is the order audio travels through the strip. |
 | Knobs for gain, HPF, LPF and send levels, with a green value ring | Set-and-check controls take little width as knobs; the ring shows the value without reading the number. |

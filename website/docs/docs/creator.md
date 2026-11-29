@@ -66,10 +66,22 @@ app, so pick combinations it doesn't use (for example with Ctrl+Alt).
 A bar along the bottom of the window (the header's **Soundboard** button
 shows or hides it).
 
-- 32 pads for WAV, MP3, FLAC or Ogg files up to 60 seconds, in four
-  pages (**A**–**D**) of 8. Click a pad, or press 1–8 anywhere in OpenMix,
-  to play the page shown. Pads fire as soon as you press. A page key shows
-  a dot while one of its pads plays on another page.
+- 32 pads for WAV, MP3, FLAC, Ogg, AIFF or Windows Media Foundation audio
+  (M4A, AAC, etc.) up to 60 seconds, in four pages (**A**–**D**) of 8. Click a
+  pad, or press 1–8 anywhere in OpenMix, to play the page shown. Pads fire as
+  soon as you press. A page key shows a dot while one of its pads plays on
+  another page.
+- Click **Browse...** on the soundboard bar (or **View > Soundboard browser...**,
+  or right-click a pad > **Browse Myinstants...**) to open the **Soundboard
+  Browser**:
+    - Browse Myinstants feeds (*Trending (US)*, *Best of All Time*, *Recent*
+      and categories), search by keyword, paste a direct Myinstants/audio URL,
+      or pick the local cache feed (`%APPDATA%\OpenMix\SoundboardCache`).
+    - Preview sounds before loading them into a pad (preview plays only to
+      your hardware monitor bus—or the first active, unmuted hardware bus
+      `A1`–`A4`—never into virtual `B` buses).
+    - Assign a sound to a chosen pad or click **Fill empty** to populate free
+      pads on the selected page.
 - Drop audio files on a pad to load it (several files fill the following
   pads), or anywhere on the bar to fill the page's empty pads.
 - Right-click a pad (or M) to load, rename, clear, or set its:
@@ -82,24 +94,3 @@ shows or hides it).
 - Its own volume and meter, and **Play on** keys for the buses it plays on
   (A1 and B1 by default, so you and your stream both hear it).
   **Stop all** stops every pad.
-
-## Media player
-
-**Media** in the header (or **View > Media player**) shows the player as a bar along the bottom of the
-desk, above the soundboard. Pick **Media player** as a strip's source (the strip's source menu) to hear it: that strip's EQ,
-compressor, ducking (under your mic) and sends all apply, so music can go
-to the stream at one level and your headphones at another.
-
-- Add audio or video files with **+ Add** or by dropping them on the bar:
-  WAV, MP3, FLAC, Ogg and AIFF, plus anything Windows can decode (M4A, AAC,
-  WMA, MP4, M4V, MOV, MKV, AVI, WMV, WebM, 3GP). Files are streamed from
-  disk, so a two-hour mix is fine. Video files play their sound through the
-  strip; WebM and some MKV files need the free codec extensions from the
-  Microsoft Store.
-- The bar shows the track's waveform (click or drag it to seek) and, for
-  video files, the picture.
-- Play/pause (or Space), previous, next, **Repeat** (all, one, off) and
-  **Shuffle**. Double-click or Enter plays
-  a track; Delete removes it.
-- The playlist, the current track, repeat and shuffle are saved with the
-  session. It comes back paused.

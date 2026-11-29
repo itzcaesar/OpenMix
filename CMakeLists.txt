@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(OpenMix VERSION 0.2.2 LANGUAGES C CXX)
+project(OpenMix VERSION 0.2.3 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -107,6 +107,7 @@ target_sources(OpenMix PRIVATE
     Source/app/OscControl.cpp
     Source/app/RemoteCommands.cpp
     Source/app/RemoteServer.cpp
+    Source/app/UpdateChecker.cpp
     Source/app/MidiControl.cpp
     Source/app/GlobalHotkeys.cpp
 
@@ -125,7 +126,6 @@ target_sources(OpenMix PRIVATE
     Source/creator/Recorder.cpp
     Source/creator/Soundboard.cpp
     Source/creator/MyinstantsClient.cpp
-    Source/creator/MediaPlayer.cpp
     Source/creator/MediaDecode.cpp
 
     # DSP (the rest is header-only)
@@ -139,11 +139,11 @@ target_sources(OpenMix PRIVATE
     Source/ui/Panels.cpp
     Source/ui/InsertRack.cpp
     Source/ui/SettingsPanel.cpp
+    Source/ui/UpdatePanel.cpp
     Source/ui/TrayIcon.cpp
     Source/ui/AnalyserPanel.cpp
     Source/ui/SoundboardPanel.cpp
     Source/ui/SoundboardBrowser.cpp
-    Source/ui/MediaPlayerPanel.cpp
     Source/ui/HotkeysPanel.cpp
     Source/ui/RoutingPanel.cpp)
 
@@ -187,6 +187,7 @@ if(OPENMIX_BUILD_TESTS)
         Source/app/GlobalHotkeys.cpp
         Source/app/Session.cpp
         Source/app/RemoteCommands.cpp
+        Source/app/UpdateChecker.cpp
         Source/app/MidiControl.cpp
         Source/engine/MixerEngine.cpp
         Source/engine/ChannelStrip.cpp
@@ -200,7 +201,6 @@ if(OPENMIX_BUILD_TESTS)
         Source/creator/Recorder.cpp
         Source/creator/Soundboard.cpp
         Source/creator/MyinstantsClient.cpp
-        Source/creator/MediaPlayer.cpp
         Source/creator/MediaDecode.cpp
         Source/dsp/Denoiser.cpp
         Source/ui/Widgets.cpp
@@ -223,7 +223,9 @@ if(OPENMIX_BUILD_TESTS)
         OPENMIX_VST2_ENABLED=${OPENMIX_VST2_HOST}
         JUCE_PLUGINHOST_LADSPA=0
         JUCE_PLUGINHOST_LV2=0
-        JUCE_USE_MP3AUDIOFORMAT=1)
+        JUCE_USE_MP3AUDIOFORMAT=1
+        JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:OpenMix,JUCE_PRODUCT_NAME>"
+        JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:OpenMix,JUCE_VERSION>")
     target_link_libraries(OpenMixAppTests PRIVATE
         juce::juce_audio_utils
         juce::juce_audio_processors
@@ -251,6 +253,8 @@ target_link_libraries(OpenMix
         mmdevapi            # ActivateAudioInterfaceAsync (per-app capture)
         avrt                # MMCSS thread priority for capture threads
         runtimeobject       # RoGetActivationFactory (per-app output device)
+        iphlpapi            # LAN IP discovery for phone remote link
+        ws2_32
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags

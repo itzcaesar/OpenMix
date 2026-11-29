@@ -25,8 +25,6 @@ Under it, the **source** picker:
 - **Windows output (loopback):** everything one output device plays,
   without a virtual cable. Devices OpenMix itself plays into are greyed
   out, because capturing them would feed the sound back into itself.
-- **Media player:** the built-in playlist player (see
-  [Media player](creator.md#media-player)).
 
 A source that is missing (unplugged, not running) gets a red edge on the
 picker and says why, never colour alone.
@@ -48,7 +46,7 @@ same controls.
 !!! note "Coming from VoiceMeeter Virtual Inputs?"
     Instead of separate driver-backed "Virtual Inputs" (`Voicemeeter Input`,
     `Voicemeeter AUX Input`), any OpenMix strip can pull **Application
-    audio**, **Windows output (loopback)** or **Media player** directly in
+    audio** or **Windows output (loopback)** directly in
     user mode. Windows 10 2004 and later support per-process and device
     loopback natively, so no virtual driver is needed for inputs. See
     [Windows and audio setup](getting-started.md#windows-and-audio-setup)
@@ -61,8 +59,9 @@ Space switches it on or off without opening the panel.
 
 - **NR** noise removal offers two choices. **RNNoise** is lightweight and
   adds about 20 ms at 48 kHz; other sample rates add about 1 ms for
-  resampling. **DeepFilterNet 3** is higher quality, uses more CPU and adds
-  about 100 ms at 48 kHz. Other strips are delayed to match. Its model is
+  resampling. **DeepFilterNet 3** is higher quality, uses more CPU and runs
+  on a background thread started on demand with a 40 ms (4-frame) worker lead
+  plus model lookahead. Other strips are delayed to match. Its model is
   not bundled: use **Download** in the NR panel for the verified official
   model, or **Install...** to import a local archive. OpenMix stores it in
   `%APPDATA%\OpenMix\Models`.
@@ -114,11 +113,13 @@ One row per active bus: a key with the bus's name and a level knob.
 ## 5. Voice pad
 
 **Voice pad** opens the strip's XY pad in a popup. Double-click or Home
-resets the puck.
+resets the puck. *Voice*, *Color*, *Space* and *Pan* keep independent DSP
+state and run persistently in series across mode switches (lit dots on the
+mode buttons show which modules are active; strip reset resets all four).
 
-- *Voice*: X = tone tilt from Lo (full) to Hi (bright), about +/-9 dB.
-  Y: the lower half adds presence and air, the upper half a doubler, with
-  a little reverb near the top.
+- *Voice*: X = 3-band constant-Q EQ tone tilt from Lo (full) to Hi (bright).
+  Y = the lower half boosts high-end brightness/presence (`10 kHz`), and the
+  upper half adds a mono-summed low-passed slapback echo (`20–40 ms`).
 - *Pan*: X = constant-power pan, Y = stereo width (100 to 200%).
 - *Color*: corners Warm, Bright, Radio and Close; the puck blends them.
 - *Space*: X = pan, Y = distance (quieter, darker, with early reflections).
