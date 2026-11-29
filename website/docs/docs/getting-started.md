@@ -97,10 +97,20 @@ these settings across your **Playback** and **Recording** devices:
     strip's source menu to move that app's direct sound onto an unused device
     (such as monitor HDMI audio or a spare virtual cable) so you don't hear it
     twice.
-  - *Whole-desktop capture (`Windows output (loopback)`):* Set Windows Default
-    Playback to an unused/dummy device, capture that device on a strip via
-    **Windows output (loopback)**, and send it to `A1` (your real headphones).
-    All Windows audio flows through OpenMix with no feedback.
+  - *Whole-desktop capture via virtual cable (`Virtual Cable`, until EV signing):*
+    Set Windows Default Playback to a virtual cable (`CABLE Input`), then pick
+    that cable on OpenMix's pinned **Virtual Cable** strip (under **Virtual
+    cable playback loopback** or **Virtual cable capture**) and route it to
+    `A1` (headphones) and your other buses. This strip is a workaround until
+    OpenMix can afford EV driver signing for [Phase 7](roadmap.md); if you also
+    output `B1` to a virtual mic for Discord/OBS, use a second virtual cable (or
+    an unused physical output for Virtual Cable) so `B1` does not feed back into
+    the same cable.
+  - *Whole-desktop capture via spare physical output (`Windows output (loopback)`):*
+    Set Windows Default Playback to an unused/dummy device (such as monitor HDMI
+    audio), capture that device on a strip via **Windows output (loopback)**,
+    and send it to `A1` (your real headphones). All Windows audio flows through
+    OpenMix with no feedback.
 - **Default Recording / Discord & OBS mic:** Point bus `B1` at a virtual
   cable's playback end (`CABLE Input`) and pick `CABLE Output` as the mic in
   Discord or OBS (or set `CABLE Output` as Windows Default Recording / Default

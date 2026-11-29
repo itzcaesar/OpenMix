@@ -1277,7 +1277,7 @@ namespace
             if (juce::isPositiveAndBelow (src, kNumStrips) && engine.getStrip (src).active.load())
             {
                 auto& s = engine.getStrip (src);
-                srcName = s.name.isNotEmpty() ? s.name : "Input " + juce::String (src + 1);
+                srcName = engine.getStripName (src);
                 srcDb = std::max (-80.0f, juce::Decibels::gainToDecibels (s.sidechainLevel.load(), -80.0f));
             }
 
@@ -2059,7 +2059,7 @@ ProcessorPanel::ProcessorPanel (MixerEngine& e, ProcessingParams& params, Proces
             {
                 auto& other = engine.getStrip (s);
                 if (other.active.load() && s != stripIndex)
-                    duckSource.addItem (other.name.isNotEmpty() ? other.name : "Input " + juce::String (s + 1), s + 2);
+                    duckSource.addItem (engine.getStripName (s), s + 2);
             }
             duckSource.setSelectedId (fx.duckSource.load() + 2, juce::dontSendNotification);
             if (duckSource.getSelectedId() == 0)

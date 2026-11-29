@@ -159,7 +159,7 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters)
             continue;
         juce::DynamicObject::Ptr o = new juce::DynamicObject();
         o->setProperty ("index", s + 1);
-        o->setProperty ("name", strip.name.isEmpty() ? juce::String ("Input ") + juce::String (s + 1) : strip.name);
+        o->setProperty ("name", engine.getStripName (s));
         o->setProperty ("faderDb", (double) strip.faderDb.load());
         o->setProperty ("gainDb", (double) strip.gainDb.load());
         o->setProperty ("mute", strip.mute.load());

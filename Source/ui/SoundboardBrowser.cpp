@@ -71,6 +71,9 @@ public:
         std::vector<int> targetPads;
         int row = -1;
         int targetPad = -1;
+        int targetPage = 1;
+        int rollbackPage = 1;
+        bool fromSearchInput = false;
     };
 
     WorkerThread (SoundboardBrowser& owner_, juce::File cacheDir_, std::atomic<std::uint64_t>& gen_, std::atomic<bool>& cancel_)
@@ -134,26 +137,57 @@ private:
             {
                 std::vector<MyinstantsSound> results;
                 juce::String error;
-                const bool ok = MyinstantsClient::fetchSoundsFromUrl (job.url, results, error, &cancelFlag);
+                int httpStatus = 0;
+                const bool ok = MyinstantsClient::fetchSoundsFromUrl (job.url, results, error, &cancelFlag, &httpStatus);
                 if (isStale (job.generation))
                     continue;
 
-                juce::MessageManager::callAsync ([safe, gen = job.generation, ok,
+                juce::MessageManager::callAsync ([safe, gen = job.generation, ok, httpStatus,
                                                   results = std::move (results), error,
-                                                  desc = job.description]() mutable
+                                                  url = job.url, desc = job.description,
+                                                  targetPage = job.targetPage,
+                                                  rollbackPage = job.rollbackPage,
+                                                  fromSearchInput = job.fromSearchInput]() mutable
                 {
                     if (safe == nullptr || gen != safe->jobGeneration.load (std::memory_order_acquire))
                         return;
                     safe->busy = false;
+                    const bool isInstantHeroUrl = url.containsIgnoreCase ("/en/instant/");
                     if (! ok)
                     {
+                        if (httpStatus == 404 && targetPage > 1 && ! safe->sounds.empty())
+                        {
+                            safe->currentPage = rollbackPage;
+                            safe->hasNextPage = false;
+                            safe->setStatus ("Reached the last page (Page " + juce::String (safe->currentPage) + ").");
+                            safe->updatePaginationControls();
+                            return;
+                        }
+
                         safe->sounds.clear();
                         safe->list.updateContent();
-                        safe->setStatus (error, true);
+                        safe->currentPage = 1;
+                        safe->hasNextPage = false;
+                        if (httpStatus == 404 && fromSearchInput && url.containsIgnoreCase ("/en/search/"))
+                            safe->setStatus ("No sounds found for " + desc + ".");
+                        else
+                            safe->setStatus (error, true);
                         safe->updatePaginationControls();
                         return;
                     }
+
+                    if (results.empty() && targetPage > 1 && ! safe->sounds.empty())
+                    {
+                        safe->currentPage = rollbackPage;
+                        safe->hasNextPage = false;
+                        safe->setStatus ("Reached the last page (Page " + juce::String (safe->currentPage) + ").");
+                        safe->updatePaginationControls();
+                        return;
+                    }
+
+                    safe->currentPage = targetPage;
                     safe->sounds = std::move (results);
+                    safe->hasNextPage = ! safe->sounds.empty() && ! isInstantHeroUrl;
                     safe->list.updateContent();
                     safe->list.scrollToEnsureRowIsOnscreen (0);
                     safe->setStatus (safe->sounds.empty()
@@ -620,14 +654,18 @@ void SoundboardBrowser::cancelActiveJob()
     busy = false;
 }
 
-void SoundboardBrowser::startFetchJob (const juce::String& url, const juce::String& description)
+void SoundboardBrowser::startFetchJob (const juce::String& url,
+                                       const juce::String& description,
+                                       int targetPage,
+                                       int rollbackPage,
+                                       bool fromSearchInput)
 {
     cancelActiveJob();
     cancelFlag.store (false, std::memory_order_release);
     const auto gen = jobGeneration.fetch_add (1, std::memory_order_acq_rel) + 1;
 
     busy = true;
-    setStatus ("Loading " + description + "...");
+    setStatus ("Loading " + description + (targetPage > 1 ? (" (Page " + juce::String (targetPage) + ")") : "") + "...");
     updatePaginationControls();
 
     WorkerThread::Job job;
@@ -635,6 +673,9 @@ void SoundboardBrowser::startFetchJob (const juce::String& url, const juce::Stri
     job.kind = JobKind::FetchUrl;
     job.url = url;
     job.description = description;
+    job.targetPage = targetPage;
+    job.rollbackPage = rollbackPage;
+    job.fromSearchInput = fromSearchInput;
     worker->submit (std::move (job));
 }
 
@@ -675,7 +716,8 @@ void SoundboardBrowser::startBatchFillJob (std::vector<MyinstantsSound> items, s
 
 void SoundboardBrowser::triggerFeedOrSearch (int newPage)
 {
-    currentPage = juce::jmax (1, newPage);
+    const int rollbackPage = juce::jmax (1, currentPage);
+    const int requestedPage = juce::jmax (1, newPage);
     previewingRow = -1;
     board.stopPreview();
 
@@ -683,7 +725,7 @@ void SoundboardBrowser::triggerFeedOrSearch (int newPage)
     if (usingSearchOrUrl && query.isNotEmpty())
     {
         bool directAudio = false;
-        const auto url = MyinstantsClient::resolveInputUrl (query, currentPage, directAudio);
+        const auto url = MyinstantsClient::resolveInputUrl (query, requestedPage, directAudio);
         if (url.isEmpty())
         {
             setStatus ("Enter a search query or an http(s):// Myinstants or MP3 URL.", true);
@@ -693,6 +735,8 @@ void SoundboardBrowser::triggerFeedOrSearch (int newPage)
         if (directAudio)
         {
             cancelActiveJob();
+            currentPage = 1;
+            hasNextPage = false;
             sounds.clear();
             sounds.push_back (MyinstantsClient::makeDirectSound (url));
             list.updateContent();
@@ -700,7 +744,7 @@ void SoundboardBrowser::triggerFeedOrSearch (int newPage)
             updatePaginationControls();
             return;
         }
-        startFetchJob (url, query);
+        startFetchJob (url, query, requestedPage, rollbackPage, true);
         return;
     }
 
@@ -714,12 +758,14 @@ void SoundboardBrowser::triggerFeedOrSearch (int newPage)
     const int feedIndex = juce::jlimit (0, (int) MyinstantsClient::getFeeds().size() - 1,
                                         feedBox.getSelectedId() - kFeedIdBase);
     const auto& feed = MyinstantsClient::getFeeds()[(size_t) feedIndex];
-    startFetchJob (MyinstantsClient::buildFeedUrl (feed.feed, currentPage), feed.label);
+    startFetchJob (MyinstantsClient::buildFeedUrl (feed.feed, requestedPage), feed.label, requestedPage, rollbackPage, false);
 }
 
 void SoundboardBrowser::loadLocalCacheFeed()
 {
     cancelActiveJob();
+    currentPage = 1;
+    hasNextPage = false;
     sounds = MyinstantsClient::listCachedSounds (cacheDir);
     list.updateContent();
     setStatus (sounds.empty()
@@ -926,7 +972,7 @@ void SoundboardBrowser::updatePaginationControls()
 {
     const bool onlinePaged = ! isDirectAudioResult && (usingSearchOrUrl || feedBox.getSelectedId() != kLocalCacheFeedId);
     prevPageButton.setEnabled (onlinePaged && currentPage > 1 && ! busy);
-    nextPageButton.setEnabled (onlinePaged && ! sounds.empty() && ! busy);
+    nextPageButton.setEnabled (onlinePaged && hasNextPage && ! sounds.empty() && ! busy);
     pageLabel.setText (onlinePaged ? ("Page " + juce::String (currentPage)) : "Local", juce::dontSendNotification);
     fillPageButton.setEnabled (! sounds.empty() && ! busy);
 }

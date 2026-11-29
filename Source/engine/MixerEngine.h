@@ -201,14 +201,19 @@ public:
     void undoAppRedirect (int strip);        // puts the app back on the Windows default output
     void undoAllAppRedirects();              // on shutdown
 
-    // Strips and buses on demand (message thread). addStrip returns the index or -1 if full.
+    // Strips and buses on demand (message thread). addStrip returns the index or -1 if full
+    // (only allocates regular user strips 0..kNumUserStrips-1; kVirtualCableStrip is reserved
+    // for the temporary virtual-cable workaround until EV driver signing is funded).
     int  addStrip();
     void removeStrip (int strip);            // clears it (plugins, source, settings) and hides it
+    void setVirtualCableStripActive (bool active);
     void addBus (int bus, bool virtualGroup = false);   // virtualGroup in a hardware slot = borrowed
     void removeBus (int bus);
     void setMonitorBus (int bus);            // -1 = none
     int  getNumActiveStrips() const;
+    int  getNumActiveUserStrips() const;
     int  getNumActiveBuses() const;
+    juce::String getStripName (int strip) const;
 
     void setBusOff (int bus);
     void setBusMainPair (int bus, int pair);

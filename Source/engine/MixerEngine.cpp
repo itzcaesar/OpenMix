@@ -168,6 +168,9 @@ MixerEngine::MixerEngine()
         s = std::make_unique<ChannelStrip>();
     for (int s = 0; s < kDefaultStrips; ++s)
         strips[(size_t) s]->active.store (true);
+    // Reserve the dedicated virtual-cable input strip (Workaround #1 until EV driver signing).
+    strips[(size_t) kVirtualCableStrip]->sourceType.store ((int) SourceType::None);
+    strips[(size_t) kVirtualCableStrip]->active.store (true);
 
     int pair = 0;
     for (int b = 0; b < kNumBuses; ++b)
@@ -205,7 +208,20 @@ void MixerEngine::setPluginSandboxEnabled (bool enabled)
 
 void MixerEngine::start (const juce::XmlElement* savedDeviceState)
 {
-    const auto error = deviceManager.initialise (8, 8, savedDeviceState, true);
+    juce::String error;
+    if (savedDeviceState != nullptr)
+    {
+        error = deviceManager.initialise (8, 8, savedDeviceState, false);
+    }
+    else
+    {
+        // Start with Output and Input set to <none> instead of auto-opening Windows default devices.
+        juce::XmlElement emptySetup ("DEVICESETUP");
+        emptySetup.setAttribute ("deviceType", "Windows Audio");
+        emptySetup.setAttribute ("audioOutputDeviceName", "");
+        emptySetup.setAttribute ("audioInputDeviceName", "");
+        error = deviceManager.initialise (8, 8, &emptySetup, false);
+    }
     if (error.isNotEmpty())
     {
         juce::Logger::writeToLog ("Audio device error: " + error);
@@ -422,7 +438,7 @@ void MixerEngine::undoAllAppRedirects()
 
 int MixerEngine::addStrip()
 {
-    for (int s = 0; s < kNumStrips; ++s)
+    for (int s = 0; s < kNumUserStrips; ++s)
     {
         auto& strip = getStrip (s);
         if (! strip.active.load())
@@ -441,6 +457,8 @@ void MixerEngine::removeStrip (int s)
     strip.active.store (false);
     undoAppRedirect (s);
     strip.resetToDefaults();
+    if (isReservedVirtualStrip (s))
+        strip.sourceType.store ((int) SourceType::None);
 
     if (talkbackStrip.load() == s)
     {
@@ -455,6 +473,24 @@ void MixerEngine::removeStrip (int s)
             other->fx.duckSource.store (-1);
             other->fx.duckOn.store (false);
         }
+}
+
+void MixerEngine::setVirtualCableStripActive (bool active)
+{
+    auto& strip = getStrip (kVirtualCableStrip);
+    if (active == strip.active.load())
+        return;
+
+    if (active)
+    {
+        strip.resetToDefaults();
+        strip.sourceType.store ((int) SourceType::None);
+        strip.active.store (true);
+    }
+    else
+    {
+        removeStrip (kVirtualCableStrip);
+    }
 }
 
 void MixerEngine::addBus (int b, bool virtualGroup)
@@ -561,6 +597,25 @@ int MixerEngine::getNumActiveStrips() const
     for (auto& s : strips)
         n += s->active.load() ? 1 : 0;
     return n;
+}
+
+int MixerEngine::getNumActiveUserStrips() const
+{
+    int n = 0;
+    for (int s = 0; s < kNumUserStrips; ++s)
+        n += strips[(size_t) s]->active.load() ? 1 : 0;
+    return n;
+}
+
+juce::String MixerEngine::getStripName (int strip) const
+{
+    if (! juce::isPositiveAndBelow (strip, kNumStrips))
+        return {};
+    const auto& custom = strips[(size_t) strip]->name;
+    if (custom.isNotEmpty())
+        return custom;
+    return isReservedVirtualStrip (strip) ? juce::String ("Virtual Cable")
+                                          : "Input " + juce::String (strip + 1);
 }
 
 int MixerEngine::getNumActiveBuses() const

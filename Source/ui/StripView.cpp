@@ -38,7 +38,7 @@ static juce::String hzText (double hz)
 StripView::StripView (MixerEngine& e, int i)
     : engine (e), strip (e.getStrip (i)), index (i),
       inserts (e, strip.inserts),
-      faderSection (strip.peakL, strip.peakR, strip.rmsL, strip.rmsR, "Input " + juce::String (i + 1))
+      faderSection (strip.peakL, strip.peakR, strip.rmsL, strip.rmsR, e.getStripName (i))
 {
     allStrips[(size_t) i] = this;
 
@@ -218,7 +218,9 @@ StripView::StripView (MixerEngine& e, int i)
 
     tape.onRename = [this] (const juce::String& text)
     {
-        strip.name = text == "Input " + juce::String (index + 1) ? juce::String() : text;
+        const auto defName = isReservedVirtualStrip (index) ? juce::String ("Virtual Cable")
+                                                            : "Input " + juce::String (index + 1);
+        strip.name = text == defName ? juce::String() : text;
         refreshFromStrip();
     };
     addAndMakeVisible (tape);
@@ -410,7 +412,7 @@ void StripView::pasteStrip()
 
 juce::String StripView::displayName() const
 {
-    return strip.name.isNotEmpty() ? strip.name : "Input " + juce::String (index + 1);
+    return engine.getStripName (index);
 }
 
 void StripView::refreshFromStrip()
@@ -702,7 +704,8 @@ void StripView::showStripMenu()
     menu.addItem (selected ? "Paste strip to the selected strips" : "Paste strip", stripClipboard != nullptr, false, [this] { pasteStrip(); });
 
     menu.addSeparator();
-    menu.addItem ("Remove strip...", engine.getNumActiveStrips() > 1, false, [this] { confirmRemove(); });
+    menu.addItem (isReservedVirtualStrip (index) ? "Hide Virtual Cable..." : "Remove strip...",
+                  engine.getNumActiveStrips() > 1, false, [this] { confirmRemove(); });
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (menuButton));
 }
@@ -710,10 +713,15 @@ void StripView::showStripMenu()
 void StripView::confirmRemove()
 {
     const auto name = displayName();
+    const bool reserved = isReservedVirtualStrip (index);
     juce::Component::SafePointer<StripView> safe (this);
     juce::AlertWindow::showAsync (
-        juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon).withTitle ("Remove " + name + "?")
-                .withMessage ("Its plugins, source and settings are cleared. This can't be undone.").withButton ("Remove", 1).withButton ("Cancel", 0).withAssociatedComponent (this),
+        juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon)
+                .withTitle ((reserved ? "Hide " : "Remove ") + name + "?")
+                .withMessage (reserved
+                    ? "Its plugins, virtual-cable source and settings are cleared. You can re-enable it anytime under Mixer > Virtual Cable strip."
+                    : "Its plugins, source and settings are cleared. This can't be undone.")
+                .withButton (reserved ? "Hide" : "Remove", 1).withButton ("Cancel", 0).withAssociatedComponent (this),
         [safe] (int result)
         {
             if (safe == nullptr || result != 1)
@@ -737,8 +745,8 @@ void StripView::updateSourceButton()
     switch ((SourceType) strip.sourceType.load())
     {
         case SourceType::None:
-            caption = "OFF";
-            text = "No input";
+            caption = isReservedVirtualStrip (index) ? "VCABLE" : "OFF";
+            text = isReservedVirtualStrip (index) ? "Pick virtual cable" : "No input";
             break;
 
         case SourceType::Main:
@@ -775,12 +783,68 @@ void StripView::updateSourceButton()
 
     sourceButton.setContent (caption, text, problem);
     sourceButton.setTitle (displayName() + " source: " + text);
+    if (isReservedVirtualStrip (index))
+        sourceButton.setTooltip ("Workaround #1 input reserved for a virtual audio cable (only until OpenMix can afford EV driver signing for Phase 7).");
+    else
+        sourceButton.setTooltip ({});
 }
 
 void StripView::showSourceMenu()
 {
     juce::PopupMenu menu;
     const auto current = (SourceType) strip.sourceType.load();
+
+    if (isReservedVirtualStrip (index))
+    {
+        menu.addSectionHeader ("Virtual cable input (until EV driver signing)");
+        menu.addItem ("No input", true, current == SourceType::None, [this]
+        {
+            engine.setStripSourceNone (index);
+            updateSourceButton();
+        });
+
+        // Workaround #1: Windows Default Playback -> virtual cable playback side -> loopback into OpenMix.
+        const auto own = engine.getOwnOutputDeviceNames();
+        int found = 0;
+        menu.addSectionHeader ("Virtual cable playback loopback (Workaround #1)");
+        for (const auto& d : listRenderDevices())
+        {
+            const juce::String id (d.id.c_str()), name (d.name.c_str());
+            if (! isVirtualCableDeviceName (name))
+                continue;
+            ++found;
+            const bool usedByOpenMix = own.contains (name);
+            menu.addItem (usedByOpenMix ? name + "  (OpenMix plays here: would feed back)" : name, ! usedByOpenMix,
+                          current == SourceType::Loopback && strip.loopbackId == id, [this, id, name]
+            {
+                juce::String error;
+                if (! engine.setStripSourceLoopback (index, id, name, error))
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't capture " + name, error);
+                updateSourceButton();
+            });
+        }
+
+        menu.addSectionHeader ("Virtual cable capture (Windows input)");
+        for (const auto& name : engine.getWindowsInputNames())
+        {
+            if (! isVirtualCableDeviceName (name))
+                continue;
+            ++found;
+            menu.addItem (name, true, current == SourceType::Device && strip.sourceDeviceName == name, [this, name]
+            {
+                juce::String error;
+                if (! engine.setStripSourceDevice (index, name, error))
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't open " + name, error);
+                updateSourceButton();
+            });
+        }
+
+        if (found == 0)
+            menu.addItem ("No virtual cable found. Install VB-Audio Virtual Cable (until EV signing).", false, false, nullptr);
+
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (sourceButton).withMinimumWidth (sourceButton.getWidth()));
+        return;
+    }
 
     menu.addItem ("No input", true, current == SourceType::None, [this]
     {
@@ -906,7 +970,9 @@ void StripView::paint (juce::Graphics& g)
     const auto& t = Theme::p();
     Theme::drawFaceplate (g, getLocalBounds().toFloat());
 
-    Theme::drawLegend (g, "Input " + juce::String (index + 1), inputLegend, juce::Justification::centred);
+    Theme::drawLegend (g, isReservedVirtualStrip (index) ? juce::String ("Virtual Cable")
+                                                         : "Input " + juce::String (index + 1),
+                       inputLegend, juce::Justification::centred);
     Theme::drawLegend (g, "Processing", processLegend, juce::Justification::centred);
     Theme::drawLegend (g, "Insert", insertsLegend, juce::Justification::centred);
     Theme::drawLegend (g, "Sends", sendsLegend, juce::Justification::centred);

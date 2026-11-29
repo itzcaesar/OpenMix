@@ -36,8 +36,8 @@ void RoutingPanel::rebuild()
         if (engine.getStrip (s).active.load())
         {
             rows.push_back (s);
-            const auto& name = engine.getStrip (s).name;
-            rowNames.push_back (name.isNotEmpty() ? name : "Input " + juce::String (s + 1));
+            const auto name = engine.getStripName (s);
+            rowNames.push_back (name);
             layoutKey << "s" << s << name;
         }
     for (int b : engine.getBusDisplayOrder())

@@ -972,6 +972,27 @@ int main (int argc, char** argv)
                "direct audio URL resolution failed");
         CHECK (MyinstantsClient::resolveInputUrl ("file:///C:/Windows/win.ini", 1, direct).isEmpty(),
                "unsafe scheme should be rejected");
+        CHECK (MyinstantsClient::buildFeedUrl (MyinstantsClient::Feed::Trending, 1)
+               == "https://www.myinstants.com/en/index/us/",
+               "trending page 1 URL mismatch");
+        CHECK (MyinstantsClient::buildFeedUrl (MyinstantsClient::Feed::Trending, 2)
+               == "https://www.myinstants.com/en/trending/us/?page=2",
+               "trending page 2 URL mismatch");
+        CHECK (MyinstantsClient::buildFeedUrl (MyinstantsClient::Feed::AnimeAndManga, 2)
+               == "https://www.myinstants.com/en/categories/anime%20&%20manga/?page=2",
+               "anime feed page 2 URL mismatch");
+        CHECK (MyinstantsClient::resolveRedirectUrl ("https://www.myinstants.com/en/index/us/?page=2",
+                                                      "/en/trending/us/?page=2")
+               == "https://www.myinstants.com/en/trending/us/?page=2",
+               "root-relative redirect with query string mangled");
+        CHECK (MyinstantsClient::resolveRedirectUrl ("https://www.myinstants.com/a/b",
+                                                      "//cdn.myinstants.com/s.mp3")
+               == "https://cdn.myinstants.com/s.mp3",
+               "protocol-relative redirect resolution failed");
+        CHECK (MyinstantsClient::resolveRedirectUrl ("https://www.myinstants.com/en/search/?name=vine",
+                                                      "?name=vine&page=2")
+               == "https://www.myinstants.com/en/search/?name=vine&page=2",
+               "query-relative redirect resolution failed");
 
         const auto tmpCache = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("openmix-cache-test");
         tmpCache.deleteRecursively();
@@ -1066,6 +1087,36 @@ int main (int argc, char** argv)
             findersOk = findersOk && qr.isDark (i, 0) && qr.isDark (0, i) && qr.isDark (qr.size - 1 - i, 0) && qr.isDark (0, qr.size - 1 - i);
         findersOk = findersOk && qr.isDark (3, 3) && ! qr.isDark (1, 1) && qr.isDark (8, qr.size - 8);
         CHECK (findersOk, "QR finder / dark module pattern malformed");
+    });
+
+    run ("Reserved virtual-cable strip: isolated from + Strip, persists active/hidden state", []
+    {
+        MixerEngine engine;
+        CHECK (engine.getStrip (kVirtualCableStrip).active.load(), "reserved virtual-cable strip should start active");
+        CHECK (engine.getStrip (kVirtualCableStrip).sourceType.load() == (int) SourceType::None, "reserved strip should start with SourceType::None");
+        CHECK (engine.getStripName (kVirtualCableStrip) == "Virtual Cable", "reserved strip default name mismatch");
+
+        // Fill all 8 regular user strips; addStrip() must never steal kVirtualCableStrip.
+        engine.setVirtualCableStripActive (false);
+        CHECK (! engine.getStrip (kVirtualCableStrip).active.load(), "virtual-cable strip should deactivate");
+        for (int i = 0; i < kNumUserStrips; ++i)
+            engine.addStrip();
+        CHECK (engine.getNumActiveUserStrips() == kNumUserStrips, "expected all 8 user strips active");
+        CHECK (engine.addStrip() == -1, "addStrip must return -1 when user strips are full, even if reserved strip is off");
+        CHECK (! engine.getStrip (kVirtualCableStrip).active.load(), "addStrip must not activate kVirtualCableStrip");
+
+        // Re-enable and verify session round-trip when hidden vs shown.
+        engine.setVirtualCableStripActive (true);
+        CHECK (engine.getStrip (kVirtualCableStrip).active.load(), "virtual-cable strip should reactivate");
+        CHECK (isVirtualCableDeviceName ("CABLE Input (VB-Audio Virtual Cable)") && ! isVirtualCableDeviceName ("Realtek Speakers"),
+               "virtual cable detection mismatch");
+
+        // Fresh startup with no saved device state leaves output and input set to <none> (empty).
+        engine.start (nullptr);
+        const auto setup = engine.getDeviceManager().getAudioDeviceSetup();
+        CHECK (setup.outputDeviceName.isEmpty() && setup.inputDeviceName.isEmpty(),
+               "fresh start should keep output and input at <none>, got out='%s' in='%s'",
+               setup.outputDeviceName.toRawUTF8(), setup.inputDeviceName.toRawUTF8());
     });
 
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);

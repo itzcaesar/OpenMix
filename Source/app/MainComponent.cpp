@@ -58,7 +58,7 @@ ConsoleContent::ConsoleContent (MixerEngine& e) : soundboard (e), engine (e)
     addStripButton.setButtonText ("+ Strip");
     addBusButton.setButtonText ("+ Bus");
     addStripButton.setTitle ("Add input strip");
-    addStripButton.setTooltip ("Add an input strip (up to " + juce::String (kNumStrips) + ").");
+    addStripButton.setTooltip ("Add an input strip (up to " + juce::String (kNumUserStrips) + ").");
     addStripButton.onClick = [this]
     {
         if (engine.addStrip() >= 0)
@@ -141,7 +141,7 @@ void ConsoleContent::relayout()
     }
 
     soundboard.refresh();   // its send keys follow the active buses
-    addStripButton.setVisible (engine.getNumActiveStrips() < kNumStrips);
+    addStripButton.setVisible (engine.getNumActiveUserStrips() < kNumUserStrips);
     addBusButton.setVisible (engine.getNumActiveBuses() < kNumBuses);
 
     if (onSizeChanged)
@@ -152,14 +152,17 @@ void ConsoleContent::relayout()
 
 int ConsoleContent::minimumWidth() const
 {
-    const int ns = juce::jmax (1, engine.getNumActiveStrips());
+    const bool hasVirtualStrip = engine.getStrip (kVirtualCableStrip).active.load();
+    const int nUser = engine.getNumActiveUserStrips();
+    const int ns = juce::jmax (1, nUser + (hasVirtualStrip ? 1 : 0));
+    const int inputGroupGap = (hasVirtualStrip && nUser > 0) ? groupGap() : 0;
     const int nb = juce::jmax (1, engine.getNumActiveBuses());
     int nA = 0, nB = 0;
     for (int b = 0; b < kNumBuses; ++b)
         if (engine.getBus (b).active.load())
             (engine.isVirtualBus (b) ? nB : nA)++;
     const int gap = (nA > 0 && nB > 0) ? groupGap() : 0;
-    const int desk = ns * StripView::minWidth() + (ns - 1) * stripGap()
+    const int desk = ns * StripView::minWidth() + (ns - 1) * stripGap() + inputGroupGap
                    + sectionGap()
                    + juce::jmax (nb * BusView::minWidth() + (nb - 1) * stripGap() + gap, 150);
     return consolePad() * 2 + (soundboard.isVisible() ? juce::jmax (desk, SoundboardPanel::minWidth) : desk);
@@ -167,15 +170,25 @@ int ConsoleContent::minimumWidth() const
 
 void ConsoleContent::paint (juce::Graphics& g)
 {
-    Theme::drawLegend (g, "Inputs", inputsLegend);
+    if (! virtualStripLegend.isEmpty())
+        Theme::drawLegend (g, "Virtual Cable", virtualStripLegend);
+    if (! inputsLegend.isEmpty())
+        Theme::drawLegend (g, "Inputs", inputsLegend);
     if (! hardwareLegend.isEmpty())
         Theme::drawLegend (g, "Hardware", hardwareLegend);
     if (! virtualLegend.isEmpty())
         Theme::drawLegend (g, "Virtual", virtualLegend);
 
+    // Divider between the pinned virtual-cable strip and the regular input strips.
+    if (inputGroupDividerX > 0)
+    {
+        g.setColour (Theme::p().line);
+        g.fillRect (inputGroupDividerX, groupDividerTop, 1, groupDividerBottom - groupDividerTop);
+    }
+
     // Divider between the input channels and the master section, as on a desk.
     g.setColour (Theme::p().line);
-    g.fillRect (dividerX, inputsLegend.getBottom(), 1, deskBottom - inputsLegend.getBottom());
+    g.fillRect (dividerX, groupDividerTop, 1, deskBottom - groupDividerTop);
 
     // Divider between the Hardware and Virtual bus groups.
     if (groupDividerX > 0)
@@ -189,7 +202,13 @@ void ConsoleContent::resized()
 {
     auto r = getLocalBounds().reduced (consolePad(), 0).withTrimmedBottom (consolePad());
 
-    const int ns = juce::jmax (1, engine.getNumActiveStrips());
+    const bool hasVirtualStrip = strips[(size_t) kVirtualCableStrip]->isVisible();
+    int nUser = 0;
+    for (int s = 0; s < kNumUserStrips; ++s)
+        if (strips[(size_t) s]->isVisible())
+            ++nUser;
+    const int ns = juce::jmax (1, nUser + (hasVirtualStrip ? 1 : 0));
+    const int inputGroupGap = (hasVirtualStrip && nUser > 0) ? groupGap() : 0;
     const int nb = juce::jmax (1, engine.getNumActiveBuses());
     constexpr int soundW = 0;   // the soundboard is a bar below the desk, not a column
 
@@ -202,12 +221,14 @@ void ConsoleContent::resized()
             (engine.isVirtualBus (b) ? nB : nA)++;
     const int busGroupGap = (nA > 0 && nB > 0) ? groupGap() : 0;
 
-    const int avail = r.getWidth() - sectionGap() - soundW - (ns - 1) * stripGap() - (nb - 1) * stripGap() - busGroupGap;
+    const int avail = r.getWidth() - sectionGap() - soundW - (ns - 1) * stripGap() - inputGroupGap - (nb - 1) * stripGap() - busGroupGap;
     const int unit = avail / (ns + nb);
     const int stripW = juce::jlimit (StripView::minWidth(), StripView::maxWidth(), unit);
     const int busW = juce::jlimit (BusView::minWidth(), BusView::maxWidth(), (avail - ns * stripW) / nb);
 
-    const int inputsW = ns * stripW + (ns - 1) * stripGap();
+    const int virtualStripW = hasVirtualStrip ? stripW : 0;
+    const int userStripsW = nUser > 0 ? nUser * stripW + (nUser - 1) * stripGap() : 0;
+    const int inputsW = virtualStripW + inputGroupGap + userStripsW;
     const int outputsW = juce::jmax (nb * busW + (nb - 1) * stripGap() + busGroupGap, 150);
     const int deskW = inputsW + sectionGap() + soundW + outputsW;
     r = r.withSizeKeepingCentre (juce::jmin (r.getWidth(), juce::jmax (deskW, soundboard.isVisible() ? SoundboardPanel::minWidth : 0)),
@@ -222,27 +243,48 @@ void ConsoleContent::resized()
     deskBottom = r.getBottom();
     r = r.withSizeKeepingCentre (juce::jmin (r.getWidth(), deskW), r.getHeight());
 
-    // Section legends, with the add buttons at their right end. The bus row's group
-    // labels sit over their own group's columns (HARDWARE over A, VIRTUAL over B).
+    // Section legends, with the add buttons at their right end. The pinned virtual-cable
+    // strip sits on the far left with its own legend; Inputs + "+ Strip" sit to its right.
     auto legends = r.removeFromTop (30);
-    inputsLegend = legends.removeFromLeft (inputsW);
+    auto allInputsLegend = legends.removeFromLeft (inputsW);
+    virtualStripLegend = hasVirtualStrip ? allInputsLegend.removeFromLeft (virtualStripW) : juce::Rectangle<int>();
+    if (inputGroupGap > 0)
+        allInputsLegend.removeFromLeft (inputGroupGap);
+    inputsLegend = nUser > 0 ? allInputsLegend : juce::Rectangle<int>();
     legends.removeFromLeft (sectionGap());
     outputsLegend = legends;
-    addStripButton.setBounds (inputsLegend.withTrimmedLeft (inputsLegend.getWidth() - 72).withSizeKeepingCentre (72, 22));
+    const auto stripBtnArea = ! inputsLegend.isEmpty() ? inputsLegend : virtualStripLegend;
+    addStripButton.setBounds (stripBtnArea.withTrimmedLeft (juce::jmax (0, stripBtnArea.getWidth() - 72))
+                                          .withSizeKeepingCentre (juce::jmin (72, stripBtnArea.getWidth()), 22));
     addBusButton.setBounds (outputsLegend.withTrimmedLeft (outputsLegend.getWidth() - 64).withSizeKeepingCentre (64, 22));
 
     const int aW = nA > 0 ? nA * busW + (nA - 1) * stripGap() : 0;
     const int bW = nB > 0 ? nB * busW + (nB - 1) * stripGap() : 0;
     hardwareLegend = nA > 0 ? outputsLegend.withWidth (aW) : juce::Rectangle<int>();
     virtualLegend = nB > 0 ? outputsLegend.withTrimmedLeft (aW + busGroupGap).withWidth (bW) : juce::Rectangle<int>();
-    groupDividerTop = inputsLegend.getBottom();
+    groupDividerTop = legends.getBottom();
 
     // One fader bay for every column: faders, meters and mute rows line up across the desk,
     // whatever sits above them.
     const int bayHeight = juce::jlimit (250, 380, (int) (r.getHeight() * 0.44f));
     const int bayTop = r.getHeight() - bayHeight;
 
-    for (int s = 0; s < kNumStrips; ++s)
+    // Pinned temporary virtual-cable strip on the far left, separated from regular inputs.
+    inputGroupDividerX = 0;
+    if (hasVirtualStrip)
+    {
+        auto* vs = strips[(size_t) kVirtualCableStrip].get();
+        vs->setBayTop (bayTop);
+        vs->setBounds (r.removeFromLeft (stripW));
+        r.removeFromLeft (stripGap());
+        if (inputGroupGap > 0)
+        {
+            inputGroupDividerX = r.getX() + (inputGroupGap - stripGap()) / 2;
+            r.removeFromLeft (inputGroupGap);
+        }
+    }
+
+    for (int s = 0; s < kNumUserStrips; ++s)
     {
         if (! strips[(size_t) s]->isVisible())
             continue;
@@ -478,6 +520,11 @@ MainComponent::MainComponent()
         restoreMarker.create();
         Session::apply (*session, engine, ! safeMode);
         restoreMarker.deleteFile();
+
+        // First launch after adding the temporary reserved virtual-cable strip: show it unless the
+        // user has already saved a session that knows about it (and could have chosen to hide it).
+        if (! session->getBoolAttribute ("virtualCableMigrated", false))
+            engine.setVirtualCableStripActive (true);
     }
 
     if (safeMode)
@@ -492,8 +539,13 @@ MainComponent::MainComponent()
     if (firstRun)
     {
         const int numInputs = engine.getActiveInputNames().size();
-        for (int s = 0; s < kNumStrips; ++s)
-            engine.getStrip (s).inputChannel.store (s < numInputs ? s : -1);
+        for (int s = 0; s < kNumUserStrips; ++s)
+        {
+            if (s < numInputs)
+                engine.getStrip (s).inputChannel.store (s);
+            else
+                engine.setStripSourceNone (s);
+        }
     }
 
     setFocusContainerType (FocusContainerType::keyboardFocusContainer);
@@ -882,9 +934,13 @@ private:
             btn->onClick = [this, typeName]
             {
                 lastError.clear();
-                dm.setCurrentAudioDeviceType (typeName, true);
+                dm.setCurrentAudioDeviceType (typeName, false);
                 if (auto* dt = dm.getCurrentDeviceTypeObject())
                     dt->scanForDevices();
+                auto s = dm.getAudioDeviceSetup();
+                s.outputDeviceName.clear();
+                s.inputDeviceName.clear();
+                dm.setAudioDeviceSetup (s, false);
                 rebuildFromDevice();
             };
             content.addAndMakeVisible (*btn);
@@ -1635,7 +1691,7 @@ void MainComponent::timerCallback()
             continue;
         }
         if (++silent == 300)
-            showNote ((strip.name.isNotEmpty() ? strip.name : "Input " + juce::String (s + 1))
+            showNote (engine.getStripName (s)
                       + " has had no signal for 10 seconds. Check the cable, the device's mute switch"
                         " or Windows microphone privacy.");
     }
@@ -2033,10 +2089,7 @@ juce::StringArray MainComponent::stripNames() const
 {
     juce::StringArray names;
     for (int s = 0; s < kNumStrips; ++s)
-    {
-        const auto& n = const_cast<MixerEngine&> (engine).getStrip (s).name;
-        names.add (n.isNotEmpty() ? n : "Input " + juce::String (s + 1));
-    }
+        names.add (const_cast<MixerEngine&> (engine).getStripName (s));
     return names;
 }
 
@@ -2483,7 +2536,13 @@ void MainComponent::showRouting()
 void MainComponent::showMixerMenu()
 {
     juce::PopupMenu menu;
-    menu.addItem ("Add strip", engine.getNumActiveStrips() < kNumStrips, false, [this] { console->addStrip(); });
+    menu.addItem ("Add strip", engine.getNumActiveUserStrips() < kNumUserStrips, false, [this] { console->addStrip(); });
+    menu.addItem ("Virtual Cable strip", true, engine.getStrip (kVirtualCableStrip).active.load(), [this]
+    {
+        engine.setVirtualCableStripActive (! engine.getStrip (kVirtualCableStrip).active.load());
+        console->relayout();
+        Session::save (engine);
+    });
     menu.addItem ("Add bus...", engine.getNumActiveBuses() < kNumBuses, false, [this] { console->addBus(); });
     menu.addItem ("Routing matrix...", [this] { showRouting(); });
     menu.addItem ("Solo before the fader (PFL)", true, engine.soloPreFader.load(), [this]
