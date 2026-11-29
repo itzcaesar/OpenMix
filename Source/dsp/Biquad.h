@@ -31,6 +31,25 @@ struct Biquad
              1.0 + alpha / A, -2.0 * cw, 1.0 - alpha / A);
     }
 
+    // Symmetric constant-Q peaking EQ (bilinear transform with A = 10^(dB/20) scaling
+    // the numerator bandpass term on boost and the denominator term on cut).
+    void setSymmetricPeak (double fs, double freq, double q, double gainDb) noexcept
+    {
+        const double rate = fs > 0.0 ? fs : 48000.0;
+        const double f = std::clamp (freq, 10.0, rate * 0.45);
+        const double A = std::pow (10.0, gainDb / 20.0);
+        const double k = std::tan (std::numbers::pi * f / rate);
+        const double k2 = k * k;
+        const double kq = k / std::max (0.1, q);
+
+        const double nb0 = 1.0 + (A < 1.0 ? kq : kq * A) + k2;
+        const double nb2 = 1.0 - (A < 1.0 ? kq : kq * A) + k2;
+        const double na0 = 1.0 + (A < 1.0 ? kq / A : kq) + k2;
+        const double na2 = 1.0 - (A < 1.0 ? kq / A : kq) + k2;
+        const double b1a1 = 2.0 * (k2 - 1.0);
+        set (nb0, b1a1, nb2, na0, b1a1, na2);
+    }
+
     void setLowShelf (double fs, double freq, double gainDb, double q = 0.707) noexcept
     {
         const double rate = fs > 0.0 ? fs : 48000.0;

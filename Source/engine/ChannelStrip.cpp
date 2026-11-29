@@ -83,9 +83,7 @@ void ChannelStrip::resetToDefaults()
         sendDb[b].store (0.0f);
         sendPre[b].store (false);
     }
-    pad.x.store (0.0f);
-    pad.y.store (-1.0f);
-    pad.mode.store (VoicePadParams::Voice);
+    pad.reset();
 
     fx.denoiseOn.store (false);  fx.denoiseAmount.store (1.0f); fx.denoiseModel.store (0);
     fx.gateOn.store (false);     fx.gateThresholdDb.store (-50.0f); fx.gateRangeDb.store (-40.0f);

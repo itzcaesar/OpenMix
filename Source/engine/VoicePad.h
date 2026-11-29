@@ -63,14 +63,36 @@ struct VoicePadParams
             y.store (cy);
         }
     }
+
+    bool isModeActive (int m) const noexcept
+    {
+        if (! juce::isPositiveAndBelow (m, numModes))
+            return false;
+        return std::abs (modeX[(size_t) m].load()) > 1.0e-3f
+            || modeY[(size_t) m].load() > -1.0f + 1.0e-3f;
+    }
+
+    void reset() noexcept
+    {
+        for (int i = 0; i < numModes; ++i)
+        {
+            modeX[(size_t) i].store (0.0f);
+            modeY[(size_t) i].store (-1.0f);
+        }
+        x.store (0.0f);
+        y.store (-1.0f);
+        mode.store (Voice);
+    }
 };
 
-// Voice mode: X = tone tilt (Lo <-> Hi, about +/-9 dB). Y: the lower half adds presence
-//             and air, the upper half adds a doubler and then a small reverb.
+// All four modules run persistently in series (Voice -> Color -> Space -> Pan) using each
+// module's saved (modeX, modeY); switching tabs only changes which pad the UI edits.
+// Voice mode: X = tone tilt (Lo <-> Hi: 80 Hz +/-18 dB, 1 kHz -/+12 dB).
+//             Y lower half = brightness (10 kHz 0..+12 dB); upper half = low-passed echo (20..40 ms, up to 0.45 mix).
 // Pan mode:   X = constant-power pan,     Y = stereo width (100% .. 200%).
 // Color mode: the four corners are voice characters (warm, bright, radio, close mic);
-//             the puck blends between them.
-// Space mode: X = pan, Y = distance (quieter, darker, more short room reflections).
+//             the puck blends between them (transparent at home).
+// Space mode: X = pan, Y = distance (quieter, darker, more short room reflections; transparent at home).
 class VoicePadProcessor
 {
 public:
@@ -81,25 +103,37 @@ public:
     void process (juce::AudioBuffer<float>& stereo, int numSamples) noexcept;
 
 private:
-    void updateFilters (float x, float y01) noexcept;
-    void updateColor (float x, float y01) noexcept;
-    void updateSpace (float y01) noexcept;
+    void updateVoiceFilters (float x, float y01) noexcept;
+    void updateColorFilters (float x, float y01) noexcept;
+    void updateSpaceFilter (float y01) noexcept;
 
     VoicePadParams& params;
     double fs = 48000.0;
 
-    juce::SmoothedValue<float> smX, smY;
-    float lastX = 99.0f, lastY = 99.0f;
-    Biquad lowShelf, highShelf, presence, midPeak;
-    int lastMode = -1;
+    // Voice module state
+    juce::SmoothedValue<float> smVoiceX, smVoiceY;
+    float lastVoiceX = 99.0f, lastVoiceY = 99.0f;
+    Biquad voiceLow, voiceMid, voiceHigh;
+    std::vector<float> voiceEchoBuf;
+    int voiceWritePos = 0;
+    float voiceEchoLp = 0.0f;
+    int voiceEchoCurDelay = 0;
+    int voiceEchoSlewTick = 0;
 
-    std::vector<float> delayL, delayR;
-    int writePos = 0, delaySamplesL = 0, delaySamplesR = 0;
+    // Color module state
+    juce::SmoothedValue<float> smColorX, smColorY, smColorMix;
+    float lastColorX = 99.0f, lastColorY = 99.0f;
+    Biquad colorLow, colorMid, colorPres, colorHigh;
 
-    // Voice mode doubler: a short, slowly modulated copy per side.
-    std::vector<float> dblL, dblR;
-    int dblPos = 0;
-    float lfoPhase = 0.0f;
+    // Space module state
+    juce::SmoothedValue<float> smSpaceX, smSpaceY, smSpaceMix;
+    float lastSpaceY = 99.0f;
+    Biquad spaceDark;
+    std::vector<float> spaceDelayL, spaceDelayR;
+    int spaceWritePos = 0;
+
+    // Pan module state
+    juce::SmoothedValue<float> smPanX, smPanY;
 };
 
 class VoicePadComponent : public juce::Component, public juce::SettableTooltipClient
@@ -110,6 +144,7 @@ public:
     VoicePadComponent (VoicePadParams& p, const juce::String& ownerName);
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
