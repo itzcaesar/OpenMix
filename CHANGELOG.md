@@ -4,6 +4,20 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.1] - 2026-11-29
+
+### Changed
+
+- **Voice pad (`Voice` mode):** replaced the custom shelf/doubler chain with a
+  3-band symmetric constant-Q peaking EQ (`80 Hz` ±18 dB, `1000 Hz` ∓12 dB for
+  Lo/Hi tilt, `10000 Hz` 0..+12 dB for lower-half brightness) followed by a
+  mono-summed low-passed slapback echo (`20–40 ms`, up to `0.45` wet) in the
+  upper half.
+- **Persistent stacked Voice pad modules:** `Voice`, `Color`, `Space`, and `Pan`
+  now keep independent DSP state and run persistently in series across tab
+  switches, with active indicator dots on the mode buttons and full reset on
+  strip reset.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added

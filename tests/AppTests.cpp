@@ -72,7 +72,7 @@ int main (int argc, char** argv)
                "Pan position was not saved");
     });
 
-    run ("VoicePad: Voice mode tilts Lo/Hi, lifts presence, and the top doubles", []
+    run ("VoicePad: Voice mode matches Voice Color Panel EQ and slapback echo", []
     {
         // RMS of a sine after 0.5 s through the pad at (x, y).
         auto rms = [] (float x, float y, double hz)
@@ -93,11 +93,62 @@ int main (int argc, char** argv)
             pad.process (buf, n);
             return buf.getRMSLevel (0, n / 2, n / 2);
         };
-        const float flat100 = rms (0, -1, 100), flat8k = rms (0, -1, 8000), flat3k = rms (0, -1, 3000);
-        CHECK (rms (-1, -1, 100) > flat100 * 2.0f, "Lo should boost the lows by several dB");
-        CHECK (rms (1, -1, 8000) > flat8k * 2.0f, "Hi should boost the highs by several dB");
-        CHECK (rms (0, 0, 3000) > flat3k * 1.5f, "the middle of Y should lift presence");
-        CHECK (std::abs (rms (0, 1, 300) - rms (0, 0, 300)) > 0.005f, "the top should add the doubler");
+        const float flat80 = rms (0, -1, 80), flat1k = rms (0, -1, 1000), flat10k = rms (0, -1, 10000);
+        CHECK (rms (-1, -1, 80) > flat80 * 5.0f, "Lo should boost 80 Hz by +18 dB");
+        CHECK (rms (-1, -1, 1000) < flat1k * 0.4f, "Lo should cut 1 kHz by -12 dB");
+        CHECK (rms (1, -1, 80) < flat80 * 0.2f, "Hi should cut 80 Hz by -18 dB");
+        CHECK (rms (1, -1, 1000) > flat1k * 2.5f, "Hi should boost 1 kHz (+12 dB peak minus 80 Hz -18 dB skirt = +9.4 dB)");
+        CHECK (rms (0, 0, 10000) > flat10k * 3.0f, "middle Y should lift 10 kHz brightness by +12 dB");
+        CHECK (std::abs (rms (0, 1, 300) - rms (0, 0, 300)) > 0.02f, "top Y should add the slapback echo");
+    });
+
+    run ("VoicePad: all modules persist and stack across tab switches, home stays transparent", []
+    {
+        VoicePadParams params;
+        params.setModeAndSync (VoicePadParams::Voice);
+        params.setPosition (-1.0f, -1.0f);   // Lo: +18 dB at 80 Hz
+
+        params.setModeAndSync (VoicePadParams::Pan);
+        params.setPosition (1.0f, -1.0f);    // Hard right: L silent, R boosted
+
+        params.setModeAndSync (VoicePadParams::Color);
+        params.setPosition (-1.0f, 1.0f);    // Radio: cuts 80 Hz / 8 kHz, boosts 1.5 kHz
+
+        // Switch UI tab to Space (left at home), then verify Voice + Color + Pan still all apply.
+        params.setModeAndSync (VoicePadParams::Space);
+        CHECK (params.isModeActive (VoicePadParams::Voice)
+            && params.isModeActive (VoicePadParams::Pan)
+            && params.isModeActive (VoicePadParams::Color)
+            && ! params.isModeActive (VoicePadParams::Space),
+               "isModeActive should reflect each saved module independently");
+
+        VoicePadProcessor pad (params);
+        const double fs = 48000.0;
+        const int n = 24000;
+        pad.prepare (fs, n);
+        juce::AudioBuffer<float> buf (2, n);
+        for (int i = 0; i < n; ++i)
+        {
+            const float s = 0.25f * (float) std::sin (juce::MathConstants<double>::twoPi * 80.0 * i / fs);
+            buf.setSample (0, i, s);
+            buf.setSample (1, i, s);
+        }
+        pad.process (buf, n);
+        const float rmsL = buf.getRMSLevel (0, n / 2, n / 2);
+        const float rmsR = buf.getRMSLevel (1, n / 2, n / 2);
+        CHECK (rmsL < 1.0e-4f, "Pan hard-right should persist after switching to Space tab");
+        CHECK (rmsR > 0.25f, "Voice Lo (+18 dB) and Color Radio (-12 dB) should stack on right channel");
+
+        // All modules at home must preserve stereo L != R without collapsing to mono.
+        VoicePadParams homeParams;
+        VoicePadProcessor homePad (homeParams);
+        homePad.prepare (fs, 1024);
+        juce::AudioBuffer<float> stereoTest (2, 1024);
+        stereoTest.clear();
+        for (int i = 0; i < 1024; ++i)
+            stereoTest.setSample (0, i, 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 440.0 * i / fs));
+        homePad.process (stereoTest, 1024);
+        CHECK (stereoTest.getRMSLevel (1, 0, 1024) < 1.0e-6f, "home pads must not leak L into R");
     });
 
     run ("RemoteCommands: validation, displayName, and soundboardNames", []
