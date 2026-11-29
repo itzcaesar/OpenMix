@@ -15,9 +15,10 @@ The full design direction lives in the repo at `docs/DESIGN.md`.
   buttons. The header is also the title bar: drag it to move the window,
   double-click it to maximise or restore.
 - **Desk:** input strips on the left, then the buses, grouped
-  **HARDWARE** (A1 to A3) and **VIRTUAL** (B1 to B3) with a divider
-  between the groups.
-- **Soundboard:** a bar under the desk (View > Soundboard).
+  **HARDWARE** (A1 to A4) and **VIRTUAL** (B1 to B4, up to 8 buses total) with
+  a divider between the groups.
+- **Soundboard:** a bar under the desk (View > Soundboard; browse online
+  clips via View > Soundboard browser...).
 - **Bottom bar:** LIVE, the engine's own CPU%, plugin scanning and
   recording progress, a lamp for each remote you switched on (OSC, phone,
   MIDI), and on the right the audio device, sample rate, buffer, latency
@@ -38,8 +39,7 @@ plugins, and sources and devices, are not undone.
 - **Setup:** audio device; **Restart audio engine** (Ctrl+R) reopens the
   main device and every extra device; **Auto restart audio engine** does it
   by itself when the main device stops, or whenever any device is plugged
-  in or removed; **Release media file** stops the media player and lets go
-  of its file. **Load settings** and **Save settings** use a settings file
+  in or removed. **Load settings** and **Save settings** use a settings file
   (loading restarts OpenMix and keeps your current settings as
   `session-backup.xml`); **Load settings on startup** starts with a chosen
   file every time; **Reset settings** restarts with a fresh desk (also with

@@ -143,3 +143,32 @@ private:
     int bus;
     juce::TextButton preButton { "Pre-fader" };
 };
+
+// Pop-over showing live LAN links + scannable QR code for the phone / browser remote.
+class PhoneRemotePanel : public juce::Component
+{
+public:
+    PhoneRemotePanel (const juce::StringArray& urls, bool running, int port, std::function<void()> onOpenSettings = {});
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    juce::String selectedUrl() const;
+    void rebuildQr();
+
+    juce::StringArray urls;
+    bool serverRunning = false;
+    int serverPort = 8080;
+    std::function<void()> openSettings;
+
+    juce::ComboBox urlBox;
+    juce::TextEditor urlReadout;
+    juce::TextButton copyButton { "Copy link" };
+    juce::TextButton openButton { "Open in browser" };
+    juce::TextButton settingsButton { "Remote settings..." };
+    juce::Label hintLabel;
+
+    struct QrCanvas;
+    std::unique_ptr<QrCanvas> qrCanvas;
+};

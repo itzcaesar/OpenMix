@@ -39,6 +39,7 @@ private:
     juce::PopupMenu monitorMenu();   // dim, mono, alt speakers (the monitor bus only)
     void renameBus();
     void openProcessorPanel (Processor);
+    void openVoicePad();
     void updateKeys();
     void refreshNormGainLabel();
     static bool isVirtualCable (const juce::String& deviceName);
@@ -56,7 +57,7 @@ private:
     MenuDotsButton menuButton;
     ChipButton targetButton;
     StripKey muteButton { "M" }, monButton { "MON" };
-    StripKey eqKey { "EQ" }, compKey { "Comp" };
+    StripKey eqKey { "EQ" }, compKey { "Comp" }, padButton { "Voice pad" };
     InsertRack inserts;
     bool inLayout = false;
     int bayTop = 0;

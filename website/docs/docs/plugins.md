@@ -17,38 +17,44 @@ scanned again next time instead.
   plugin's latency), **A/B compare** (two settings to switch between; the
   row shows "(B)" while you hear B), save or load a **preset**
   (`.omxpreset`), replace, remove.
-- A plugin that outputs invalid audio (NaN/Inf) is stopped automatically
-  and marked, instead of breaking the mix. "Try again" in its menu
-  restarts it.
+- A plugin that outputs invalid audio (NaN/Inf) or throws an exception is
+  stopped automatically and marked, instead of breaking the mix. **Try again**
+  in its menu restarts it.
 
 ## Crash-safe loading
 
-**Crash-safe loading** (on by default, Settings): before a plugin is
-loaded into the mixer, it is started in a separate test process:
-created, prepared and run through one silent block. A plugin that crashes
-there is skipped and put on the skip list instead of taking OpenMix down
-(Settings > Retry skipped plugins tries it again). A plugin that is only
-slow to start (over 30 s, for example a licence window) is not skipped:
-you're asked whether to load it anyway. If the test process itself can't
-run, the plugin loads as normal.
+**Crash-safe loading** (on by default, Settings: *Probe plugins in a separate
+process before loading them*): before a plugin is loaded into the mixer, it
+is started in a separate test process: created, prepared and run through one
+silent block. A plugin that crashes there is skipped and put on the skip list
+instead of taking OpenMix down (Settings > Retry skipped plugins tries it
+again). A plugin that is only slow to start (over 30 s, for example a licence
+window) is not skipped: you're asked whether to load it anyway. If the test
+process itself can't run, the plugin loads as normal.
 
-## Isolated audio rendering
+## In-process vs isolated audio rendering
 
-Each insert chain is rendered by a duplicate plugin instance in a child
-process. The existing instance stays in OpenMix for the plugin window,
-session state and presets. Parameter values are sent to the render copy.
+By default, plugin chains run **in-process** on OpenMix's real-time audio
+workers with **zero extra buffer latency** beyond what each plugin itself
+reports, while active strips and buses with inserts run in parallel across
+CPU cores. Each slot still catches processing exceptions and NaN/Inf output,
+disabling a faulty slot automatically while keeping the rest of the mix alive.
 
-The audio callback sends blocks through shared memory without waiting for
-the child. The worker has a watchdog: if a plugin crashes or stalls, OpenMix
-marks that slot, restarts the worker without it, and uses latency-matched dry
-audio while the worker is offline. Click **Try again** from the slot menu to
-retry a faulted plugin.
+If you use an unstable plugin that can hard-crash inside audio processing,
+enable **Isolate plugin audio in separate worker processes (+latency)** in
+Settings:
 
-The worker pipeline adds two device callback blocks of latency to a chain
-that contains inserts. It also keeps a second plugin instance loaded, which
-uses additional memory. Plugin editor and state calls remain in the app, so
-the isolation covers audio rendering rather than plugin UI code. See
-[Known limits](troubleshooting.md).
+- Each insert chain is rendered by a duplicate plugin instance in a child
+  process while the existing instance stays in OpenMix for the plugin window,
+  session state and presets; dirty parameter changes are synced to the worker.
+- The audio callback exchanges blocks through shared memory without blocking.
+  If the worker crashes or stalls, OpenMix marks the active slot, restarts the
+  worker without it, and switches to latency-matched dry audio while it
+  recovers. Click **Try again** from the slot menu to retry a faulted slot.
+- Isolated mode adds **two device callback blocks** of latency to chains that
+  contain inserts and keeps a second plugin instance in memory. Plugin editor
+  windows and state calls remain in OpenMix in both modes. See
+  [Known limits](troubleshooting.md).
 
 ## VST2 plugins (opt-in, local build only)
 

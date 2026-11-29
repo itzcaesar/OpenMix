@@ -1,65 +1,78 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include <atomic>
+#include <functional>
 
-// Asks GitHub for the latest OpenMix release (only when the user turned this on in Settings).
-// Sends no personal data: a plain GET with a generic User-Agent. Calls onUpdateAvailable on the
-// message thread when the release is newer than this build.
+struct UpdateReleaseInfo
+{
+    juce::String version;
+    juce::String name;
+    juce::String notes;
+    juce::String publishedAt;
+    juce::String pageUrl;
+    juce::String installerUrl;
+    juce::String installerName;
+    juce::int64  installerBytes = 0;
+    juce::String zipUrl;
+    juce::String zipName;
+    juce::int64  zipBytes = 0;
+
+    bool isValid() const noexcept { return version.isNotEmpty() && pageUrl.isNotEmpty(); }
+    bool hasDownload() const noexcept { return installerUrl.isNotEmpty() || zipUrl.isNotEmpty(); }
+};
+
+// Polls GitHub Releases for newer OpenMix builds and downloads + launches the installer or
+// portable package in-app. Contacts only api.github.com / github.com release assets.
 class UpdateChecker : private juce::Thread
 {
 public:
-    UpdateChecker() : juce::Thread ("OpenMix update check") {}
-    ~UpdateChecker() override { stopThread (10000); }
+    UpdateChecker();
+    ~UpdateChecker() override;
 
-    std::function<void (juce::String version, juce::URL page)> onUpdateAvailable;
+    std::function<void (const UpdateReleaseInfo&)> onUpdateAvailable;
+    std::function<void (bool hasUpdate, const UpdateReleaseInfo& info, const juce::String& error)> onCheckFinished;
 
-    void checkInBackground()
-    {
-        if (! isThreadRunning())
-            startThread (juce::Thread::Priority::low);
-    }
+    void checkInBackground (bool manual = false);
+    bool isChecking() const noexcept { return isThreadRunning(); }
 
-    // "v0.3.0" vs "0.2.1" -> true. Missing parts count as 0.
-    static bool isNewer (const juce::String& candidate, const juce::String& current)
-    {
-        auto parts = [] (const juce::String& v)
-        {
-            juce::StringArray a;
-            a.addTokens (v.trimCharactersAtStart ("vV").upToFirstOccurrenceOf ("-", false, false), ".", {});
-            return a;
-        };
-        const auto a = parts (candidate), b = parts (current);
-        for (int i = 0; i < juce::jmax (a.size(), b.size()); ++i)
-        {
-            const int x = a[i].getIntValue(), y = b[i].getIntValue();
-            if (x != y)
-                return x > y;
-        }
-        return false;
-    }
+    // "v0.3.0" vs "0.2.2" -> true. Missing parts count as 0.
+    static bool isNewer (const juce::String& candidate, const juce::String& current);
+    static bool isTrustedReleaseUrl (const juce::String& url);
+    static UpdateReleaseInfo parseReleaseJson (const juce::String& jsonText);
+
+    // True when OpenMix sits alongside Inno Setup's unins000.exe.
+    static bool isInstalledViaSetup();
+    static juce::File getStagingRoot();
 
 private:
-    void run() override
-    {
-        const juce::URL url ("https://api.github.com/repos/itzcaesar/OpenMix/releases/latest");
-        auto stream = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
-                                                 .withConnectionTimeoutMs (8000)
-                                                 .withExtraHeaders ("User-Agent: OpenMix-update-check\r\nAccept: application/vnd.github+json"));
-        if (stream == nullptr || threadShouldExit())
-            return;
+    void run() override;
 
-        const auto json = juce::JSON::parse (stream->readEntireStreamAsString());
-        const auto tag = json["tag_name"].toString();
-        const auto page = json["html_url"].toString();
+    std::atomic<bool> manualRequest { false };
+    std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
+};
 
-        if (tag.isNotEmpty() && page.startsWith ("https://github.com/")
-            && isNewer (tag, JUCE_APPLICATION_VERSION_STRING))
-        {
-            juce::MessageManager::callAsync ([this, tag, page]
-            {
-                if (onUpdateAvailable)
-                    onUpdateAvailable (tag, juce::URL (page));
-            });
-        }
-    }
+// Downloads the preferred update package in a background thread and applies/launches it.
+class UpdateInstaller : private juce::Thread
+{
+public:
+    enum class State { Idle, Downloading, Preparing, ReadyToLaunch, Failed };
+
+    UpdateInstaller();
+    ~UpdateInstaller() override;
+
+    void startDownloadAndInstall (const UpdateReleaseInfo& release);
+    void cancel();
+
+    std::function<void (double progress, juce::int64 received, juce::int64 total, const juce::String& status)> onProgress;
+    std::function<void (bool ok, const juce::String& message, bool shouldQuitNow)> onComplete;
+
+    // Writes the portable-swap helper script and launches it (detached) or launches setup.exe.
+    static bool launchDownloadedUpdate (const juce::File& downloadedFile, bool isInstaller, juce::String& error);
+
+private:
+    void run() override;
+
+    UpdateReleaseInfo releaseInfo;
+    std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
 };

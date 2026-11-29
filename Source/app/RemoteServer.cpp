@@ -1,5 +1,17 @@
 #include "app/RemoteServer.h"
 
+#ifdef _WIN32
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #ifndef WIN32_LEAN_AND_MEAN
+  #define WIN32_LEAN_AND_MEAN
+ #endif
+ #include <winsock2.h>
+ #include <ws2tcpip.h>
+ #include <iphlpapi.h>
+#endif
+
 // SHA-1, for the WebSocket handshake (RFC 6455). JUCE 9 no longer ships a
 // SHA-1 class, and the handshake needs exactly SHA-1, so this is a small
 // self-contained implementation (FIPS 180-1). Test vector: SHA1("abc") =
@@ -89,6 +101,82 @@ RemoteServer::~RemoteServer()
 {
     alive->store (false);
     stop();
+}
+
+juce::StringArray RemoteServer::getReachableUrls (int portNumber)
+{
+    juce::StringArray preferred, secondary;
+    const int p = juce::jlimit (1, 65535, portNumber);
+    auto makeUrl = [p] (const juce::String& host) { return "http://" + host + ":" + juce::String (p) + "/"; };
+
+   #ifdef _WIN32
+    ULONG bufLen = 16384;
+    std::vector<uint8_t> buf (bufLen);
+    auto* addrs = reinterpret_cast<IP_ADAPTER_ADDRESSES*> (buf.data());
+    ULONG ret = GetAdaptersAddresses (AF_INET,
+                                      GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
+                                      nullptr, addrs, &bufLen);
+    if (ret == ERROR_BUFFER_OVERFLOW)
+    {
+        buf.resize (bufLen);
+        addrs = reinterpret_cast<IP_ADAPTER_ADDRESSES*> (buf.data());
+        ret = GetAdaptersAddresses (AF_INET,
+                                    GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
+                                    nullptr, addrs, &bufLen);
+    }
+
+    if (ret == NO_ERROR)
+    {
+        for (auto* a = addrs; a != nullptr; a = a->Next)
+        {
+            if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK)
+                continue;
+
+            const juce::String desc = a->Description != nullptr ? juce::String (a->Description) : juce::String();
+            const juce::String friendly = a->FriendlyName != nullptr ? juce::String (a->FriendlyName) : juce::String();
+            const bool virtualIf = desc.containsIgnoreCase ("Hyper-V")
+                                || desc.containsIgnoreCase ("WSL")
+                                || desc.containsIgnoreCase ("VMware")
+                                || desc.containsIgnoreCase ("VirtualBox")
+                                || desc.containsIgnoreCase ("Loopback")
+                                || friendly.containsIgnoreCase ("vEthernet")
+                                || friendly.containsIgnoreCase ("WSL");
+            const bool physLan = (a->IfType == IF_TYPE_IEEE80211 || a->IfType == IF_TYPE_ETHERNET_CSMACD) && ! virtualIf;
+
+            for (auto* ua = a->FirstUnicastAddress; ua != nullptr; ua = ua->Next)
+            {
+                if (ua->Address.lpSockaddr == nullptr || ua->Address.lpSockaddr->sa_family != AF_INET)
+                    continue;
+                const auto* sin = reinterpret_cast<const sockaddr_in*> (ua->Address.lpSockaddr);
+                char ipStr[INET_ADDRSTRLEN] {};
+                if (inet_ntop (AF_INET, &sin->sin_addr, ipStr, sizeof (ipStr)) == nullptr)
+                    continue;
+                const juce::String ip (ipStr);
+                if (ip.startsWith ("127.") || ip.startsWith ("169.254.") || ip == "0.0.0.0")
+                    continue;
+                (physLan ? preferred : secondary).addIfNotAlreadyThere (makeUrl (ip));
+            }
+        }
+    }
+   #endif
+
+    for (const auto& u : secondary)
+        preferred.addIfNotAlreadyThere (u);
+
+    const auto hostName = juce::SystemStats::getComputerName().trim();
+    if (hostName.isNotEmpty())
+        preferred.addIfNotAlreadyThere (makeUrl (hostName));
+
+    if (preferred.isEmpty())
+        preferred.add (makeUrl ("localhost"));
+
+    return preferred;
+}
+
+juce::String RemoteServer::getPrimaryUrl (int portNumber)
+{
+    const auto urls = getReachableUrls (portNumber);
+    return urls.isEmpty() ? ("http://localhost:" + juce::String (portNumber) + "/") : urls[0];
 }
 
 bool RemoteServer::start (int newPort, juce::String& error)
@@ -323,9 +411,8 @@ void RemoteServer::broadcastStateIfChanged()
     if (! anyClients)
         return;
 
-    // Refresh at ~10 Hz, or at once after a remote change. Broadcast whenever the mix
-    // itself changed (not just the meters), so a fader moved in the desktop app shows up
-    // on every phone too, not only changes made remotely.
+    // Refresh at ~10 Hz, or at once after a remote change. Broadcast immediately on mix changes,
+    // and push live meter updates (~6 Hz) while WebSocket phones are connected.
     const int changes = engine.externalChanges.load();
     const bool externalChanged = changes != lastExternalChanges;
     if (! externalChanged && ++stateRefreshTicks < 3)
@@ -336,11 +423,17 @@ void RemoteServer::broadcastStateIfChanged()
     refreshCachedState();
 
     const auto mix = remoteStateJson (engine, false);
-    if (mix == lastBroadcastMix)
+    const auto full = getCachedState();
+    const bool mixChanged = (mix != lastBroadcastMix);
+    const bool metersChanged = hasWs && (++meterTickCounter >= 2) && (full != lastBroadcastFull);
+    if (! mixChanged && ! metersChanged)
         return;
+
     lastBroadcastMix = mix;
+    lastBroadcastFull = full;
+    meterTickCounter = 0;
     if (hasWs)
-        broadcast ("{\"type\":\"state\",\"state\":" + getCachedState() + "}");
+        broadcast ("{\"type\":\"state\",\"state\":" + full + "}");
 }
 
 juce::String RemoteServer::httpResponse (int code, const juce::String& contentType, const juce::String& body) const
@@ -550,56 +643,344 @@ void RemoteServer::handleClient (std::shared_ptr<Client> client)
 juce::String RemoteServer::phonePage()
 {
     return R"HTML(<!doctype html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>OpenMix remote</title>
-<style>body{font-family:system-ui;background:#16181d;color:#eee;margin:0;padding:12px}
-h1{font-size:18px;margin:4px 0 12px}h2{font-size:14px;color:#aaa;margin:18px 0 6px}
-.row{display:flex;align-items:center;gap:8px;margin:6px 0}
-.row span{width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-input[type=range]{flex:1}button{background:#2a2e38;color:#eee;border:1px solid #444;border-radius:6px;padding:8px 12px}
-button.on{background:#c98a2b;color:#111}.pad{width:22%;height:44px;margin:2px}
-#status{color:#888;font-size:12px}</style></head>
-<body><h1>OpenMix remote</h1><div id="status">connecting...</div>
-<h2>Strips</h2><div id="strips"></div><h2>Buses</h2><div id="buses"></div>
-<h2>Soundboard</h2><div id="pads"></div><h2>Scenes</h2><div id="scenes"></div>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>OpenMix Remote</title>
+<style>
+:root{--bg:#121419;--panel:#1b1e25;--well:#14171d;--line:#2d323e;--text:#eef1f6;--dim:#8e96a6;--amber:#e09b32;--red:#e5484d;--green:#3ec46d;--yellow:#e9c440}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:0 0 24px;touch-action:manipulation}
+header{position:sticky;top:0;z-index:20;background:var(--panel);border-bottom:1px solid var(--line);padding:10px 12px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--red)}
+.dot.ok{background:var(--green)}
+#status{font-size:12px;color:var(--dim)}
+.ctrlbar{display:flex;gap:6px;flex-wrap:wrap}
+button{background:#252933;color:var(--text);border:1px solid #394050;border-radius:7px;padding:7px 11px;font-size:12px;font-weight:600;cursor:pointer}
+button:active{transform:scale(.97)}
+button.on{background:var(--amber);color:#111;border-color:var(--amber)}
+button.mute.on{background:var(--red);color:#fff;border-color:var(--red)}
+button.solo.on{background:var(--yellow);color:#111;border-color:var(--yellow)}
+button.rec.on{background:var(--red);color:#fff;border-color:var(--red)}
+.tabs{display:flex;gap:6px;padding:10px 12px 2px;position:sticky;top:86px;z-index:15;background:var(--bg)}
+.tab{flex:1;text-align:center;padding:8px 6px;background:var(--panel);border:1px solid var(--line);border-radius:8px;font-size:12px;color:var(--dim)}
+.tab.active{background:#282d38;color:var(--text);border-color:var(--amber)}
+main{padding:8px 12px}
+.view{display:none}.view.active{display:block}
+h2{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:14px 0 8px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+.chead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.cname{font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.db{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--dim);min-width:60px;text-align:right}
+.meter{height:4px;background:var(--well);border-radius:3px;overflow:hidden;margin-bottom:8px}
+.mfill{height:100%;width:0%;background:linear-gradient(90deg,var(--green) 0%,var(--green) 72%,var(--amber) 88%,var(--red) 100%);transition:width .08s linear}
+.srow{display:flex;align-items:center;gap:8px}
+input[type=range]{flex:1;height:30px;accent-color:var(--amber);margin:0}
+.krow{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.krow button{flex:1;min-width:56px;padding:6px 8px;font-size:11px}
+.pills{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.pill{padding:7px 11px;border-radius:999px;font-size:12px}
+.padwrap{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:8px}
+.modes{display:flex;gap:6px;margin-bottom:10px}
+.modes button{flex:1;position:relative}
+.modes button.has::after{content:'';position:absolute;top:5px;right:6px;width:6px;height:6px;border-radius:50%;background:var(--amber)}
+.modes button.on.has::after{background:#111}
+.xy{position:relative;width:100%;max-width:340px;aspect-ratio:1/1;margin:0 auto;background:var(--well);border:1px solid var(--line);border-radius:10px;touch-action:none;overflow:hidden}
+.xy::before,.xy::after{content:'';position:absolute;background:var(--line);pointer-events:none}
+.xy::before{left:50%;top:0;bottom:0;width:1px}
+.xy::after{top:50%;left:0;right:0;height:1px}
+.puck{position:absolute;width:24px;height:24px;border-radius:50%;background:var(--amber);border:2px solid #fff;transform:translate(-50%,-50%);box-shadow:0 2px 8px rgba(0,0,0,.5);pointer-events:none}
+.padgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.padbtn{min-height:56px;padding:8px;text-align:center;word-break:break-word}
+.scenegrid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.gainbox{display:flex;align-items:center;gap:8px;margin-top:6px;padding-top:6px;border-top:1px solid var(--line);font-size:11px;color:var(--dim)}
+</style></head>
+<body>
+<header>
+  <div class="top">
+    <div class="brand"><span id="wsdot" class="dot"></span><span>OpenMix</span></div>
+    <div id="status">Connecting...</div>
+  </div>
+  <div class="ctrlbar">
+    <button id="btnTalk" onclick="toggleCtrl('/openmix/talkback',state&&state.talkback)">Talk</button>
+    <button id="btnDim" onclick="toggleCtrl('/openmix/monitor/dim',state&&state.monitorDim)">Dim</button>
+    <button id="btnMono" onclick="toggleCtrl('/openmix/monitor/mono',state&&state.monitorMono)">Mono</button>
+    <button id="btnRec" class="rec" onclick="toggleCtrl('/openmix/record',state&&state.recording)">Record</button>
+    <button onclick="cmd('/openmix/replay/save',1)">Save Replay</button>
+  </div>
+</header>
+<div class="tabs">
+  <button class="tab active" onclick="setTab('mix',this)">Mixer</button>
+  <button class="tab" onclick="setTab('pad',this)">Sends &amp; Pad</button>
+  <button class="tab" onclick="setTab('sb',this)">Soundboard</button>
+  <button class="tab" onclick="setTab('sc',this)">Scenes</button>
+</div>
+<main>
+  <div id="view-mix" class="view active">
+    <h2>Inputs</h2><div id="strips"></div>
+    <h2>Outputs</h2><div id="buses"></div>
+  </div>
+  <div id="view-pad" class="view">
+    <h2>Channel</h2><div id="padTargets" class="pills"></div>
+    <div id="sendsBox" class="card" style="display:none"><h2 style="margin-top:0">Sends</h2><div id="sendsList"></div></div>
+    <div class="padwrap">
+      <div class="modes">
+        <button id="m0" onclick="setPadMode(0)">Voice</button>
+        <button id="m1" onclick="setPadMode(1)">Pan</button>
+        <button id="m2" onclick="setPadMode(2)">Color</button>
+        <button id="m3" onclick="setPadMode(3)">Space</button>
+      </div>
+      <div id="xyPad" class="xy"><div id="xyPuck" class="puck" style="left:50%;top:100%"></div></div>
+      <div class="srow" style="margin-top:10px;justify-content:space-between">
+        <span id="xyReadout" class="db" style="text-align:left">X 0.00  Y -1.00</span>
+        <button onclick="resetPad()">Reset Pad</button>
+      </div>
+    </div>
+  </div>
+  <div id="view-sb" class="view">
+    <div class="card">
+      <div class="srow" style="margin-bottom:8px">
+        <span class="cname" style="font-size:12px">Soundboard Vol</span>
+        <input id="sbVol" type="range" min="-60" max="12" step="0.5" value="0" data-drag="sbVol">
+        <span id="sbVolDb" class="db">0.0 dB</span>
+      </div>
+      <div class="srow" style="justify-content:space-between">
+        <div style="display:flex;gap:6px">
+          <button class="on" id="pg0" onclick="setSbPage(0)">A</button>
+          <button id="pg1" onclick="setSbPage(1)">B</button>
+          <button id="pg2" onclick="setSbPage(2)">C</button>
+          <button id="pg3" onclick="setSbPage(3)">D</button>
+        </div>
+        <button class="mute" onclick="cmd('/openmix/soundboard/stop',1)">Stop all</button>
+      </div>
+    </div>
+    <div id="pads" class="padgrid"></div>
+  </div>
+  <div id="view-sc" class="view">
+    <h2>Scenes</h2>
+    <div id="scenes" class="scenegrid"></div>
+  </div>
+</main>
 <script>
-let ws=null,state=null,pollTimer=null;
-function startPolling(){if(!pollTimer)pollTimer=setInterval(poll,1000);}
-function cmd(path,value){const m=JSON.stringify({path,value});
- if(ws&&ws.readyState===1)ws.send(m);
- else fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:m});}
-function render(){if(!state)return;
- const s=document.getElementById('strips');s.innerHTML='';
- state.strips.forEach(st=>{const d=document.createElement('div');d.className='row';
-  const lbl=document.createElement('span');lbl.textContent=st.name;
-  const rng=document.createElement('input');rng.type='range';rng.min='-60';rng.max='12';rng.step='0.5';rng.value=st.faderDb;
-  rng.oninput=e=>cmd('/openmix/strip/'+st.index+'/fader',parseFloat(e.target.value));
-  const btn=document.createElement('button');btn.className=st.mute?'on':'';btn.textContent='Mute';
-  btn.onclick=()=>cmd('/openmix/strip/'+st.index+'/mute',st.mute?0:1);
-  d.appendChild(lbl);d.appendChild(rng);d.appendChild(btn);s.appendChild(d);});
- const b=document.getElementById('buses');b.innerHTML='';
- state.buses.forEach(bs=>{const d=document.createElement('div');d.className='row';
-  const lbl=document.createElement('span');lbl.textContent=bs.displayName||bs.name;
-  const rng=document.createElement('input');rng.type='range';rng.min='-60';rng.max='12';rng.step='0.5';rng.value=bs.faderDb;
-  rng.oninput=e=>cmd('/openmix/bus/'+bs.name+'/fader',parseFloat(e.target.value));
-  const btn=document.createElement('button');btn.className=bs.mute?'on':'';btn.textContent='Mute';
-  btn.onclick=()=>cmd('/openmix/bus/'+bs.name+'/mute',bs.mute?0:1);
-  d.appendChild(lbl);d.appendChild(rng);d.appendChild(btn);b.appendChild(d);});
- const p=document.getElementById('pads');p.innerHTML='';
- const names=state.soundboardNames||[];
- for(let i=1;i<=Math.max(8,names.length);i++){const btn=document.createElement('button');btn.className='pad';
-  btn.textContent=(names[i-1]&&names[i-1].length)?names[i-1]:('Pad '+i);
-  btn.onclick=()=>cmd('/openmix/soundboard/'+i+'/play',1);p.appendChild(btn);}
- const sc=document.getElementById('scenes');sc.innerHTML='';
- state.scenes.forEach((name,i)=>{const btn=document.createElement('button');btn.textContent=name;
-  btn.onclick=()=>cmd('/openmix/scene/'+(i+1),1);sc.appendChild(btn);});
- document.getElementById('status').textContent='connected';}
-function poll(){fetch('/api/state').then(r=>r.json()).then(j=>{state=j;render();}).catch(()=>{});}
-try{ws=new WebSocket('ws://'+location.host+'/ws');
- ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==='state'){state=m.state;render();}};
- ws.onclose=()=>{document.getElementById('status').textContent='WebSocket closed, polling';startPolling();};
- ws.onerror=()=>{startPolling();};}
-catch(e){startPolling();}
-setInterval(()=>{if(!ws||ws.readyState!==1)poll();},2000);poll();
+let ws=null,state=null,pollTimer=null,activeDrag=null,sbPage=0,selTarget='strip:1';
+const sliders={};
+function fmtDb(v){return v<=-59.9?'-inf dB':(v>0?'+':'')+v.toFixed(1)+' dB';}
+function meterPct(db){return db<=-60?0:Math.max(0,Math.min(100,(db+60)/60*100));}
+function cmd(path,value){
+  const m=JSON.stringify({path,value});
+  if(ws&&ws.readyState===1)ws.send(m);
+  else fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:m});
+}
+function toggleCtrl(path,cur){cmd(path,cur?0:1);}
+function setTab(id,btn){
+  document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
+  document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));
+  document.getElementById('view-'+id).classList.add('active');
+  btn.classList.add('active');
+}
+function bindSlider(rng,key,onChange){
+  rng.dataset.drag=key;
+  rng.addEventListener('pointerdown',()=>{activeDrag=key;});
+  rng.addEventListener('pointerup',()=>{if(activeDrag===key)activeDrag=null;});
+  rng.addEventListener('pointercancel',()=>{if(activeDrag===key)activeDrag=null;});
+  rng.addEventListener('touchstart',()=>{activeDrag=key;},{passive:true});
+  rng.addEventListener('touchend',()=>{if(activeDrag===key)activeDrag=null;});
+  rng.addEventListener('input',e=>onChange(parseFloat(e.target.value)));
+}
+function setSliderVal(rng,key,val){if(activeDrag!==key)rng.value=val;}
+function setSbPage(p){
+  sbPage=p;
+  for(let i=0;i<4;i++)document.getElementById('pg'+i).classList.toggle('on',i===p);
+  renderSoundboard();
+}
+function selectedPadPath(){
+  const [k,id]=selTarget.split(':');
+  return k==='strip'?('/openmix/strip/'+id+'/pad'):('/openmix/bus/'+id+'/pad');
+}
+function setPadMode(m){cmd(selectedPadPath()+'/mode',m);}
+function resetPad(){cmd(selectedPadPath()+'/reset',1);}
+function sendXy(cx,cy){
+  const el=document.getElementById('xyPad').getBoundingClientRect();
+  const x=Math.max(-1,Math.min(1,((cx-el.left)/el.width)*2-1));
+  const y=Math.max(-1,Math.min(1,1-((cy-el.top)/el.height)*2));
+  const base=selectedPadPath();
+  cmd(base+'/x',x);cmd(base+'/y',y);
+  updatePuck(x,y);
+}
+function updatePuck(x,y){
+  const p=document.getElementById('xyPuck');
+  p.style.left=((x+1)*50)+'%';
+  p.style.top=((1-y)*50)+'%';
+  document.getElementById('xyReadout').textContent='X '+x.toFixed(2)+'  Y '+y.toFixed(2);
+}
+(()=>{
+  const xy=document.getElementById('xyPad');let down=false;
+  xy.addEventListener('pointerdown',e=>{down=true;xy.setPointerCapture(e.pointerId);sendXy(e.clientX,e.clientY);});
+  xy.addEventListener('pointermove',e=>{if(down)sendXy(e.clientX,e.clientY);});
+  xy.addEventListener('pointerup',()=>{down=false;});
+  xy.addEventListener('dblclick',resetPad);
+  const sb=document.getElementById('sbVol');
+  bindSlider(sb,'sbVol',v=>{cmd('/openmix/soundboard/volume',v);document.getElementById('sbVolDb').textContent=fmtDb(v);});
+})();
+function ensureCard(parent,key,html){
+  let el=parent.querySelector('[data-k="'+key+'"]');
+  if(!el){el=document.createElement('div');el.className='card';el.dataset.k=key;el.innerHTML=html;parent.appendChild(el);}
+  return el;
+}
+function syncStripCard(parent,st){
+  const key='s'+st.index;
+  let el=parent.querySelector('[data-k="'+key+'"]');
+  if(!el){
+    el=document.createElement('div');el.className='card';el.dataset.k=key;
+    el.innerHTML='<div class="chead"><span class="cname"></span><span class="db"></span></div>'
+      +'<div class="meter"><div class="mfill"></div></div>'
+      +'<div class="srow"><input type="range" class="fdr" min="-60" max="12" step="0.5"><button class="mute">Mute</button><button class="solo">Solo</button></div>'
+      +'<div class="gainbox"><span>Gain</span><input type="range" class="gn" min="-24" max="24" step="0.5"><span class="gdb db"></span></div>';
+    bindSlider(el.querySelector('.fdr'),key+'f',v=>{cmd('/openmix/strip/'+st.index+'/fader',v);el.querySelector('.chead .db').textContent=fmtDb(v);});
+    bindSlider(el.querySelector('.gn'),key+'g',v=>{cmd('/openmix/strip/'+st.index+'/gain',v);el.querySelector('.gdb').textContent=fmtDb(v);});
+    el.querySelector('.mute').onclick=()=>cmd('/openmix/strip/'+st.index+'/mute',el.dataset.mute==='1'?0:1);
+    el.querySelector('.solo').onclick=()=>cmd('/openmix/strip/'+st.index+'/solo',el.dataset.solo==='1'?0:1);
+    parent.appendChild(el);
+  }
+  el.dataset.mute=st.mute?'1':'0';el.dataset.solo=st.solo?'1':'0';
+  el.querySelector('.cname').textContent=st.name;
+  if(activeDrag!==key+'f')el.querySelector('.chead .db').textContent=fmtDb(st.faderDb);
+  setSliderVal(el.querySelector('.fdr'),key+'f',st.faderDb);
+  if(activeDrag!==key+'g')el.querySelector('.gdb').textContent=fmtDb(st.gainDb);
+  setSliderVal(el.querySelector('.gn'),key+'g',st.gainDb);
+  el.querySelector('.mfill').style.width=meterPct(st.peakDb??-100)+'%';
+  el.querySelector('.mute').classList.toggle('on',!!st.mute);
+  el.querySelector('.solo').classList.toggle('on',!!st.solo);
+}
+function syncBusCard(parent,bs){
+  const key='b_'+bs.name;
+  let el=parent.querySelector('[data-k="'+key+'"]');
+  if(!el){
+    el=document.createElement('div');el.className='card';el.dataset.k=key;
+    el.innerHTML='<div class="chead"><span class="cname"></span><span class="db"></span></div>'
+      +'<div class="meter"><div class="mfill"></div></div>'
+      +'<div class="srow"><input type="range" class="fdr" min="-60" max="12" step="0.5"><button class="mute">Mute</button></div>'
+      +'<div class="krow"><button class="norm">Norm</button><button class="tpl">Limit</button></div>';
+    bindSlider(el.querySelector('.fdr'),key+'f',v=>{cmd('/openmix/bus/'+bs.name+'/fader',v);el.querySelector('.chead .db').textContent=fmtDb(v);});
+    el.querySelector('.mute').onclick=()=>cmd('/openmix/bus/'+bs.name+'/mute',el.dataset.mute==='1'?0:1);
+    el.querySelector('.norm').onclick=()=>cmd('/openmix/bus/'+bs.name+'/norm',el.dataset.norm==='1'?0:1);
+    el.querySelector('.tpl').onclick=()=>cmd('/openmix/bus/'+bs.name+'/truepeak',el.dataset.tpl==='1'?0:1);
+    parent.appendChild(el);
+  }
+  el.dataset.mute=bs.mute?'1':'0';el.dataset.norm=bs.normOn?'1':'0';el.dataset.tpl=bs.truePeakLimit?'1':'0';
+  el.querySelector('.cname').textContent=(bs.displayName||bs.name)+(bs.isMonitor?' [MON]':'');
+  if(activeDrag!==key+'f')el.querySelector('.chead .db').textContent=fmtDb(bs.faderDb);
+  setSliderVal(el.querySelector('.fdr'),key+'f',bs.faderDb);
+  el.querySelector('.mfill').style.width=meterPct(bs.peakDb??-100)+'%';
+  el.querySelector('.mute').classList.toggle('on',!!bs.mute);
+  el.querySelector('.norm').classList.toggle('on',!!bs.normOn);
+  el.querySelector('.tpl').classList.toggle('on',!!bs.truePeakLimit);
+}
+function renderPadView(){
+  if(!state)return;
+  const tp=document.getElementById('padTargets');tp.innerHTML='';
+  const targets=[];
+  (state.strips||[]).forEach(st=>targets.push({id:'strip:'+st.index,label:st.name,obj:st,isStrip:true}));
+  (state.buses||[]).forEach(bs=>targets.push({id:'bus:'+bs.name,label:bs.displayName||bs.name,obj:bs,isStrip:false}));
+  if(!targets.some(t=>t.id===selTarget)&&targets.length)selTarget=targets[0].id;
+  let cur=targets.find(t=>t.id===selTarget);
+  targets.forEach(t=>{
+    const b=document.createElement('button');b.className='pill'+(t.id===selTarget?' on':'');
+    b.textContent=t.label;b.onclick=()=>{selTarget=t.id;renderPadView();};tp.appendChild(b);
+  });
+  const sb=document.getElementById('sendsBox'),sl=document.getElementById('sendsList');
+  if(cur&&cur.isStrip&&cur.obj.sends){
+    sb.style.display='block';
+    const wantKeys=cur.obj.sends.map(x=>'snd_'+cur.id+'_'+x.bus);
+    Array.from(sl.children).forEach(ch=>{if(!wantKeys.includes(ch.dataset.k))ch.remove();});
+    cur.obj.sends.forEach(sn=>{
+      const k='snd_'+cur.id+'_'+sn.bus;
+      let row=sl.querySelector('[data-k="'+k+'"]');
+      if(!row){
+        row=document.createElement('div');row.className='srow';row.style.marginBottom='6px';row.dataset.k=k;
+        row.innerHTML='<button style="min-width:56px"></button><input type="range" min="-60" max="12" step="0.5"><span class="db" style="min-width:54px"></span>';
+        row.querySelector('button').onclick=()=>cmd('/openmix/strip/'+cur.obj.index+'/send/'+sn.bus,row.dataset.on==='1'?0:1);
+        bindSlider(row.querySelector('input'),k,v=>{cmd('/openmix/strip/'+cur.obj.index+'/sendlevel/'+sn.bus,v);row.querySelector('.db').textContent=fmtDb(v);});
+        sl.appendChild(row);
+      }
+      row.dataset.on=sn.on?'1':'0';
+      const btn=row.querySelector('button');btn.textContent=sn.displayName||sn.bus;btn.classList.toggle('on',!!sn.on);
+      setSliderVal(row.querySelector('input'),k,sn.db);
+      if(activeDrag!==k)row.querySelector('.db').textContent=fmtDb(sn.db);
+    });
+  }else{sb.style.display='none';}
+  if(cur&&cur.obj.pad){
+    const p=cur.obj.pad;
+    for(let m=0;m<4;m++){
+      const mb=document.getElementById('m'+m);
+      mb.classList.toggle('on',p.mode===m);
+      mb.classList.toggle('has',!!(p.activeModes&&p.activeModes[m]));
+    }
+    updatePuck(p.x||0,p.y??-1);
+  }
+}
+function renderSoundboard(){
+  if(!state)return;
+  const vol=state.soundboardVolumeDb??0;
+  setSliderVal(document.getElementById('sbVol'),'sbVol',vol);
+  if(activeDrag!=='sbVol')document.getElementById('sbVolDb').textContent=fmtDb(vol);
+  const p=document.getElementById('pads');p.innerHTML='';
+  const names=state.soundboardNames||[],playing=state.soundboardPlaying||[];
+  const base=sbPage*8;
+  for(let i=0;i<8;i++){
+    const idx=base+i;
+    const btn=document.createElement('button');
+    btn.className='padbtn'+(playing[idx]?' on':'');
+    btn.textContent=(names[idx]&&names[idx].length)?names[idx]:('Pad '+(idx+1));
+    btn.onclick=()=>cmd('/openmix/soundboard/'+(idx+1)+'/play',1);
+    p.appendChild(btn);
+  }
+}
+function render(){
+  if(!state)return;
+  document.getElementById('btnTalk').classList.toggle('on',!!state.talkback);
+  document.getElementById('btnDim').classList.toggle('on',!!state.monitorDim);
+  document.getElementById('btnMono').classList.toggle('on',!!state.monitorMono);
+  document.getElementById('btnRec').classList.toggle('on',!!state.recording);
+
+  const sDiv=document.getElementById('strips');
+  const sKeys=(state.strips||[]).map(st=>'s'+st.index);
+  Array.from(sDiv.children).forEach(ch=>{if(!sKeys.includes(ch.dataset.k))ch.remove();});
+  (state.strips||[]).forEach(st=>syncStripCard(sDiv,st));
+
+  const bDiv=document.getElementById('buses');
+  const bKeys=(state.buses||[]).map(bs=>'b_'+bs.name);
+  Array.from(bDiv.children).forEach(ch=>{if(!bKeys.includes(ch.dataset.k))ch.remove();});
+  (state.buses||[]).forEach(bs=>syncBusCard(bDiv,bs));
+
+  renderPadView();
+  renderSoundboard();
+
+  const sc=document.getElementById('scenes');sc.innerHTML='';
+  (state.scenes||[]).forEach((name,i)=>{
+    const btn=document.createElement('button');btn.textContent=name;
+    btn.onclick=()=>cmd('/openmix/scene/'+(i+1),1);sc.appendChild(btn);
+  });
+}
+function setConn(ok,txt){
+  document.getElementById('wsdot').classList.toggle('ok',ok);
+  document.getElementById('status').textContent=txt;
+}
+function startPolling(){if(!pollTimer)pollTimer=setInterval(poll,800);}
+function poll(){
+  fetch('/api/state').then(r=>r.json()).then(j=>{state=j;render();if(!ws||ws.readyState!==1)setConn(true,'Connected (HTTP)');})
+  .catch(()=>setConn(false,'Disconnected'));
+}
+function connectWs(){
+  try{
+    ws=new WebSocket('ws://'+location.host+'/ws');
+    ws.onopen=()=>setConn(true,'Live (WebSocket)');
+    ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==='state'){state=m.state;render();}};
+    ws.onclose=()=>{setConn(false,'Reconnecting...');startPolling();setTimeout(connectWs,2000);};
+    ws.onerror=()=>startPolling();
+  }catch(e){startPolling();}
+}
+connectWs();poll();
 </script></body></html>)HTML";
 }

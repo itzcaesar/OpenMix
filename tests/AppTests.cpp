@@ -11,6 +11,8 @@
 #include "app/MidiControl.h"
 #include "app/GlobalHotkeys.h"
 #include "app/MixHistory.h"
+#include "app/UpdateChecker.h"
+#include "app/QrCode.h"
 #include "creator/MediaDecode.h"
 #include "creator/MyinstantsClient.h"
 
@@ -469,7 +471,8 @@ int main (int argc, char** argv)
         a.fx.compOn.store (true);
         a.fx.duckOn.store (true); a.fx.duckSource.store (1);   // ducks under the strip it's pasted onto
         a.mute.store (true);
-        engine.setStripSourceMedia (0);
+        engine.setStripSourceNone (0);
+        b.sourceType.store ((int) SourceType::Main);
         b.mute.store (false);
 
         auto copied = Session::copyStrip (engine, 0);
@@ -481,7 +484,7 @@ int main (int argc, char** argv)
         CHECK (b.busOn[3].load() && b.sendDb[3].load() == -9.0f && b.sendPre[3].load(), "sends");
         CHECK (b.fx.compOn.load(), "processing");
         CHECK (! b.mute.load(), "mute is not pasted");
-        CHECK (b.sourceType.load() != (int) SourceType::Media, "source is not pasted");
+        CHECK (b.sourceType.load() != (int) SourceType::None, "source is not pasted");
         CHECK (! b.fx.duckOn.load() && b.fx.duckSource.load() == -1, "a strip must not duck under itself");
         CHECK (Session::copyStrip (engine, kNumStrips) == nullptr, "bad index");
     });
@@ -816,59 +819,6 @@ int main (int argc, char** argv)
             std::printf ("       frame %d x %d saved to %s\n", img.getWidth(), img.getHeight(), png.getFullPathName().toRawUTF8());
         });
 
-    run ("MediaPlayer: plays a file, next / previous / repeat, removing tracks keeps the current one", []
-    {
-        auto makeWav = [] (const juce::String& name, float level)
-        {
-            const auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile (name);
-            f.deleteFile();
-            std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (f);
-            auto writer = std::unique_ptr<juce::AudioFormatWriter> (juce::WavAudioFormat().createWriterFor (stream,
-                juce::AudioFormatWriterOptions{}.withSampleRate (44100.0).withNumChannels (2).withBitsPerSample (24)));
-            juce::AudioBuffer<float> dc (2, 44100);
-            for (int c = 0; c < 2; ++c)
-                for (int i = 0; i < dc.getNumSamples(); ++i)
-                    dc.setSample (c, i, level);
-            writer->writeFromAudioSampleBuffer (dc, 0, dc.getNumSamples());
-            return f;
-        };
-        const auto a = makeWav ("openmix-media-a.wav", 0.25f), b = makeWav ("openmix-media-b.wav", 0.5f),
-                   c = makeWav ("openmix-media-c.wav", 0.75f);
-
-        MediaPlayer player;
-        player.prepare (48000.0, 512);
-        player.addFiles ({ a, b, c, juce::File ("C:/no/such/file.wav") });
-        CHECK (player.getPlaylist().size() == 3, "missing files are left out: %d", player.getPlaylist().size());
-
-        juce::String error;
-        CHECK (player.playIndex (1, error) && player.isPlaying(), "play b: %s", error.toRawUTF8());
-        std::vector<float> l (512), r (512);
-        float level = 0.0f;
-        for (int tries = 0; tries < 50 && level < 0.4f; ++tries)   // the read-ahead thread fills up first
-        {
-            juce::Thread::sleep (10);
-            player.render (l.data(), r.data(), 512);
-            level = l[256];
-        }
-        CHECK (std::abs (level - 0.5f) < 0.01f, "b plays at its level (resampled 44.1k -> 48k): %f", level);
-
-        player.next();
-        CHECK (player.getCurrentIndex() == 2, "next");
-        player.repeat = MediaPlayer::RepeatAll;
-        player.next();
-        CHECK (player.getCurrentIndex() == 0, "repeat all wraps to the first track");
-        player.repeat = MediaPlayer::RepeatOff;
-        player.next(); player.next(); player.next();
-        CHECK (player.getCurrentIndex() == 2, "repeat off stops at the last track");
-
-        player.removeAt (0);
-        CHECK (player.getCurrentIndex() == 1 && player.getTrackName() == "openmix-media-c", "removing an earlier track keeps the current one");
-        player.removeAt (1);
-        CHECK (player.getCurrentIndex() == -1 && ! player.isPlaying(), "removing the current track stops");
-        player.clearPlaylist();
-        for (auto& f : { a, b, c }) f.deleteFile();
-    });
-
     run ("Soundboard: pad volume, loop, restart and hold modes, pages up to pad 32", []
     {
         // A 100-sample DC clip so a loop wraps inside one block.
@@ -940,6 +890,7 @@ int main (int argc, char** argv)
         board.prepare (48000.0);
         juce::String error;
         CHECK (board.previewFile (tmp, error), "previewFile failed: %s", error.toRawUTF8());
+        CHECK (board.isPreviewPlaying(), "isPreviewPlaying should be true immediately after previewFile");
 
         std::vector<float> l (256, 0.0f), r (256, 0.0f);
         CHECK (board.renderPreview (l.data(), r.data(), 256), "renderPreview returned false while playing");
@@ -1035,6 +986,86 @@ int main (int argc, char** argv)
                && cachedList[0].hasColour && cachedList[0].colourArgb == 0xffff0000u,
                "cached sound metadata round-trip failed");
         tmpCache.deleteRecursively();
+    });
+
+    run ("Bus VoicePad: persists through scenes/sessions and responds to RemoteCommands", []
+    {
+        MixerEngine engine;
+        engine.getBus (0).pad.setModeAndSync (VoicePadParams::Color);
+        engine.getBus (0).pad.setPosition (0.4f, 0.7f);
+
+        auto scene = Session::captureScene (engine);
+        CHECK (scene != nullptr, "captureScene failed");
+
+        MixerEngine restored;
+        Session::applyScene (*scene, restored);
+        const auto& rp = restored.getBus (0).pad;
+        CHECK (rp.mode.load() == VoicePadParams::Color
+               && std::abs (rp.x.load() - 0.4f) < 1.0e-4f
+               && std::abs (rp.y.load() - 0.7f) < 1.0e-4f,
+               "bus VoicePad did not round-trip through scene");
+
+        CHECK (applyRemoteCommand (restored, "/openmix/bus/A1/pad/mode", (float) VoicePadParams::Space),
+               "bus pad mode command failed");
+        CHECK (applyRemoteCommand (restored, "/openmix/bus/A1/pad/x", -0.5f), "bus pad x command failed");
+        CHECK (applyRemoteCommand (restored, "/openmix/bus/A1/pad/y", 0.25f), "bus pad y command failed");
+        CHECK (restored.getBus (0).pad.mode.load() == VoicePadParams::Space
+               && std::abs (restored.getBus (0).pad.x.load() - (-0.5f)) < 1.0e-4f
+               && std::abs (restored.getBus (0).pad.y.load() - 0.25f) < 1.0e-4f,
+               "bus VoicePad remote state mismatch");
+
+        CHECK (applyRemoteCommand (restored, "/openmix/soundboard/volume", -9.5f), "soundboard volume command failed");
+        CHECK (std::abs (restored.getSoundboard().volumeDb.load() - (-9.5f)) < 1.0e-3f, "soundboard volume not updated");
+        CHECK (applyRemoteCommand (restored, "/openmix/soundboard/stop", 1.0f), "soundboard stop command failed");
+
+        const auto jsonStr = remoteStateJson (restored, false);
+        const auto parsed = juce::JSON::parse (jsonStr);
+        CHECK (parsed["buses"][0]["pad"]["mode"].toString() == juce::String ((int) VoicePadParams::Space),
+               "bus pad missing from remoteStateJson");
+        CHECK (parsed["strips"][0]["sends"].isArray(), "strip sends missing from remoteStateJson");
+    });
+
+    run ("UpdateChecker: parses GitHub releases and filters untrusted download URLs", []
+    {
+        CHECK (UpdateChecker::isNewer ("v0.3.0", "0.2.2"), "v0.3.0 should be newer than 0.2.2");
+        CHECK (! UpdateChecker::isNewer ("v0.2.2", "0.2.2"), "same version should not be newer");
+        CHECK (! UpdateChecker::isNewer ("v0.2.1", "0.2.2"), "older version should not be newer");
+
+        const juce::String json = R"({
+            "tag_name": "v0.2.3",
+            "name": "OpenMix 0.2.3",
+            "body": "Faster updates and bus VoicePad.",
+            "published_at": "2026-11-30T01:00:00Z",
+            "html_url": "https://github.com/itzcaesar/OpenMix/releases/tag/v0.2.3",
+            "assets": [
+                { "name": "OpenMix-0.2.3-setup.exe", "size": 12345678,
+                  "browser_download_url": "https://github.com/itzcaesar/OpenMix/releases/download/v0.2.3/OpenMix-0.2.3-setup.exe" },
+                { "name": "OpenMix-windows-x64.zip", "size": 9876543,
+                  "browser_download_url": "https://github.com/itzcaesar/OpenMix/releases/download/v0.2.3/OpenMix-windows-x64.zip" },
+                { "name": "bad-setup.exe", "size": 1000,
+                  "browser_download_url": "https://evil.example.com/bad-setup.exe" }
+            ]
+        })";
+
+        const auto info = UpdateChecker::parseReleaseJson (json);
+        CHECK (info.isValid() && info.hasDownload(), "valid release expected");
+        CHECK (info.version == "v0.2.3" && info.publishedAt == "2026-11-30", "version/date mismatch");
+        CHECK (info.installerName == "OpenMix-0.2.3-setup.exe" && info.installerBytes == 12345678, "installer mismatch");
+        CHECK (info.zipName == "OpenMix-windows-x64.zip" && info.zipBytes == 9876543, "zip mismatch");
+        CHECK (! UpdateChecker::isTrustedReleaseUrl ("https://evil.example.com/bad-setup.exe"), "untrusted URL accepted");
+    });
+
+    run ("QrCode: encodes phone remote URL with valid finders and timing patterns", []
+    {
+        const auto qr = omx::encodeQr ("http://192.168.1.42:8080/");
+        CHECK (qr.size >= 25 && (int) qr.modules.size() == qr.size * qr.size, "unexpected QR dimensions: %d", qr.size);
+
+        // Top-left 7x7 finder outer ring + center 3x3 should be dark, separator at row/col 7 light.
+        bool findersOk = true;
+        for (int i = 0; i < 7; ++i)
+            findersOk = findersOk && qr.isDark (i, 0) && qr.isDark (0, i) && qr.isDark (qr.size - 1 - i, 0) && qr.isDark (0, qr.size - 1 - i);
+        findersOk = findersOk && qr.isDark (3, 3) && ! qr.isDark (1, 1) && qr.isDark (8, qr.size - 8);
+        CHECK (findersOk, "QR finder / dark module pattern malformed");
     });
 
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);

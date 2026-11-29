@@ -63,6 +63,11 @@ BusView::BusView (MixerEngine& e, int i)
         addAndMakeVisible (*key);
     }
 
+    makeLamp (padButton, "key");
+    padButton.onClick = [this] { openVoicePad(); };
+    padButton.onSpace = [this] { openVoicePad(); };
+    addAndMakeVisible (padButton);
+
     inserts.onRowCountChanged = [this] { if (! inLayout && getHeight() > 0) resized(); };
     addAndMakeVisible (inserts);
 
@@ -139,6 +144,21 @@ void BusView::updateKeys()
     compKey.setTitle ("Bus " + name + " compressor, " + (bus.fx.compOn.load() ? "on" : "off"));
     eqKey.setTooltip ("EQ on " + name + " only. Click for settings, Space switches it on or off.");
     compKey.setTooltip ("Compressor on " + name + " only. Click for settings, Space switches it on or off.");
+
+    bool padActive = false;
+    for (int m = 0; m < VoicePadParams::numModes && ! padActive; ++m)
+        padActive = bus.pad.isModeActive (m);
+    padButton.setToggleState (padActive, juce::dontSendNotification);
+    padButton.setTitle ("Bus " + name + " voice pad" + (padActive ? ", active" : ""));
+    padButton.setTooltip ("Voice pad on " + name + ": tone and echo, pan, colour and space on one XY pad.");
+}
+
+void BusView::openVoicePad()
+{
+    auto padView = std::make_unique<VoicePadComponent> (bus.pad, "Bus " + busName());
+    padView->setSize (240, VoicePadComponent::headerHeight + 170);
+    auto* top = getTopLevelComponent();
+    juce::CallOutBox::launchAsynchronously (std::move (padView), top->getLocalArea (&padButton, padButton.getLocalBounds()), top);
 }
 
 void BusView::openProcessorPanel (Processor p)
@@ -163,6 +183,15 @@ void BusView::tick()
 {
     faderSection.tick();
     inserts.tick();
+
+    bool padActive = false;
+    for (int m = 0; m < VoicePadParams::numModes && ! padActive; ++m)
+        padActive = bus.pad.isModeActive (m);
+    if (padActive != padButton.getToggleState())
+    {
+        padButton.setToggleState (padActive, juce::dontSendNotification);
+        padButton.setTitle ("Bus " + busName() + " voice pad" + (padActive ? ", active" : ""));
+    }
 
     const double sr = engine.getSampleRate();
     const auto lat = "LATENCY " + juce::String (sr > 0.0 ? 1000.0 * bus.inserts.latencySamples.load() / sr : 0.0, 1) + " ms";
@@ -603,7 +632,7 @@ void BusView::resized()
     top.removeFromTop (gap);
     dividerYs.push_back (top.getY() - 2);
 
-    // PROCESSING: EQ / Comp keys.
+    // PROCESSING: EQ / Comp keys, plus Voice pad below them.
     processLegend = top.removeFromTop (legendH);
     {
         auto row = top.removeFromTop (keyH);
@@ -611,6 +640,8 @@ void BusView::resized()
         eqKey.setBounds (row.removeFromLeft (kw));
         row.removeFromLeft (3);
         compKey.setBounds (row);
+        top.removeFromTop (3);
+        padButton.setBounds (top.removeFromTop (keyH));
     }
     top.removeFromTop (gap);
     dividerYs.push_back (top.getY() - 2);

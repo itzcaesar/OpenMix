@@ -6,7 +6,6 @@
 #include "ui/StripView.h"
 #include "ui/BusView.h"
 #include "ui/SoundboardPanel.h"
-#include "ui/MediaPlayerPanel.h"
 #include "ui/Theme.h"
 #include "app/OscControl.h"
 #include "app/RemoteServer.h"
@@ -44,14 +43,12 @@ public:
     // strips -- the inserts are the only part that shrinks, and they scroll.
     int minimumHeight() const
     {
-        return (Theme::isCompact() ? 640 : 685) + (soundboard.isVisible() ? SoundboardPanel::barHeight() + Theme::s2 : 0)
-                                                + (media.isVisible() ? MediaPlayerPanel::barHeight() + Theme::s2 : 0);
+        return (Theme::isCompact() ? 640 : 685) + (soundboard.isVisible() ? SoundboardPanel::barHeight() + Theme::s2 : 0);
     }
 
     std::array<std::unique_ptr<StripView>, kNumStrips> strips;
     std::array<std::unique_ptr<BusView>, kNumBuses> buses;
     SoundboardPanel soundboard;
-    MediaPlayerPanel media;
 
 private:
     void showAddBusMenu();
@@ -81,11 +78,17 @@ public:
     void setServices (std::vector<Service> s);
     void setLive (bool live) { if (live != isLive) { isLive = live; repaint(); } }
     void setReservedRight (int w) { reservedRight = w; }   // the device readout sits there
+    std::function<void (const juce::String& name)> onServiceClicked;
     void paint (juce::Graphics&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
 
 private:
+    int hitTestService (juce::Point<int>) const;
     juce::StringArray segments;
     std::vector<Service> services;
+    std::vector<juce::Rectangle<int>> serviceBounds;
     int reservedRight = 0;
     bool isLive = false;
 };
@@ -162,7 +165,8 @@ private:
     void showHotkeys();
     void showRouting();
     void showSoundboardBrowser (int targetPad = -1, int page = 0);
-    void setMediaShown (bool);
+    void showPhoneRemote (juce::Component* anchor = nullptr);
+    void showUpdateDialog();
     void undoMix (bool redo);
     void restartAudioEngine (bool fromUser);
     void restartApp();
@@ -200,7 +204,6 @@ private:
     MenuDotsButton recordMenuButton;
     juce::TextButton replayButton { "Save replay" };
     StripKey soundboardButton { "Soundboard" };
-    StripKey mediaButton { "Media" };
     ChipButton sceneButton;
     juce::TextButton scenePrevButton { "<" }, sceneNextButton { ">" }, sceneStoreButton { "Store" }, sceneNewButton { "New" };
     juce::TextButton mixerMenuButton { "Mixer" }, viewMenuButton { "View" }, setupMenuButton { "Setup" };
@@ -214,7 +217,9 @@ private:
     RemoteServer remoteServer { engine };
     MidiControl midiControl { engine };
     UpdateChecker updater;
-    juce::URL updatePage;
+    UpdateReleaseInfo latestUpdate;
+    juce::Component::SafePointer<juce::DialogWindow> updateWindow;
+    juce::Component::SafePointer<juce::Component> settingsPanelRef;
     juce::String note;
     juce::uint32 noteUntilMs = 0;
     int lastExternalChanges = 0;

@@ -1,11 +1,18 @@
 #include "ui/SettingsPanel.h"
 #include "ui/Widgets.h"
+#include "ui/Panels.h"
 #include "app/AppSettings.h"
+#include "app/RemoteServer.h"
 #include "ui/Theme.h"
 
 SettingsPanel::SettingsPanel (MixerEngine& e, std::function<void()> themeFn, std::function<void()> oscFn,
-                              std::function<void()> hotkeysFn, MidiControl* midi, std::function<void()> appearanceFn)
-    : engine (e), midiControl (midi), toggleTheme (std::move (themeFn)), oscChanged (std::move (oscFn)), openHotkeys (std::move (hotkeysFn)), appearanceChanged (std::move (appearanceFn))
+                              std::function<void()> hotkeysFn, MidiControl* midi, std::function<void()> appearanceFn,
+                              std::function<void()> checkUpdatesNowFn, std::function<void()> openUpdaterFn,
+                              bool updateAvailable, juce::String updateVersion)
+    : engine (e), midiControl (midi), toggleTheme (std::move (themeFn)), oscChanged (std::move (oscFn)),
+      openHotkeys (std::move (hotkeysFn)), appearanceChanged (std::move (appearanceFn)),
+      checkUpdatesNow (std::move (checkUpdatesNowFn)), openUpdater (std::move (openUpdaterFn)),
+      availableVersion (std::move (updateVersion)), hasAvailableUpdate (updateAvailable)
 {
     hotkeysButton.setTooltip ("Global hotkeys for mute, push to talk, the soundboard, recording and scenes.");
     hotkeysButton.onClick = [this] { if (openHotkeys) openHotkeys(); };
@@ -100,6 +107,24 @@ SettingsPanel::SettingsPanel (MixerEngine& e, std::function<void()> themeFn, std
     checkUpdates.setToggleState (s.checkForUpdates(), juce::dontSendNotification);
     checkUpdates.onClick = [this] { AppSettings::get().setCheckForUpdates (checkUpdates.getToggleState()); };
 
+    makeClickable (checkNowButton);
+    checkNowButton.onClick = [this]
+    {
+        if (hasAvailableUpdate && openUpdater)
+        {
+            openUpdater();
+            return;
+        }
+        updateStatusText = "Checking GitHub for updates...";
+        content.repaint (updateStatusArea);
+        if (checkUpdatesNow)
+            checkUpdatesNow();
+    };
+    content.addAndMakeVisible (checkNowButton);
+    setUpdateStatus (hasAvailableUpdate ? ("Update " + availableVersion + " is available.")
+                                        : ("Installed: v" + juce::JUCEApplication::getInstance()->getApplicationVersion()),
+                     hasAvailableUpdate, availableVersion);
+
     oscEnabled.setToggleState (s.oscEnabled(), juce::dontSendNotification);
     oscEnabled.onClick = [this]
     {
@@ -141,6 +166,7 @@ SettingsPanel::SettingsPanel (MixerEngine& e, std::function<void()> themeFn, std
     {
         AppSettings::get().setWsEnabled (wsEnabled.getToggleState());
         if (oscChanged) oscChanged();
+        updatePhoneLinkUi();
     };
     wsPort.setText (juce::String (s.wsPort()), false);
     wsPort.setInputRestrictions (5, "0123456789");
@@ -158,10 +184,45 @@ SettingsPanel::SettingsPanel (MixerEngine& e, std::function<void()> themeFn, std
         {
             AppSettings::get().setWsPort (port);
             if (oscChanged) oscChanged();
+            updatePhoneLinkUi();
         }
     };
     wsPort.onReturnKey = commitWsPort;
     wsPort.onFocusLost = commitWsPort;
+
+    wsUrlBox.setReadOnly (true);
+    wsUrlBox.setFont (Theme::mono (12.0f));
+    wsUrlBox.setIndents (6, 4);
+    wsUrlBox.setTitle ("Phone remote URL");
+    content.addAndMakeVisible (wsUrlBox);
+
+    makeClickable (copyPhoneUrlButton);
+    copyPhoneUrlButton.onClick = [this]
+    {
+        const auto url = RemoteServer::getPrimaryUrl (AppSettings::get().wsPort());
+        juce::SystemClipboard::copyTextToClipboard (url);
+        copyPhoneUrlButton.setButtonText ("Copied!");
+        juce::Component::SafePointer<SettingsPanel> safe (this);
+        juce::Timer::callAfterDelay (1400, [safe]
+        {
+            if (safe != nullptr)
+                safe->copyPhoneUrlButton.setButtonText ("Copy link");
+        });
+    };
+    content.addAndMakeVisible (copyPhoneUrlButton);
+
+    makeClickable (qrPhoneButton);
+    qrPhoneButton.onClick = [this]
+    {
+        const auto port = AppSettings::get().wsPort();
+        const auto urls = RemoteServer::getReachableUrls (port);
+        auto panel = std::make_unique<PhoneRemotePanel> (urls, AppSettings::get().wsEnabled(), port);
+        auto* top = getTopLevelComponent();
+        if (top != nullptr)
+            juce::CallOutBox::launchAsynchronously (std::move (panel), top->getLocalArea (&qrPhoneButton, qrPhoneButton.getLocalBounds()), top);
+    };
+    content.addAndMakeVisible (qrPhoneButton);
+    updatePhoneLinkUi();
 
     // MIDI: pick a controller, then learn one knob or key per target.
     midiEnabled.setToggleState (s.midiEnabled(), juce::dontSendNotification);
@@ -366,6 +427,25 @@ int SettingsPanel::midiBoxHeight() const
     return juce::jmax (56, lines * 18 + 12);
 }
 
+void SettingsPanel::updatePhoneLinkUi()
+{
+    const bool enabled = AppSettings::get().wsEnabled();
+    const int port = AppSettings::get().wsPort();
+    const auto primary = RemoteServer::getPrimaryUrl (port);
+    wsUrlBox.setText (enabled ? primary : ("Enable above to serve " + primary), false);
+    copyPhoneUrlButton.setEnabled (enabled);
+    qrPhoneButton.setEnabled (enabled);
+}
+
+void SettingsPanel::setUpdateStatus (const juce::String& status, bool available, const juce::String& version)
+{
+    updateStatusText = status;
+    hasAvailableUpdate = available;
+    availableVersion = version;
+    checkNowButton.setButtonText (available && version.isNotEmpty() ? ("Install " + version + "...") : "Check for updates");
+    content.repaint (updateStatusArea);
+}
+
 void SettingsPanel::paint (juce::Graphics& g)
 {
     g.fillAll (Theme::p().window);
@@ -399,10 +479,12 @@ void SettingsPanel::paintContent (juce::Graphics& g)
     g.drawFittedText ("While this is on, any device on your network can move faders and start recordings. "
                       "Addresses start with /openmix.", oscNoteArea, juce::Justification::topLeft, 3, 1.0f);
 
-    g.drawFittedText ("On your phone, open http://<this PC>:" + juce::String (AppSettings::get().wsPort())
-                        + "/ while this is on. Stream Deck: its OSC plugin with the /openmix addresses, "
-                          "or a WebSocket plugin on this port.",
-                      wsNoteArea, juce::Justification::topLeft, 4, 1.0f);
+    g.drawFittedText ("Open this link on your phone (same Wi-Fi/LAN) or click QR / Open. Stream Deck: its OSC plugin "
+                      "with /openmix addresses, or WebSocket on this port.",
+                      wsNoteArea, juce::Justification::topLeft, 3, 1.0f);
+
+    g.setColour (hasAvailableUpdate ? t.accent : t.textDim);
+    g.drawFittedText (updateStatusText, updateStatusArea, juce::Justification::centredLeft, 2);
 
     // Recessed MIDI mappings readout box matching the desk style.
     g.setColour (t.selBg);
@@ -435,8 +517,8 @@ int SettingsPanel::contentHeight() const
                    + cardGap + (cardPad * 2 + legendH + rowH + 6 + rowH)
                    + cardGap + (cardPad * 2 + legendH + rowH + 4 + 32 + rowH + 6 + rowH + 6 + rowH)
                    + cardGap + (cardPad * 2 + legendH + 36);
-    const int right = (cardPad * 2 + legendH + rowH + 46 + rowH + 62 + rowH + rowH + 6 + rowH + 6 + midiBoxHeight())
-                    + cardGap + (cardPad * 2 + legendH + rowH + 6 + rowH);
+    const int right = (cardPad * 2 + legendH + rowH + 46 + rowH + rowH + 6 + 44 + rowH + rowH + 6 + rowH + 6 + midiBoxHeight())
+                    + cardGap + (cardPad * 2 + legendH + rowH + 6 + rowH + 4 + 22);
     return pad * 2 + juce::jmax (left, right);
 }
 
@@ -507,7 +589,7 @@ void SettingsPanel::layoutContent()
 
     // Right column
     const int midiH = midiBoxHeight();
-    networkCard = right.removeFromTop (cardPad * 2 + legendH + rowH + 46 + rowH + 62 + rowH + rowH + 6 + rowH + 6 + midiH);
+    networkCard = right.removeFromTop (cardPad * 2 + legendH + rowH + 46 + rowH + rowH + 6 + 44 + rowH + rowH + 6 + rowH + 6 + midiH);
     {
         auto c = networkCard.reduced (cardPad);
         networkLegend = c.removeFromTop (legendH);
@@ -525,7 +607,16 @@ void SettingsPanel::layoutContent()
         portRow (oscEnabled, oscPort, oscPortLabelArea);
         oscNoteArea = c.removeFromTop (46).withTrimmedLeft (28).reduced (0, 4);
         portRow (wsEnabled, wsPort, wsPortLabelArea);
-        wsNoteArea = c.removeFromTop (62).withTrimmedLeft (28).reduced (0, 4);
+        {
+            auto linkRow = c.removeFromTop (rowH).withTrimmedLeft (28);
+            qrPhoneButton.setBounds (linkRow.removeFromRight (82));
+            linkRow.removeFromRight (6);
+            copyPhoneUrlButton.setBounds (linkRow.removeFromRight (76));
+            linkRow.removeFromRight (6);
+            wsUrlBox.setBounds (linkRow);
+        }
+        c.removeFromTop (6);
+        wsNoteArea = c.removeFromTop (44).withTrimmedLeft (28).reduced (0, 2);
 
         midiEnabled.setBounds (c.removeFromTop (rowH));
         midiDeviceBox.setBounds (c.removeFromTop (rowH));
@@ -541,12 +632,14 @@ void SettingsPanel::layoutContent()
     }
     right.removeFromTop (cardGap);
 
-    updatesCard = right.removeFromTop (cardPad * 2 + legendH + rowH + 6 + rowH);
+    updatesCard = right.removeFromTop (cardPad * 2 + legendH + rowH + 6 + rowH + 4 + 22);
     {
         auto c = updatesCard.reduced (cardPad);
         updatesLegend = c.removeFromTop (legendH);
         checkUpdates.setBounds (c.removeFromTop (rowH));
         c.removeFromTop (6);
-        logsButton.setBounds (c.removeFromTop (rowH).withWidth (160));
+        twoButtons (c.removeFromTop (rowH), checkNowButton, logsButton);
+        c.removeFromTop (4);
+        updateStatusArea = c.removeFromTop (22);
     }
 }
