@@ -459,7 +459,7 @@ void InsertRack::startAsyncLoad (const juce::PluginDescription& desc,
         if (safe == nullptr)
             return;
 
-        safe->engine.getFormatManager().createPluginInstanceAsync (desc, safe->engine.getSampleRate(), 512,
+        safe->engine.getFormatManager().createPluginInstanceAsync (desc, safe->engine.getSampleRate(), safe->engine.getMaxBlockSize(),
             [safe, desc, then] (std::unique_ptr<juce::AudioPluginInstance> instance, const juce::String& error)
             {
                 if (safe == nullptr)

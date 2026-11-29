@@ -86,6 +86,17 @@ SettingsPanel::SettingsPanel (MixerEngine& e, std::function<void()> themeFn, std
     makeClickable (pluginProbe);
     content.addAndMakeVisible (pluginProbe);
 
+    pluginSandbox.setToggleState (s.pluginSandboxEnabled(), juce::dontSendNotification);
+    pluginSandbox.setTooltip ("Runs plugin audio in isolated child processes. Off by default for zero IPC latency and lower CPU/RAM.");
+    pluginSandbox.onClick = [this]
+    {
+        const bool on = pluginSandbox.getToggleState();
+        AppSettings::get().setPluginSandboxEnabled (on);
+        engine.setPluginSandboxEnabled (on);
+    };
+    makeClickable (pluginSandbox);
+    content.addAndMakeVisible (pluginSandbox);
+
     checkUpdates.setToggleState (s.checkForUpdates(), juce::dontSendNotification);
     checkUpdates.onClick = [this] { AppSettings::get().setCheckForUpdates (checkUpdates.getToggleState()); };
 
@@ -422,7 +433,7 @@ int SettingsPanel::contentHeight() const
 {
     const int left = (cardPad * 2 + legendH + 3 * rowH)
                    + cardGap + (cardPad * 2 + legendH + rowH + 6 + rowH)
-                   + cardGap + (cardPad * 2 + legendH + rowH + 4 + 32 + rowH + 6 + rowH)
+                   + cardGap + (cardPad * 2 + legendH + rowH + 4 + 32 + rowH + 6 + rowH + 6 + rowH)
                    + cardGap + (cardPad * 2 + legendH + 36);
     const int right = (cardPad * 2 + legendH + rowH + 46 + rowH + 62 + rowH + rowH + 6 + rowH + 6 + midiBoxHeight())
                     + cardGap + (cardPad * 2 + legendH + rowH + 6 + rowH);
@@ -472,7 +483,7 @@ void SettingsPanel::layoutContent()
     }
     left.removeFromTop (cardGap);
 
-    pluginsCard = left.removeFromTop (cardPad * 2 + legendH + rowH + 4 + 32 + rowH + 6 + rowH);
+    pluginsCard = left.removeFromTop (cardPad * 2 + legendH + rowH + 4 + 32 + rowH + 6 + rowH + 6 + rowH);
     {
         auto c = pluginsCard.reduced (cardPad);
         pluginsLegend = c.removeFromTop (legendH);
@@ -482,6 +493,8 @@ void SettingsPanel::layoutContent()
         twoButtons (c.removeFromTop (rowH), presetsButton, pluginsButton);
         c.removeFromTop (6);
         pluginProbe.setBounds (c.removeFromTop (rowH));
+        c.removeFromTop (6);
+        pluginSandbox.setBounds (c.removeFromTop (rowH));
     }
     left.removeFromTop (cardGap);
 

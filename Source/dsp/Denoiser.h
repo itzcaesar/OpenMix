@@ -34,7 +34,7 @@ namespace omx
 
         static constexpr int frameSize = 480;
         static constexpr int latency48k = 2 * frameSize;   // RNNoise frame + its overlap-add frame
-        static constexpr int deepFilterWorkerLeadFrames = 8;
+        static constexpr int deepFilterWorkerLeadFrames = 4;
 
         Denoiser();
         ~Denoiser();
@@ -71,6 +71,8 @@ namespace omx
         static constexpr uint64_t deepDryHistorySize = 32;
 
         void runFrame (int numCh, float amount, Model model) noexcept;   // frame48 -> blend48
+        void ensureDeepFilterThreadStarted() noexcept;
+        void signalDeepFilterWorker() noexcept;
         void enqueueDeepFilterFrame (int numCh) noexcept;
         void loadDeepFilterOutputFrame (float amount) noexcept;
         void deepFilterWorkerLoop() noexcept;
@@ -95,10 +97,13 @@ namespace omx
         std::atomic<uint64_t> deepGeneration { 0 };
         std::atomic<bool> deepFilterReady { false }, deepFilterFailed { false };
         std::atomic<bool> deepFilterStop { false };
+        std::atomic<bool> deepFilterThreadStarted { false };
         std::atomic<float> deepFilterVoice { 0.0f };
         std::atomic<int> deepFilterModelLatency48k { frameSize };
         uint64_t deepAudioSequence = 0, deepAudioGeneration = 0;
         std::thread deepFilterThread;
+        std::mutex deepFilterStartMutex;
+        void* deepFilterWakeEvent = nullptr;
         std::mutex deepFilterWaitMutex;
         std::condition_variable deepFilterWake;
 

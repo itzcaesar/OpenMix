@@ -230,6 +230,8 @@ public:
     void reopenExternalDevices();   // closes every extra device, app and loopback stream, then reopens them
 
     double getSampleRate() const noexcept { return currentSampleRate.load(); }
+    int getMaxBlockSize() const noexcept { return maxBlockSizeAtomic.load (std::memory_order_relaxed); }
+    void setPluginSandboxEnabled (bool enabled);
 
     // Message thread diagnostics: dropouts on extra devices / app captures since start.
     int getLinkDropouts() const;
@@ -265,7 +267,8 @@ private:
     juce::AudioBuffer<float> mediaBuffer;
     std::array<juce::SmoothedValue<float>, kNumBuses> soundSend;
 
-    juce::AudioBuffer<float> stripBuffer, preBuffer, busBuffer, sourceBuffer, soundBuffer, talkBuffer;
+    std::array<juce::AudioBuffer<float>, kNumStrips> stripBuffers, preBuffers, sourceBuffers;
+    juce::AudioBuffer<float> busBuffer, soundBuffer, talkBuffer;
     std::array<juce::SmoothedValue<float>, kNumBuses> talkGain;
     std::array<omx::TruePeakLimiter, kNumBuses> busTp;
     std::array<juce::SmoothedValue<float>, kNumBuses> busTpMix, monitorDimGain, monitorMonoMix;
@@ -278,14 +281,20 @@ private:
     std::array<omx::ParametricEq, kNumBuses> busEq;
     std::array<omx::Compressor, kNumBuses> busComp;
     std::array<juce::SmoothedValue<float>, kNumBuses> busEqMix, busCompMix;   // on/off crossfades
-    juce::AudioBuffer<float> busDry;                                           // dry copy while fading
+    std::array<juce::AudioBuffer<float>, kNumBuses> busDryBuffers;             // dry copy while fading
     std::array<std::array<juce::SmoothedValue<float>, kNumBuses>, kNumStrips> sendGain;
     std::array<std::array<juce::SmoothedValue<float>, kNumBuses>, kNumBuses> feedGain;   // [src][dst]
+
+    struct AudioWorkerPool;
+    std::unique_ptr<AudioWorkerPool> workerPool;
+    void processStripTask (int s, const float* const* inputs, int numInputs, int offset, int n, int talkStrip, double sr) noexcept;
+    void processBusTask (int b, int n) noexcept;
 
     // CPU meter (see the public getters above).
     omx::CpuMeter cpuMeter;
     std::atomic<float> cpuUsagePercent { 0.0f };
 
     int maxBlock = 512;
+    std::atomic<int> maxBlockSizeAtomic { 512 };
     std::atomic<double> currentSampleRate { 48000.0 };
 };

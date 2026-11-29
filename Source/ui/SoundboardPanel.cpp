@@ -206,6 +206,11 @@ SoundboardPanel::SoundboardPanel (MixerEngine& e)
     meter.setTitle ("Soundboard meter");
     addAndMakeVisible (meter);
 
+    browseButton.setTooltip ("Browse & download sounds from Myinstants or your local cache.");
+    browseButton.onClick = [this] { if (onOpenBrowser) onOpenBrowser (-1, page); };
+    makeClickable (browseButton);
+    addAndMakeVisible (browseButton);
+
     stopButton.setTooltip ("Stop every pad that's playing.");
     stopButton.onClick = [this] { board.stopAll(); };
     makeClickable (stopButton);
@@ -457,6 +462,7 @@ void SoundboardPanel::showPadMenu (int index)
         colours.addItem (padColourNames[c], true, info.colour == c, [this, index, c, changed] { board.setPadColour (index, c); changed(); });
 
     menu.addItem (loaded ? "Replace sound..." : "Load sound...", [this, index] { loadPad (index); });
+    menu.addItem ("Browse Myinstants...", [this, index] { if (onOpenBrowser) onOpenBrowser (index, page); });
     menu.addItem ("Rename...", loaded, false, [this, index] { renamePad (index); });
     menu.addItem ("Volume...", loaded, false, [this, index] { showPadVolume (index); });
     menu.addSubMenu ("Mode", modes, loaded);
@@ -484,10 +490,14 @@ void SoundboardPanel::resized()
     auto r = getLocalBounds().reduced (Theme::s3);
     constexpr int rowH = 28;
 
-    // Left: name, page keys and Stop all.
-    auto left = r.removeFromLeft (148);
+    // Left: name, page keys, Browse and Stop all.
+    auto left = r.removeFromLeft (156);
     tape.setBounds (left.removeFromTop (rowH));
-    stopButton.setBounds (left.removeFromBottom (rowH));
+    auto bottomLeft = left.removeFromBottom (rowH);
+    const int halfW = (bottomLeft.getWidth() - Theme::s1) / 2;
+    browseButton.setBounds (bottomLeft.removeFromLeft (halfW));
+    bottomLeft.removeFromLeft (Theme::s1);
+    stopButton.setBounds (bottomLeft);
     {
         auto pagesRow = left.withSizeKeepingCentre (left.getWidth(), juce::jmin (left.getHeight() - 2 * Theme::s1, 24));
         const int n = (int) pageButtons.size();

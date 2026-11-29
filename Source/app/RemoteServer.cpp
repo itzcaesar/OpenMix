@@ -312,6 +312,17 @@ void RemoteServer::broadcastStateIfChanged()
     if (! running.load())
         return;
 
+    bool anyClients = false;
+    bool hasWs = false;
+    {
+        const std::lock_guard<std::mutex> sl (clientsLock);
+        anyClients = ! clients.empty();
+        for (const auto& c : clients)
+            if (c->isWebSocket) { hasWs = true; break; }
+    }
+    if (! anyClients)
+        return;
+
     // Refresh at ~10 Hz, or at once after a remote change. Broadcast whenever the mix
     // itself changed (not just the meters), so a fader moved in the desktop app shows up
     // on every phone too, not only changes made remotely.
@@ -328,7 +339,8 @@ void RemoteServer::broadcastStateIfChanged()
     if (mix == lastBroadcastMix)
         return;
     lastBroadcastMix = mix;
-    broadcast ("{\"type\":\"state\",\"state\":" + getCachedState() + "}");
+    if (hasWs)
+        broadcast ("{\"type\":\"state\",\"state\":" + getCachedState() + "}");
 }
 
 juce::String RemoteServer::httpResponse (int code, const juce::String& contentType, const juce::String& body) const

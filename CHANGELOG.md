@@ -4,6 +4,32 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.2] - 2026-11-29
+
+### Added
+
+- **Soundboard Myinstants browser:** browse and audition sounds directly from
+  Myinstants with local caching and one-click pad assignment.
+- **In-process plugin hosting option:** Settings toggle to run plugin audio
+  in-process (default, zero IPC latency) or isolated in worker processes.
+
+### Changed
+
+- **Zero-IPC-latency plugin pipeline:** moved `PluginChain` default hosting
+  in-process with per-slot bypass crossfading, wet/dry mix delay compensation,
+  and NaN/Inf + exception fault isolation; optimized `PluginSandbox` with
+  dirty-only parameter sync and MMCSS `"Pro Audio"` workers.
+- **Parallel mixer engine & DSP:** parallelized active strips and independent
+  bus waves across MMCSS `"Pro Audio"` workers when heavy plugins/denoising are
+  active; added power-of-two bitmasking and zero-delay fast paths in
+  `DelayLine`, SSE2 `SincTable` interpolation, true HPF/LPF bypass, lazy
+  `Denoiser` DeepFilterNet worker spawning (4-frame lead), and tighter
+  `ClockBridge` / WASAPI loopback latency.
+- **Non-blocking session & UI:** added `AudioProcessorListener` plugin state
+  revision tracking and background disk writes in `Session::save`, lightweight
+  mix-change hashing for undo history, off-thread `autoRestart` device scans,
+  and dirty-checked meters / gated analyser DSP.
+
 ## [0.2.1] - 2026-11-29
 
 ### Changed

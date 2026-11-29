@@ -89,6 +89,22 @@ namespace omx
             if (numSamples <= 0)
                 return gain;
 
+            if (! active && std::abs (gain - 1.0f) < 1.0e-5f)
+            {
+                if (wasActive)
+                {
+                    wasActive = false;
+                    gain = 1.0f;
+                }
+                return 1.0f;
+            }
+            if (active && ! wasActive)
+            {
+                kWeighting.reset();
+                meanSquare = 0.0;
+            }
+            wasActive = active;
+
             double sum = 0.0;
             for (int i = 0; i < numSamples; ++i)
             {
@@ -124,5 +140,6 @@ namespace omx
         KWeighting kWeighting;
         double meanSquare = 0.0;
         float gain = 1.0f, targetGain = 1.0f;
+        bool wasActive = false;
     };
 }

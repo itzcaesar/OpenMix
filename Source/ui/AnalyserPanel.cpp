@@ -22,22 +22,53 @@ void MiniSpectrum::update()
 {
     const auto& h = analysis->history;
     const int n = (int) h.size();
+    const int mask = n - 1;
+    float maxAbs = 0.0f;
     for (int i = 0; i < fftSize; ++i)
-        fftData[(size_t) i] = h[(size_t) ((analysis->historyPos - fftSize + i + n * 2) % n)];
+    {
+        const float s = h[(size_t) ((analysis->historyPos - fftSize + i) & mask)];
+        fftData[(size_t) i] = s;
+        maxAbs = juce::jmax (maxAbs, std::abs (s));
+    }
+
+    if (maxAbs < 1.0e-6f)
+    {
+        if (wasSilent)
+            return;
+        bool anyAboveFloor = false;
+        for (int b = 0; b < numBands; ++b)
+        {
+            bands[(size_t) b] = juce::jmax (-100.0f, bands[(size_t) b] - 3.0f);
+            if (bands[(size_t) b] > -72.0f)
+                anyAboveFloor = true;
+        }
+        wasSilent = ! anyAboveFloor;
+        repaint();
+        return;
+    }
+    wasSilent = false;
+
     std::fill (fftData.begin() + fftSize, fftData.end(), 0.0f);
     window.multiplyWithWindowingTable (fftData.data(), (size_t) fftSize);
     fft.performFrequencyOnlyForwardTransform (fftData.data());
 
     const double sr = analysis->sampleRate > 0.0 ? analysis->sampleRate : 48000.0;
+    if (sr != cachedSr)
+    {
+        cachedSr = sr;
+        for (int b = 0; b < numBands; ++b)
+        {
+            const double lo = 30.0 * std::pow (600.0, (double) b / numBands);
+            const double hi = 30.0 * std::pow (600.0, (double) (b + 1) / numBands);
+            binLo[(size_t) b] = juce::jlimit (1, fftSize / 2 - 1, (int) (lo * fftSize / sr));
+            binHi[(size_t) b] = juce::jlimit (binLo[(size_t) b], fftSize / 2 - 1, (int) (hi * fftSize / sr));
+        }
+    }
+
     for (int b = 0; b < numBands; ++b)
     {
-        // Log-spaced band edges, 30 Hz .. 18 kHz; each band shows its loudest bin.
-        const double lo = 30.0 * std::pow (600.0, (double) b / numBands);
-        const double hi = 30.0 * std::pow (600.0, (double) (b + 1) / numBands);
-        const int binLo = juce::jlimit (1, fftSize / 2 - 1, (int) (lo * fftSize / sr));
-        const int binHi = juce::jlimit (binLo, fftSize / 2 - 1, (int) (hi * fftSize / sr));
         float peak = 0.0f;
-        for (int i = binLo; i <= binHi; ++i)
+        for (int i = binLo[(size_t) b]; i <= binHi[(size_t) b]; ++i)
             peak = juce::jmax (peak, fftData[(size_t) i]);
         const float db = juce::Decibels::gainToDecibels (peak * 4.0f / (float) fftSize, -100.0f);
         bands[(size_t) b] = juce::jmax (db, bands[(size_t) b] - 3.0f);
@@ -97,6 +128,7 @@ bool MiniSpectrum::keyPressed (const juce::KeyPress& k)
 AnalyserPanel::AnalyserPanel (const juce::String& busName, std::shared_ptr<BusAnalysis> a)
     : title (busName + ": analyser and loudness"), analysis (std::move (a))
 {
+    analysis->activeAnalysers.fetch_add (1, std::memory_order_relaxed);
     setTitle (title);
     levels.fill (-100.0f);
 
@@ -107,6 +139,11 @@ AnalyserPanel::AnalyserPanel (const juce::String& busName, std::shared_ptr<BusAn
 
     setSize (580, 330);
     startTimerHz (30);
+}
+
+AnalyserPanel::~AnalyserPanel()
+{
+    analysis->activeAnalysers.fetch_sub (1, std::memory_order_relaxed);
 }
 
 void AnalyserPanel::timerCallback()

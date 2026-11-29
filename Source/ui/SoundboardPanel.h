@@ -27,6 +27,7 @@ public:
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int x, int y) override;
     std::function<void()> onChanged;   // something worth saving changed
+    std::function<void (int targetPad, int page)> onOpenBrowser;   // open Myinstants / cache browser
 
     static int barHeight() { return Theme::isCompact() ? 104 : 112; }   // room for name, page keys and Stop all
     static constexpr int minWidth = 720;
@@ -48,6 +49,7 @@ private:
     DbSlider volume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     LevelMeter meter;
     std::array<StripKey, kNumBuses> sendButtons;
+    juce::TextButton browseButton { "Browse" };
     juce::TextButton stopButton { "Stop all" };
     std::array<StripKey, Soundboard::numPads / Soundboard::padsPerPage> pageButtons;
     int page = 0;

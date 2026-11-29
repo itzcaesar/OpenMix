@@ -6,6 +6,7 @@ Soundboard::Soundboard()
     busOn[0].store (true);            // A1: you hear it
     busOn[3].store (true);            // B1: your stream/call hears it
     gain.setCurrentAndTargetValue (1.0f);
+    previewGain.setCurrentAndTargetValue (1.0f);
 }
 
 void Soundboard::makePlayable (Pad& pad, double targetRate)
@@ -50,11 +51,8 @@ void Soundboard::makePlayable (Pad& pad, double targetRate)
     pad.playingFlag = false;
 }
 
-bool Soundboard::loadPad (int index, const juce::File& file, juce::String& error)
+bool Soundboard::decodeToPad (Pad& pad, const juce::File& file, juce::String& error)
 {
-    if (! juce::isPositiveAndBelow (index, numPads))
-        return false;
-
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
     if (reader == nullptr)
     {
@@ -69,7 +67,6 @@ bool Soundboard::loadPad (int index, const juce::File& file, juce::String& error
         return false;
     }
 
-    auto& pad = pads[(size_t) index];
     pad.original.setSize ((int) juce::jlimit (1u, 2u, reader->numChannels), (int) reader->lengthInSamples);
     reader->read (&pad.original, 0, (int) reader->lengthInSamples, 0, true, pad.original.getNumChannels() > 1);
     pad.originalRate = reader->sampleRate;
@@ -79,6 +76,31 @@ bool Soundboard::loadPad (int index, const juce::File& file, juce::String& error
 
     makePlayable (pad, rate);
     return true;
+}
+
+bool Soundboard::loadPad (int index, const juce::File& file, juce::String& error)
+{
+    if (! juce::isPositiveAndBelow (index, numPads))
+        return false;
+
+    return decodeToPad (pads[(size_t) index], file, error);
+}
+
+bool Soundboard::previewFile (const juce::File& file, juce::String& error)
+{
+    if (! decodeToPad (previewPad, file, error))
+        return false;
+
+    previewPad.mode.store (OneShot);
+    previewPad.gainLin.store (1.0f);
+    previewPad.command.store (1);
+    return true;
+}
+
+void Soundboard::stopPreview()
+{
+    if (previewPad.playingFlag.load())
+        previewPad.command.store (2);
 }
 
 void Soundboard::clearPad (int index)
@@ -152,11 +174,13 @@ void Soundboard::stopAll()
     for (auto& pad : pads)
         if (pad.playingFlag.load())
             pad.command.store (2);
+    stopPreview();
 }
 
 void Soundboard::prepare (double sampleRate)
 {
     gain.reset (sampleRate, 0.02);
+    previewGain.reset (sampleRate, 0.02);
     rmsMeterL.prepare (sampleRate);
     rmsMeterR.prepare (sampleRate);
     if (std::abs (sampleRate - rate) > 0.5)
@@ -164,8 +188,71 @@ void Soundboard::prepare (double sampleRate)
         rate = sampleRate;
         for (auto& pad : pads)
             makePlayable (pad, rate);
+        makePlayable (previewPad, rate);
     }
     rate = sampleRate;
+}
+
+bool Soundboard::renderPad (Pad& pad, float* left, float* right, int numSamples) noexcept
+{
+    const int fadeLength = juce::jmax (1, (int) (rate * 0.005));   // 5 ms: stopping mid-sound doesn't click
+    if (const int cmd = pad.command.exchange (0); cmd == 1)
+    {
+        pad.pos = 0;
+        pad.fadeOut = 0;
+        pad.playing = pad.playable.getNumSamples() > 0;
+    }
+    else if (cmd == 2 && pad.playing && pad.fadeOut == 0)
+    {
+        pad.fadeOut = fadeLength;
+    }
+
+    if (! pad.playing)
+    {
+        pad.playingFlag.store (false, std::memory_order_relaxed);
+        pad.progress.store (0.0f, std::memory_order_relaxed);
+        return false;
+    }
+
+    const int len = pad.playable.getNumSamples();
+    const float padGain = pad.gainLin.load (std::memory_order_relaxed);
+    const bool loop = pad.mode.load (std::memory_order_relaxed) == Loop;
+    int done = 0;
+    while (done < numSamples && pad.playing)
+    {
+        int n = juce::jmin (numSamples - done, len - pad.pos);
+        const auto* srcL = pad.playable.getReadPointer (0, pad.pos);
+        const auto* srcR = pad.playable.getReadPointer (1, pad.pos);
+        if (pad.fadeOut > 0)
+        {
+            n = juce::jmin (n, pad.fadeOut);
+            for (int i = 0; i < n; ++i)
+            {
+                const float g = padGain * (float) (pad.fadeOut - i) / (float) fadeLength;
+                left[done + i] += srcL[i] * g;
+                right[done + i] += srcR[i] * g;
+            }
+            pad.fadeOut -= n;
+            if (pad.fadeOut == 0)
+                pad.playing = false;
+        }
+        else
+        {
+            juce::FloatVectorOperations::addWithMultiply (left + done, srcL, padGain, n);
+            juce::FloatVectorOperations::addWithMultiply (right + done, srcR, padGain, n);
+        }
+        pad.pos += n;
+        done += n;
+        if (pad.pos >= len)
+        {
+            pad.pos = 0;
+            pad.playing = pad.playing && loop;   // a loop goes round; anything else ends
+        }
+    }
+
+    pad.playingFlag.store (pad.playing, std::memory_order_relaxed);
+    pad.progress.store (pad.playing ? (float) pad.pos / (float) len : 0.0f, std::memory_order_relaxed);
+    return true;
 }
 
 bool Soundboard::render (float* left, float* right, int numSamples) noexcept
@@ -176,66 +263,7 @@ bool Soundboard::render (float* left, float* right, int numSamples) noexcept
 
     bool any = false;
     for (auto& pad : pads)
-    {
-        const int fadeLength = juce::jmax (1, (int) (rate * 0.005));   // 5 ms: stopping mid-sound doesn't click
-        if (const int cmd = pad.command.exchange (0); cmd == 1)
-        {
-            pad.pos = 0;
-            pad.fadeOut = 0;
-            pad.playing = pad.playable.getNumSamples() > 0;
-        }
-        else if (cmd == 2 && pad.playing && pad.fadeOut == 0)
-        {
-            pad.fadeOut = fadeLength;
-        }
-
-        if (! pad.playing)
-        {
-            pad.playingFlag.store (false, std::memory_order_relaxed);
-            pad.progress.store (0.0f, std::memory_order_relaxed);
-            continue;
-        }
-
-        const int len = pad.playable.getNumSamples();
-        const float padGain = pad.gainLin.load (std::memory_order_relaxed);
-        const bool loop = pad.mode.load (std::memory_order_relaxed) == Loop;
-        int done = 0;
-        while (done < numSamples && pad.playing)
-        {
-            int n = juce::jmin (numSamples - done, len - pad.pos);
-            const auto* srcL = pad.playable.getReadPointer (0, pad.pos);
-            const auto* srcR = pad.playable.getReadPointer (1, pad.pos);
-            if (pad.fadeOut > 0)
-            {
-                n = juce::jmin (n, pad.fadeOut);
-                for (int i = 0; i < n; ++i)
-                {
-                    const float g = padGain * (float) (pad.fadeOut - i) / (float) fadeLength;
-                    left[done + i] += srcL[i] * g;
-                    right[done + i] += srcR[i] * g;
-                }
-                pad.fadeOut -= n;
-                if (pad.fadeOut == 0)
-                    pad.playing = false;
-            }
-            else
-            {
-                juce::FloatVectorOperations::addWithMultiply (left + done, srcL, padGain, n);
-                juce::FloatVectorOperations::addWithMultiply (right + done, srcR, padGain, n);
-            }
-            pad.pos += n;
-            done += n;
-            if (pad.pos >= len)
-            {
-                pad.pos = 0;
-                pad.playing = pad.playing && loop;   // a loop goes round; anything else ends
-            }
-        }
-
-        pad.playingFlag.store (pad.playing, std::memory_order_relaxed);
-        pad.progress.store (pad.playing ? (float) pad.pos / (float) len : 0.0f, std::memory_order_relaxed);
-        any = true;
-    }
+        any = renderPad (pad, left, right, numSamples) || any;
 
     gain.setTargetValue (juce::Decibels::decibelsToGain (volumeDb.load(), -60.0f));
     if (! any && ! gain.isSmoothing())
@@ -256,5 +284,25 @@ bool Soundboard::render (float* left, float* right, int numSamples) noexcept
     if (pr > peakR.load()) peakR.store (pr);
     rmsL.store (rmsMeterL.push (left, numSamples));
     rmsR.store (rmsMeterR.push (right, numSamples));
+    return any;
+}
+
+bool Soundboard::renderPreview (float* left, float* right, int numSamples) noexcept
+{
+    const juce::ScopedTryLock sl (lock);
+    if (! sl.isLocked())
+        return false;
+
+    const bool any = renderPad (previewPad, left, right, numSamples);
+    previewGain.setTargetValue (juce::Decibels::decibelsToGain (volumeDb.load(), -60.0f));
+    if (! any && ! previewGain.isSmoothing())
+        return false;
+
+    for (int i = 0; i < numSamples; ++i)
+    {
+        const float g = previewGain.getNextValue();
+        left[i] *= g;
+        right[i] *= g;
+    }
     return any;
 }

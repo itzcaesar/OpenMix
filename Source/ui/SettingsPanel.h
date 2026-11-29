@@ -56,6 +56,7 @@ private:
     juce::TextButton presetsButton { "Open presets folder" };
     juce::TextButton pluginsButton { "Open plugin folders" };
     juce::ToggleButton pluginProbe { "Probe plugins in a separate process before loading them" };
+    juce::ToggleButton pluginSandbox { "Isolate plugin audio in separate worker processes (+latency)" };
     juce::ToggleButton checkUpdates { "Check GitHub for new versions at startup" };
     juce::ToggleButton oscEnabled { "Remote control over OSC, UDP port" };
     juce::TextEditor oscPort;

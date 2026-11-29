@@ -9,6 +9,13 @@
 #include <cstdint>
 #include <numbers>
 
+#if defined(__SSE2__) || defined(_M_X64) || defined(_M_AMD64)
+ #include <emmintrin.h>
+ #define OMX_HAVE_SSE2 1
+#else
+ #define OMX_HAVE_SSE2 0
+#endif
+
 namespace omx
 {
     class SincTable
@@ -51,6 +58,27 @@ namespace omx
             const float frac = pf - (float) p;
             const float* c0 = coef[p];
             const float* c1 = coef[p + 1];
+            const uint64_t start = (uint64_t) (idx - (taps / 2 - 1)) & mask;
+
+           #if OMX_HAVE_SSE2
+            if (start + (uint64_t) taps <= mask + 1)
+            {
+                const __m128 vfrac = _mm_set1_ps (frac);
+                __m128 sum = _mm_setzero_ps();
+                for (int k = 0; k < taps; k += 4)
+                {
+                    const __m128 s = _mm_loadu_ps (ring + start + k);
+                    const __m128 a = _mm_loadu_ps (c0 + k);
+                    const __m128 b = _mm_loadu_ps (c1 + k);
+                    const __m128 c = _mm_add_ps (a, _mm_mul_ps (vfrac, _mm_sub_ps (b, a)));
+                    sum = _mm_add_ps (sum, _mm_mul_ps (s, c));
+                }
+                const __m128 shuf = _mm_shuffle_ps (sum, sum, _MM_SHUFFLE (2, 3, 0, 1));
+                const __m128 sums = _mm_add_ps (sum, shuf);
+                const __m128 shuf2 = _mm_movehl_ps (sums, sums);
+                return _mm_cvtss_f32 (_mm_add_ss (sums, shuf2));
+            }
+           #endif
 
             float acc = 0.0f;
             for (int k = 0; k < taps; ++k)
@@ -62,6 +90,6 @@ namespace omx
         }
 
     private:
-        float coef[phases + 1][taps] {};
+        alignas (16) float coef[phases + 1][taps] {};
     };
 }

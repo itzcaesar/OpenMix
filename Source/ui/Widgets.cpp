@@ -38,7 +38,9 @@ static float meterProportion (float db) noexcept
 void LevelMeter::update (Channel& c, float peak, float rms)
 {
     c.level = juce::jmax (peak, c.level * 0.82f);
+    if (c.level < 1.0e-4f) c.level = 0.0f;
     c.rms = juce::jmax (rms, c.rms * 0.92f);   // RMS decays slower than peak: it reads sustained level
+    if (c.rms < 1.0e-4f) c.rms = 0.0f;
     if (peak >= c.hold)
     {
         c.hold = peak;
@@ -47,6 +49,7 @@ void LevelMeter::update (Channel& c, float peak, float rms)
     else if (--c.holdFrames <= 0)
     {
         c.hold *= 0.9f;
+        if (c.hold < 1.0e-4f) c.hold = 0.0f;
     }
 
     if (peak >= 1.0f)
@@ -57,7 +60,19 @@ void LevelMeter::tick()
 {
     update (left, peakL.exchange (0.0f), rmsL.load());
     update (right, peakR.exchange (0.0f), rmsR.load());
-    repaint();
+
+    auto changed = [] (float a, float b) noexcept { return (a == 0.0f) != (b == 0.0f) || std::abs (a - b) > 5.0e-4f; };
+    if (clipped != lastClipped
+        || changed (left.level, lastLevelL) || changed (right.level, lastLevelR)
+        || changed (left.rms, lastRmsL)     || changed (right.rms, lastRmsR)
+        || changed (left.hold, lastHoldL)   || changed (right.hold, lastHoldR))
+    {
+        lastClipped = clipped;
+        lastLevelL = left.level; lastLevelR = right.level;
+        lastRmsL = left.rms;     lastRmsR = right.rms;
+        lastHoldL = left.hold;   lastHoldR = right.hold;
+        repaint();
+    }
 }
 
 float LevelMeter::getPeakHoldDb() const
@@ -89,12 +104,27 @@ void LevelMeter::drawLadder (juce::Graphics& g, juce::Rectangle<float> r, const 
     const float holdProp = meterProportion (juce::Decibels::gainToDecibels (c.hold, -60.0f));
     const int holdSeg = c.hold > 0.001f ? (int) (holdProp * (float) numSegs) : -1;
 
+    // Precompute static segment thresholds and colours for the most recent numSegs + theme.
+    struct SegInfo { float prop; uint8_t zone; };
+    static int cachedNumSegs = -1;
+    static std::vector<SegInfo> cachedSegs;
+    if (cachedNumSegs != numSegs)
+    {
+        cachedNumSegs = numSegs;
+        cachedSegs.resize ((size_t) numSegs);
+        for (int i = 0; i < numSegs; ++i)
+        {
+            const float prop = (float) (i + 1) / (float) numSegs;
+            const float db = -60.0f + 66.0f * std::pow (prop, 1.0f / 1.6f);
+            cachedSegs[(size_t) i] = { prop, (uint8_t) (db > -0.5f ? 2 : db > -9.0f ? 1 : 0) };
+        }
+    }
+
     for (int i = 0; i < numSegs; ++i)
     {
-        const float prop = (float) (i + 1) / (float) numSegs;
-        const float db = -60.0f + 66.0f * std::pow (prop, 1.0f / 1.6f);
-        const auto colour = db > -0.5f ? t.meterHigh : db > -9.0f ? t.meterMid : t.meterLow;
-        const bool lit = prop <= litProp || i == holdSeg;
+        const auto& seg = cachedSegs[(size_t) i];
+        const auto colour = seg.zone == 2 ? t.meterHigh : seg.zone == 1 ? t.meterMid : t.meterLow;
+        const bool lit = seg.prop <= litProp || i == holdSeg;
 
         const float y = r.getBottom() - (float) (i + 1) * (segH + gap) + gap;
         g.setColour (lit ? colour : colour.withAlpha (0.12f));

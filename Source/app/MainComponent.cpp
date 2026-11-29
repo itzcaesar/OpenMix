@@ -8,6 +8,9 @@
 #include "ui/SettingsPanel.h"
 #include "ui/TrayIcon.h"
 #include "ui/HotkeysPanel.h"
+#include "ui/SoundboardBrowser.h"
+#include <cstring>
+#include <thread>
 
 // For restartApp; declared here to keep <windows.h> out of this file (as Main.cpp does).
 extern "C" __declspec (dllimport) unsigned long __stdcall GetCurrentProcessId();
@@ -430,6 +433,7 @@ MainComponent::MainComponent()
     Theme::setCompact (AppSettings::get().compactMode());
     applyTheme();
 
+    engine.setPluginSandboxEnabled (AppSettings::get().pluginSandboxEnabled());
     engine.start (session != nullptr ? session->getChildByName ("DEVICESETUP") : nullptr);
 
     // Crash guard: this marker exists only while plugins are being restored. If it's still
@@ -588,6 +592,7 @@ MainComponent::MainComponent()
     mediaButton.onClick = [this] { setMediaShown (! console->media.isVisible()); };
     addAndMakeVisible (mediaButton);
     console->soundboard.onChanged = [this] { Session::save (engine); };
+    console->soundboard.onOpenBrowser = [this] (int pad, int page) { showSoundboardBrowser (pad, page); };
     for (auto& s : console->strips)
         s->onOpenMediaPlayer = [this] { setMediaShown (true); };
     setSoundboardShown (AppSettings::get().soundboardShown());
@@ -646,8 +651,11 @@ MainComponent::~MainComponent()
     engine.getScanner().removeChangeListener (this);
     engine.getDeviceManager().removeChangeListener (this);
     Session::save (engine);
+    Session::flush();
 
-    // Close plugin editors before the engine (and the plugins) go away.
+    // Close plugin editors and floating dialogs before the engine (and the plugins) go away.
+    if (soundboardBrowserWindow != nullptr)
+        delete soundboardBrowserWindow.getComponent();
     consoleView.setViewedComponent (nullptr, false);
     console.reset();
 }
@@ -663,6 +671,13 @@ void MainComponent::applyTheme()
     {
         window->setBackgroundColour (Theme::p().window);
         window->repaint();
+    }
+
+    if (soundboardBrowserWindow != nullptr)
+    {
+        soundboardBrowserWindow->setBackgroundColour (Theme::p().window);
+        soundboardBrowserWindow->sendLookAndFeelChange();
+        soundboardBrowserWindow->repaint();
     }
 
     sendLookAndFeelChange();
@@ -1337,6 +1352,140 @@ void MainComponent::updateStatus()
     statusBar.setServices (std::move (services));
 }
 
+namespace
+{
+inline void hashCombine (uint64_t& h, uint64_t v) noexcept
+{
+    h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+}
+
+inline void hashFloat (uint64_t& h, float f) noexcept
+{
+    uint32_t bits = 0;
+    std::memcpy (&bits, &f, sizeof (bits));
+    hashCombine (h, bits);
+}
+
+inline void hashString (uint64_t& h, const juce::String& s) noexcept
+{
+    for (auto p = s.getCharPointer(); ! p.isEmpty(); ++p)
+        hashCombine (h, (uint64_t) p.getAndAdvance());
+    hashCombine (h, 0xff);
+}
+
+uint64_t fastMixHash (const MixerEngine& engine) noexcept
+{
+    uint64_t h = 14695981039346656037ULL;
+    hashCombine (h, (uint64_t) engine.soloPreFader.load());
+    hashCombine (h, (uint64_t) engine.talkbackStrip.load());
+    hashCombine (h, (uint64_t) engine.monitorAltPair.load());
+    hashFloat (h, engine.monitorDimDb.load());
+    hashCombine (h, (uint64_t) engine.monitorDim.load());
+    hashCombine (h, (uint64_t) engine.monitorMono.load());
+    hashCombine (h, (uint64_t) engine.monitorAlt.load());
+
+    auto& nonConstEngine = const_cast<MixerEngine&> (engine);
+    for (int s = 0; s < kNumStrips; ++s)
+    {
+        const auto& st = nonConstEngine.getStrip (s);
+        hashCombine (h, (uint64_t) st.active.load());
+        if (! st.active.load())
+            continue;
+        hashFloat (h, st.gainDb.load());
+        hashFloat (h, st.faderDb.load());
+        hashCombine (h, (uint64_t) st.mute.load());
+        hashCombine (h, (uint64_t) st.solo.load());
+        hashCombine (h, (uint64_t) st.soloSafe.load());
+        hashCombine (h, (uint64_t) st.mono.load());
+        hashCombine (h, (uint64_t) st.invertPolarity.load());
+        hashCombine (h, (uint64_t) st.automix.load());
+        hashCombine (h, (uint64_t) st.linkGroup.load());
+        hashFloat (h, st.syncDelayMs.load());
+        hashString (h, st.name);
+        hashCombine (h, (uint64_t) st.colour);
+        hashCombine (h, (uint64_t) st.icon);
+        for (int b = 0; b < kNumBuses; ++b)
+        {
+            hashCombine (h, (uint64_t) st.busOn[b].load());
+            hashFloat (h, st.sendDb[b].load());
+            hashCombine (h, (uint64_t) st.sendPre[b].load());
+        }
+        hashFloat (h, st.pad.x.load());
+        hashFloat (h, st.pad.y.load());
+        hashCombine (h, (uint64_t) st.pad.mode.load());
+        hashCombine (h, (uint64_t) st.fx.denoiseOn.load());
+        hashFloat (h, st.fx.denoiseAmount.load());
+        hashCombine (h, (uint64_t) st.fx.denoiseModel.load());
+        hashCombine (h, (uint64_t) st.fx.gateOn.load());
+        hashFloat (h, st.fx.gateThresholdDb.load());
+        hashFloat (h, st.fx.gateRangeDb.load());
+        hashFloat (h, st.fx.gateAttackMs.load());
+        hashFloat (h, st.fx.gateHoldMs.load());
+        hashFloat (h, st.fx.gateReleaseMs.load());
+        hashCombine (h, (uint64_t) st.fx.hpfOn.load());
+        hashFloat (h, st.fx.hpfHz.load());
+        hashCombine (h, (uint64_t) st.fx.lpfOn.load());
+        hashFloat (h, st.fx.lpfHz.load());
+        hashCombine (h, (uint64_t) st.fx.eqOn.load());
+        for (int k = 0; k < omx::kEqBands; ++k)
+        {
+            hashFloat (h, st.fx.eqDb[(size_t) k].load());
+            hashFloat (h, st.fx.eqHz[(size_t) k].load());
+            hashFloat (h, st.fx.eqQ[(size_t) k].load());
+        }
+        hashCombine (h, (uint64_t) st.fx.compOn.load());
+        hashFloat (h, st.fx.compThresholdDb.load());
+        hashFloat (h, st.fx.compRatio.load());
+        hashFloat (h, st.fx.compKneeDb.load());
+        hashFloat (h, st.fx.compAttackMs.load());
+        hashFloat (h, st.fx.compReleaseMs.load());
+        hashCombine (h, (uint64_t) st.fx.deessOn.load());
+        hashFloat (h, st.fx.deessThresholdDb.load());
+        hashFloat (h, st.fx.deessMaxDb.load());
+        hashFloat (h, st.fx.deessFreqHz.load());
+        hashCombine (h, (uint64_t) st.fx.duckOn.load());
+        hashCombine (h, (uint64_t) st.fx.duckSource.load());
+        hashFloat (h, st.fx.duckDepthDb.load());
+        hashFloat (h, st.fx.duckThresholdDb.load());
+    }
+
+    for (int b = 0; b < kNumBuses; ++b)
+    {
+        const auto& bus = engine.getBus (b);
+        hashCombine (h, (uint64_t) bus.active.load());
+        if (! bus.active.load())
+            continue;
+        hashCombine (h, (uint64_t) bus.monitor.load());
+        hashFloat (h, bus.faderDb.load());
+        hashCombine (h, (uint64_t) bus.mute.load());
+        hashCombine (h, (uint64_t) bus.normOn.load());
+        hashFloat (h, bus.normTargetLufs.load());
+        hashCombine (h, (uint64_t) bus.tpLimitOn.load());
+        hashFloat (h, bus.tpCeilingDb.load());
+        hashCombine (h, (uint64_t) engine.talkbackBus[(size_t) b].load());
+        for (int d = 0; d < kNumBuses; ++d)
+        {
+            hashCombine (h, (uint64_t) bus.feedOn[(size_t) d].load());
+            hashFloat (h, bus.feedDb[(size_t) d].load());
+        }
+        hashCombine (h, (uint64_t) bus.fx.eqOn.load());
+        for (int k = 0; k < omx::kEqBands; ++k)
+        {
+            hashFloat (h, bus.fx.eqDb[(size_t) k].load());
+            hashFloat (h, bus.fx.eqHz[(size_t) k].load());
+            hashFloat (h, bus.fx.eqQ[(size_t) k].load());
+        }
+        hashCombine (h, (uint64_t) bus.fx.compOn.load());
+        hashFloat (h, bus.fx.compThresholdDb.load());
+        hashFloat (h, bus.fx.compRatio.load());
+        hashFloat (h, bus.fx.compKneeDb.load());
+        hashFloat (h, bus.fx.compAttackMs.load());
+        hashFloat (h, bus.fx.compReleaseMs.load());
+    }
+    return h;
+}
+} // namespace
+
 void MainComponent::timerCallback()
 {
     stepSceneGlide();
@@ -1388,7 +1537,15 @@ void MainComponent::timerCallback()
 
     // Undo history: a new step whenever the mix changed, but not mid-drag.
     if (ticks % 10 == 0 && sceneGlide.empty() && ! juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown())
-        history.offer (captureMixText());
+    {
+        const uint64_t h = fastMixHash (engine);
+        if (! hasMixHash || h != lastMixHash)
+        {
+            lastMixHash = h;
+            hasMixHash = true;
+            history.offer (captureMixText());
+        }
+    }
 
     // Push the new state to phone / WebSocket clients.
     remoteServer.broadcastStateIfChanged();
@@ -1402,17 +1559,40 @@ void MainComponent::timerCallback()
         {
             const auto setup = engine.getDeviceManager().getAudioDeviceSetup();
             auto* device = engine.getDeviceManager().getCurrentAudioDevice();
-            bool restart = (setup.outputDeviceName.isNotEmpty() || setup.inputDeviceName.isNotEmpty())
-                        && (device == nullptr || ! device->isPlaying());
-            if (mode == 2)
-            {
-                const auto list = engine.getWindowsInputNames().joinIntoString ("|") + "#"
-                                + engine.getWindowsOutputNames().joinIntoString ("|");
-                restart = restart || (lastDeviceList.isNotEmpty() && list != lastDeviceList);
-                lastDeviceList = list;
-            }
+            const bool restart = (setup.outputDeviceName.isNotEmpty() || setup.inputDeviceName.isNotEmpty())
+                              && (device == nullptr || ! device->isPlaying());
             if (restart)
+            {
                 restartAudioEngine (false);
+            }
+            else if (mode == 2 && ! deviceScanInFlight.exchange (true))
+            {
+                juce::Component::SafePointer<MainComponent> safe (this);
+                std::thread ([safe]
+                {
+                    juce::String list;
+                    if (auto type = std::unique_ptr<juce::AudioIODeviceType> (
+                            juce::AudioIODeviceType::createAudioIODeviceType_WASAPI (juce::WASAPIDeviceMode::shared)))
+                    {
+                        type->scanForDevices();
+                        list = type->getDeviceNames (true).joinIntoString ("|") + "#"
+                             + type->getDeviceNames (false).joinIntoString ("|");
+                    }
+                    juce::MessageManager::callAsync ([safe, list]
+                    {
+                        if (safe == nullptr)
+                            return;
+                        safe->deviceScanInFlight.store (false);
+                        if (list.isNotEmpty())
+                        {
+                            const bool changed = safe->lastDeviceList.isNotEmpty() && list != safe->lastDeviceList;
+                            safe->lastDeviceList = list;
+                            if (changed)
+                                safe->restartAudioEngine (false);
+                        }
+                    });
+                }).detach();
+            }
         }
         for (auto& s : console->strips) s->refreshDevice();
         for (auto& b : console->buses)  b->refreshDevice();
@@ -2228,6 +2408,7 @@ void MainComponent::showViewMenu()
 {
     juce::PopupMenu menu;
     menu.addItem ("Soundboard", true, console->soundboard.isVisible(), [this] { setSoundboardShown (! console->soundboard.isVisible()); });
+    menu.addItem ("Soundboard browser...", [this] { showSoundboardBrowser (-1, 0); });
     menu.addItem ("Media player", true, console->media.isVisible(), [this] { setMediaShown (! console->media.isVisible()); });
     menu.addItem ("Compact desk", true, Theme::isCompact(), [this]
     {
@@ -2460,6 +2641,38 @@ void MainComponent::showHotkeys()
     o.resizable = false;
     o.componentToCentreAround = this;
     o.launchAsync();
+}
+
+void MainComponent::showSoundboardBrowser (int targetPad, int page)
+{
+    if (soundboardBrowserWindow != nullptr)
+    {
+        if (auto* browser = dynamic_cast<SoundboardBrowser*> (soundboardBrowserWindow->getContentComponent()))
+            browser->setTargetPad (targetPad, page);
+        soundboardBrowserWindow->toFront (true);
+        return;
+    }
+
+    auto* panel = new SoundboardBrowser (engine, targetPad, page, [this]
+    {
+        if (console != nullptr)
+            console->soundboard.refresh();
+        Session::save (engine);
+    });
+
+    const auto inside = getScreenBounds().reduced (24, 40);
+    panel->setSize (juce::jmin (740, inside.getWidth()),
+                    juce::jmin (560, inside.getHeight() - 30));
+
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (panel);
+    o.dialogTitle = "Soundboard Browser - Myinstants & Cache";
+    o.dialogBackgroundColour = Theme::p().window;
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = false;
+    o.resizable = true;
+    o.componentToCentreAround = this;
+    soundboardBrowserWindow = o.launchAsync();
 }
 
 void MainComponent::resized()

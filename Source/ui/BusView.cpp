@@ -176,7 +176,13 @@ void BusView::tick()
     if (++analysisTicks % 10 == 0)
     {
         refreshNormGainLabel();
-        repaint (loudnessValueArea);
+        const double st = analysis->loudness.shortTerm();
+        const auto nextLoudness = std::isfinite (st) ? juce::String (st, 1) : juce::String ("--");
+        if (nextLoudness != lastLoudnessText)
+        {
+            lastLoudnessText = nextLoudness;
+            repaint (loudnessValueArea);
+        }
     }
     if (spectrum.isVisible() && analysisTicks % 3 == 0)
         spectrum.update();
@@ -204,17 +210,25 @@ void BusView::tick()
 
 void BusView::refreshNormGainLabel()
 {
-    normGainLabel.setFont (Theme::mono (10.5f));
     if (! bus.normOn.load())
     {
-        normGainLabel.setColour (juce::Label::textColourId, Theme::p().textDim);
-        normGainLabel.setText ({}, juce::dontSendNotification);   // the box already says it's off
+        if (lastNormGainText.isNotEmpty() || normGainLabel.getText().isNotEmpty())
+        {
+            lastNormGainText.clear();
+            normGainLabel.setColour (juce::Label::textColourId, Theme::p().textDim);
+            normGainLabel.setText ({}, juce::dontSendNotification);   // the box already says it's off
+        }
         return;
     }
-    normGainLabel.setColour (juce::Label::textColourId, Theme::p().accent);
     const float normDb = juce::Decibels::gainToDecibels (bus.normGain.load(), -100.0f);
-    normGainLabel.setText ("Norm " + juce::String (normDb > 0.05f ? "+" : "")
-                           + juce::String (normDb, 1) + " dB", juce::dontSendNotification);
+    const auto nextText = "Norm " + juce::String (normDb > 0.05f ? "+" : "") + juce::String (normDb, 1) + " dB";
+    if (nextText != lastNormGainText)
+    {
+        lastNormGainText = nextText;
+        normGainLabel.setFont (Theme::mono (10.5f));
+        normGainLabel.setColour (juce::Label::textColourId, Theme::p().accent);
+        normGainLabel.setText (nextText, juce::dontSendNotification);
+    }
 }
 
 void BusView::showBusMenu()

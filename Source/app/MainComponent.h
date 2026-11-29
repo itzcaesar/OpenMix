@@ -161,6 +161,7 @@ private:
     void handleHotkey (const GlobalHotkeys::Binding&, bool down);
     void showHotkeys();
     void showRouting();
+    void showSoundboardBrowser (int targetPad = -1, int page = 0);
     void setMediaShown (bool);
     void undoMix (bool redo);
     void restartAudioEngine (bool fromUser);
@@ -226,12 +227,16 @@ private:
     MixHistory history;
     juce::Viewport consoleView;
     std::unique_ptr<ConsoleContent> console;
+    juce::Component::SafePointer<juce::DialogWindow> soundboardBrowserWindow;
 
     juce::StringArray statusSegments;
     juce::Rectangle<int> headerArea, bannerArea;
     int transportDividerX = 0;
     bool showBanner = false;
     int ticks = 0;
+    uint64_t lastMixHash = 0;
+    bool hasMixHash = false;
+    std::atomic<bool> deviceScanInFlight { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };

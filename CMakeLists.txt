@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(OpenMix VERSION 0.2.1 LANGUAGES C CXX)
+project(OpenMix VERSION 0.2.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -124,6 +124,7 @@ target_sources(OpenMix PRIVATE
     # creator tools
     Source/creator/Recorder.cpp
     Source/creator/Soundboard.cpp
+    Source/creator/MyinstantsClient.cpp
     Source/creator/MediaPlayer.cpp
     Source/creator/MediaDecode.cpp
 
@@ -141,6 +142,7 @@ target_sources(OpenMix PRIVATE
     Source/ui/TrayIcon.cpp
     Source/ui/AnalyserPanel.cpp
     Source/ui/SoundboardPanel.cpp
+    Source/ui/SoundboardBrowser.cpp
     Source/ui/MediaPlayerPanel.cpp
     Source/ui/HotkeysPanel.cpp
     Source/ui/RoutingPanel.cpp)
@@ -197,6 +199,7 @@ if(OPENMIX_BUILD_TESTS)
         Source/engine/PluginScanner.cpp
         Source/creator/Recorder.cpp
         Source/creator/Soundboard.cpp
+        Source/creator/MyinstantsClient.cpp
         Source/creator/MediaPlayer.cpp
         Source/creator/MediaDecode.cpp
         Source/dsp/Denoiser.cpp

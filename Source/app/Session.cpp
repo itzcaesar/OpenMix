@@ -5,8 +5,11 @@
 
 #include <algorithm>
 #include <array>
+#include <condition_variable>
 #include <map>
+#include <mutex>
 #include <set>
+#include <thread>
 #include <vector>
 
 // Session format
@@ -197,23 +200,27 @@ struct CachedPluginState
     juce::String plugin;   // which plugin it came from: a new plugin may get a freed one's address
     juce::String base64;
     juce::uint32 takenMs = 0;
+    uint64_t revision = 0;
 };
 static std::map<const juce::AudioPluginInstance*, CachedPluginState> stateCache;
 static std::set<const juce::AudioPluginInstance*> stateSeen;
 static bool reuseStateThisSave = false;
 
-static juce::String pluginState (juce::AudioPluginInstance& plugin)
+static juce::String pluginState (juce::AudioPluginInstance& plugin, uint64_t revision)
 {
     const auto id = plugin.getPluginDescription().createIdentifierString();
     const auto now = juce::Time::getMillisecondCounter();
     auto& cached = stateCache[&plugin];
     stateSeen.insert (&plugin);
 
-    if (! reuseStateThisSave || cached.plugin != id || cached.takenMs == 0 || now - cached.takenMs > 60000)
+    const bool missing = cached.plugin != id || cached.takenMs == 0;
+    const bool revChanged = cached.revision != revision;
+    const bool periodicRefresh = ! reuseStateThisSave && (now - cached.takenMs > 300000);
+    if (missing || revChanged || periodicRefresh)
     {
         juce::MemoryBlock state;
         plugin.getStateInformation (state);
-        cached = { id, state.toBase64Encoding(), now };
+        cached = { id, state.toBase64Encoding(), now, revision };
     }
     return cached.base64;
 }
@@ -232,7 +239,7 @@ static void saveChain (juce::XmlElement& x, PluginChain& chain)
         xp->setAttribute ("mix", chain.slotMix[(size_t) slot].load());
         xp->addChildElement (plugin->getPluginDescription().createXml().release());
 
-        xp->setAttribute ("state", pluginState (*plugin));
+        xp->setAttribute ("state", pluginState (*plugin, chain.getPluginStateRevision (slot)));
     }
 }
 
@@ -698,21 +705,122 @@ void Session::applyScene (const juce::XmlElement& root, MixerEngine& engine)
     engine.externalChanges.fetch_add (1);   // the UI refreshes what it shows
 }
 
+namespace
+{
+class SessionWriter
+{
+public:
+    static SessionWriter& instance()
+    {
+        static SessionWriter w;
+        return w;
+    }
+
+    void enqueue (const juce::File& file, std::unique_ptr<juce::XmlElement> xml)
+    {
+        std::lock_guard<std::mutex> lk (mu);
+        ensureStartedLocked();
+        pendingFile = file;
+        pendingXml = std::move (xml);
+        hasPending = true;
+        cv.notify_one();
+    }
+
+    void flush()
+    {
+        std::unique_lock<std::mutex> lk (mu);
+        cvDone.wait (lk, [this] { return ! hasPending && ! writing; });
+    }
+
+    ~SessionWriter()
+    {
+        {
+            std::lock_guard<std::mutex> lk (mu);
+            stopping = true;
+            cv.notify_one();
+        }
+        if (worker.joinable())
+            worker.join();
+    }
+
+private:
+    void ensureStartedLocked()
+    {
+        if (started)
+            return;
+        started = true;
+        worker = std::thread ([this] { run(); });
+    }
+
+    void run()
+    {
+        juce::String lastWritten;
+        for (;;)
+        {
+            juce::File file;
+            std::unique_ptr<juce::XmlElement> xml;
+            {
+                std::unique_lock<std::mutex> lk (mu);
+                cv.wait (lk, [this] { return stopping || hasPending; });
+                if (stopping && ! hasPending)
+                    return;
+                file = pendingFile;
+                xml = std::move (pendingXml);
+                hasPending = false;
+                writing = true;
+            }
+
+            if (xml != nullptr)
+            {
+                const auto text = xml->toString();
+                if (text != lastWritten || ! file.existsAsFile())
+                {
+                    file.getParentDirectory().createDirectory();
+                    if (file.replaceWithText (text))
+                        lastWritten = text;
+                }
+            }
+
+            {
+                std::lock_guard<std::mutex> lk (mu);
+                writing = false;
+            }
+            cvDone.notify_all();
+        }
+    }
+
+    std::mutex mu;
+    std::condition_variable cv, cvDone;
+    std::thread worker;
+    bool started = false;
+    bool stopping = false;
+    bool hasPending = false;
+    bool writing = false;
+    juce::File pendingFile;
+    std::unique_ptr<juce::XmlElement> pendingXml;
+};
+} // namespace
+
+void Session::flush()
+{
+    SessionWriter::instance().flush();
+}
+
 void Session::save (MixerEngine& engine, bool reusePluginState)
 {
     reuseStateThisSave = reusePluginState;
     stateSeen.clear();
 
-    juce::XmlElement root ("OpenMixSession");
-    root.setAttribute ("version", sessionVersion);
-    root.setAttribute ("theme", Theme::isDark() ? "dark" : "light");
-    root.setAttribute ("soloPfl", engine.soloPreFader.load());
-    root.setAttribute ("talkbackStrip", engine.talkbackStrip.load());
-    root.setAttribute ("monitorAltPair", engine.monitorAltPair.load());
-    root.setAttribute ("monitorDimDb", engine.monitorDimDb.load());
+    auto root = std::make_unique<juce::XmlElement> ("OpenMixSession");
+    root->setAttribute ("version", sessionVersion);
+    root->setAttribute ("theme", Theme::isDark() ? "dark" : "light");
+    root->setAttribute ("soloPfl", engine.soloPreFader.load());
+    root->setAttribute ("talkbackStrip", engine.talkbackStrip.load());
+    root->setAttribute ("monitorAltPair", engine.monitorAltPair.load());
+    root->setAttribute ("monitorDimDb", engine.monitorDimDb.load());
 
     if (auto device = engine.getDeviceManager().createStateXml())
-        root.addChildElement (device.release());
+        root->addChildElement (device.release());
 
     for (int s = 0; s < kNumStrips; ++s)
     {
@@ -720,7 +828,7 @@ void Session::save (MixerEngine& engine, bool reusePluginState)
         if (! strip.active.load())
             continue;
 
-        auto* xs = root.createNewChildElement ("Strip");
+        auto* xs = root->createNewChildElement ("Strip");
         xs->setAttribute ("index", s);
         xs->setAttribute ("active", true);
         xs->setAttribute ("input", strip.inputChannel.load());
@@ -739,7 +847,7 @@ void Session::save (MixerEngine& engine, bool reusePluginState)
     for (int b = 0; b < kNumBuses; ++b)
     {
         auto& bus = engine.getBus (b);
-        auto* xb = root.createNewChildElement ("Bus");
+        auto* xb = root->createNewChildElement ("Bus");
         xb->setAttribute ("name", kBusNames[b]);
         xb->setAttribute ("customName", bus.customName);   // "" = default name; group stays slot-based
         xb->setAttribute ("borrowed", bus.borrowed);        // a B bus in a free hardware slot
@@ -762,7 +870,7 @@ void Session::save (MixerEngine& engine, bool reusePluginState)
 
     {
         auto& board = engine.getSoundboard();
-        auto* xsb = root.createNewChildElement ("Soundboard");
+        auto* xsb = root->createNewChildElement ("Soundboard");
         xsb->setAttribute ("volume", board.volumeDb.load());
         for (int b = 0; b < kNumBuses; ++b)
             xsb->setAttribute (juce::String ("bus") + kBusNames[b], board.busOn[b].load());
@@ -783,7 +891,7 @@ void Session::save (MixerEngine& engine, bool reusePluginState)
 
     {
         auto& player = engine.getMediaPlayer();
-        auto* xm = root.createNewChildElement ("MediaPlayer");
+        auto* xm = root->createNewChildElement ("MediaPlayer");
         xm->setAttribute ("current", player.getCurrentIndex());
         xm->setAttribute ("repeat", (int) player.repeat);
         xm->setAttribute ("shuffle", player.shuffle);
@@ -793,7 +901,7 @@ void Session::save (MixerEngine& engine, bool reusePluginState)
 
     if (! engine.scenes.empty())
     {
-        auto* xs = root.createNewChildElement ("Scenes");
+        auto* xs = root->createNewChildElement ("Scenes");
         xs->setAttribute ("current", engine.currentScene);
         for (const auto& scene : engine.scenes)
         {
@@ -805,7 +913,7 @@ void Session::save (MixerEngine& engine, bool reusePluginState)
 
     if (! engine.stripPresets.empty())
     {
-        auto* xs = root.createNewChildElement ("StripPresets");
+        auto* xs = root->createNewChildElement ("StripPresets");
         for (const auto& preset : engine.stripPresets)
             saveStripPresetXml (*xs, preset.name, preset.preset);
     }
@@ -814,16 +922,7 @@ void Session::save (MixerEngine& engine, bool reusePluginState)
     for (auto it = stateCache.begin(); it != stateCache.end();)
         it = stateSeen.count (it->first) != 0 ? std::next (it) : stateCache.erase (it);
 
-    // Only touch the disk when something actually changed (this runs every few seconds).
-    static juce::String lastWritten;
-    const auto text = root.toString();
-    const auto file = getFile();
-    if (text == lastWritten && file.existsAsFile())
-        return;
-
-    file.getParentDirectory().createDirectory();
-    if (file.replaceWithText (text))
-        lastWritten = text;
+    SessionWriter::instance().enqueue (getFile(), std::move (root));
 }
 
 static int busIndexFor (const juce::XmlElement& xb, int version)
