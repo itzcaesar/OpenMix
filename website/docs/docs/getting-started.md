@@ -65,6 +65,69 @@ See [Quick start](index.md#quick-start-mic-to-discord-music-to-your-headphones)
 on the home page: mic on Input 1, an app on Input 2, A1 to your headphones,
 B1 to a virtual cable for Discord or OBS.
 
+## Windows and audio setup
+
+### Do you need ASIO?
+
+- **For virtual mixing: no.** If you are mixing apps, games, Discord, a USB
+  mic, a gaming headset or virtual cables, **Windows Audio (WASAPI)** is all
+  you need—and usually easier, because shared-mode WASAPI lets Windows and
+  OpenMix share your headphones without exclusive-lock conflicts. Avoid
+  wrapper drivers like `ASIO4ALL` unless you specifically need them, as they
+  often lock out Discord or browsers.
+- **Use ASIO** if you own a studio audio interface with native
+  manufacturer ASIO drivers (Focusrite, Behringer UMC, Audient, RME, SSL,
+  etc.) and want the lowest possible latency (`64–128` samples) for live mic
+  monitoring with one shared hardware clock.
+- **Separate mic and headphones on Windows Audio:** If your mic (e.g. USB
+  mic) and headphones are two different Windows devices, set Output to your
+  headphones and Input to **`<none>`** in **Setup > Audio device**, then
+  pick your mic on Strip 1 with **Windows input device** so OpenMix's clock
+  bridge prevents split-clock crackling.
+
+### Windows Playback and Recording best practices
+
+Open Windows' classic Sound panel (`Win + R`, run `mmsys.cpl`) and apply
+these settings across your **Playback** and **Recording** devices:
+
+- **Default Playback device (choose one workflow):**
+  - *Per-app capture (`Application audio`):* Leave Windows Default Playback on
+    your real headphones/speakers. Use **App's own output** in a captured
+    strip's source menu to move that app's direct sound onto an unused device
+    (such as monitor HDMI audio or a spare virtual cable) so you don't hear it
+    twice.
+  - *Whole-desktop capture (`Windows output (loopback)`):* Set Windows Default
+    Playback to an unused/dummy device, capture that device on a strip via
+    **Windows output (loopback)**, and send it to `A1` (your real headphones).
+    All Windows audio flows through OpenMix with no feedback.
+- **Default Recording / Discord & OBS mic:** Point bus `B1` at a virtual
+  cable's playback end (`CABLE Input`) and pick `CABLE Output` as the mic in
+  Discord or OBS (or set `CABLE Output` as Windows Default Recording / Default
+  Communications so games default to your mixed mic).
+- **Lock everything to `48000 Hz`:** In *Properties > Advanced* on your
+  headphones, mic and virtual cables, set **`24-bit, 48000 Hz`** (or
+  `16-bit, 48000 Hz` if that is the device's maximum). OpenMix, OBS and
+  Discord all run at `48 kHz` natively, so matching avoids extra resampling.
+- **Turn OFF Exclusive Mode:** Uncheck *Allow applications to take exclusive
+  control of this device* in *Properties > Advanced* on shared headphones,
+  mics and virtual cables so games or browsers cannot steal the device mid-mix.
+- **Turn OFF Audio Enhancements and Spatial Sound** on devices OpenMix reads
+  or writes so Windows does not add hidden EQ, virtual surround or phase
+  issues.
+- **Disable Communications auto-ducking:** On the **Communications** tab of
+  `mmsys.cpl`, choose **Do nothing** so Windows does not lower music/game
+  volumes whenever a call starts.
+- **Keep "Listen to this device" OFF** on mics and `CABLE Output`—OpenMix
+  monitors via your `MON` bus (`A1`), and Windows' listen checkbox creates
+  echo or feedback.
+- **Avoid double mic processing:** If OpenMix is running NR, Gate, Comp or
+  De-esser on your mic, turn off Windows AGC/Noise Suppression and Discord's
+  Krisp/AGC so two processors don't pump against each other.
+- **WASAPI buffer and USB stability:** `256–480` samples (Windows shared
+  WASAPI's engine period is `10 ms` / `480` samples at `48 kHz`) is a reliable
+  sweet spot; plug USB mics/headsets directly into motherboard USB ports
+  rather than unpowered hubs.
+
 ## Settings
 
 Settings holds: light or dark theme, compact mode, hotkeys, start with Windows, start minimized, keep running
