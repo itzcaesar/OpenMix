@@ -56,6 +56,10 @@ app, so pick combinations it doesn't use (for example with Ctrl+Alt).
 - **Replay buffer:** keeps the last 30, 60 or 120 seconds of one bus in
   memory. **Replay** (Ctrl+Shift+S) saves them as a WAV file; saving
   twice never overwrites the first.
+- **Best practices:** Record **both** strips and buses when you want
+  isolated 24-bit stems (dry/processed mic, game, music) alongside the live
+  bus mixes, and lock all Windows/OpenMix devices to `48000 Hz` beforehand so
+  you never have to change sample rates mid-session.
 
 ## Soundboard
 

@@ -112,3 +112,20 @@ Feeds are saved with the session and in scenes.
 The three-dot menu: rename the bus, analyser, loudness normalisation,
 monitor bus (where solo plays) and its monitor controls, true-peak
 limiter, talkback to this bus, remove the bus.
+
+## Output and routing best practices
+
+- **Separate buses by destination:** Keep `A1` as your **Monitor (`MON`)**
+  bus for headphones (so Solo, Dim, Mono check and Alt speakers only affect
+  what you hear), `B1` for your stream/OBS mix, and `B2` for Discord/guests.
+- **Prevent echo on calls:** Use **Mix-minus** (from the caller strip's menu)
+  on `B2` so guests hear everyone except themselves.
+- **Stream headroom:** Enable the **True-peak limiter** (`-1 dBTP`) on stream
+  and recording buses so AAC/Opus/MP3 encoding doesn't clip inter-sample
+  peaks, and mix so the safety limiter (`LIMITING`) only catches occasional
+  peaks rather than running continuously. Use the **Analyser** to check
+  integrated LUFS and keep phase correlation above `0`.
+- **Multitrack safety net:** When recording live via
+  [Recording and replay](creator.md#recording-and-replay), set Record options
+  to save **both strips and buses** so you always have isolated 24-bit WAV
+  stems alongside your bus mixes.

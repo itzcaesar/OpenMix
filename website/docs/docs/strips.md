@@ -45,11 +45,14 @@ same controls.
 
 **Ø** inverts the polarity, **MONO** sums the strip to mono.
 
-!!! note "No separate 'virtual inputs' driver needed"
-    Every strip can pick **Application audio** or **Windows output
-    (loopback)** directly, because Windows 10 2004 and later support
-    per-process and device loopback natively. No driver is installed for
-    inputs.
+!!! note "Coming from VoiceMeeter Virtual Inputs?"
+    Instead of separate driver-backed "Virtual Inputs" (`Voicemeeter Input`,
+    `Voicemeeter AUX Input`), any OpenMix strip can pull **Application
+    audio**, **Windows output (loopback)** or **Media player** directly in
+    user mode. Windows 10 2004 and later support per-process and device
+    loopback natively, so no virtual driver is needed for inputs. See
+    [Windows and audio setup](getting-started.md#windows-and-audio-setup)
+    for which Windows default output device to pick.
 
 ## 2. Processing
 
