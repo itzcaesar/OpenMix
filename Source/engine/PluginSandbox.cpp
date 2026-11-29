@@ -6,6 +6,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <avrt.h>
 #include <bit>
 #include <cstring>
 
@@ -46,6 +47,7 @@ struct PluginSandbox::SharedState
     volatile LONG bypass[kNumSlots] {};
     volatile LONG mix[kNumSlots] {};
     volatile LONG parameterCount[kNumSlots] {};
+    volatile LONG paramVersion[kNumSlots] {};
     volatile LONG parameters[kNumSlots][kSandboxMaxParameters] {};
     volatile LONG latency[kNumSlots] {};
     SharedBlock blocks[kSandboxRingSize];
@@ -118,19 +120,64 @@ void PluginSandbox::configure (const juce::String& xml, int disabledSlotMask)
     requestedVersion.fetch_add (1, std::memory_order_acq_rel);
 }
 
+void PluginSandbox::setSlotState (int slot, bool bypass, float mix) noexcept
+{
+    if (shared == nullptr || ! juce::isPositiveAndBelow (slot, kNumSlots))
+        return;
+
+    const LONG b = bypass ? 1 : 0;
+    if (atomicLoad (&shared->bypass[slot]) != b)
+        InterlockedExchange (&shared->bypass[slot], b);
+    const LONG m = floatBits (juce::jlimit (0.0f, 1.0f, mix));
+    if (atomicLoad (&shared->mix[slot]) != m)
+        InterlockedExchange (&shared->mix[slot], m);
+}
+
+void PluginSandbox::setSlotParameterCount (int slot, int parameterCount) noexcept
+{
+    if (shared == nullptr || ! juce::isPositiveAndBelow (slot, kNumSlots))
+        return;
+
+    const int count = juce::jlimit (0, kSandboxMaxParameters, parameterCount);
+    if (atomicLoad (&shared->parameterCount[slot]) != count)
+        InterlockedExchange (&shared->parameterCount[slot], count);
+}
+
+void PluginSandbox::setSlotParameter (int slot, int parameterIndex, float value) noexcept
+{
+    if (shared == nullptr || ! juce::isPositiveAndBelow (slot, kNumSlots)
+        || ! juce::isPositiveAndBelow (parameterIndex, kSandboxMaxParameters))
+        return;
+
+    const LONG bits = floatBits (std::isfinite (value) ? juce::jlimit (0.0f, 1.0f, value) : 0.0f);
+    if (atomicLoad (&shared->parameters[slot][parameterIndex]) != bits)
+    {
+        InterlockedExchange (&shared->parameters[slot][parameterIndex], bits);
+        InterlockedIncrement (&shared->paramVersion[slot]);
+    }
+}
+
 void PluginSandbox::setSlotControls (int slot, bool bypass, float mix,
                                      const float* parameters, int parameterCount) noexcept
 {
     if (shared == nullptr || ! juce::isPositiveAndBelow (slot, kNumSlots))
         return;
 
-    InterlockedExchange (&shared->bypass[slot], bypass ? 1 : 0);
-    InterlockedExchange (&shared->mix[slot], floatBits (juce::jlimit (0.0f, 1.0f, mix)));
-
+    setSlotState (slot, bypass, mix);
     const int count = juce::jlimit (0, kSandboxMaxParameters, parameterCount);
-    InterlockedExchange (&shared->parameterCount[slot], count);
+    setSlotParameterCount (slot, count);
+    bool changed = false;
     for (int p = 0; p < count; ++p)
-        InterlockedExchange (&shared->parameters[slot][p], floatBits (parameters[p]));
+    {
+        const LONG bits = floatBits (parameters[p]);
+        if (atomicLoad (&shared->parameters[slot][p]) != bits)
+        {
+            InterlockedExchange (&shared->parameters[slot][p], bits);
+            changed = true;
+        }
+    }
+    if (changed)
+        InterlockedIncrement (&shared->paramVersion[slot]);
 }
 
 bool PluginSandbox::processBlock (float* left, float* right, int numSamples) noexcept
@@ -329,6 +376,9 @@ int PluginSandbox::runWorker (const juce::String& mapping, const juce::String& e
     juce::addDefaultFormatsToManager (formats);
     std::array<std::unique_ptr<juce::AudioPluginInstance>, kNumSlots> plugins;
     std::array<std::array<juce::AudioProcessorParameter*, kSandboxMaxParameters>, kNumSlots> params {};
+    auto lastParamBits = std::make_unique<std::array<std::array<LONG, kSandboxMaxParameters>, kNumSlots>>();
+    std::array<LONG, kNumSlots> lastParamVersion {};
+    lastParamVersion.fill (-1);
     std::array<int, kNumSlots> paramCounts {};
     std::array<int, kNumSlots> pluginLatencies {};
     std::array<bool, kNumSlots> wasActive {};
@@ -378,7 +428,11 @@ int PluginSandbox::runWorker (const juce::String& mapping, const juce::String& e
             const auto pluginParams = plugin->getParameters();
             paramCounts[(size_t) index] = juce::jmin (kSandboxMaxParameters, pluginParams.size());
             for (int p = 0; p < paramCounts[(size_t) index]; ++p)
-                params[(size_t) index][(size_t) p] = pluginParams.getUnchecked (p);
+            {
+                auto* param = pluginParams.getUnchecked (p);
+                params[(size_t) index][(size_t) p] = param;
+                (*lastParamBits)[(size_t) index][(size_t) p] = param != nullptr ? floatBits (param->getValue()) : 0;
+            }
             plugins[(size_t) index] = std::move (plugin);
             InterlockedExchange (&shared->latency[index], pluginLatencies[(size_t) index]);
             InterlockedExchange (&shared->activeSlot, -1);
@@ -389,6 +443,8 @@ int PluginSandbox::runWorker (const juce::String& mapping, const juce::String& e
     if (! loadPosted || ! pluginsLoaded.wait (30000.0))
         TerminateProcess (GetCurrentProcess(), 6);
 
+    DWORD taskIndex = 0;
+    HANDLE mmcss = AvSetMmThreadCharacteristicsW (L"Pro Audio", &taskIndex);
     InterlockedExchange (&shared->ready, 1);
     while (! thread.threadShouldExit())
     {
@@ -430,12 +486,20 @@ int PluginSandbox::runWorker (const juce::String& mapping, const juce::String& e
                 const int pluginLatency = pluginLatencies[(size_t) s];
                 const bool slotOn = atomicLoad (&shared->bypass[s]) == 0 && ! plugin->isSuspended();
                 const bool crossfade = slotOn != wasActive[(size_t) s];
-                const bool parameterCountMatches = atomicLoad (&shared->parameterCount[s]) == paramCounts[(size_t) s];
-                if (parameterCountMatches)
+                const LONG paramVer = atomicLoad (&shared->paramVersion[s]);
+                if (paramVer != lastParamVersion[(size_t) s]
+                    && atomicLoad (&shared->parameterCount[s]) == paramCounts[(size_t) s])
                 {
+                    lastParamVersion[(size_t) s] = paramVer;
                     for (int p = 0; p < paramCounts[(size_t) s]; ++p)
-                        if (params[(size_t) s][(size_t) p] != nullptr)
-                            params[(size_t) s][(size_t) p]->setValue (bitsFloat (atomicLoad (&shared->parameters[s][p])));
+                    {
+                        const LONG bits = atomicLoad (&shared->parameters[s][p]);
+                        if (bits != (*lastParamBits)[(size_t) s][(size_t) p] && params[(size_t) s][(size_t) p] != nullptr)
+                        {
+                            (*lastParamBits)[(size_t) s][(size_t) p] = bits;
+                            params[(size_t) s][(size_t) p]->setValue (bitsFloat (bits));
+                        }
+                    }
                 }
 
                 if (! slotOn && ! crossfade && plugin->getBypassParameter() == nullptr)
@@ -472,9 +536,10 @@ int PluginSandbox::runWorker (const juce::String& mapping, const juce::String& e
                 }
 
                 juce::AudioBuffer<float> view (scratch.getArrayOfWritePointers(), channels, samples);
-                view.clear();
                 view.copyFrom (0, 0, chain, 0, 0, samples);
                 view.copyFrom (1, 0, chain, 1, 0, samples);
+                for (int ch = 2; ch < channels; ++ch)
+                    view.clear (ch, 0, samples);
                 midi.clear();
 
                 InterlockedExchange (&shared->activeSlot, s);
@@ -547,6 +612,8 @@ int PluginSandbox::runWorker (const juce::String& mapping, const juce::String& e
         }
     }
 
+    if (mmcss != nullptr)
+        AvRevertMmThreadCharacteristics (mmcss);
     for (auto& plugin : plugins)
         if (plugin != nullptr)
             plugin->releaseResources();

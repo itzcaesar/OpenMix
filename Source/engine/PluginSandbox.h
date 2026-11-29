@@ -19,6 +19,9 @@ public:
     void configure (const juce::String& xml, int disabledSlotMask);
 
     // Audio thread. Control values are copied into shared memory before submit.
+    void setSlotState (int slot, bool bypass, float mix) noexcept;
+    void setSlotParameter (int slot, int parameterIndex, float value) noexcept;
+    void setSlotParameterCount (int slot, int parameterCount) noexcept;
     void setSlotControls (int slot, bool bypass, float mix,
                           const float* parameters, int parameterCount) noexcept;
     bool processBlock (float* left, float* right, int numSamples) noexcept;

@@ -36,21 +36,21 @@ namespace omx
 
         float push (float x) noexcept
         {
-            pos = (pos + 1) % histSize;
+            pos = (pos + 1) & histMask;
             hist[(size_t) pos] = x;
             float peak = 0.0f;
             for (int p = 0; p < phases; ++p)
             {
                 float y = 0.0f;
                 for (int j = 0, k = p; k < taps; ++j, k += phases)
-                    y += coeffs[(size_t) k] * hist[(size_t) ((pos - j + histSize) % histSize)];
+                    y += coeffs[(size_t) k] * hist[(size_t) ((pos - j) & histMask)];
                 peak = std::max (peak, std::abs (y));
             }
             return peak;
         }
 
     private:
-        static constexpr int histSize = taps / phases + 1;
+        static constexpr int histSize = 16, histMask = histSize - 1;
         std::array<float, taps> coeffs {};
         std::array<float, histSize> hist {};
         int pos = 0;

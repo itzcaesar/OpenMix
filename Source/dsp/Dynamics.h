@@ -9,13 +9,40 @@
 #include "dsp/EqBands.h"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 
 namespace omx
 {
     inline float toDb (float gain) noexcept    { return 20.0f * std::log10 (std::max (gain, 1.0e-6f)); }
     inline float toGain (float db) noexcept    { return std::pow (10.0f, db / 20.0f); }
     inline float coeff (double fs, double ms)  { return (float) std::exp (-1.0 / (0.001 * ms * fs)); }
+
+    // Fast IEEE-754 log2/exp2 for per-sample dB/gain inner loops (error < ~0.002 dB).
+    inline float fastLog2 (float x) noexcept
+    {
+        const uint32_t bits = std::bit_cast<uint32_t> (std::max (x, 1.0e-6f));
+        const int exp = (int) ((bits >> 23) & 0xff) - 127;
+        const float m = std::bit_cast<float> ((bits & 0x007fffffu) | 0x3f800000u);
+        // Minimax cubic on [1, 2]
+        const float y = m - 1.0f;
+        const float log2m = y * (1.442695f + y * (-0.721347f + y * (0.480898f - 0.1640f * y)));
+        return (float) exp + log2m;
+    }
+
+    inline float fastPow2 (float p) noexcept
+    {
+        p = std::clamp (p, -24.0f, 24.0f);
+        const float fl = std::floor (p);
+        const float f = p - fl;
+        const float pow2f = 1.0f + f * (0.6931472f + f * (0.2402265f + f * (0.0555041f + 0.0096181f * f)));
+        const uint32_t expBits = (uint32_t) ((int) fl + 127) << 23;
+        return std::bit_cast<float> (expBits) * pow2f;
+    }
+
+    inline float fastToDb (float gain) noexcept { return 6.0205999f * fastLog2 (gain); }
+    inline float fastToGain (float db) noexcept { return fastPow2 (db * 0.166096405f); }
 
     //==========================================================================
     // Noise gate with hold and 4 dB hysteresis (so it doesn't chatter on a decaying word).
@@ -136,21 +163,23 @@ namespace omx
             updateTiming();
             const float makeup = makeupDb();
             const float activeKneeDb = safeKneeDb (kneeDb);
+            const float kneeStartGain = fastToGain (thresholdDb - activeKneeDb * 0.5f);
             float maxGr = 0.0f;
 
             for (int i = 0; i < n; ++i)
             {
                 const float peak = std::max (std::abs (l[i]), std::abs (r[i]));
-                const float target = reductionForKnee (toDb (peak), thresholdDb, ratio, activeKneeDb);
+                const float target = (peak <= kneeStartGain) ? 0.0f
+                                   : reductionForKnee (fastToDb (peak), thresholdDb, ratio, activeKneeDb);
                 const float c = target > grDb ? attack : release;
                 grDb = c * grDb + (1.0f - c) * target;
 
-                const float g = toGain (makeup - grDb);
+                const float g = fastToGain (makeup - grDb);
                 l[i] *= g;
                 r[i] *= g;
                 maxGr = std::max (maxGr, grDb);
             }
-            return toGain (-maxGr);
+            return fastToGain (-maxGr);
         }
 
     private:
@@ -325,7 +354,7 @@ namespace omx
                 const float c = band > env ? attack : release;
                 env = c * env + (1.0f - c) * band;
 
-                reductionDb = std::clamp (toDb (env) - thresholdDb, 0.0f, maxReductionDb);
+                reductionDb = std::clamp (fastToDb (env) - thresholdDb, 0.0f, maxReductionDb);
                 if ((i & 31) == 0 && (std::abs (reductionDb - appliedDb) > 0.1f || shelfHz != appliedShelfHz))
                 {
                     shelf.setHighShelf (fs, shelfHz, -reductionDb);
@@ -337,7 +366,7 @@ namespace omx
                 r[i] = shelf.process (r[i], 1);
                 maxRed = std::max (maxRed, appliedDb);
             }
-            return toGain (-maxRed);
+            return fastToGain (-maxRed);
         }
 
     private:

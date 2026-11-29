@@ -56,7 +56,7 @@ public:
                 sandboxWorker = std::make_unique<PluginSandboxWorkerThread> (
                     args[i + 1].unquoted(), args[i + 2].unquoted(), juce::File (args[i + 3].unquoted()),
                     args[i + 4].getIntValue());
-                sandboxWorker->startThread (juce::Thread::Priority::high);
+                sandboxWorker->startThread (juce::Thread::Priority::highest);
             }
             else
             {

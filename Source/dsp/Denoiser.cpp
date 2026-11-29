@@ -126,19 +126,51 @@ namespace omx
     Denoiser::Denoiser()
     {
         refreshDeepFilterNetAvailability();
-        deepFilterThread = std::thread ([this] { deepFilterWorkerLoop(); });
+       #if defined(_WIN32) && OPENMIX_DEEPFILTERNET_ENABLED
+        deepFilterWakeEvent = CreateEventW (nullptr, FALSE, FALSE, nullptr);
+       #endif
     }
 
     Denoiser::~Denoiser()
     {
         deepFilterStop.store (true, std::memory_order_release);
-        deepFilterWake.notify_one();
+        signalDeepFilterWorker();
         if (deepFilterThread.joinable())
             deepFilterThread.join();
+
+       #if defined(_WIN32) && OPENMIX_DEEPFILTERNET_ENABLED
+        if (deepFilterWakeEvent != nullptr)
+            CloseHandle (static_cast<HANDLE> (deepFilterWakeEvent));
+        deepFilterWakeEvent = nullptr;
+       #endif
 
         for (auto* s : states)
             if (s != nullptr)
                 rnnoise_destroy (s);
+    }
+
+    void Denoiser::ensureDeepFilterThreadStarted() noexcept
+    {
+        if (deepFilterThreadStarted.load (std::memory_order_acquire))
+            return;
+        std::lock_guard<std::mutex> lock (deepFilterStartMutex);
+        if (! deepFilterThreadStarted.load (std::memory_order_relaxed) && ! deepFilterStop.load (std::memory_order_acquire))
+        {
+            deepFilterThread = std::thread ([this] { deepFilterWorkerLoop(); });
+            deepFilterThreadStarted.store (true, std::memory_order_release);
+        }
+    }
+
+    void Denoiser::signalDeepFilterWorker() noexcept
+    {
+       #if defined(_WIN32) && OPENMIX_DEEPFILTERNET_ENABLED
+        if (deepFilterWakeEvent != nullptr)
+        {
+            SetEvent (static_cast<HANDLE> (deepFilterWakeEvent));
+            return;
+        }
+       #endif
+        deepFilterWake.notify_one();
     }
 
     bool Denoiser::isAvailable (Model model) const noexcept
@@ -261,6 +293,7 @@ namespace omx
 
     void Denoiser::enqueueDeepFilterFrame (int numCh) noexcept
     {
+        ensureDeepFilterThreadStarted();
         const uint64_t sequence = deepAudioSequence++;
         DeepFrame frame;
         frame.sequence = sequence;
@@ -280,7 +313,7 @@ namespace omx
         {
             deepInputQueue[write % deepFrameQueueSize] = frame;
             deepInputWrite.store (write + 1, std::memory_order_release);
-            deepFilterWake.notify_one();
+            signalDeepFilterWorker();
         }
     }
 
@@ -381,13 +414,20 @@ namespace omx
             const auto write = deepInputWrite.load (std::memory_order_acquire);
             if (read >= write)
             {
-                std::unique_lock<std::mutex> lock (deepFilterWaitMutex);
-                deepFilterWake.wait_for (lock, std::chrono::milliseconds (50), [this]
+                if (deepFilterWakeEvent != nullptr)
                 {
-                    return deepFilterStop.load (std::memory_order_acquire)
-                        || deepInputRead.load (std::memory_order_relaxed)
-                             < deepInputWrite.load (std::memory_order_acquire);
-                });
+                    WaitForSingleObject (static_cast<HANDLE> (deepFilterWakeEvent), 50);
+                }
+                else
+                {
+                    std::unique_lock<std::mutex> lock (deepFilterWaitMutex);
+                    deepFilterWake.wait_for (lock, std::chrono::milliseconds (50), [this]
+                    {
+                        return deepFilterStop.load (std::memory_order_acquire)
+                            || deepInputRead.load (std::memory_order_relaxed)
+                                 < deepInputWrite.load (std::memory_order_acquire);
+                    });
+                }
                 continue;
             }
 

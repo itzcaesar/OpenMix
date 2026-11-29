@@ -34,6 +34,10 @@ public:
     // plugins included) to `latency`. Skips the block if the UI is swapping a plugin.
     void process (float* L, float* R, int numSamples, int& latency) noexcept;
 
+    void setSandboxEnabled (bool enabled);
+    bool isSandboxEnabled() const noexcept { return sandboxEnabled.load (std::memory_order_acquire); }
+    uint64_t getPluginStateRevision (int slot) const noexcept;
+
     std::array<std::atomic<bool>, kNumSlots>  slotBypass {};
     std::array<std::atomic<bool>, kNumSlots>  slotFault {};   // plugin output NaN/Inf -> auto-bypassed
     std::array<std::atomic<float>, kNumSlots> slotMix {};     // wet/dry, 0..1 (1 = fully wet)
@@ -41,23 +45,42 @@ public:
     std::atomic<int> latencySamples { 0 };                    // last block's chain latency
 
 private:
+    struct SlotListener;
     void preparePlugin (juce::AudioPluginInstance&);
+    void attachListeners (int slot);
+    void detachListeners (int slot);
     void cachePluginParameters (int slot);
     void configureSandbox();
+    void processInProcess (float* L, float* R, int numSamples, int& latency) noexcept;
+    void processSandboxed (float* L, float* R, int numSamples, int& latency) noexcept;
 
     std::array<std::unique_ptr<juce::AudioPluginInstance>, kNumSlots> slots;
+    std::array<std::unique_ptr<SlotListener>, kNumSlots> slotListeners;
     std::array<std::vector<juce::AudioProcessorParameter*>, kNumSlots> parameterPointers;
-    std::array<int, kNumSlots> pluginLatencies {};
+    std::array<std::atomic<int>, kNumSlots> pluginLatencies {};
+    std::array<std::atomic<uint64_t>, kNumSlots> stateRevisions {};
+    std::array<std::atomic<bool>, kNumSlots> slotParamsDirty {};
+    std::array<std::array<std::atomic<uint64_t>, 16>, kNumSlots> dirtyParamWords {};
     juce::CriticalSection slotLock;
 
+    // In-process buffers (zero IPC latency, default mode)
+    static constexpr int inProcessMaxChannels = 16;
+    juce::AudioBuffer<float> inProcessScratch { inProcessMaxChannels, 512 };
+    juce::AudioBuffer<float> inProcessDry { 2, 512 }, inProcessMixDry { 2, 512 };
+    juce::MidiBuffer inProcessMidi;
+    std::array<DelayLine, kNumSlots> inProcessBypassDelay, inProcessMixDelay;
+    std::array<bool, kNumSlots> inProcessWasActive {};
+
+    // Sandbox buffers (used only when sandboxEnabled is true)
     juce::AudioBuffer<float> dryBuffer; // dry source for the latency-matched fallback
     juce::AudioBuffer<float> mixDryBuffer;
     juce::AudioBuffer<float> sandboxWorkerBuffer;
     DelayLine sandboxDryDelay;          // protects chain alignment while a worker is late/offline
     std::unique_ptr<PluginSandbox> sandbox;
+    std::atomic<bool> sandboxEnabled { false };
+    std::atomic<bool> sandboxFullSync { true };
     bool sandboxWasActive = false;
 
     double sampleRate = 48000.0;
     int blockSize = 512;
-
 };

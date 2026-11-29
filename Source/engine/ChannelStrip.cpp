@@ -285,20 +285,39 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
 
         const float polarity = invertPolarity.load() ? -1.0f : 1.0f;
         const bool sumToMono = mono.load();
-        float inPeak = 0.0f;
 
-        for (int i = 0; i < numSamples; ++i)
+        const auto rangeL = juce::FloatVectorOperations::findMinAndMax (inL, numSamples);
+        const auto rangeR = inR == inL ? rangeL : juce::FloatVectorOperations::findMinAndMax (inR, numSamples);
+        const float inPeak = juce::jmax (-rangeL.getStart(), rangeL.getEnd(), -rangeR.getStart(), rangeR.getEnd());
+        if (inPeak > inputPeak.load (std::memory_order_relaxed))
+            inputPeak.store (inPeak, std::memory_order_relaxed);
+
+        if (! inGain.isSmoothing() && ! sumToMono)
         {
-            const float g = inGain.getNextValue() * polarity;
-            inPeak = juce::jmax (inPeak, std::abs (inL[i]), std::abs (inR[i]));
-            float l = inL[i] * g, r = inR[i] * g;   // read both before writing (in/out may alias)
-            if (sumToMono)
-                l = r = 0.5f * (l + r);
-            L[i] = l;
-            R[i] = r;
+            const float g = inGain.getCurrentValue() * polarity;
+            if (g == 1.0f)
+            {
+                if (L != inL) juce::FloatVectorOperations::copy (L, inL, numSamples);
+                if (R != inR) juce::FloatVectorOperations::copy (R, inR, numSamples);
+            }
+            else
+            {
+                juce::FloatVectorOperations::copyWithMultiply (L, inL, g, numSamples);
+                juce::FloatVectorOperations::copyWithMultiply (R, inR, g, numSamples);
+            }
         }
-        if (inPeak > inputPeak.load())
-            inputPeak.store (inPeak);
+        else
+        {
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const float g = inGain.getNextValue() * polarity;
+                float l = inL[i] * g, r = inR[i] * g;   // read both before writing (in/out may alias)
+                if (sumToMono)
+                    l = r = 0.5f * (l + r);
+                L[i] = l;
+                R[i] = r;
+            }
+        }
 
         dcBlocker.process (L, numSamples, 0);
         dcBlocker.process (R, numSamples, 1);
@@ -343,25 +362,76 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
         storeMin (fx.gateGain, gate.process (L, R, numSamples));
     }
 
-    // HPF/LPF, before the EQ. The filters always run (warm state, no zipper when
-    // the cutoff moves); enabling/disabling crossfades wet/dry over ~20 ms via
-    // the smoothed mixes, so toggling never clicks.
+    // HPF/LPF, before the EQ. Skipped completely when switched off and crossfade is settled;
+    // resets filter state when transitioning back from off so toggling never clicks.
     {
-        const float hpfHz = fx.hpfHz.load(), lpfHz = fx.lpfHz.load();
-        if (hpfHz != lastHpfHz) { hpf.setHighPass (sampleRate, hpfHz); lastHpfHz = hpfHz; }
-        if (lpfHz != lastLpfHz) { lpf.setLowPass (sampleRate, lpfHz);  lastLpfHz = lpfHz; }
-        hpfMix.setTargetValue (fx.hpfOn.load() ? 1.0f : 0.0f);
-        lpfMix.setTargetValue (fx.lpfOn.load() ? 1.0f : 0.0f);
-        for (int i = 0; i < numSamples; ++i)
+        const bool hpfOn = fx.hpfOn.load();
+        const bool lpfOn = fx.lpfOn.load();
+        if (hpfOn && ! hpfMix.isSmoothing() && hpfMix.getCurrentValue() == 0.0f)
+            hpf.reset();
+        if (lpfOn && ! lpfMix.isSmoothing() && lpfMix.getCurrentValue() == 0.0f)
+            lpf.reset();
+
+        hpfMix.setTargetValue (hpfOn ? 1.0f : 0.0f);
+        lpfMix.setTargetValue (lpfOn ? 1.0f : 0.0f);
+
+        const bool runHpf = hpfOn || hpfMix.isSmoothing() || hpfMix.getCurrentValue() > 0.0f;
+        const bool runLpf = lpfOn || lpfMix.isSmoothing() || lpfMix.getCurrentValue() > 0.0f;
+
+        if (runHpf)
         {
-            const float hm = hpfMix.getNextValue(), lm = lpfMix.getNextValue();
-            const float lDry = L[i], rDry = R[i];
-            const float lHp = hpf.process (lDry, 0), rHp = hpf.process (rDry, 1);
-            L[i] = lDry + hm * (lHp - lDry);
-            R[i] = rDry + hm * (rHp - rDry);
-            const float lLp = lpf.process (L[i], 0), rLp = lpf.process (R[i], 1);
-            L[i] += lm * (lLp - L[i]);
-            R[i] += lm * (rLp - R[i]);
+            const float hpfHz = fx.hpfHz.load();
+            if (hpfHz != lastHpfHz) { hpf.setHighPass (sampleRate, hpfHz); lastHpfHz = hpfHz; }
+            if (! hpfMix.isSmoothing())
+            {
+                for (int i = 0; i < numSamples; ++i)
+                {
+                    L[i] = hpf.process (L[i], 0);
+                    R[i] = hpf.process (R[i], 1);
+                }
+            }
+            else
+            {
+                for (int i = 0; i < numSamples; ++i)
+                {
+                    const float hm = hpfMix.getNextValue();
+                    const float lDry = L[i], rDry = R[i];
+                    L[i] = lDry + hm * (hpf.process (lDry, 0) - lDry);
+                    R[i] = rDry + hm * (hpf.process (rDry, 1) - rDry);
+                }
+            }
+        }
+        else
+        {
+            hpfMix.skip (numSamples);
+        }
+
+        if (runLpf)
+        {
+            const float lpfHz = fx.lpfHz.load();
+            if (lpfHz != lastLpfHz) { lpf.setLowPass (sampleRate, lpfHz); lastLpfHz = lpfHz; }
+            if (! lpfMix.isSmoothing())
+            {
+                for (int i = 0; i < numSamples; ++i)
+                {
+                    L[i] = lpf.process (L[i], 0);
+                    R[i] = lpf.process (R[i], 1);
+                }
+            }
+            else
+            {
+                for (int i = 0; i < numSamples; ++i)
+                {
+                    const float lm = lpfMix.getNextValue();
+                    const float lDry = L[i], rDry = R[i];
+                    L[i] = lDry + lm * (lpf.process (lDry, 0) - lDry);
+                    R[i] = rDry + lm * (lpf.process (rDry, 1) - rDry);
+                }
+            }
+        }
+        else
+        {
+            lpfMix.skip (numSamples);
         }
     }
 
@@ -444,20 +514,30 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
 
     // 7. Mute (applies to pre- and post-fader sends), then the pre-fader tap, then the fader
     muteGain.setTargetValue (mute.load() ? 0.0f : 1.0f);
+    if (muteGain.isSmoothing())
     {
         const float start = muteGain.getCurrentValue();
         muteGain.skip (numSamples);
         out.applyGainRamp (0, numSamples, start, muteGain.getCurrentValue());
+    }
+    else if (muteGain.getCurrentValue() == 0.0f)
+    {
+        out.clear (0, numSamples);
     }
 
     preOut.copyFrom (0, 0, out, 0, 0, numSamples);
     preOut.copyFrom (1, 0, out, 1, 0, numSamples);
 
     faderGain.setTargetValue (dbToGain (faderDb.load()));
+    if (faderGain.isSmoothing())
     {
         const float start = faderGain.getCurrentValue();
         faderGain.skip (numSamples);
         out.applyGainRamp (0, numSamples, start, faderGain.getCurrentValue());
+    }
+    else if (const float fg = faderGain.getCurrentValue(); fg != 1.0f)
+    {
+        out.applyGain (0, numSamples, fg);
     }
 
     // 8. Meters (post-fader; peak hold and decay are done by the UI)

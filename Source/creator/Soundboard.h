@@ -49,12 +49,18 @@ public:
     bool isPlaying (int pad) const noexcept     { return pads[(size_t) pad].playingFlag.load(); }
     float getProgress (int pad) const noexcept  { return pads[(size_t) pad].progress.load(); }   // 0..1
 
+    // Audition a sound file on the monitor bus without touching any pad.
+    bool previewFile (const juce::File&, juce::String& error);
+    void stopPreview();
+    bool isPreviewPlaying() const noexcept      { return previewPad.playingFlag.load(); }
+
     // Device thread (before audio starts).
     void prepare (double sampleRate);
 
-    // Audio thread: adds the pads into left/right (which the caller cleared).
+    // Audio thread: adds the pads (or preview) into left/right (which the caller cleared).
     // Returns false if nothing is playing (the caller can skip the mix).
     bool render (float* left, float* right, int numSamples) noexcept;
+    bool renderPreview (float* left, float* right, int numSamples) noexcept;
 
     std::atomic<float> volumeDb { 0.0f };
     std::atomic<bool>  busOn[kNumBuses] {};
@@ -79,11 +85,15 @@ private:
     };
 
     void makePlayable (Pad&, double targetRate);
+    bool decodeToPad (Pad&, const juce::File&, juce::String& error);
+    bool renderPad (Pad&, float* left, float* right, int numSamples) noexcept;
 
     std::array<Pad, numPads> pads;
+    Pad previewPad;
     mutable juce::CriticalSection lock;         // guards `playable` swaps vs. the audio thread
     juce::AudioFormatManager formats;
     juce::SmoothedValue<float> gain;
+    juce::SmoothedValue<float> previewGain;
     omx::RmsMeter rmsMeterL, rmsMeterR;
     double rate = 48000.0;
 };

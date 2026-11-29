@@ -17,9 +17,10 @@ namespace Session
     // Load settings / Reset settings: queue a file (nullptr = start fresh) for the next start.
     bool queueForNextStart (const juce::XmlElement* session);
     bool isSessionFile (const juce::File&);
-    // reusePluginState: take each plugin's state from a copy up to a minute old instead of
-    // asking the plugin (some take 100 ms+ and return megabytes). For the periodic autosave.
+    // reusePluginState: take each plugin's state from a cached copy when its state revision
+    // hasn't changed instead of asking the plugin synchronously. For autosave and UI edits.
     void save (MixerEngine&, bool reusePluginState = false);
+    void flush();   // waits for any pending background disk write to complete (call on shutdown)
 
     // Applies everything except the audio device (which MixerEngine::start handles).
     // loadPlugins = false skips plugin slots (safe mode after a crash while loading them).

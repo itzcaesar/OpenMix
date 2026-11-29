@@ -12,6 +12,7 @@
 #include "app/GlobalHotkeys.h"
 #include "app/MixHistory.h"
 #include "creator/MediaDecode.h"
+#include "creator/MyinstantsClient.h"
 
 #include <cmath>
 #include <cstdio>
@@ -616,6 +617,71 @@ int main (int argc, char** argv)
         CHECK (chain.slotMix[2].load() == 1.0f && ! chain.slotBypass[2].load(), "freed slot is reset");
     });
 
+    run ("PluginChain: in-process audio runs zero IPC latency, blends mix, and isolates NaN faults", []
+    {
+        struct GainOrNanPlugin : juce::AudioPluginInstance
+        {
+            explicit GainOrNanPlugin (float g, bool emitNan = false) : gain (g), nan (emitNan) {}
+            float gain = 1.0f;
+            bool nan = false;
+            void fillInPluginDescription (juce::PluginDescription& d) const override { d.name = "GainOrNan"; }
+            const juce::String getName() const override { return "GainOrNan"; }
+            void prepareToPlay (double, int) override {}
+            void releaseResources() override {}
+            void processBlock (juce::AudioBuffer<float>& buf, juce::MidiBuffer&) override
+            {
+                if (nan)
+                {
+                    buf.setSample (0, 0, std::numeric_limits<float>::quiet_NaN());
+                    return;
+                }
+                buf.applyGain (gain);
+            }
+            double getTailLengthSeconds() const override { return 0; }
+            bool acceptsMidi() const override { return false; }
+            bool producesMidi() const override { return false; }
+            juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+            bool hasEditor() const override { return false; }
+            int getNumPrograms() override { return 1; }
+            int getCurrentProgram() override { return 0; }
+            void setCurrentProgram (int) override {}
+            const juce::String getProgramName (int) override { return {}; }
+            void changeProgramName (int, const juce::String&) override {}
+            void getStateInformation (juce::MemoryBlock&) override {}
+            void setStateInformation (const void*, int) override {}
+        };
+
+        PluginChain chain;
+        chain.prepare (48000.0, 128);
+        chain.installPlugin (0, std::make_unique<GainOrNanPlugin> (2.0f));
+        chain.slotMix[0].store (0.5f);   // 50% of 2.0x + 50% of 1.0x = 1.5x
+
+        std::vector<float> l (128, 0.2f), r (128, -0.2f);
+        int latency = 0;
+        // Block 1 crossfades smoothly from dry (0.2) to mixed wet (0.3), hitting ~0.25 at midpoint.
+        chain.process (l.data(), r.data(), 128, latency);
+        CHECK (latency == 0, "expected 0 IPC latency in-process, got %d", latency);
+        CHECK (std::abs (l[0] - 0.2f) < 1.0e-5f && std::abs (l[64] - 0.25f) < 1.0e-3f,
+               "in-process crossfade failed: %f, %f", l[0], l[64]);
+
+        // Block 2 (steady state): 50% of 2.0x + 50% of 1.0x = 1.5x (0.3f).
+        std::fill (l.begin(), l.end(), 0.2f);
+        std::fill (r.begin(), r.end(), -0.2f);
+        latency = 0;
+        chain.process (l.data(), r.data(), 128, latency);
+        CHECK (std::abs (l[64] - 0.3f) < 1.0e-5f && std::abs (r[64] + 0.3f) < 1.0e-5f,
+               "in-process mix failed: %f, %f", l[64], r[64]);
+
+        // Add a NaN-emitting plugin in slot 1: slot 1 faults and is bypassed while slot 0 output remains clean.
+        chain.installPlugin (1, std::make_unique<GainOrNanPlugin> (1.0f, true));
+        std::fill (l.begin(), l.end(), 0.2f);
+        std::fill (r.begin(), r.end(), -0.2f);
+        latency = 0;
+        chain.process (l.data(), r.data(), 128, latency);
+        CHECK (chain.slotFault[1].load() && chain.faultCount.load() == 1, "NaN plugin should fault once");
+        CHECK (std::isfinite (l[0]) && std::abs (l[64] - 0.3f) < 1.0e-5f, "clean signal should survive NaN fault");
+    });
+
 #if defined (OPENMIX_ENABLE_SANDBOX_TEST_HOOKS)
     run ("PluginSandbox: worker crash is isolated and the chain recovers", []
     {
@@ -854,6 +920,121 @@ int main (int argc, char** argv)
         for (int i = 0; i < 4; ++i) block();
         CHECK (! board.isPlaying (last), "letting go stops a Hold pad");
         tmp.deleteFile();
+    });
+
+    run ("Soundboard: previewFile auditions independently and fades out on stopPreview", []
+    {
+        const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("openmix-preview-test.wav");
+        tmp.deleteFile();
+        {
+            std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (tmp);
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.release(), 48000.0, 1, 16, {}, 0));
+            juce::AudioBuffer<float> dc (1, 4800);
+            dc.clear();
+            juce::FloatVectorOperations::fill (dc.getWritePointer (0), 0.5f, 4800);
+            writer->writeFromAudioSampleBuffer (dc, 0, dc.getNumSamples());
+        }
+
+        Soundboard board;
+        board.prepare (48000.0);
+        juce::String error;
+        CHECK (board.previewFile (tmp, error), "previewFile failed: %s", error.toRawUTF8());
+
+        std::vector<float> l (256, 0.0f), r (256, 0.0f);
+        CHECK (board.renderPreview (l.data(), r.data(), 256), "renderPreview returned false while playing");
+        CHECK (l[0] > 0.45f && r[0] > 0.45f && board.isPreviewPlaying(), "preview output missing");
+
+        // Regular pad render must remain silent while only preview is active.
+        std::vector<float> pl (256, 0.0f), pr (256, 0.0f);
+        CHECK (! board.render (pl.data(), pr.data(), 256), "pad render should stay silent during preview");
+
+        board.stopPreview();
+        for (int i = 0; i < 4; ++i)
+        {
+            std::fill (l.begin(), l.end(), 0.0f);
+            std::fill (r.begin(), r.end(), 0.0f);
+            board.renderPreview (l.data(), r.data(), 256);
+        }
+        CHECK (! board.isPreviewPlaying(), "stopPreview did not stop preview");
+        tmp.deleteFile();
+    });
+
+    run ("MyinstantsClient: parses cards, hero pages, URL resolution, and local cache metadata", []
+    {
+        const juce::String cardHtml =
+            "<div class=\"instant\">"
+            "<div class=\"circle small-button-background\" style=\"background-color:#FF0000;\"></div>"
+            "<button class=\"small-button\" onclick=\"play('/media/sounds/vine-boom.mp3', 'loader-1', 'vine-boom')\"></button>"
+            "<a href=\"/en/instant/vine-boom-sound-70972/\" class=\"instant-link link-secondary\">VINE &amp; BOOM &#x27;HD&#x27;</a>"
+            "</div>"
+            "<div class=\"instant\">"
+            "<div class=\"circle small-button-background\" style=\"background-color:#0af;\"></div>"
+            "<button class=\"small-button\" onclick=\"play('/media/sounds/bruh.mp3', 'loader-2', 'bruh')\"></button>"
+            "<a href=\"/en/instant/bruh-123/\" class=\"instant-link\">Bruh</a>"
+            "</div>"
+            "<div class=\"instant\">"
+            "<button class=\"small-button\" onclick=\"play('javascript:alert(1)', 'loader-3', 'bad')\"></button>"
+            "<a href=\"/en/instant/bad/\" class=\"instant-link\">Bad</a>"
+            "</div>";
+
+        const auto cards = MyinstantsClient::parsePageHtml (cardHtml);
+        CHECK (cards.size() == 2, "expected 2 valid cards, got %d", (int) cards.size());
+        if (cards.size() == 2)
+        {
+            CHECK (cards[0].title == "VINE & BOOM 'HD'", "entity decoding mismatch: %s", cards[0].title.toRawUTF8());
+            CHECK (cards[0].audioUrl == "https://www.myinstants.com/media/sounds/vine-boom.mp3", "audioUrl mismatch");
+            CHECK (cards[0].slug == "vine-boom-sound-70972", "slug mismatch");
+            CHECK (cards[0].hasColour && cards[0].colourArgb == 0xffff0000u, "hex6 colour mismatch");
+            CHECK (cards[1].hasColour && cards[1].colourArgb == 0xff00aaffu, "hex3 colour mismatch");
+        }
+
+        const juce::String heroHtml =
+            "<h1 id=\"instant-page-title\">Airhorn &quot;Classic&quot;</h1>"
+            "<div class=\"circle large-button-background\" style=\"background-color:#22CC44;\"></div>"
+            "<button id=\"instant-page-button-element\" class=\"large-button\" data-url=\"/media/sounds/airhorn.mp3\" "
+            "onclick=\"play('/media/sounds/airhorn.mp3', 'loader-', 'airhorn-99')\"></button>"
+            "<div class=\"instant\">"
+            "<button class=\"small-button\" onclick=\"play('/media/sounds/airhorn.mp3', 'l1', 'airhorn-99')\"></button>"
+            "<a href=\"/en/instant/airhorn-99/\" class=\"instant-link\">Duplicate</a>"
+            "</div>";
+
+        const auto hero = MyinstantsClient::parsePageHtml (heroHtml, "https://www.myinstants.com",
+                                                          "https://www.myinstants.com/en/instant/airhorn-99/");
+        CHECK (hero.size() == 1, "hero sound should deduplicate matching card, got %d", (int) hero.size());
+        if (! hero.empty())
+        {
+            CHECK (hero[0].title == "Airhorn \"Classic\"", "hero title mismatch");
+            CHECK (hero[0].slug == "airhorn-99", "hero slug mismatch");
+            CHECK (hero[0].hasColour && hero[0].colourArgb == 0xff22cc44u, "hero colour mismatch");
+        }
+
+        bool direct = false;
+        CHECK (MyinstantsClient::resolveInputUrl ("vine boom", 2, direct)
+               == "https://www.myinstants.com/en/search/?name=vine%20boom&page=2" && ! direct,
+               "search URL resolution failed");
+        CHECK (MyinstantsClient::resolveInputUrl ("myinstants.com/en/categories/memes/", 2, direct)
+               == "https://myinstants.com/en/categories/memes/?page=2" && ! direct,
+               "domain URL resolution failed");
+        CHECK (MyinstantsClient::resolveInputUrl ("https://www.myinstants.com/media/sounds/vine-boom.mp3", 1, direct)
+               == "https://www.myinstants.com/media/sounds/vine-boom.mp3" && direct,
+               "direct audio URL resolution failed");
+        CHECK (MyinstantsClient::resolveInputUrl ("file:///C:/Windows/win.ini", 1, direct).isEmpty(),
+               "unsafe scheme should be rejected");
+
+        const auto tmpCache = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("openmix-cache-test");
+        tmpCache.deleteRecursively();
+        tmpCache.createDirectory();
+        const auto cachedTarget = MyinstantsClient::cacheFileFor (cards[0], tmpCache);
+        CHECK (cachedTarget.getParentDirectory() == tmpCache && cachedTarget.getFileExtension() == ".mp3",
+               "unexpected cache target path");
+        cachedTarget.replaceWithData ("ID3test", 7);
+        MyinstantsClient::rememberCachedMetadata (cards[0], cachedTarget, tmpCache);
+        const auto cachedList = MyinstantsClient::listCachedSounds (tmpCache);
+        CHECK (cachedList.size() == 1 && cachedList[0].title == "VINE & BOOM 'HD'"
+               && cachedList[0].hasColour && cachedList[0].colourArgb == 0xffff0000u,
+               "cached sound metadata round-trip failed");
+        tmpCache.deleteRecursively();
     });
 
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);

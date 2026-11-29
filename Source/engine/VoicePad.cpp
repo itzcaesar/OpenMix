@@ -226,6 +226,10 @@ void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSample
         const auto delaySize = (int) spaceDelayL.size();
         const int reflL = juce::jlimit (1, delaySize - 1, (int) (fs * 0.017));
         const int reflR = juce::jlimit (1, delaySize - 1, (int) (fs * 0.023));
+        const bool panSteady = ! smSpaceX.isSmoothing();
+        const float steadyTheta = (smSpaceX.getCurrentValue() + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
+        const float steadyGl = std::cos (steadyTheta) * juce::MathConstants<float>::sqrt2;
+        const float steadyGr = std::sin (steadyTheta) * juce::MathConstants<float>::sqrt2;
 
         for (int i = 0; i < numSamples; ++i)
         {
@@ -239,15 +243,21 @@ void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSample
             const float mono = 0.5f * (L[i] + R[i]);
             const float dark = spaceDark.process (mono, 0) * level;
 
-            const float reflA = spaceDelayL[(size_t) ((spaceWritePos - reflL + delaySize) % delaySize)];
-            const float reflB = spaceDelayR[(size_t) ((spaceWritePos - reflR + delaySize) % delaySize)];
+            int idxA = spaceWritePos - reflL; if (idxA < 0) idxA += delaySize;
+            int idxB = spaceWritePos - reflR; if (idxB < 0) idxB += delaySize;
+            const float reflA = spaceDelayL[(size_t) idxA];
+            const float reflB = spaceDelayR[(size_t) idxB];
             spaceDelayL[(size_t) spaceWritePos] = dark * 0.5f * d + reflB * 0.25f;
             spaceDelayR[(size_t) spaceWritePos] = dark * 0.5f * d + reflA * 0.25f;
-            spaceWritePos = (spaceWritePos + 1) % delaySize;
+            if (++spaceWritePos >= delaySize) spaceWritePos = 0;
 
-            const float theta = (x + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
-            const float gl = std::cos (theta) * juce::MathConstants<float>::sqrt2;
-            const float gr = std::sin (theta) * juce::MathConstants<float>::sqrt2;
+            float gl = steadyGl, gr = steadyGr;
+            if (! panSteady)
+            {
+                const float theta = (x + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
+                gl = std::cos (theta) * juce::MathConstants<float>::sqrt2;
+                gr = std::sin (theta) * juce::MathConstants<float>::sqrt2;
+            }
             const float spL = dark * gl + reflA * 0.7f;
             const float spR = dark * gr + reflB * 0.7f;
             L[i] += mix * (spL - L[i]);
@@ -269,6 +279,11 @@ void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSample
                         && ! smPanX.isSmoothing() && ! smPanY.isSmoothing();
     if (! panBypass)
     {
+        const bool panSteady = ! smPanX.isSmoothing();
+        const float steadyTheta = (smPanX.getCurrentValue() + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
+        const float steadyGl = std::cos (steadyTheta) * juce::MathConstants<float>::sqrt2;
+        const float steadyGr = std::sin (steadyTheta) * juce::MathConstants<float>::sqrt2;
+
         for (int i = 0; i < numSamples; ++i)
         {
             const float x = smPanX.getNextValue();
@@ -277,9 +292,13 @@ void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSample
             const float mid  = 0.5f * (L[i] + R[i]);
             const float side = 0.5f * (L[i] - R[i]) * width;
 
-            const float theta = (x + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
-            const float gl = std::cos (theta) * juce::MathConstants<float>::sqrt2;
-            const float gr = std::sin (theta) * juce::MathConstants<float>::sqrt2;
+            float gl = steadyGl, gr = steadyGr;
+            if (! panSteady)
+            {
+                const float theta = (x + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
+                gl = std::cos (theta) * juce::MathConstants<float>::sqrt2;
+                gr = std::sin (theta) * juce::MathConstants<float>::sqrt2;
+            }
 
             L[i] = (mid + side) * gl;
             R[i] = (mid - side) * gr;

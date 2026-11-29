@@ -100,11 +100,11 @@ public:
             return silence (outL, outR, numFrames);
         }
 
-        // After 10 s without trouble, give back some of the extra margin (= latency).
+        // After 4 s without trouble, give back some of the extra margin (= latency).
         framesSinceUnderrun += numFrames;
-        if (framesSinceUnderrun > (int64_t) (rate * 10.0) && margin > 256.0)
+        if (framesSinceUnderrun > (int64_t) (rate * 4.0) && margin > 128.0)
         {
-            margin = std::max (256.0, margin - 64.0);
+            margin = std::max (128.0, margin - 64.0);
             framesSinceUnderrun = 0;
         }
 
@@ -163,10 +163,10 @@ private:
     double designedStep = 1.0;
     double readPos = 0.0;
     double avgFill = 0.0;
-    double margin = 256.0;
+    double margin = 128.0;
     int readerBlock = 0;
     bool primed = false;
     int64_t framesSinceUnderrun = 0;
-    static constexpr int fadeInLength = 96;   // 2 ms at 48 kHz
+    static constexpr int fadeInLength = 64;   // ~1.3 ms at 48 kHz
     int fadeInPos = fadeInLength;
 };

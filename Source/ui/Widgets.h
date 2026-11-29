@@ -37,6 +37,8 @@ private:
     std::atomic<float>& rmsR;
     Channel left, right;
     bool clipped = false;
+    float lastLevelL = -1.0f, lastLevelR = -1.0f, lastRmsL = -1.0f, lastRmsR = -1.0f, lastHoldL = -1.0f, lastHoldR = -1.0f;
+    bool lastClipped = false;
 };
 
 //==============================================================================

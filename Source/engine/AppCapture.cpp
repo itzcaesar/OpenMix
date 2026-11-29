@@ -274,7 +274,7 @@ struct AppCapture::Impl
                           | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
         double captureRate = AppCapture::sampleRate;
         int channels = 2;
-        const REFERENCE_TIME bufferDuration = 200000;   // 20 ms
+        const REFERENCE_TIME bufferDuration = 100000;   // 10 ms (native shared-mode WASAPI quantum)
 
         bool isFloat = true;
         hr = client->Initialize (AUDCLNT_SHAREMODE_SHARED, flags, bufferDuration, 0, &fmt, nullptr);

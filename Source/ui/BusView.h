@@ -68,7 +68,7 @@ private:
     juce::Rectangle<int> outputLegend, limiterLegend, grHeadArea, grTrackArea,
                          limiterSectionArea, loudnessLegend, loudnessValueArea,
                          processLegend, insertsLegend, latencyArea;
-    juce::String latencyText;
+    juce::String latencyText, lastLoudnessText, lastNormGainText;
     std::vector<int> dividerYs;   // y of each 1 px section divider, in strip coords
     std::shared_ptr<BusAnalysis> analysis = std::make_shared<BusAnalysis>();
     MiniSpectrum spectrum { analysis };

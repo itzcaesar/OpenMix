@@ -70,6 +70,12 @@ public:
     bool pluginProbeEnabled() const           { return props->getBoolValue ("pluginProbeEnabled", true); }
     void setPluginProbeEnabled (bool b)       { props->setValue ("pluginProbeEnabled", b); props->saveIfNeeded(); }
 
+    // Out-of-process plugin audio sandbox: isolates plugin audio crashes at the cost of
+    // +2 audio blocks of latency per chain and duplicate plugin instances. Off by default
+    // for zero-IPC-latency in-process hosting.
+    bool pluginSandboxEnabled() const         { return props->getBoolValue ("pluginSandboxEnabled", false); }
+    void setPluginSandboxEnabled (bool b)     { props->setValue ("pluginSandboxEnabled", b); props->saveIfNeeded(); }
+
     // Compact mode: narrower strips and buses, tighter gaps, shorter plugin rows.
     bool compactMode() const                  { return props->getBoolValue ("compactMode", false); }
     void setCompactMode (bool b)              { props->setValue ("compactMode", b); props->saveIfNeeded(); }
