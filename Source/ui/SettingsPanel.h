@@ -2,10 +2,9 @@
 
 #include <JuceHeader.h>
 #include "engine/MixerEngine.h"
-#include "app/MidiControl.h"
 
-// Tabbed Settings window: General, Console & UI, Audio & Recording, Plugins, Remote & MIDI, Updates & About.
-class SettingsPanel : public juce::Component, private juce::ChangeListener, private juce::Timer
+// Tabbed Settings window: General, Console & UI, Audio & Recording, Plugins, Phone Remote, Updates & About.
+class SettingsPanel : public juce::Component, private juce::ChangeListener
 {
 public:
     enum class Tab
@@ -38,7 +37,7 @@ public:
         std::function<void()> openUpdater;
     };
 
-    SettingsPanel (MixerEngine&, Callbacks callbacks, MidiControl* midi = nullptr,
+    SettingsPanel (MixerEngine&, Callbacks callbacks,
                    bool updateAvailable = false, juce::String updateVersion = {},
                    Tab initialTab = Tab::General);
     ~SettingsPanel() override;
@@ -87,19 +86,14 @@ private:
     void updateVisibilityForTab();
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
-    void timerCallback() override;
     void updateScanText();
-    void updateMidiText();
     void updatePhoneLinkUi();
     void updateAudioSummary();
     void updateStartupSessionUi();
     void updateRecordingsFolderUi();
-    void refreshMidiDevices();
     void refreshReplayBuses();
-    int midiBoxHeight() const;
 
     MixerEngine& engine;
-    MidiControl* midiControl;
     Callbacks cb;
     Tab activeTab = Tab::General;
 
@@ -152,20 +146,11 @@ private:
     juce::ToggleButton pluginSandbox { "Isolate live plugin audio in worker processes (+latency)" };
     juce::Rectangle<int> scanStatusBox;
 
-    // --- Tab 4: Remote & MIDI ---
+    // --- Tab 4: Phone Remote ---
     juce::ToggleButton wsEnabled { "Enable Phone / Browser Remote & WebSocket API" };
     juce::TextEditor wsPort, wsUrlBox;
     juce::TextButton copyPhoneUrlButton { "Copy link" }, qrPhoneButton { "QR / Open..." };
-    juce::ToggleButton oscEnabled { "Enable Open Sound Control (OSC) over UDP" };
-    juce::TextEditor oscPort;
-    juce::ToggleButton midiEnabled { "Enable MIDI hardware controller" };
-    juce::TextButton midiRefreshButton { "Rescan" };
-    juce::ComboBox midiDeviceBox;
-    juce::Array<juce::MidiDeviceInfo> midiDevices;
-    juce::ComboBox midiLearnTarget;
-    std::vector<juce::String> midiLearnPaths;
-    juce::TextButton midiLearnButton { "Learn..." }, midiClearButton { "Clear all" };
-    juce::Rectangle<int> midiTextArea, oscPortLabelArea, wsPortLabelArea;
+    juce::Rectangle<int> wsPortLabelArea;
 
     // --- Tab 5: Updates & About ---
     juce::ToggleButton checkUpdates { "Automatically check GitHub Releases for new versions" };
@@ -173,7 +158,7 @@ private:
     juce::TextButton logsButton { "Open logs & config folder" }, aboutRecFolderBtn { "Open recordings folder" }, githubButton { "GitHub page..." };
     juce::Rectangle<int> updateStatusBox, aboutSummaryBox;
 
-    juce::String scanText, midiText, updateStatusText, availableVersion;
+    juce::String scanText, updateStatusText, availableVersion;
     bool hasAvailableUpdate = false;
 
     std::vector<CardBox> cards;

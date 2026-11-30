@@ -19,7 +19,7 @@ stands:
 | VST3 chains on every strip **and** every bus, drag to reorder, wet/dry, per-slot bypass | 1, 5 | Done |
 | Crash-safe plugin scanning and processing | 5 | Done (process probe + NaN/exception guard in-process by default; optional worker isolation in Settings) |
 | Built-in neural-network denoise, no plugin needed | 4 | RNNoise and DeepFilterNet 3 done |
-| Built-in pitch correction and voice changer (formant shift, robot, radio) | 4 | Pitch correction, humanizer, formant shift & robot done; radio/megaphone FX open |
+| Built-in pitch correction and voice changer (formant shift, robot, radio) | 4 | Pitch Correction & Voice Changer (Radio/Megaphone/Walkie/Phone/Intercom/Lo-Fi) done |
 | **Per-app routing**: Spotify, a game or Discord on its own strip without changing the Windows default device | 3 | Done |
 | Capture what any output device plays, no virtual cable | 3 | Done |
 | Auto-ducking (music dips when you talk), with any strip as the sidechain | 4 | Done |
@@ -30,8 +30,8 @@ stands:
 | Per-send levels and pre-fader sends instead of on/off bus buttons | 4 | Done |
 | Spectrum analyser and LUFS loudness per bus | 4 | Done (RMS meters and loudness normalization done) |
 | Latency compensation for plugin chains | 5 | Done |
-| OSC remote control | 8 | Done |
-| Phone/browser remote, WebSocket/MIDI API, Stream Deck | 8 | Done (Stream Deck via OSC/WebSocket plugins) |
+| OSC remote control | 8 | Removed (replaced by Phone / WebSocket Remote) |
+| Phone/browser remote, WebSocket API | 8 | Done (`http://<PC>:8080/`, QR, strip FX, VoicePad glide/snapshots) |
 | Resizable UI with light and dark themes, channel colours and names | 8 | Done |
 
 ---
@@ -105,7 +105,7 @@ Built-in so the basics work without third-party plugins:
 - [x] Loudness normalisation per bus: slow gain towards -14 / -16 / -23 LUFS, clamped to +/-12 dB, saved with the session and scenes
 - [x] Built-in neural-network denoise: RNNoise (light, 10 ms frames, any sample rate)
 - [x] DeepFilterNet 3 as a "high quality" option (more CPU, adds latency; external model archive)
-- [x] Built-in pitch correction (`Pitch Correction` built-in plugin: FFT-accelerated YIN + epoch-tracked Catmull-Rom TD-PSOLA, key/scale, retune speed, humanizer, formant preserve/shift, transpose, vibrato, robot mode, 6 presets); dedicated radio/megaphone distortion presets still open
+- [x] Built-in pitch correction & voice changer (`Pitch Correction` built-in plugin: FFT-YIN + TD-PSOLA with phase-aligned `Mix`; `Voice Changer` built-in plugin: AM Radio, Megaphone, Walkie-Talkie, Telephone, Intercom, Lo-Fi Bitcrush)
 - [x] Replay buffer: keep the last 30-120 s of one bus in RAM, save on Ctrl+Shift+S
 - [x] Soundboard: 32 pads across 4 pages (WAV/MP3/FLAC/Ogg/AIFF + MediaFoundation M4A/AAC), keys 1-8, own volume and bus sends, plus built-in Myinstants browser & local cache
 - [x] Spectrum analyzer per bus (FFT on a UI-side FIFO copy, never on the audio thread)
@@ -135,8 +135,7 @@ Built-in so the basics work without third-party plugins:
 - [x] **Color mode**: X/Y blend between 4 corner EQ presets (Warm, Bright, Radio, Close)
 - [x] **Space mode** (stereo): pan + distance with early reflections
 - [ ] Surround 5.1/7.1 positioning, binaural (HRTF convolution with `juce::dsp::Convolution`)
-- [ ] MIDI/OSC/hotkey control of pad position; snapshots (store and recall positions)
-- [ ] Pad automation: smooth glide between snapshots
+- [x] **Snapshots (`S1–S4`) + Pad automation**: store and recall all 4 XY modes with smooth audio-thread glide (`Instant`–`4.0 s`); phone/WebSocket triggers included (global hotkey / surround triggers remain open)
 
 ## Phase 7 - Own virtual audio driver  *(~1-2 months, kernel work)*
 
@@ -178,21 +177,14 @@ drivers per bus. Full architecture and engineering checklist:
       for **Attestation Signing** (cross-signing is deprecated/blocked on modern
       Windows 11). Add an optional `pnputil` driver component to `installer/OpenMix.iss`
 
-### 7b. Virtual ASIO driver (optional; lets a DAW connect to OpenMix)
-- [ ] User-mode COM DLL implementing `IASIO`, registered under
-      `HKLM\SOFTWARE\ASIO` (plus WOW6432Node for 32-bit hosts if needed), no
-      kernel code required
-- [ ] Exchanges audio with `OpenMix.exe` via shared memory
-      (`CreateFileMapping` / `MapViewOfFile`) and named events, in step with the
-      master clock
+### 7b. Virtual ASIO driver (user-mode COM DLL; lets a DAW connect to OpenMix)
+- [x] Shared-memory ring ABI (`driver/shared/OpenMixDriverABI.h`) + engine bridge (`Source/engine/DriverBridge.h/.cpp`) with `idx & mask` bounds clamping and stall-silence fallback
+- [x] User-mode COM DLL (`driver/OpenMixASIO/OpenMixAsio.cpp`, `OpenMixASIO.dll`) implementing `IASIO`, registered under `HKLM\SOFTWARE\ASIO\OpenMix ASIO` (`regsvr32`), exposing `B1–B4` virtual capture channels and `In 1–2` render channels in step with `OpenMix.exe`
 
 ## Phase 8 - Product polish  *(~2 weeks)*
 
 - [x] System tray icon, start with Windows, start minimized
-- [x] OSC remote control (faders, mutes, sends, soundboard, record, replay)
-- [x] Global hotkeys: mute, push to talk, soundboard pads, recording, replay, scenes
-- [x] Scenes: save and recall the mix (levels, mutes, sends, processing), OSC recall
-- [x] MIDI controller mapping (learnable CC/note to fader, mute, soundboard, record), WebSocket API + phone remote (built-in page at `http://<PC>:8080/`, `GET /api/state`, `POST /api/command`, `ws://.../ws`), Stream Deck via its OSC plugin or a WebSocket plugin against the same paths
+- [x] Phone / WebSocket browser remote (`http://<PC>:8080/`, `GET /api/state`, `POST /api/command`, `ws://.../ws`) with LAN link, QR code, strip FX toggles & VoicePad snapshots/glide (legacy OSC/MIDI remote removed)
 - [x] Dark/light themes, resizable UI (laptop to desktop), channel names and colours, embedded Inter + JetBrains Mono typography with smooth AA toggle, 6-tab settings window
 - [x] Compact mode with narrower strips and buses (one accent colour, amber)
 - [x] Desk UI: narrow identical columns with collapsible labelled sections on strips (Input / Processing / Insert / Sends) and buses (Output / Processing / Insert / Analyser / Limiter / Loudness); gain, HPF, LPF and send-level knobs, Ø/MONO keys, dynamic per-column fader bay fitting all 6 insert slots with an aligned coloured name plate

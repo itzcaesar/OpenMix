@@ -5,6 +5,18 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.6 (2026-12-01)
+
+Built-in `Voice Changer` insert plugin (`openmix://voice-changer`: AM Radio,
+Megaphone, Walkie-Talkie, Telephone, Intercom, Lo-Fi Bitcrush), `VoicePad`
+snapshots (`S1–S4`) with smooth audio-thread glide automation, full built-in
+and VST3 plugin-state persistence inside strip presets, phase-aligned `Mix`
+knob and octave-jump damping on `Pitch Correction`, clickable `-1 dBTP` /
+`SAFE` limiter badges on buses, Phone Remote upgrades (strip FX pills, VoicePad
+snapshot glides, tabular numerals), removal of legacy OSC/MIDI remote control,
+and Phase 7 shared-memory `OpenMixDriverABI` / `DriverBridge` + user-mode
+`OpenMixASIO.dll` COM driver for DAWs.
+
 ## 0.2.5 (2026-11-30)
 
 Built-in strip Reverb (`Rev`) and 4x-oversampled True-Peak Limiter (`Lim`),

@@ -68,17 +68,36 @@ static void writePadXml (juce::XmlElement& e, const VoicePadParams& pad)
     e.setAttribute ("padX", pad.x.load());
     e.setAttribute ("padY", pad.y.load());
     e.setAttribute ("padMode", pad.mode.load());
+    e.setAttribute ("padGlideSec", pad.glideSec.load());
+    e.setAttribute ("padActiveSnap", pad.activeSnapshot.load());
     for (int m = 0; m < VoicePadParams::numModes; ++m)
     {
         e.setAttribute ("padModeX" + juce::String (m), pad.modeX[(size_t) m].load());
         e.setAttribute ("padModeY" + juce::String (m), pad.modeY[(size_t) m].load());
     }
+    for (int sn = 0; sn < VoicePadParams::numSnapshots; ++sn)
+    {
+        const auto& snap = pad.snapshots[(size_t) sn];
+        if (! snap.saved.load())
+            continue;
+        const juce::String p ("padSnap" + juce::String (sn));
+        e.setAttribute (p + "Saved", true);
+        e.setAttribute (p + "Mode", snap.mode.load());
+        for (int m = 0; m < VoicePadParams::numModes; ++m)
+        {
+            e.setAttribute (p + "X" + juce::String (m), snap.x[(size_t) m].load());
+            e.setAttribute (p + "Y" + juce::String (m), snap.y[(size_t) m].load());
+        }
+    }
 }
 
 static void readPadXml (const juce::XmlElement& e, VoicePadParams& pad)
 {
+    pad.cancelGlide();
     const int m = e.getIntAttribute ("padMode", pad.mode.load());
     pad.mode.store (juce::jlimit (0, VoicePadParams::numModes - 1, m));
+    pad.glideSec.store ((float) juce::jlimit (0.0, 10.0, e.getDoubleAttribute ("padGlideSec", pad.glideSec.load())));
+    pad.activeSnapshot.store (juce::jlimit (-1, VoicePadParams::numSnapshots - 1, e.getIntAttribute ("padActiveSnap", -1)));
     for (int i = 0; i < VoicePadParams::numModes; ++i)
     {
         const float defX = pad.modeX[(size_t) i].load();
@@ -86,6 +105,19 @@ static void readPadXml (const juce::XmlElement& e, VoicePadParams& pad)
         pad.setModePosition (i,
                              (float) e.getDoubleAttribute ("padModeX" + juce::String (i), defX),
                              (float) e.getDoubleAttribute ("padModeY" + juce::String (i), defY));
+    }
+    for (int sn = 0; sn < VoicePadParams::numSnapshots; ++sn)
+    {
+        const juce::String p ("padSnap" + juce::String (sn));
+        const bool saved = e.getBoolAttribute (p + "Saved", false);
+        auto& snap = pad.snapshots[(size_t) sn];
+        snap.saved.store (saved);
+        snap.mode.store (juce::jlimit (0, VoicePadParams::numModes - 1, e.getIntAttribute (p + "Mode", 0)));
+        for (int i = 0; i < VoicePadParams::numModes; ++i)
+        {
+            snap.x[(size_t) i].store ((float) juce::jlimit (-1.0, 1.0, e.getDoubleAttribute (p + "X" + juce::String (i), 0.0)));
+            snap.y[(size_t) i].store ((float) juce::jlimit (-1.0, 1.0, e.getDoubleAttribute (p + "Y" + juce::String (i), -1.0)));
+        }
     }
     const float legacyX = (float) e.getDoubleAttribute ("padX", pad.x.load());
     const float legacyY = (float) e.getDoubleAttribute ("padY", pad.y.load());
@@ -325,10 +357,25 @@ static void saveStripPresetXml (juce::XmlElement& parent, const juce::String& na
     e->setAttribute ("padX", p.padX);
     e->setAttribute ("padY", p.padY);
     e->setAttribute ("padMode", p.padMode);
+    e->setAttribute ("padGlideSec", p.padGlideSec);
+    e->setAttribute ("padActiveSnap", p.padActiveSnap);
     for (int m = 0; m < VoicePadParams::numModes; ++m)
     {
         e->setAttribute ("padModeX" + juce::String (m), p.padModeX[(size_t) m]);
         e->setAttribute ("padModeY" + juce::String (m), p.padModeY[(size_t) m]);
+    }
+    for (int sn = 0; sn < VoicePadParams::numSnapshots; ++sn)
+    {
+        if (! p.padSnapSaved[(size_t) sn])
+            continue;
+        const juce::String pre ("padSnap" + juce::String (sn));
+        e->setAttribute (pre + "Saved", true);
+        e->setAttribute (pre + "Mode", p.padSnapMode[(size_t) sn]);
+        for (int m = 0; m < VoicePadParams::numModes; ++m)
+        {
+            e->setAttribute (pre + "X" + juce::String (m), p.padSnapX[(size_t) sn][(size_t) m]);
+            e->setAttribute (pre + "Y" + juce::String (m), p.padSnapY[(size_t) sn][(size_t) m]);
+        }
     }
     for (int b = 0; b < kNumBuses; ++b)
     {
@@ -395,6 +442,8 @@ static void saveStripPresetXml (juce::XmlElement& parent, const juce::String& na
         xs->setAttribute ("format", slot.format);
         xs->setAttribute ("bypass", slot.bypass);
         xs->setAttribute ("mix", slot.mix);
+        if (! slot.stateBase64.empty())
+            xs->setAttribute ("state", juce::String (slot.stateBase64));
     }
 }
 
@@ -414,12 +463,25 @@ static bool loadStripPresetXml (const juce::XmlElement& e, juce::String& name, o
     p.padX = f ("padX", 0.0);
     p.padY = f ("padY", -1.0);
     p.padMode = e.getIntAttribute ("padMode", 0);
+    p.padGlideSec = juce::jlimit (0.0f, 10.0f, f ("padGlideSec", 0.5));
+    p.padActiveSnap = juce::jlimit (-1, VoicePadParams::numSnapshots - 1, e.getIntAttribute ("padActiveSnap", -1));
     for (int m = 0; m < VoicePadParams::numModes; ++m)
     {
         const float defX = (m == p.padMode) ? p.padX : 0.0f;
         const float defY = (m == p.padMode) ? p.padY : -1.0f;
         p.padModeX[(size_t) m] = f ("padModeX" + juce::String (m), defX);
         p.padModeY[(size_t) m] = f ("padModeY" + juce::String (m), defY);
+    }
+    for (int sn = 0; sn < VoicePadParams::numSnapshots; ++sn)
+    {
+        const juce::String pre ("padSnap" + juce::String (sn));
+        p.padSnapSaved[(size_t) sn] = e.getBoolAttribute (pre + "Saved", false);
+        p.padSnapMode[(size_t) sn] = juce::jlimit (0, VoicePadParams::numModes - 1, e.getIntAttribute (pre + "Mode", 0));
+        for (int m = 0; m < VoicePadParams::numModes; ++m)
+        {
+            p.padSnapX[(size_t) sn][(size_t) m] = juce::jlimit (-1.0f, 1.0f, f (pre + "X" + juce::String (m), 0.0));
+            p.padSnapY[(size_t) sn][(size_t) m] = juce::jlimit (-1.0f, 1.0f, f (pre + "Y" + juce::String (m), -1.0));
+        }
     }
     for (int b = 0; b < kNumBuses; ++b)
     {
@@ -484,6 +546,7 @@ static bool loadStripPresetXml (const juce::XmlElement& e, juce::String& name, o
         slot.format = xs->getStringAttribute ("format").toStdString();
         slot.bypass = xs->getBoolAttribute ("bypass", false);
         slot.mix = (float) xs->getDoubleAttribute ("mix", 1.0);
+        slot.stateBase64 = xs->getStringAttribute ("state").toStdString();
         p.numSlots = std::max (p.numSlots, s + 1);
     }
     return true;
@@ -1055,6 +1118,9 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
             case BusTarget::MainPair: engine.setBusMainPair (b, xb->getIntAttribute ("output", 0)); break;
             case BusTarget::Device:
                 engine.setBusDevice (b, xb->getStringAttribute ("device"), error);   // unplugged: kept, retried
+                break;
+            case BusTarget::VirtualDriver:
+                engine.setBusVirtualDriver (b);
                 break;
         }
     }

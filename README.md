@@ -19,21 +19,24 @@ them up, and send a separate mix to your headphones, the stream and the call.
 - **Voice processing on every strip & bus:** RNNoise and DeepFilterNet 3 noise removal, gate,
   filters, 8-band EQ, compressor, de-esser, ducking, stereo room reverb, true-peak strip limiter,
   and a 4-mode voice pad on strips; EQ, compressor, voice pad, inserts and limiter on buses.
-- **Built-in Pitch Correction & VST3 plugins** on every strip and bus: studio-grade built-in
-  **Pitch Correction** (`openmix://pitch-correction`, FFT-YIN + TD-PSOLA with retune speed,
-  humanizer, formant preserve/shift, vibrato, robot mode and presets) alongside up to 6 VST3 slots
-  with crash-safe scanning/probing, zero-IPC in-process rendering across parallel audio workers by
+- **Built-in Pitch Correction, Voice Changer & VST3 plugins** on every strip and bus: studio-grade
+  built-in **Pitch Correction** (`openmix://pitch-correction`, FFT-YIN + TD-PSOLA with retune
+  speed, humanizer, formant preserve/shift, phase-aligned `Mix`, vibrato, robot mode and presets)
+  and **Voice Changer** (`openmix://voice-changer`, AM Radio, Megaphone, Walkie-Talkie, Telephone,
+  Intercom and Lo-Fi Bitcrush) alongside up to 6 VST3 slots with crash-safe scanning/probing,
+  full preset plugin-state recall, zero-IPC in-process rendering across parallel audio workers by
   default, and optional worker-process audio isolation in Settings.
-- **Outputs:** up to 8 buses (A1-A4 hardware, B1-B4 virtual) to any output, each with EQ,
-  compressor, voice pad, plugins and a true-peak safety limiter. A routing matrix shows every send in one
-  grid, plus mix-minus, automix, talkback and monitor controls.
+- **Outputs:** up to 8 buses (A1-A4 hardware, B1-B4 virtual) to any output or the user-mode
+  `OpenMixASIO.dll` virtual bridge, each with EQ, compressor, 4-snapshot/glide voice pad, plugins
+  and clickable `-1 dBTP` / `-0.3 dBFS` limiters. A routing matrix shows every send in one grid,
+  plus mix-minus, automix, talkback and monitor controls.
 - **Creator tools:** multitrack 16/24/32-bit float WAV recorder, replay buffer, 32-pad soundboard
   with built-in Myinstants browser and local cache, spectrum, true peak, correlation and LUFS on every bus.
 - **Collapsible desk, scenes & global hotkeys:** collapsible strip and bus sections that keep all
   6 insert slots visible without scrolling, instant scene recall with crossfades, and global hotkeys
   that work while a game has focus.
-- **Remote control & updates:** OSC, a tabbed phone/browser remote with LAN link & QR code,
-  MIDI controllers, Stream Deck, and in-app release updates.
+- **Phone remote & updates:** a tabbed phone/browser remote with LAN link, QR code, strip FX pills
+  and VoicePad snapshot glides over WebSocket, plus in-app release updates.
 
 ## Install
 
@@ -65,8 +68,8 @@ walks through the rest.
 | [Getting started](https://itzcaesar.github.io/OpenMix/docs/getting-started/) | First run, the window, keyboard shortcuts, where files are saved |
 | [Strips & voice processing](https://itzcaesar.github.io/OpenMix/docs/strips/) | Sources, noise removal, EQ, dynamics, voice pad, copy/paste and multi-select |
 | [Buses & outputs](https://itzcaesar.github.io/OpenMix/docs/buses/) | Hardware and virtual buses, virtual cables, routing, loudness |
-| [Plugins](https://itzcaesar.github.io/OpenMix/docs/plugins/) | VST3 hosting, presets, crash safety, VST2 (local builds) |
-| [Remote control](https://itzcaesar.github.io/OpenMix/docs/remote/) | OSC, phone remote, WebSocket API, MIDI, Stream Deck |
+| [Plugins](https://itzcaesar.github.io/OpenMix/docs/plugins/) | Built-in Pitch Correction & Voice Changer, VST3 hosting, presets, crash safety, VST2 |
+| [Phone remote](https://itzcaesar.github.io/OpenMix/docs/remote/) | Phone/browser UI, QR code, strip FX & VoicePad glides, WebSocket JSON API |
 | [Scenes, hotkeys & creator tools](https://itzcaesar.github.io/OpenMix/docs/creator/) | Scenes, global hotkeys, recorder, replay, soundboard & Myinstants browser |
 | [Troubleshooting](https://itzcaesar.github.io/OpenMix/docs/troubleshooting/) | Known limits, common problems, reliability |
 
@@ -89,16 +92,17 @@ to `OpenMix.exe` and press F5.
 
 | Folder | What's in it |
 |---|---|
-| `Source/app/` | Window, menus, session saving, settings, auto-updater, hotkeys, OSC/MIDI/phone remote |
-| `Source/engine/` | Parallel mixer engine, strips, plugin hosting (in-process & optional sandbox), device and app capture |
+| `Source/app/` | Window, menus, session saving, settings, auto-updater, hotkeys, phone/browser WebSocket remote |
+| `Source/engine/` | Parallel mixer engine, strips, plugin hosting (in-process & optional sandbox), `DriverBridge`, device and app capture |
 | `Source/creator/` | Recorder, replay buffer, soundboard, Myinstants browser client |
-| `Source/dsp/` | Real-time DSP: filters, dynamics, reverb, pitch correction, true-peak limiter, loudness, noise removal |
+| `Source/dsp/` | Real-time DSP: filters, dynamics, reverb, pitch correction, voice changer, true-peak limiter, loudness, noise removal |
 | `Source/ui/` | Embedded fonts, theme, widgets, collapsible strip and bus views, 6-tab settings & panels |
-| `tests/` | `CoreTests` (DSP, no JUCE) and `AppTests` (engine, sessions, remote), run by `ctest` |
+| `driver/` | Shared-memory virtual audio ABI (`OpenMixDriverABI.h`) and user-mode `OpenMixASIO.dll` COM driver |
+| `tests/` | `CoreTests` (DSP & driver ABI, no JUCE) and `AppTests` (engine, sessions, presets, phone remote), run by `ctest` |
 | `installer/` | Inno Setup installer and the signing script |
 | `docs/`, `website/` | Design notes, [code signing](docs/SIGNING.md), the [virtual driver plan](docs/VIRTUAL_DRIVER_PLAN.md), and the user guide source |
 
-**Releases:** push a version tag (`git tag v0.2.5`, `git push origin v0.2.5`). CI builds and
+**Releases:** push a version tag (`git tag v0.2.6`, `git push origin v0.2.6`). CI builds and
 tests the app and attaches the zip and installer to a GitHub release.
 
 ## License

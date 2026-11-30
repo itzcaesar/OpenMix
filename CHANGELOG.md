@@ -4,6 +4,50 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.6] - 2026-12-01
+
+### Added
+
+- **Built-in `Voice Changer` insert plugin (`openmix://voice-changer`):**
+  zero-latency radio/megaphone voice changer available right under **+ Add
+  plugin** with six voicings (*AM Radio*, *Megaphone*, *Walkie-Talkie*,
+  *Telephone*, *Intercom*, *Lo-Fi Bitcrush*), asymmetrical tube/horn
+  saturation, squelch gate, carrier noise static, bit/rate grit, wet/dry Mix,
+  output trim, six presets, and a custom `460x310` editor.
+- **`VoicePad` snapshots (`S1–S4`) & smooth glide automation:** store all four
+  persistent XY modes (`Voice`, `Pan`, `Color`, `Space`) into four snapshot
+  buttons inside the redesigned `324x420` popover (or over Phone Remote) and
+  recall them with selectable audio-thread smoothstep glide (`Instant`, `0.25 s`,
+  `0.5 s`, `1.0 s`, `2.0 s`, `4.0 s`), persisted in sessions and strip presets.
+- **Strip-preset plugin state persistence:** saving and recalling strip presets
+  (`ChannelStrip::savePreset` / `loadPreset`, `Session.cpp`) now preserves full
+  Base64 plugin settings (`getStateInformation` / `setStateInformation`) for
+  built-in (`Pitch Correction`, `Voice Changer`) and VST3 inserts.
+- **Phase 7 virtual audio bridge & user-mode `OpenMixASIO.dll`:** shared-memory
+  lock-free ring ABI (`driver/shared/OpenMixDriverABI.h` with `idx & mask`
+  bounds clamping and `120 ms` silence watchdog), engine `DriverBridge` feeding
+  `B1–B4` virtual buses (`BusTarget::VirtualDriver`), and pure user-mode COM
+  driver `OpenMixASIO.dll` (`driver/OpenMixASIO/`, registerable for DAWs via
+  `regsvr32`) packaged alongside `OpenMix.exe`.
+
+### Changed
+
+- **`Pitch Correction` & console refinements:** added phase-aligned wet/dry
+  **Mix** (`0–100%`) knob in `PitchCorrectionEditor`, octave/subharmonic jump
+  damping in `PitchCorrector`, a clickable `-1 dBTP` / `SAFE` limiter badge on
+  bus `LIMITER` headers, tighter `18 px` compact insert rows, and a
+  `favicon.svg` on the website.
+- **Phone Remote enhancements:** kept and upgraded Phone / WebSocket Remote with
+  tabular numeric readouts (`tabular-nums`), per-strip processing toggles (`NR`,
+  `Gate`, `EQ`, `Comp`, `DS`, `Duck`, `Rev`, `Lim`, `Mono`, `Invert`), and
+  `VoicePad` snapshot + glide triggers (`Phone Remote` tab in Settings).
+
+### Removed
+
+- **OSC & MIDI remote control:** removed `OscControl` (`juce::juce_osc`), UDP
+  OSC settings/status chip, and `MidiControl` learn/device mapping while
+  retaining the Phone / Browser WebSocket Remote.
+
 ## [0.2.5] - 2026-11-30
 
 ### Added

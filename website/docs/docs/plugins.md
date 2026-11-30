@@ -4,18 +4,21 @@ Every input strip and output bus has a 6-slot **INSERT** rack where all 6 slots
 fit visibly without scrolling. Click **INSERT** to collapse the rack when not
 editing (an amber dot marks active slots while collapsed).
 
-## Built-in Pitch Correction
+## Built-in Pitch Correction & Voice Changer
 
-OpenMix ships a zero-dependency **Pitch Correction** plugin
-(`openmix://pitch-correction`) listed right at the top of **+ Add plugin** on
-every strip and bus, using the same bypass crossfade, wet/dry mix, A/B compare,
-presets and automatic latency compensation as VST3 inserts.
+OpenMix ships two zero-dependency built-in insert plugins listed right at the
+top of **+ Add plugin** on every strip and bus, using the same bypass
+crossfade, wet/dry mix, A/B compare, presets, strip-preset state saving, and
+automatic latency compensation as VST3 inserts.
+
+### Pitch Correction (`openmix://pitch-correction`)
 
 - **Pitch & synthesis engine:** FFT-accelerated YIN pitch detection (cumulative
   mean normalized difference thresholding, parabolic sub-sample lag
-  interpolation, 3-frame median outlier rejection, and high-frequency sibilance
-  / breath gating so consonants pass untouched) paired with epoch-tracked
-  Catmull-Rom normalized TD-PSOLA synthesis and 16-cent note hysteresis.
+  interpolation, 3-frame median outlier rejection, octave/subharmonic jump
+  damping, and high-frequency sibilance / breath gating) paired with
+  epoch-tracked Catmull-Rom normalized TD-PSOLA synthesis and 16-cent note
+  hysteresis.
 - **Scale & note mask:** choose **Key** (`C` through `B`), **Scale**
   (*Chromatic*, *Major*, *Natural Minor*, *Harmonic Minor*, *Pentatonic Major*,
   *Pentatonic Minor*, *Blues*, *Dorian*, or *Custom*), and toggle individual
@@ -23,10 +26,10 @@ presets and automatic latency compensation as VST3 inserts.
 - **Controls:** **Retune Speed** (`0–400 ms`, `0 ms` = hard snap),
   **Amount** (`0–100%`), **Humanize** (`0–100%`, relaxes correction on
   sustained notes while catching note entries), **Formant Preserve** toggle,
-  **Formant Shift** (`-12..+12` semitones), **Transpose** (`-12..+12`
-  semitones), **Vibrato Depth** (`0–100%`) & **Rate** (`0.5–12 Hz`),
-  **Robot** mode (locks vocals onto the selected root note), and **A4 Ref**
-  tuning (`415–465 Hz`), plus the slot's **Mix** (`0–100%`) control.
+  **Formant Shift** (`-12..+12` semitones), **Mix** (`0–100%`,
+  latency-aligned dry/wet blend), **Transpose** (`-12..+12` semitones),
+  **Vibrato Depth** (`0–100%`) & **Rate** (`0.5–12 Hz`), **Robot** mode
+  (locks vocals onto the selected root note), and **A4 Ref** (`415–465 Hz`).
 - **Tracking range:** **Low-latency** (`~26.7 ms` at `48 kHz`, tracks down to
   `75 Hz`) for live speaking/singing, or **Full-range** (`~42.7 ms`, tracks
   down to `48 Hz`) for bass voices.
@@ -34,6 +37,17 @@ presets and automatic latency compensation as VST3 inserts.
   *Subtle Polish*, *Robot Monotone*, *Deep Voice (-4 st)*, *High Voice (+5 st)*)
   plus a live detected note, target note and `-100..+100` cents tuning meter in
   its `540x420` editor.
+
+### Voice Changer (`openmix://voice-changer`)
+
+A dedicated zero-latency radio, megaphone, and lo-fi voice changer with six
+voicings (*AM Radio*, *Megaphone*, *Walkie-Talkie*, *Telephone*, *Intercom*,
+and *Lo-Fi Bitcrush*), asymmetrical tube/horn saturation, resonant passband
+shaping, optional static carrier floor, sample-rate/bit-depth grit, and seven
+controls (**Drive**, **Tone**, **Band**, **Grit**, **Static**, **Mix**,
+**Output**), plus six built-in presets (*AM Broadcast*, *Bullhorn*, *Comms
+Walkie*, *Classic Phone*, *Studio Intercom*, *8-Bit Lo-Fi*) in its `460x310`
+editor.
 
 ## VST3 plugins
 

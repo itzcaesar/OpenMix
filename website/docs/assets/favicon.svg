@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <!-- Outer console housing: flat panel with crisp hairline edge (Theme.h: #232327, #2b2b30, #3d3d44) -->
+  <rect x="8" y="8" width="240" height="240" rx="28" fill="#232327" stroke="#3d3d44" stroke-width="2"/>
+  <rect x="18" y="18" width="220" height="220" rx="20" fill="#2b2b30" stroke="#3d3d44" stroke-width="1"/>
+
+  <!-- Top console header bar: symmetrical corner pins + subtle green status LED -->
+  <line x1="34" y1="42" x2="222" y2="42" stroke="#3d3d44" stroke-width="1"/>
+  <circle cx="34" cy="30" r="2.5" fill="#55555d"/>
+  <circle cx="222" cy="30" r="2.5" fill="#55555d"/>
+  <rect x="112" y="27" width="32" height="6" rx="3" fill="#1d1d21" stroke="#3d3d44" stroke-width="1"/>
+  <circle cx="118" cy="30" r="2" fill="#43d13d"/>
+
+  <!-- Column 1: Mic (Teal plate #13808a) -->
+  <g>
+    <g stroke="#55555d" stroke-width="1.5" stroke-linecap="butt">
+      <line x1="42" y1="68" x2="48" y2="68"/>
+      <line x1="42" y1="88" x2="50" y2="88"/>
+      <line x1="42" y1="108" x2="48" y2="108"/>
+      <line x1="42" y1="128" x2="50" y2="128"/>
+      <line x1="42" y1="148" x2="48" y2="148"/>
+      <line x1="42" y1="168" x2="50" y2="168"/>
+    </g>
+    <rect x="57" y="58" width="12" height="122" rx="3" fill="#101013" stroke="#18181b" stroke-width="1"/>
+    <rect x="47" y="130" width="32" height="18" rx="3" fill="#e6dfcc" stroke="#1a1a1a" stroke-width="1"/>
+    <rect x="49" y="138" width="28" height="2" fill="#1a1a1a"/>
+    <rect x="42" y="194" width="42" height="14" rx="3" fill="#13808a"/>
+  </g>
+
+  <!-- Column divider -->
+  <line x1="94" y1="56" x2="94" y2="210" stroke="#3d3d44" stroke-width="1"/>
+
+  <!-- Column 2: Active Mix (Lamp Amber #f0a23b + segmented LED meter) -->
+  <g>
+    <rect x="110" y="58" width="12" height="122" rx="3" fill="#101013" stroke="#18181b" stroke-width="1"/>
+    <rect x="100" y="78" width="32" height="18" rx="3" fill="#f0a23b" stroke="#1a1a1a" stroke-width="1"/>
+    <rect x="102" y="86" width="28" height="2" fill="#1a1a1a"/>
+
+    <rect x="138" y="58" width="12" height="122" rx="2" fill="#101013"/>
+    <rect x="140" y="168" width="8" height="8" rx="1" fill="#43d13d"/>
+    <rect x="140" y="157" width="8" height="8" rx="1" fill="#43d13d"/>
+    <rect x="140" y="146" width="8" height="8" rx="1" fill="#43d13d"/>
+    <rect x="140" y="135" width="8" height="8" rx="1" fill="#43d13d"/>
+    <rect x="140" y="124" width="8" height="8" rx="1" fill="#43d13d"/>
+    <rect x="140" y="113" width="8" height="8" rx="1" fill="#43d13d"/>
+    <rect x="140" y="102" width="8" height="8" rx="1" fill="#43d13d"/>
+    <rect x="140" y="91" width="8" height="8" rx="1" fill="#f5c518"/>
+    <rect x="140" y="80" width="8" height="8" rx="1" fill="#f5c518"/>
+    <rect x="140" y="69" width="8" height="8" rx="1" fill="#232327"/>
+
+    <rect x="103" y="194" width="50" height="14" rx="3" fill="#267f3c"/>
+  </g>
+
+  <!-- Column divider -->
+  <line x1="162" y1="56" x2="162" y2="210" stroke="#3d3d44" stroke-width="1"/>
+
+  <!-- Column 3: Stream/Bus (Red plate #c42a2a) -->
+  <g>
+    <g stroke="#55555d" stroke-width="1.5" stroke-linecap="butt">
+      <line x1="208" y1="68" x2="214" y2="68"/>
+      <line x1="206" y1="88" x2="214" y2="88"/>
+      <line x1="208" y1="108" x2="214" y2="108"/>
+      <line x1="206" y1="128" x2="214" y2="128"/>
+      <line x1="208" y1="148" x2="214" y2="148"/>
+      <line x1="206" y1="168" x2="214" y2="168"/>
+    </g>
+    <rect x="187" y="58" width="12" height="122" rx="3" fill="#101013" stroke="#18181b" stroke-width="1"/>
+    <rect x="177" y="106" width="32" height="18" rx="3" fill="#e6dfcc" stroke="#1a1a1a" stroke-width="1"/>
+    <rect x="179" y="114" width="28" height="2" fill="#1a1a1a"/>
+    <rect x="172" y="194" width="42" height="14" rx="3" fill="#c42a2a"/>
+  </g>
+</svg>

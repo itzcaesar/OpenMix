@@ -63,6 +63,7 @@ namespace omx
         float vibratoRateHz = 5.5f;            // 0.5..12 Hz LFO rate
         bool  robotMode = false;               // pull onto fixed root pitch
         float concertAHz = 440.0f;             // 415..465 Hz reference
+        float mix = 1.0f;                      // 0..1 phase-aligned dry/wet mix
     };
 
     class PitchCorrector

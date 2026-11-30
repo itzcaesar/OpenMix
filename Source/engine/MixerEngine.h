@@ -4,6 +4,7 @@
 #include "engine/ChannelStrip.h"
 #include "engine/CpuMeter.h"
 #include "engine/ExternalIO.h"
+#include "engine/DriverBridge.h"
 #include "engine/PluginScanner.h"
 #include "dsp/Metering.h"
 #include "dsp/TruePeak.h"
@@ -14,9 +15,10 @@
 // Where a bus goes.
 enum class BusTarget : int
 {
-    Off      = 0,
-    MainPair = 1,   // an output pair of the main device
-    Device   = 2    // a separate Windows output device (with drift correction)
+    Off           = 0,
+    MainPair      = 1,   // an output pair of the main device
+    Device        = 2,   // a separate Windows output device (with drift correction)
+    VirtualDriver = 3    // OpenMix shared-memory bridge (OpenMixASIO / future WDM driver)
 };
 
 struct Bus
@@ -220,6 +222,8 @@ public:
     // The bus stays set to this device even when it can't be opened now (shown as
     // unplugged); maintainSources() connects it when the device appears.
     bool setBusDevice (int bus, const juce::String& deviceName, juce::String& error);
+    void setBusVirtualDriver (int bus);
+    DriverBridge& getDriverBridge() noexcept { return driverBridge; }
 
     // Bus-to-bus feeds (message thread). setBusFeed returns false when src == dst or the feed
     // would make a loop (dst already reaches src); turning a feed off always works.
@@ -272,6 +276,7 @@ private:
     Recorder recorder;
     ReplayBuffer replay;
     Soundboard soundboard;
+    DriverBridge driverBridge;
     std::array<juce::SmoothedValue<float>, kNumBuses> soundSend;
 
     std::array<juce::AudioBuffer<float>, kNumStrips> stripBuffers, preBuffers, sourceBuffers;

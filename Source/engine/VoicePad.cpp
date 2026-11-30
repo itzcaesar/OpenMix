@@ -136,6 +136,9 @@ void VoicePadProcessor::updateSpaceFilter (float y01) noexcept
 
 void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSamples) noexcept
 {
+    if (numSamples > 0 && fs > 0.0)
+        params.advanceGlide ((double) numSamples / fs);
+
     auto* L = stereo.getWritePointer (0);
     auto* R = stereo.getWritePointer (1);
 
@@ -364,12 +367,105 @@ VoicePadComponent::VoicePadComponent (VoicePadParams& p, const juce::String& own
     };
     addAndMakeVisible (resetAllButton);
 
+    for (int s = 0; s < VoicePadParams::numSnapshots; ++s)
+    {
+        auto& sb = snapButtons[(size_t) s];
+        sb.setButtonText ("S" + juce::String (s + 1));
+        sb.setTitle ("Voice pad snapshot " + juce::String (s + 1));
+        sb.setTooltip ("Click to recall (or store if empty). Shift+click or right-click to save/clear.");
+        makeLamp (sb, "key");
+        sb.onClick = [this, s]
+        {
+            const bool shiftDown = juce::ModifierKeys::currentModifiers.isShiftDown();
+            handleSnapshotClick (s, shiftDown);
+        };
+        sb.addMouseListener (this, false);
+        addAndMakeVisible (sb);
+    }
+
+    glideBox.setTitle ("Snapshot glide automation time");
+    glideBox.setTooltip ("Smooth glide time when recalling Voice Pad snapshots.");
+    glideBox.addItem ("Instant", 1);
+    glideBox.addItem ("0.25 s",  2);
+    glideBox.addItem ("0.5 s",   3);
+    glideBox.addItem ("1.0 s",   4);
+    glideBox.addItem ("2.0 s",   5);
+    glideBox.addItem ("4.0 s",   6);
+    makeClickable (glideBox);
+    glideBox.onChange = [this]
+    {
+        static constexpr float kTimes[6] { 0.0f, 0.25f, 0.5f, 1.0f, 2.0f, 4.0f };
+        const int idx = glideBox.getSelectedId() - 1;
+        if (juce::isPositiveAndBelow (idx, 6))
+            params.glideSec.store (kTimes[idx]);
+    };
+    addAndMakeVisible (glideBox);
+
     setTitle (ownerName + " voice pad");
     setWantsKeyboardFocus (true);
     makeClickable (*this);
     setTooltip ("Drag the puck, or use the arrow keys (Shift for fine steps). Double-click the pad or press Home to reset.");
     setSize (preferredWidth, preferredHeight);
     refreshFromParams();
+    startTimerHz (30);
+}
+
+VoicePadComponent::~VoicePadComponent()
+{
+    stopTimer();
+    for (auto& sb : snapButtons)
+        sb.removeMouseListener (this);
+}
+
+void VoicePadComponent::timerCallback()
+{
+    const bool nowGliding = params.gliding.load (std::memory_order_acquire);
+    if (nowGliding || wasGliding)
+    {
+        wasGliding = nowGliding;
+        refreshFromParams();
+    }
+}
+
+void VoicePadComponent::handleSnapshotClick (int idx, bool forceSave)
+{
+    if (! juce::isPositiveAndBelow (idx, VoicePadParams::numSnapshots))
+        return;
+
+    if (forceSave || ! params.snapshots[(size_t) idx].saved.load())
+        params.saveSnapshot (idx);
+    else
+        params.triggerSnapshot (idx);
+
+    refreshFromParams();
+}
+
+void VoicePadComponent::showSnapshotMenu (int idx)
+{
+    if (! juce::isPositiveAndBelow (idx, VoicePadParams::numSnapshots))
+        return;
+
+    juce::PopupMenu menu;
+    const bool saved = params.snapshots[(size_t) idx].saved.load();
+    menu.addItem ("Recall snapshot S" + juce::String (idx + 1), saved, false, [this, idx]
+    {
+        params.triggerSnapshot (idx);
+        refreshFromParams();
+    });
+    menu.addItem (saved ? "Overwrite snapshot S" + juce::String (idx + 1)
+                        : "Save current pad to S" + juce::String (idx + 1),
+                  [this, idx]
+    {
+        params.saveSnapshot (idx);
+        refreshFromParams();
+    });
+    menu.addItem ("Clear snapshot S" + juce::String (idx + 1), saved, false, [this, idx]
+    {
+        params.clearSnapshot (idx);
+        refreshFromParams();
+    });
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (snapButtons[(size_t) idx]));
 }
 
 void VoicePadComponent::refreshFromParams()
@@ -385,6 +481,21 @@ void VoicePadComponent::refreshFromParams()
         anyActive = anyActive || params.isModeActive (i);
     resetModeButton.setEnabled (params.isModeActive (m));
     resetAllButton.setEnabled (anyActive);
+
+    const int activeSnap = params.activeSnapshot.load();
+    for (int s = 0; s < VoicePadParams::numSnapshots; ++s)
+    {
+        const bool isSaved = params.snapshots[(size_t) s].saved.load();
+        snapButtons[(size_t) s].setToggleState (isSaved && activeSnap == s, juce::dontSendNotification);
+    }
+
+    const float gSec = params.glideSec.load();
+    const int glideId = gSec < 0.05f ? 1
+                      : gSec < 0.35f ? 2
+                      : gSec < 0.75f ? 3
+                      : gSec < 1.50f ? 4
+                      : gSec < 3.00f ? 5 : 6;
+    glideBox.setSelectedId (glideId, juce::dontSendNotification);
 
     setDescription (readout());
     repaint();
@@ -419,8 +530,24 @@ void VoicePadComponent::resized()
     }
     r.removeFromTop (10);
 
+    snapshotRowArea = r.removeFromBottom (26);
+    r.removeFromBottom (8);
+
     readoutRowArea = r.removeFromBottom (38);
-    r.removeFromBottom (10);
+    r.removeFromBottom (8);
+
+    {
+        auto row = snapshotRowArea;
+        glideBox.setBounds (row.removeFromRight (88));
+        row.removeFromRight (8);
+        const int gap = 4;
+        const int sw = (row.getWidth() - gap * (VoicePadParams::numSnapshots - 1)) / VoicePadParams::numSnapshots;
+        for (int s = 0; s < VoicePadParams::numSnapshots; ++s)
+        {
+            snapButtons[(size_t) s].setBounds (row.removeFromLeft (sw));
+            row.removeFromLeft (gap);
+        }
+    }
 
     padBoundsArea = r;
 }
@@ -439,6 +566,16 @@ void VoicePadComponent::paintOverChildren (juce::Graphics& g)
         const auto b = buttons[m]->getBounds().toFloat();
         g.setColour (m == activeMode ? t.onAccent : t.accent);
         g.fillEllipse (b.getRight() - 9.0f, b.getY() + 5.0f, 4.5f, 4.5f);
+    }
+
+    const int activeSnap = params.activeSnapshot.load();
+    for (int s = 0; s < VoicePadParams::numSnapshots; ++s)
+    {
+        if (! params.snapshots[(size_t) s].saved.load())
+            continue;
+        const auto b = snapButtons[(size_t) s].getBounds().toFloat();
+        g.setColour (activeSnap == s ? t.onAccent : t.accent);
+        g.fillEllipse (b.getRight() - 7.5f, b.getY() + 4.5f, 4.0f, 4.0f);
     }
 }
 
@@ -705,7 +842,19 @@ bool VoicePadComponent::keyPressed (const juce::KeyPress& k)
 
 void VoicePadComponent::mouseDown (const juce::MouseEvent& e)
 {
-    if (padArea().contains (e.position))
+    if (e.mods.isPopupMenu())
+    {
+        for (int s = 0; s < VoicePadParams::numSnapshots; ++s)
+        {
+            if (e.eventComponent == &snapButtons[(size_t) s])
+            {
+                showSnapshotMenu (s);
+                return;
+            }
+        }
+    }
+
+    if (e.eventComponent == this && padArea().contains (e.position))
     {
         dragging = true;
         setFromMouse (e.position);

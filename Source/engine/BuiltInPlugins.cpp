@@ -112,10 +112,11 @@ namespace
             addKnob (1, "Amount",   "amount",       " %");
             addKnob (2, "Humanize", "humanize",     " %");
             addKnob (3, "Formant",  "formantShift", " st");
-            addKnob (4, "Shift",    "transpose",    " st");
-            addKnob (5, "Vibrato",  "vibratoDepth", " %");
-            addKnob (6, "Vib Rate", "vibratoRate",  " Hz");
-            addKnob (7, "A4 Ref",   "refHz",        " Hz");
+            addKnob (4, "Mix",      "mix",          " %");
+            addKnob (5, "Shift",    "transpose",    " st");
+            addKnob (6, "Vibrato",  "vibratoDepth", " %");
+            addKnob (7, "Vib Rate", "vibratoRate",  " Hz");
+            addKnob (8, "A4 Ref",   "refHz",        " Hz");
 
             setSize (540, 420);
             startTimerHz (30);
@@ -187,7 +188,7 @@ namespace
             // Knob labels
             g.setFont (Theme::ui (11.0f, true));
             g.setColour (t.textFaint);
-            for (int i = 0; i < 8; ++i)
+            for (int i = 0; i < 9; ++i)
             {
                 if (knobs[(size_t) i] != nullptr)
                 {
@@ -232,17 +233,20 @@ namespace
             robotButton.setBounds (modeRow.removeFromLeft (84));
             r.removeFromTop (12);
 
-            // 2 rows x 4 knobs
+            // Top row: 5 knobs, Bottom row: 4 knobs
             const int rowH = (r.getHeight() - 8) / 2;
+            const int counts[2] { 5, 4 };
+            int idx = 0;
             for (int row = 0; row < 2; ++row)
             {
                 auto rowArea = r.removeFromTop (rowH);
                 rowArea.removeFromTop (15);
-                const int kw = rowArea.getWidth() / 4;
-                for (int col = 0; col < 4; ++col)
+                const int n = counts[row];
+                const int kw = rowArea.getWidth() / n;
+                for (int col = 0; col < n; ++col)
                 {
-                    auto cell = rowArea.removeFromLeft (kw).reduced (6, 2);
-                    if (auto* k = knobs[(size_t) (row * 4 + col)].get())
+                    auto cell = rowArea.removeFromLeft (kw).reduced (5, 2);
+                    if (auto* k = knobs[(size_t) idx++].get())
                         k->setBounds (cell);
                 }
                 r.removeFromTop (8);
@@ -270,15 +274,157 @@ namespace
         juce::ComboBox presetBox, keyBox, scaleBox;
         StripKey lowLatButton { "Low latency" }, formantButton { "Formant" }, robotButton { "Robot" };
         std::array<StripKey, 12> noteKeys;
-        std::array<std::unique_ptr<DbSlider>, 8> knobs;
-        std::array<juce::String, 8> knobLabels;
+        std::array<std::unique_ptr<DbSlider>, 9> knobs;
+        std::array<juce::String, 9> knobLabels;
 
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> keyAttach, scaleAttach;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> lowLatAttach, formantAttach, robotAttach;
         std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>, 12> noteAttaches;
-        std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 8> knobAttaches;
+        std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 9> knobAttaches;
 
         juce::Rectangle<int> meterBounds;
+    };
+
+    struct VcPresetDef
+    {
+        const char* name;
+        int mode;
+        float drive;
+        float tone;
+        float band;
+        float grit;
+        float noise;
+        float mix;
+        float outputDb;
+    };
+
+    constexpr VcPresetDef kVoiceChangerPresets[] {
+        { "AM Broadcast",     0, 0.42f, -0.05f, 0.55f, 0.12f, 0.14f, 1.0f,  0.0f },
+        { "Bullhorn",         1, 0.72f,  0.25f, 0.42f, 0.18f, 0.04f, 1.0f, -1.5f },
+        { "Comms Walkie",     2, 0.55f,  0.15f, 0.35f, 0.22f, 0.24f, 1.0f,  0.0f },
+        { "Classic Phone",    3, 0.28f,  0.00f, 0.50f, 0.10f, 0.03f, 1.0f,  0.5f },
+        { "Studio Intercom",  4, 0.32f, -0.10f, 0.65f, 0.05f, 0.02f, 0.90f, 0.0f },
+        { "8-Bit Lo-Fi",      5, 0.35f, -0.15f, 0.70f, 0.78f, 0.08f, 1.0f,  0.0f }
+    };
+
+    class VoiceChangerEditor final : public juce::AudioProcessorEditor
+    {
+    public:
+        explicit VoiceChangerEditor (VoiceChangerPlugin& p)
+            : juce::AudioProcessorEditor (p),
+              plugin (p),
+              apvts (p.getValueTreeState())
+        {
+            presetBox.setTitle ("Voice Changer preset");
+            for (int i = 0; i < plugin.getNumPrograms(); ++i)
+                presetBox.addItem (plugin.getProgramName (i), i + 1);
+            presetBox.setSelectedId (plugin.getCurrentProgram() + 1, juce::dontSendNotification);
+            presetBox.onChange = [this]
+            {
+                const int idx = presetBox.getSelectedId() - 1;
+                if (juce::isPositiveAndBelow (idx, plugin.getNumPrograms()))
+                    plugin.setCurrentProgram (idx);
+            };
+            makeClickable (presetBox);
+            addAndMakeVisible (presetBox);
+
+            modeBox.setTitle ("Voice Changer mode");
+            for (int i = 0; i < kNumVoiceChangerModes; ++i)
+                modeBox.addItem (kVoiceChangerModeNames[i], i + 1);
+            makeClickable (modeBox);
+            addAndMakeVisible (modeBox);
+            modeAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (apvts, "mode", modeBox);
+
+            addKnob (0, "Drive",     "drive",     " %");
+            addKnob (1, "Tone",      "tone",      " %");
+            addKnob (2, "Band",      "bandwidth", " %");
+            addKnob (3, "Grit",      "grit",      " %");
+            addKnob (4, "Static",    "noise",     " %");
+            addKnob (5, "Mix",       "mix",       " %");
+            addKnob (6, "Output",    "outputDb",  " dB");
+
+            setSize (460, 310);
+        }
+
+        ~VoiceChangerEditor() override
+        {
+            plugin.editorBeingDeleted (this);
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            const auto& t = Theme::p();
+            g.fillAll (t.panel);
+
+            g.setFont (Theme::ui (11.5f, true));
+            g.setColour (t.textDim);
+            g.drawText ("RADIO & MEGAPHONE VOICE CHANGER", headerLabelBounds, juce::Justification::centredLeft);
+
+            g.setFont (Theme::ui (10.5f, true));
+            g.setColour (t.textFaint);
+            for (int i = 0; i < 7; ++i)
+            {
+                if (knobs[(size_t) i] != nullptr)
+                {
+                    auto lbl = knobs[(size_t) i]->getBounds().withHeight (15).translated (0, -15);
+                    g.drawText (knobLabels[(size_t) i].toUpperCase(), lbl, juce::Justification::centred);
+                }
+            }
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (14);
+            headerLabelBounds = r.removeFromTop (18);
+            r.removeFromTop (6);
+
+            auto top = r.removeFromTop (28);
+            const int half = (top.getWidth() - 8) / 2;
+            presetBox.setBounds (top.removeFromLeft (half));
+            top.removeFromLeft (8);
+            modeBox.setBounds (top);
+            r.removeFromTop (14);
+
+            const int rowH = (r.getHeight() - 8) / 2;
+            const int counts[2] { 4, 3 };
+            int idx = 0;
+            for (int row = 0; row < 2; ++row)
+            {
+                auto rowArea = r.removeFromTop (rowH);
+                rowArea.removeFromTop (15);
+                const int n = counts[row];
+                const int kw = rowArea.getWidth() / n;
+                for (int col = 0; col < n; ++col)
+                {
+                    auto cell = rowArea.removeFromLeft (kw).reduced (6, 2);
+                    if (auto* k = knobs[(size_t) idx++].get())
+                        k->setBounds (cell);
+                }
+                r.removeFromTop (8);
+            }
+        }
+
+    private:
+        void addKnob (int idx, const juce::String& label, const juce::String& paramId, const juce::String& suffix)
+        {
+            knobLabels[(size_t) idx] = label;
+            auto s = std::make_unique<DbSlider> (juce::Slider::RotaryVerticalDrag, juce::Slider::TextBoxBelow);
+            s->setTextValueSuffix (suffix);
+            s->setTitle (label);
+            makeClickable (*s);
+            addAndMakeVisible (*s);
+            knobAttaches[(size_t) idx] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, paramId, *s);
+            knobs[(size_t) idx] = std::move (s);
+        }
+
+        VoiceChangerPlugin& plugin;
+        juce::AudioProcessorValueTreeState& apvts;
+        juce::ComboBox presetBox, modeBox;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> modeAttach;
+        std::array<std::unique_ptr<DbSlider>, 7> knobs;
+        std::array<juce::String, 7> knobLabels;
+        std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 7> knobAttaches;
+        juce::Rectangle<int> headerLabelBounds;
     };
 }
 
@@ -296,6 +442,7 @@ juce::Array<juce::PluginDescription> getBuiltInPluginDescriptions()
 {
     juce::Array<juce::PluginDescription> out;
     out.add (PitchCorrectionPlugin::description());
+    out.add (VoiceChangerPlugin::description());
     return out;
 }
 
@@ -312,23 +459,27 @@ void BuiltInPluginFormat::findAllTypesForFile (juce::OwnedArray<juce::PluginDesc
 {
     if (fileOrIdentifier == kPitchCorrectionId)
         results.add (std::make_unique<juce::PluginDescription> (PitchCorrectionPlugin::description()));
+    else if (fileOrIdentifier == kVoiceChangerId)
+        results.add (std::make_unique<juce::PluginDescription> (VoiceChangerPlugin::description()));
 }
 
 bool BuiltInPluginFormat::fileMightContainThisPluginType (const juce::String& fileOrIdentifier)
 {
-    return fileOrIdentifier == kPitchCorrectionId;
+    return fileOrIdentifier == kPitchCorrectionId || fileOrIdentifier == kVoiceChangerId;
 }
 
 juce::String BuiltInPluginFormat::getNameOfPluginFromIdentifier (const juce::String& fileOrIdentifier)
 {
     if (fileOrIdentifier == kPitchCorrectionId)
         return "Pitch Correction";
+    if (fileOrIdentifier == kVoiceChangerId)
+        return "Voice Changer";
     return {};
 }
 
 bool BuiltInPluginFormat::doesPluginStillExist (const juce::PluginDescription& desc)
 {
-    return desc.fileOrIdentifier == kPitchCorrectionId;
+    return desc.fileOrIdentifier == kPitchCorrectionId || desc.fileOrIdentifier == kVoiceChangerId;
 }
 
 void BuiltInPluginFormat::createPluginInstance (const juce::PluginDescription& desc,
@@ -336,11 +487,20 @@ void BuiltInPluginFormat::createPluginInstance (const juce::PluginDescription& d
                                                 int initialBufferSize,
                                                 PluginCreationCallback callback)
 {
+    const double sr = initialSampleRate > 0.0 ? initialSampleRate : 48000.0;
+    const int bs = initialBufferSize > 0 ? initialBufferSize : 512;
+
     if (desc.fileOrIdentifier == kPitchCorrectionId)
     {
         auto plugin = std::make_unique<PitchCorrectionPlugin>();
-        plugin->prepareToPlay (initialSampleRate > 0.0 ? initialSampleRate : 48000.0,
-                               initialBufferSize > 0 ? initialBufferSize : 512);
+        plugin->prepareToPlay (sr, bs);
+        callback (std::move (plugin), {});
+        return;
+    }
+    if (desc.fileOrIdentifier == kVoiceChangerId)
+    {
+        auto plugin = std::make_unique<VoiceChangerPlugin>();
+        plugin->prepareToPlay (sr, bs);
         callback (std::move (plugin), {});
         return;
     }
@@ -415,6 +575,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout PitchCorrectionPlugin::creat
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID ("refHz", 1), "A4 Ref",
         juce::NormalisableRange<float> (415.0f, 465.0f, 0.5f), 440.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("mix", 1), "Mix",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 100.0f));
 
     return { params.begin(), params.end() };
 }
@@ -440,6 +603,7 @@ PitchCorrectionPlugin::PitchCorrectionPlugin()
     pRobot           = apvts.getRawParameterValue ("robotMode");
     pLowLatency      = apvts.getRawParameterValue ("lowLatency");
     pRefHz           = apvts.getRawParameterValue ("refHz");
+    pMix             = apvts.getRawParameterValue ("mix");
 
     apvts.addParameterListener ("key", this);
     apvts.addParameterListener ("scale", this);
@@ -576,6 +740,7 @@ void PitchCorrectionPlugin::processBlock (juce::AudioBuffer<float>& buffer, juce
     s.vibratoRateHz = pVibRate->load();
     s.robotMode = pRobot->load() >= 0.5f;
     s.concertAHz = pRefHz->load();
+    s.mix = pMix->load() * 0.01f;
 
     float* L = buffer.getWritePointer (0);
     float* R = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) : L;
@@ -635,5 +800,165 @@ void PitchCorrectionPlugin::setStateInformation (const void* data, int sizeInByt
             activeLowLatency.store (low, std::memory_order_relaxed);
             setLatencySamples (low ? correctorLowLat.getLatencySamples() : correctorFullRange.getLatencySamples());
         }
+}
+
+//==============================================================================
+// VoiceChangerPlugin
+
+juce::PluginDescription VoiceChangerPlugin::description()
+{
+    juce::PluginDescription d;
+    d.name = "Voice Changer";
+    d.descriptiveName = "Radio, megaphone, telephone, intercom, and lo-fi voice changer";
+    d.pluginFormatName = kBuiltInFormatName;
+    d.category = "Distortion";
+    d.manufacturerName = "OpenMix";
+    d.version = JUCE_APPLICATION_VERSION_STRING;
+    d.fileOrIdentifier = kVoiceChangerId;
+    d.uniqueId = 0x4f4d5856;
+    d.deprecatedUid = d.uniqueId;
+    d.isInstrument = false;
+    d.numInputChannels = 2;
+    d.numOutputChannels = 2;
+    d.hasSharedContainer = false;
+    return d;
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout VoiceChangerPlugin::createParameterLayout()
+{
+    std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
+    juce::StringArray modes;
+    for (const auto* m : kVoiceChangerModeNames)
+        modes.add (m);
+
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID ("mode", 1), "Mode", modes, 0));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("drive", 1), "Drive", juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 45.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("tone", 1), "Tone", juce::NormalisableRange<float> (-100.0f, 100.0f, 1.0f), 0.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("bandwidth", 1), "Bandwidth", juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 55.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("grit", 1), "Grit", juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 15.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("noise", 1), "Static", juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 10.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("mix", 1), "Mix", juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 100.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("outputDb", 1), "Output", juce::NormalisableRange<float> (-24.0f, 12.0f, 0.1f), 0.0f));
+
+    return { params.begin(), params.end() };
+}
+
+VoiceChangerPlugin::VoiceChangerPlugin()
+    : AudioPluginInstance (BusesProperties()
+                               .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
+                               .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      apvts (*this, nullptr, "VoiceChangerState", createParameterLayout())
+{
+    pMode      = apvts.getRawParameterValue ("mode");
+    pDrive     = apvts.getRawParameterValue ("drive");
+    pTone      = apvts.getRawParameterValue ("tone");
+    pBandwidth = apvts.getRawParameterValue ("bandwidth");
+    pGrit      = apvts.getRawParameterValue ("grit");
+    pNoise     = apvts.getRawParameterValue ("noise");
+    pMix       = apvts.getRawParameterValue ("mix");
+    pOutputDb  = apvts.getRawParameterValue ("outputDb");
+    changer.prepare (48000.0);
+    setLatencySamples (0);
+}
+
+void VoiceChangerPlugin::prepareToPlay (double sampleRate, int)
+{
+    currentSampleRate = sampleRate > 0.0 ? sampleRate : 48000.0;
+    changer.prepare (currentSampleRate);
+    setLatencySamples (0);
+}
+
+void VoiceChangerPlugin::releaseResources()
+{
+    changer.reset();
+}
+
+void VoiceChangerPlugin::reset()
+{
+    changer.reset();
+}
+
+bool VoiceChangerPlugin::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    const auto in  = layouts.getMainInputChannelSet();
+    const auto out = layouts.getMainOutputChannelSet();
+    return (in == juce::AudioChannelSet::stereo() || in == juce::AudioChannelSet::mono())
+        && (out == juce::AudioChannelSet::stereo() || out == juce::AudioChannelSet::mono())
+        && in == out;
+}
+
+void VoiceChangerPlugin::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const int numSamples = buffer.getNumSamples();
+    if (numSamples <= 0 || buffer.getNumChannels() <= 0)
+        return;
+
+    VoiceChangerSettings s;
+    s.mode      = juce::jlimit (0, kNumVoiceChangerModes - 1, juce::roundToInt (pMode->load()));
+    s.drive     = pDrive->load() * 0.01f;
+    s.tone      = pTone->load() * 0.01f;
+    s.bandwidth = pBandwidth->load() * 0.01f;
+    s.grit      = pGrit->load() * 0.01f;
+    s.noise     = pNoise->load() * 0.01f;
+    s.mix       = pMix->load() * 0.01f;
+    s.outputDb  = pOutputDb->load();
+
+    float* L = buffer.getWritePointer (0);
+    float* R = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) : L;
+    changer.process (L, R, numSamples, s);
+}
+
+juce::AudioProcessorEditor* VoiceChangerPlugin::createEditor()
+{
+    return new VoiceChangerEditor (*this);
+}
+
+void VoiceChangerPlugin::setCurrentProgram (int index)
+{
+    if (! juce::isPositiveAndBelow (index, (int) std::size (kVoiceChangerPresets)))
+        return;
+    currentProgram = index;
+    const auto& p = kVoiceChangerPresets[(size_t) index];
+    auto setVal = [this] (const juce::String& id, float v)
+    {
+        if (auto* param = apvts.getParameter (id))
+            param->setValueNotifyingHost (param->convertTo0to1 (v));
+    };
+    setVal ("mode",      (float) p.mode);
+    setVal ("drive",     p.drive * 100.0f);
+    setVal ("tone",      p.tone * 100.0f);
+    setVal ("bandwidth", p.band * 100.0f);
+    setVal ("grit",      p.grit * 100.0f);
+    setVal ("noise",     p.noise * 100.0f);
+    setVal ("mix",       p.mix * 100.0f);
+    setVal ("outputDb",  p.outputDb);
+}
+
+const juce::String VoiceChangerPlugin::getProgramName (int index)
+{
+    return juce::isPositiveAndBelow (index, (int) std::size (kVoiceChangerPresets))
+        ? juce::String (kVoiceChangerPresets[(size_t) index].name)
+        : juce::String();
+}
+
+void VoiceChangerPlugin::getStateInformation (juce::MemoryBlock& destData)
+{
+    if (auto xml = apvts.copyState().createXml())
+        copyXmlToBinary (*xml, destData);
+}
+
+void VoiceChangerPlugin::setStateInformation (const void* data, int sizeInBytes)
+{
+    if (auto xml = getXmlFromBinary (data, sizeInBytes))
+        if (xml->hasTagName (apvts.state.getType()))
+            apvts.replaceState (juce::ValueTree::fromXml (*xml));
 }
 }

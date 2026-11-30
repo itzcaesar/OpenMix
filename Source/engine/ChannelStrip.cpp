@@ -155,10 +155,23 @@ omx::StripPreset ChannelStrip::savePreset() const
     }
 
     p.padX = pad.x.load();   p.padY = pad.y.load();   p.padMode = pad.mode.load();
+    p.padGlideSec = pad.glideSec.load();
+    p.padActiveSnap = pad.activeSnapshot.load();
     for (int m = 0; m < VoicePadParams::numModes; ++m)
     {
         p.padModeX[(size_t) m] = pad.modeX[(size_t) m].load();
         p.padModeY[(size_t) m] = pad.modeY[(size_t) m].load();
+    }
+    for (int sn = 0; sn < VoicePadParams::numSnapshots; ++sn)
+    {
+        const auto& snap = pad.snapshots[(size_t) sn];
+        p.padSnapSaved[(size_t) sn] = snap.saved.load();
+        p.padSnapMode[(size_t) sn] = snap.mode.load();
+        for (int m = 0; m < VoicePadParams::numModes; ++m)
+        {
+            p.padSnapX[(size_t) sn][(size_t) m] = snap.x[(size_t) m].load();
+            p.padSnapY[(size_t) sn][(size_t) m] = snap.y[(size_t) m].load();
+        }
     }
 
     p.numSlots = inserts.getNumPlugins();
@@ -172,6 +185,10 @@ omx::StripPreset ChannelStrip::savePreset() const
             slot.identifier = desc.fileOrIdentifier.toStdString();
             slot.name = desc.name.toStdString();
             slot.format = desc.pluginFormatName.toStdString();
+            juce::MemoryBlock state;
+            plugin->getStateInformation (state);
+            if (state.getSize() > 0)
+                slot.stateBase64 = state.toBase64Encoding().toStdString();
         }
         slot.bypass = inserts.slotBypass[(size_t) s].load();
         slot.mix = inserts.slotMix[(size_t) s].load();
@@ -228,9 +245,23 @@ int ChannelStrip::loadPreset (const omx::StripPreset& p, juce::AudioPluginFormat
         sendPre[b].store (p.sendPre[(size_t) b]);
     }
 
+    pad.cancelGlide();
     pad.mode.store (juce::jlimit (0, VoicePadParams::numModes - 1, p.padMode));
+    pad.glideSec.store (juce::jlimit (0.0f, 10.0f, p.padGlideSec));
+    pad.activeSnapshot.store (p.padActiveSnap);
     for (int m = 0; m < VoicePadParams::numModes; ++m)
         pad.setModePosition (m, p.padModeX[(size_t) m], p.padModeY[(size_t) m]);
+    for (int sn = 0; sn < VoicePadParams::numSnapshots; ++sn)
+    {
+        auto& snap = pad.snapshots[(size_t) sn];
+        snap.saved.store (p.padSnapSaved[(size_t) sn]);
+        snap.mode.store (juce::jlimit (0, VoicePadParams::numModes - 1, p.padSnapMode[(size_t) sn]));
+        for (int m = 0; m < VoicePadParams::numModes; ++m)
+        {
+            snap.x[(size_t) m].store (juce::jlimit (-1.0f, 1.0f, p.padSnapX[(size_t) sn][(size_t) m]));
+            snap.y[(size_t) m].store (juce::jlimit (-1.0f, 1.0f, p.padSnapY[(size_t) sn][(size_t) m]));
+        }
+    }
     pad.setPosition (p.padX, p.padY);
 
     // Inserts: replace the chain. Each plugin is re-loaded by identifier and starts
@@ -265,6 +296,13 @@ int ChannelStrip::loadPreset (const omx::StripPreset& p, juce::AudioPluginFormat
         const int installed = inserts.getNumPlugins() - 1;
         inserts.slotBypass[(size_t) installed].store (slot.bypass);
         inserts.slotMix[(size_t) installed].store (juce::jlimit (0.0f, 1.0f, slot.mix));
+        if (! slot.stateBase64.empty())
+        {
+            juce::MemoryBlock state;
+            if (state.fromBase64Encoding (juce::String (slot.stateBase64)) && state.getSize() > 0)
+                if (auto* restored = inserts.getPlugin (installed))
+                    restored->setStateInformation (state.getData(), (int) state.getSize());
+        }
     }
     return missing;
 }

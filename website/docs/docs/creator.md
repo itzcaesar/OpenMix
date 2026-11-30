@@ -13,9 +13,9 @@ The scene stepper in the header switches scenes: **<** and **>** step
 through them, the picker lists them, **Store** saves the current mix into
 the selected scene and **New** saves it as a new one. The picker's menu
 also renames or deletes scenes and opens Hotkeys. Deleting a scene moves the
-hotkeys and MIDI buttons of later scenes up with them. Scenes are saved with
-the session. Over OSC, `/openmix/scene/<n>` switches to scene n (counting
-from 1).
+hotkeys of later scenes up with them. Scenes are saved with
+the session. On the phone remote, `/openmix/scene/<n>` switches to scene n
+(counting from 1).
 
 **Fade time** in the Scene menu (off, 0.5, 1, 2 or 5 s) makes faders and
 send levels glide from where they are to the scene's levels, like moving

@@ -12,8 +12,8 @@ Download the latest release straight from the
 [GitHub Releases page](https://github.com/itzcaesar/OpenMix/releases/latest)
 (or browse all versions on [Releases](https://github.com/itzcaesar/OpenMix/releases)):
 
-- `OpenMix-0.2.5-setup.exe`: the Windows 64-bit installer (Windows 10 2004 or later).
-- `OpenMix-windows-x64.zip`: the portable app (`OpenMix.exe`, `df.dll`, `README.md`, and licences).
+- `OpenMix-0.2.6-setup.exe`: the Windows 64-bit installer (Windows 10 2004 or later).
+- `OpenMix-windows-x64.zip`: the portable app (`OpenMix.exe`, `df.dll`, `OpenMixASIO.dll`, `README.md`, and licences).
 
 Builds are not code-signed yet, so Windows SmartScreen may say "Windows
 protected your PC"—click **More info**, then **Run anyway**. Once installed,
@@ -61,8 +61,8 @@ ctest --test-dir build -C Release
   collapse or expand (**Alt+click** toggles all columns). The number above each
   meter is the held peak; a red bar under it marks 0 dBFS or more.
 - The **bottom bar** shows `LIVE` / `OFFLINE`, the engine's own CPU%, plugin
-  scanning, recording and `LOCKED` badges, clickable `OSC`, `Web` and `MIDI`
-  chips when enabled, and on the right the audio device capsule (driver, sample
+  scanning, recording and `LOCKED` badges, a clickable `Web` chip when Phone
+  Remote is enabled, and on the right the audio device capsule (driver, sample
   rate, buffer/latency and dropouts). Click the audio capsule for Audio settings.
 - A warning banner appears if the main device's input and output are two
   different Windows devices, because their clocks drift and that crackles.
@@ -166,8 +166,8 @@ these settings across your **Playback** and **Recording** devices:
 - **Plugins:** VST3 scan folders, background rescan, crash-safe process probing,
   optional out-of-process audio worker isolation, skipped-plugin retry, and
   presets folder.
-- **Remote & MIDI:** phone / browser remote & WebSocket API (with LAN link and
-  QR code), UDP OSC listener, and MIDI controller learn mappings.
+- **Phone Remote:** phone / browser remote & WebSocket API over LAN (with live
+  URL link and QR code).
 - **Updates & About:** automatic startup/periodic GitHub release checks, manual
   **Check for updates**, one-click in-app installer/portable updater, and quick
   access to the log folder.
@@ -178,7 +178,7 @@ these settings across your **Playback** and **Recording** devices:
 |---|---|
 | Session (devices, theme, strips, collapsed sections, plugins and their settings, buses, soundboard) | `%APPDATA%\OpenMix\session.xml`, every 10 seconds (plugin state at most once a minute) and on exit |
 | Scenes | inside the session |
-| App settings (startup, tray, UI/fonts, OSC, phone/WebSocket, MIDI, hotkeys, recording options) | `%APPDATA%\OpenMix\settings.xml` |
+| App settings (startup, tray, UI/fonts, phone/WebSocket, hotkeys, recording options) | `%APPDATA%\OpenMix\settings.xml` |
 | Soundboard cache | `%APPDATA%\OpenMix\SoundboardCache` |
 | Log and crash reports | `%APPDATA%\OpenMix\openmix.log`, `crash-<time>.txt` |
 | Recordings and replays | `Documents\OpenMix Recordings` by default (configurable in **Settings > Audio & Recording**) |

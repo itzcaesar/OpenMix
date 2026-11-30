@@ -956,6 +956,13 @@ void MixerEngine::setBusMainPair (int b, int pair)
     bus.target.store ((int) BusTarget::MainPair);
 }
 
+void MixerEngine::setBusVirtualDriver (int b)
+{
+    setBusOff (b);
+    driverBridge.open (getSampleRate(), getMaxBlockSize());
+    getBus (b).target.store ((int) BusTarget::VirtualDriver);
+}
+
 bool MixerEngine::setBusDevice (int b, const juce::String& name, juce::String& error)
 {
     setBusOff (b);
@@ -1019,6 +1026,7 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     currentSampleRate.store (sr);
     maxBlock = juce::jmax (32, device->getCurrentBufferSizeSamples());
     maxBlockSizeAtomic.store (maxBlock, std::memory_order_relaxed);
+    driverBridge.open (sr, maxBlock);
 
     for (auto& buf : stripBuffers)  buf.setSize (2, maxBlock);
     for (auto& buf : preBuffers)    buf.setSize (2, maxBlock);
@@ -1099,6 +1107,7 @@ void MixerEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
 
     // CPU meter: one clock read per block, around the whole callback.
     const auto cpuStart = std::chrono::steady_clock::now();
+    driverBridge.beginAudioBlock (currentSampleRate.load (std::memory_order_relaxed), numSamples);
 
     // Some drivers deliver more samples than announced; process in chunks.
     for (int offset = 0; offset < numSamples; offset += maxBlock)
@@ -1582,6 +1591,8 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
             recorder.writeBus (b, busL, busR, n);
             if (replay.sourceBus.load (std::memory_order_relaxed) == b)
                 replay.push (busL, busR, n);
+            if (const int vIdx = DriverBridge::virtualBusIndexForEngineSlot (b); vIdx >= 0)
+                driverBridge.writeVirtualBus (vIdx, busL, busR, n);
 
             switch ((BusTarget) bus.target.load())
             {
@@ -1617,6 +1628,7 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
                     break;
                 }
 
+                case BusTarget::VirtualDriver:
                 case BusTarget::Off:
                     break;
             }

@@ -47,16 +47,17 @@ namespace omx
     }
 
     //==========================================================================
-    // One insert slot in a preset: just enough to find the plugin again.
-    // No state blob: the plugin loads with its defaults, and if the plugin is not
-    // installed any more the slot is skipped (counted as missing by loadPreset).
+    // One insert slot in a preset: plugin identity + bypass/mix + Base64 state blob.
+    // Older presets without `stateBase64` keep loading plugins at defaults; missing
+    // plugins are skipped cleanly (counted by loadPreset).
     struct StripPluginSlot
     {
         std::string identifier;   // PluginDescription::fileOrIdentifier (e.g. the .vst3 path)
         std::string name;         // display name, for matching / diagnostics only
-        std::string format;       // e.g. "VST3"
+        std::string format;       // e.g. "VST3" or "OpenMix"
         bool bypass = false;
         float mix = 1.0f;         // wet/dry, 0..1 (1 = fully wet)
+        std::string stateBase64;  // optional Base64 plugin state from getStateInformation()
     };
 
     struct StripPreset
@@ -87,11 +88,17 @@ namespace omx
         std::array<float, kPresetNumBuses> sendDb {};
         std::array<bool,  kPresetNumBuses> sendPre {};
 
-        // VoicePad (x = pan/tone, y, mode + per-mode saved coordinates).
+        // VoicePad (x = pan/tone, y, mode + per-mode saved coordinates + 4 snapshot slots + glide).
         float padX = 0.0f, padY = -1.0f;
         int padMode = 0;   // VoicePadParams::Mode
         std::array<float, 4> padModeX { 0.0f, 0.0f, 0.0f, 0.0f };
         std::array<float, 4> padModeY { -1.0f, -1.0f, -1.0f, -1.0f };
+        float padGlideSec = 0.5f;
+        int padActiveSnap = -1;
+        std::array<bool, 4> padSnapSaved { false, false, false, false };
+        std::array<int, 4> padSnapMode { 0, 0, 0, 0 };
+        std::array<std::array<float, 4>, 4> padSnapX { { { 0,0,0,0 }, { 0,0,0,0 }, { 0,0,0,0 }, { 0,0,0,0 } } };
+        std::array<std::array<float, 4>, 4> padSnapY { { { -1,-1,-1,-1 }, { -1,-1,-1,-1 }, { -1,-1,-1,-1 }, { -1,-1,-1,-1 } } };
 
         // Insert slots, packed (numSlots entries of `slots` are used).
         std::array<StripPluginSlot, kPresetNumSlots> slots {};

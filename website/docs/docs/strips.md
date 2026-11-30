@@ -113,8 +113,8 @@ Eight bands, on every strip and bus: a low shelf (**LS**), six bells
 ## 3. Insert
 
 Up to 6 built-in or VST3 plugins (including OpenMix's built-in **Pitch
-Correction**), all visible in the rack without scrolling. See
-[Plugins](plugins.md).
+Correction** and **Voice Changer**), all visible in the rack without scrolling.
+See [Plugins](plugins.md).
 
 ## 4. Sends
 
@@ -130,12 +130,13 @@ One row per active bus: a key with the bus's name and a level knob.
 
 ## 5. Voice pad
 
-**Voice pad** opens the strip's `324x376` XY pad popover with live X/Y
-parameter readouts, **Reset** (resets the current mode) and **Reset all**
-(resets all four modes). Double-click or Home on the surface also resets the
-active puck. *Voice*, *Color*, *Space* and *Pan* keep independent DSP state and
-run persistently in series across mode switches (lit dots on the mode buttons
-show which modules are active; strip reset resets all four).
+**Voice pad** opens the strip's `324x420` XY pad popover with live X/Y
+parameter readouts, **Reset** (resets the current mode), **Reset all**
+(resets all four modes), and four **Snapshot (`S1`–`S4`) + Glide** slots.
+Double-click or Home on the surface also resets the active puck. *Voice*,
+*Color*, *Space* and *Pan* keep independent DSP state and run persistently in
+series across mode switches (lit dots on the mode buttons show which modules
+are active; strip reset resets all four).
 
 - *Voice*: X = 3-band constant-Q EQ tone tilt from Lo (full) to Hi (bright).
   Y = the lower half boosts high-end brightness/presence (`10 kHz`), and the
@@ -143,6 +144,11 @@ show which modules are active; strip reset resets all four).
 - *Pan*: X = constant-power pan, Y = stereo width (100 to 200%).
 - *Color*: corners Warm, Bright, Radio and Close; the puck blends them.
 - *Space*: X = pan, Y = distance (quieter, darker, with early reflections).
+- *Snapshots & Glide automation:* Click any empty `S1`–`S4` button to save all
+  four pad modes at once (`Shift+click` or right-click to overwrite or clear).
+  Click a saved snapshot to recall it—picking **Instant**, `0.25 s`, `0.5 s`,
+  `1.0 s`, `2.0 s`, or `4.0 s` in the Glide selector eases every active pad axis
+  smoothly on the audio thread.
 
 ## 6. Fader bay
 
@@ -170,16 +176,12 @@ insert chains.
 
 Save the strip's sound under a name and recall it from the three-dot menu,
 on this strip or any other. A preset carries gain, fader, filters,
-processing, inserts, sends and the voice pad, never the name, source,
-mute or solo state. If a preset's plugins are missing on recall (or are on
-the crash skip list), those slots are skipped and you are told how many.
-Plugin windows open on the strip close first, and a preset never makes a
-strip duck under itself.
-
-!!! note
-    A strip preset does not store plugin state: a recalled preset
-    restores the plugin choice and the strip settings, not a plugin's
-    internal saved state.
+processing, inserts (including plugin settings blobs for built-in and VST3
+inserts), sends, and the voice pad (all four modes plus saved `S1`–`S4`
+snapshots and glide time), never the name, source, mute or solo state. If a
+preset's plugins are missing on recall (or are on the crash skip list), those
+slots are skipped and you are told how many. Plugin windows open on the strip
+close first, and a preset never makes a strip duck under itself.
 
 ## Icon
 
@@ -214,8 +216,8 @@ fader, like ducking.
 
 **Link group** puts the strip in group 1 to 4. Moving the fader of any
 strip in a group moves the others by the same amount, so their balance
-stays the same, and muting one mutes them all. Faders moved over OSC or
-MIDI move only their own strip.
+stays the same, and muting one mutes them all. Faders moved over the phone
+remote move only their own strip.
 
 ## Mix-minus for a caller
 

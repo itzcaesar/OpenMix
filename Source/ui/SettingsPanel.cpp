@@ -26,7 +26,7 @@ namespace
             case SettingsPanel::Tab::Console: return "Console & UI";
             case SettingsPanel::Tab::Audio:   return "Audio & Recording";
             case SettingsPanel::Tab::Plugins: return "Plugins";
-            case SettingsPanel::Tab::Remote:  return "Remote & MIDI";
+            case SettingsPanel::Tab::Remote:  return "Phone Remote";
             case SettingsPanel::Tab::About:   return "Updates & About";
         }
         return "";
@@ -40,7 +40,7 @@ namespace
             case SettingsPanel::Tab::Console: return "Theme, desk density, meter peak hold, scene fades, and monitoring.";
             case SettingsPanel::Tab::Audio:   return "Audio driver recovery, multi-track WAV recording, and instant replay.";
             case SettingsPanel::Tab::Plugins: return "VST3 plugin scanner, folders, crash probing, and worker sandboxing.";
-            case SettingsPanel::Tab::Remote:  return "Browser/phone remote, Open Sound Control (OSC), and MIDI mapping.";
+            case SettingsPanel::Tab::Remote:  return "Browser / phone remote over LAN and WebSocket API.";
             case SettingsPanel::Tab::About:   return "Release checks, diagnostic logs, data directories, and version info.";
         }
         return "";
@@ -173,9 +173,9 @@ public:
     Tab tab;
 };
 
-SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks, MidiControl* midi,
+SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
                               bool updateAvailable, juce::String updateVersion, Tab initialTab)
-    : engine (e), midiControl (midi), cb (std::move (callbacks)),
+    : engine (e), cb (std::move (callbacks)),
       activeTab (initialTab), availableVersion (std::move (updateVersion)), hasAvailableUpdate (updateAvailable)
 {
     setFocusContainerType (FocusContainerType::keyboardFocusContainer);
@@ -688,12 +688,9 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks, MidiControl* 
     makeClickable (pluginSandbox);
     content.addChildComponent (pluginSandbox);
 
-    // --- Tab 4: Remote & MIDI ---
-    for (auto* port : { &oscPort, &wsPort })
-    {
-        port->setFont (Theme::mono (12.5f));
-        port->setIndents (7, 5);
-    }
+    // --- Tab 4: Phone Remote ---
+    wsPort.setFont (Theme::mono (12.5f));
+    wsPort.setIndents (7, 5);
 
     wsEnabled.setToggleState (s.wsEnabled(), juce::dontSendNotification);
     wsEnabled.onClick = [this]
@@ -764,146 +761,6 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks, MidiControl* 
     content.addChildComponent (qrPhoneButton);
     updatePhoneLinkUi();
 
-    oscEnabled.setToggleState (s.oscEnabled(), juce::dontSendNotification);
-    oscEnabled.onClick = [this]
-    {
-        AppSettings::get().setOscEnabled (oscEnabled.getToggleState());
-        if (cb.remoteChanged) cb.remoteChanged();
-    };
-    makeClickable (oscEnabled);
-    content.addChildComponent (oscEnabled);
-
-    oscPort.setFont (Theme::mono (12.0f));
-    oscPort.setIndents (8, 5);
-    oscPort.setText (juce::String (s.oscPort()), false);
-    oscPort.setInputRestrictions (5, "0123456789");
-    oscPort.setTitle ("OSC UDP port");
-    oscPort.setJustification (juce::Justification::centredLeft);
-    auto commitOscPort = [this]
-    {
-        const int port = oscPort.getText().getIntValue();
-        if (port < 1024 || port > 65535)
-        {
-            oscPort.setText (juce::String (AppSettings::get().oscPort()), false);
-            return;
-        }
-        if (port != AppSettings::get().oscPort())
-        {
-            AppSettings::get().setOscPort (port);
-            if (cb.remoteChanged) cb.remoteChanged();
-        }
-    };
-    oscPort.onReturnKey = commitOscPort;
-    oscPort.onFocusLost = commitOscPort;
-    content.addChildComponent (oscPort);
-
-    midiEnabled.setToggleState (s.midiEnabled(), juce::dontSendNotification);
-    midiEnabled.onClick = [this]
-    {
-        AppSettings::get().setMidiEnabled (midiEnabled.getToggleState());
-        if (cb.remoteChanged) cb.remoteChanged();
-    };
-    makeClickable (midiEnabled);
-    content.addChildComponent (midiEnabled);
-
-    makeButtonVariant (midiRefreshButton, "subtle");
-    midiRefreshButton.setTooltip ("Rescan connected USB/MIDI controllers.");
-    midiRefreshButton.onClick = [this] { refreshMidiDevices(); };
-    content.addChildComponent (midiRefreshButton);
-
-    midiDeviceBox.setTitle ("MIDI device");
-    makeClickable (midiDeviceBox);
-    midiDeviceBox.onChange = [this]
-    {
-        const int id = midiDeviceBox.getSelectedId();
-        if (id > 0 && juce::isPositiveAndBelow (id - 1, midiDevices.size()))
-        {
-            AppSettings::get().setMidiDevice (midiDevices[id - 1].identifier);
-            if (cb.remoteChanged) cb.remoteChanged();
-        }
-    };
-    content.addChildComponent (midiDeviceBox);
-    refreshMidiDevices();
-
-    auto addLearnTarget = [this] (const juce::String& label, const juce::String& targetPath)
-    {
-        midiLearnPaths.push_back (targetPath);
-        midiLearnTarget.addItem (label, (int) midiLearnPaths.size());
-    };
-    for (int sIdx = 0; sIdx < kNumStrips; ++sIdx)
-    {
-        const auto n = juce::String (sIdx + 1);
-        midiLearnTarget.addSectionHeading ("Strip " + n);
-        addLearnTarget ("Strip " + n + " fader", "strip/" + n + "/fader");
-        addLearnTarget ("Strip " + n + " gain",  "strip/" + n + "/gain");
-        addLearnTarget ("Strip " + n + " mute",  "strip/" + n + "/mute");
-        addLearnTarget ("Strip " + n + " solo",  "strip/" + n + "/solo");
-        for (int b = 0; b < kNumBuses; ++b)
-        {
-            const juce::String bn (kBusNames[b]);
-            addLearnTarget ("Strip " + n + " send to " + bn + " (on/off)", "strip/" + n + "/send/" + bn);
-            addLearnTarget ("Strip " + n + " send level to " + bn,         "strip/" + n + "/sendlevel/" + bn);
-        }
-    }
-    midiLearnTarget.addSectionHeading ("Buses");
-    for (int b = 0; b < kNumBuses; ++b)
-    {
-        const juce::String bn (kBusNames[b]);
-        addLearnTarget ("Bus " + bn + " fader", "bus/" + bn + "/fader");
-        addLearnTarget ("Bus " + bn + " mute",  "bus/" + bn + "/mute");
-        addLearnTarget ("Bus " + bn + " loudness normalisation (on/off)", "bus/" + bn + "/norm");
-    }
-    midiLearnTarget.addSectionHeading ("Soundboard, recording and scenes");
-    for (int p = 0; p < Soundboard::numPads; ++p)
-        addLearnTarget ("Soundboard pad " + juce::String (p + 1), "soundboard/" + juce::String (p + 1) + "/play");
-    addLearnTarget ("Record", "record");
-    addLearnTarget ("Save replay", "replay/save");
-    for (int sc = 0; sc < 8; ++sc)
-        addLearnTarget ("Scene " + juce::String (sc + 1), "scene/" + juce::String (sc + 1));
-    midiLearnTarget.setSelectedId (1, juce::dontSendNotification);
-    makeClickable (midiLearnTarget);
-    content.addChildComponent (midiLearnTarget);
-
-    makeLamp (midiLearnButton, "key");
-    midiLearnButton.setClickingTogglesState (false);
-    midiLearnButton.onClick = [this]
-    {
-        if (midiControl == nullptr)
-            return;
-        if (midiControl->isLearning())
-        {
-            midiControl->cancelLearn();
-            midiLearnButton.setButtonText ("Learn...");
-            midiLearnButton.setToggleState (false, juce::dontSendNotification);
-            updateMidiText();
-            return;
-        }
-        const int index = midiLearnTarget.getSelectedId() - 1;
-        if (! juce::isPositiveAndBelow (index, (int) midiLearnPaths.size()))
-            return;
-        const auto target = midiLearnPaths[(size_t) index];
-        if (midiControl->startLearn (target))
-        {
-            midiLearnButton.setButtonText ("Listening...");
-            midiLearnButton.setToggleState (true, juce::dontSendNotification);
-            midiText = "Move a knob, fader or key on your MIDI controller to bind " + target + ".";
-            content.repaint (midiTextArea);
-        }
-    };
-    content.addChildComponent (midiLearnButton);
-
-    makeButtonVariant (midiClearButton, "danger");
-    midiClearButton.onClick = [this]
-    {
-        if (midiControl == nullptr)
-            return;
-        midiControl->clearMappings();
-        AppSettings::get().setMidiMappings (juce::String());
-        updateMidiText();
-    };
-    content.addChildComponent (midiClearButton);
-    updateMidiText();
-
     // --- Tab 5: Updates & About ---
     checkUpdates.setToggleState (s.checkForUpdates(), juce::dontSendNotification);
     checkUpdates.onClick = [this] { AppSettings::get().setCheckForUpdates (checkUpdates.getToggleState()); };
@@ -947,15 +804,11 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks, MidiControl* 
     engine.getDeviceManager().addChangeListener (this);
     updateScanText();
     selectTab (activeTab);
-    startTimerHz (2);
     setSize (preferredWidth, preferredHeight);
 }
 
 SettingsPanel::~SettingsPanel()
 {
-    stopTimer();
-    if (midiControl != nullptr && midiControl->isLearning())
-        midiControl->cancelLearn();
     engine.getScanner().removeChangeListener (this);
     engine.getDeviceManager().removeChangeListener (this);
 }
@@ -968,27 +821,8 @@ void SettingsPanel::changeListenerCallback (juce::ChangeBroadcaster* src)
         updateAudioSummary();
 }
 
-void SettingsPanel::timerCallback()
-{
-    if (midiControl != nullptr
-        && ! midiControl->isLearning()
-        && midiLearnButton.getButtonText().startsWith ("Listening"))
-    {
-        midiLearnButton.setButtonText ("Learn...");
-        midiLearnButton.setToggleState (false, juce::dontSendNotification);
-        updateMidiText();
-    }
-}
-
 void SettingsPanel::selectTab (Tab tab)
 {
-    if (midiControl != nullptr && midiControl->isLearning() && tab != Tab::Remote)
-    {
-        midiControl->cancelLearn();
-        midiLearnButton.setButtonText ("Learn...");
-        midiLearnButton.setToggleState (false, juce::dontSendNotification);
-    }
-
     activeTab = tab;
     for (int i = 0; i < numTabs; ++i)
         navButtons[(size_t) i]->setToggleState ((Tab) i == activeTab, juce::dontSendNotification);
@@ -1056,10 +890,7 @@ void SettingsPanel::updateVisibilityForTab()
             break;
 
         case Tab::Remote:
-            showAll ({ &wsEnabled, &wsPort, &wsUrlBox, &copyPhoneUrlButton, &qrPhoneButton,
-                       &oscEnabled, &oscPort,
-                       &midiEnabled, &midiRefreshButton, &midiDeviceBox,
-                       &midiLearnTarget, &midiLearnButton, &midiClearButton });
+            showAll ({ &wsEnabled, &wsPort, &wsUrlBox, &copyPhoneUrlButton, &qrPhoneButton });
             break;
 
         case Tab::About:
@@ -1126,47 +957,6 @@ void SettingsPanel::updateAudioSummary()
     content.repaint (audioStatusBox);
 }
 
-void SettingsPanel::refreshMidiDevices()
-{
-    midiDeviceBox.clear();
-    midiDevices = MidiControl::getDevices();
-    const auto saved = AppSettings::get().midiDevice();
-    for (int i = 0; i < midiDevices.size(); ++i)
-    {
-        midiDeviceBox.addItem (midiDevices[i].name, i + 1);
-        if (midiDevices[i].identifier == saved || midiDevices[i].name == saved)
-            midiDeviceBox.setSelectedId (i + 1, juce::dontSendNotification);
-    }
-    if (midiDevices.isEmpty())
-        midiDeviceBox.addItem ("No MIDI controllers detected", -1);
-    midiDeviceBox.setTextWhenNothingSelected ("Choose a MIDI controller");
-}
-
-void SettingsPanel::updateMidiText()
-{
-    if (midiControl == nullptr)
-    {
-        midiText = "MIDI subsystem is unavailable.";
-    }
-    else
-    {
-        const auto maps = midiControl->getMappings();
-        if (maps.empty())
-            midiText = "No MIDI mappings yet. Select a target above, click Learn, then move a fader, knob or pad.";
-        else
-        {
-            juce::StringArray lines;
-            for (const auto& m : maps)
-                lines.add ((m.isNote ? "Note " : "CC ") + juce::String (m.number).paddedRight (' ', 4) + " ->  " + m.target);
-            midiText = lines.joinIntoString ("\n");
-        }
-        AppSettings::get().setMidiMappings (MidiControl::mappingsToJson (maps));
-    }
-    if (content.getWidth() > 0 && activeTab == Tab::Remote)
-        resized();
-    content.repaint();
-}
-
 void SettingsPanel::updateScanText()
 {
     auto& scanner = engine.getScanner();
@@ -1183,12 +973,6 @@ void SettingsPanel::updateScanText()
     retryButton.setEnabled (! scanner.isScanning() && skipped > 0);
     scanButton.setEnabled (! scanner.isScanning());
     content.repaint (scanStatusBox);
-}
-
-int SettingsPanel::midiBoxHeight() const
-{
-    const int lines = juce::jmax (3, midiControl != nullptr ? (int) midiControl->getMappings().size() : 3);
-    return juce::jmax (64, lines * 18 + 14);
 }
 
 void SettingsPanel::updatePhoneLinkUi()
@@ -1335,21 +1119,6 @@ void SettingsPanel::paintContent (juce::Graphics& g)
         g.setColour (t.textDim);
         if (! wsPortLabelArea.isEmpty())
             g.drawText ("TCP Port", wsPortLabelArea, juce::Justification::centredRight);
-        if (! oscPortLabelArea.isEmpty())
-            g.drawText ("UDP Port", oscPortLabelArea, juce::Justification::centredRight);
-
-        if (! midiTextArea.isEmpty())
-        {
-            const auto mf = midiTextArea.toFloat().reduced (0.5f);
-            g.setColour (t.selBg);
-            g.fillRoundedRectangle (mf, Theme::controlRadius);
-            g.setColour (t.line);
-            g.drawRoundedRectangle (mf, Theme::controlRadius, 1.0f);
-            g.setFont (Theme::mono (11.5f));
-            g.setColour (t.textDim);
-            const int maxLines = juce::jmax (3, juce::StringArray::fromLines (midiText).size());
-            g.drawFittedText (midiText, midiTextArea.reduced (10, 7), juce::Justification::topLeft, maxLines);
-        }
     }
 
     if (activeTab == Tab::About)
@@ -1396,7 +1165,7 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
         cards.clear();
         rowLabels.clear();
         notes.clear();
-        audioStatusBox = scanStatusBox = midiTextArea = oscPortLabelArea = wsPortLabelArea = updateStatusBox = aboutSummaryBox = {};
+        audioStatusBox = scanStatusBox = wsPortLabelArea = updateStatusBox = aboutSummaryBox = {};
     }
 
     const int totalW = juce::jmax (520, content.getWidth());
@@ -1681,49 +1450,7 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                     wsUrlBox.setCaretPosition (0);
 
                     notes.push_back ({ noteRow.withTrimmedLeft (28),
-                                       "Open this link on any phone or tablet on your LAN, or point Stream Deck / scripts to the WebSocket on this port." });
-                }
-                c.finish();
-            }
-            {
-                CardBuilder c (*this, applyBounds, y, "Open Sound Control (OSC)", innerX, innerW);
-                auto topRow = c.take (kRowH, 6);
-                auto noteRow = c.take (32);
-                if (applyBounds)
-                {
-                    oscPort.setBounds (topRow.removeFromRight (72));
-                    topRow.removeFromRight (6);
-                    oscPortLabelArea = topRow.removeFromRight (64);
-                    topRow.removeFromRight (8);
-                    oscEnabled.setBounds (topRow);
-
-                    notes.push_back ({ noteRow.withTrimmedLeft (28),
-                                       "Listens for UDP OSC commands starting with /openmix (TouchOSC, Bitfocus Companion, Stream Deck OSC)." });
-                }
-                c.finish();
-            }
-            {
-                const int mH = midiBoxHeight();
-                CardBuilder c (*this, applyBounds, y, "MIDI Hardware Controller", innerX, innerW);
-                auto topRow = c.take (kRowH, 8);
-                auto devRow = c.take (kRowH, 8);
-                auto learnRow = c.take (kRowH, 8);
-                auto mapArea = c.take (mH);
-                if (applyBounds)
-                {
-                    midiRefreshButton.setBounds (topRow.removeFromRight (74));
-                    topRow.removeFromRight (8);
-                    midiEnabled.setBounds (topRow);
-
-                    midiDeviceBox.setBounds (devRow);
-
-                    midiClearButton.setBounds (learnRow.removeFromRight (84));
-                    learnRow.removeFromRight (6);
-                    midiLearnButton.setBounds (learnRow.removeFromRight (92));
-                    learnRow.removeFromRight (6);
-                    midiLearnTarget.setBounds (learnRow);
-
-                    midiTextArea = mapArea;
+                                       "Open this link on any phone or tablet on your LAN to control OpenMix over Wi-Fi." });
                 }
                 c.finish();
             }

@@ -12,12 +12,13 @@ buses never take virtual slots.
 
 ## Output
 
-An output pair of the main device, any Windows output device, or **Not
-connected** (internal only, which still feeds recording and the replay
-buffer). Each bus can use a different device: A1 headphones, A2
-speakers, B1 a virtual cable for Discord or OBS. Extra devices run on
-their own clocks; OpenMix resamples them and corrects the drift, which
-adds about 10–25 ms on those devices only.
+An output pair of the main device, any Windows output device,
+**OpenMix Virtual Bridge (`OpenMixASIO`)** on `B1–B4` (shared-memory audio for
+user-mode DAWs and Phase 7 driver testing), or **Not connected** (internal
+only, which still feeds recording and the replay buffer). Each bus can use a
+different device: A1 headphones, A2 speakers, B1 a virtual cable for Discord or
+OBS. Extra devices run on their own clocks; OpenMix resamples them and corrects
+the drift, which adds about 10–25 ms on those devices only.
 
 !!! note "Adding buses vs. drivers"
     Output buses are software mixing buses inside OpenMix: adding or
@@ -39,9 +40,10 @@ slots A1–A4 are always **Hardware**, B1–B4 always **Virtual**.
 
 ## Limiter, loudness and meters
 
-- **LIMITER:** the gain reduction of the safety limiter (-0.3 dBFS
-  ceiling), as a number and a bar. It reads "LIMITING" in red while the
-  limiter is working hard.
+- **LIMITER:** the gain reduction of the safety limiter (`-0.3 dBFS` ceiling), as
+  a number and a bar, plus a clickable badge showing **`SAFE`** or **`-1 dBTP`**
+  to toggle the bus true-peak limiter directly from the column. It reads
+  "LIMIT" in red while the limiter is working hard.
 - **MON** is lit on the **monitor bus**, the bus where soloed strips are
   heard. Click MON on another bus to move it there, or on the lit one to
   have no monitor bus. Right-click it for the monitor controls: **Dim**
@@ -74,11 +76,11 @@ slots A1–A4 are always **Hardware**, B1–B4 always **Virtual**.
 ## Processing and inserts
 
 **EQ**, **Comp** and **Voice pad** keys and up to 6 **inserts** (built-in
-**Pitch Correction** and VST3 plugins, all 6 slots visible without scrolling),
-the same as on a strip. Click **PROCESSING**, **INSERT**, **ANALYSER**,
-**LIMITER** or **LOUDNESS** to collapse or expand any section on a bus
-(**Alt+click** toggles all columns; collapsed headers display an amber dot when
-active).
+**Pitch Correction**, **Voice Changer** and VST3 plugins, all 6 slots visible
+without scrolling), the same as on a strip. Click **PROCESSING**, **INSERT**,
+**ANALYSER**, **LIMITER** or **LOUDNESS** to collapse or expand any section on
+a bus (**Alt+click** toggles all columns; collapsed headers display an amber
+dot when active).
 The compressor has adjustable Threshold, Ratio, Knee (0–18 dB), Attack
 (0.1–100 ms) and Release (10–1000 ms).
 Switching EQ or Comp fades over about 20 ms, so it never clicks.
