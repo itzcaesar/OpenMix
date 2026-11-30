@@ -10,6 +10,9 @@ headphones, the stream and the call.
 This wiki covers **OpenMix 0.2.5**. OpenMix is
 written in C++20 with JUCE 9 and licensed under the GNU AGPLv3.
 
+- **Latest release:** [`v0.2.5` on GitHub Releases](https://github.com/itzcaesar/OpenMix/releases/latest)
+  (`OpenMix-0.2.5-setup.exe` installer and `OpenMix-windows-x64.zip` portable bundle)
+
 ## Quick start: mic to Discord, music to your headphones
 
 1. Click the **device readout** on the right of the bottom bar (or
@@ -35,16 +38,19 @@ Everything is saved automatically.
 | Install it, build it, make a first mix | [Getting started](getting-started.md) |
 | Pick sources, clean up a voice, set sends | [Strips & voice processing](strips.md) |
 | Route to headphones, OBS and Discord | [Buses & outputs](buses.md) |
-| Use your VST3 plugins | [Plugins](plugins.md) |
+| Use Pitch Correction & VST3 plugins | [Plugins](plugins.md) |
 | Control it from a phone, OSC, MIDI or a Stream Deck | [Remote control](remote.md) |
 | Switch mixes, use hotkeys, record, play sounds | [Scenes, hotkeys & creator tools](creator.md) |
-| Understand the layout and colours | [Interface & themes](interface.md) |
+| Understand the layout, collapsible sections and themes | [Interface & themes](interface.md) |
 | Check the limits before going live | [Troubleshooting & known limits](troubleshooting.md) |
+| See what changed in 0.2.5 or what's planned next | [Changelog](changelog.md) · [Roadmap](roadmap.md) |
 
 ## Download
 
-Every push to `main` is built by GitHub Actions: open the latest
-successful run under **Actions** in the repository and download
-`OpenMix-windows-x64`. Version tags publish releases with the zip
-and an installer on the
-[releases page](https://github.com/itzcaesar/OpenMix/releases).
+Download the Windows installer (`OpenMix-0.2.5-setup.exe`) or portable zip
+(`OpenMix-windows-x64.zip`) straight from the
+[latest release page](https://github.com/itzcaesar/OpenMix/releases/latest), or
+browse past versions under
+[all releases](https://github.com/itzcaesar/OpenMix/releases). (Unpublished CI
+builds from `main` are also available under
+[Actions](https://github.com/itzcaesar/OpenMix/actions).)

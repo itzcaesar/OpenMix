@@ -3,12 +3,12 @@
   Why: the wiki should read like the app it documents, not like a default theme.
   - Colours are the app's tokens (Source/ui/Theme.h), in both schemes.
   - Amber is the single accent (links, active nav), as in the app where amber means "on".
-  - Segoe UI and Cascadia Mono are the app's own fonts on Windows.
+  - Inter and JetBrains Mono (with Segoe UI / Cascadia Mono fallbacks) match the app's own typography on Windows.
 */
 
 :root {
-  --md-text-font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --md-code-font: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+  --md-text-font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --md-code-font: "JetBrains Mono", "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
 }
 
 /* Light scheme: the app's light theme, with a darker amber so links keep 4.5:1 on white. */
@@ -49,7 +49,7 @@
 
 /* Headings in the app's display face, tighter than Material's default. */
 .md-typeset h1, .md-typeset h2, .md-typeset h3 {
-  font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  font-family: "Inter", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   letter-spacing: -0.01em;
 }
 .md-typeset h1 { font-weight: 700; color: var(--md-default-fg-color); }
