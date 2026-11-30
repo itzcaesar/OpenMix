@@ -316,6 +316,29 @@ void PitchCorrector::detectPitchAndUpdateTargets (int activeChannels, const Pitc
 
             if (bestTau >= nMin && bestTau <= nMax)
             {
+                // Octave/subharmonic stability check: when already voiced, avoid locking onto 2x or 0.5x
+                // period glitches if the previous period neighborhood has strong CMNDF support.
+                if (wasVoiced && curInPeriod >= (double) nMin && curInPeriod <= (double) nMax)
+                {
+                    const double ratio = (double) bestTau / curInPeriod;
+                    if (ratio > 1.85 && ratio < 2.15)
+                    {
+                        const int center = std::clamp ((int) std::lround (curInPeriod), nMin, maxTau);
+                        int altTau = -1;
+                        float altMin = 1.0f;
+                        for (int t = std::max (nMin, center - 4); t <= std::min (nMax, center + 4); ++t)
+                        {
+                            if (yinCmndf[(size_t) t] < altMin)
+                            {
+                                altMin = yinCmndf[(size_t) t];
+                                altTau = t;
+                            }
+                        }
+                        if (altTau >= nMin && altMin < std::min (0.24f, yinCmndf[(size_t) bestTau] + 0.08f))
+                            bestTau = altTau;
+                    }
+                }
+
                 double refinedLag = (double) bestTau;
                 if (bestTau > 1 && bestTau < maxTau)
                 {
@@ -472,7 +495,8 @@ void PitchCorrector::detectPitchAndUpdateTargets (int activeChannels, const Pitc
                               && std::abs (formantShift) < 1.0e-3f
                               && vibDepth < 1.0e-4f
                               && ! settings.robotMode);
-        targetWetBlend = neutral ? 0.0f : 1.0f;
+        const float userMix = std::clamp (settings.mix, 0.0f, 1.0f);
+        targetWetBlend = neutral ? 0.0f : userMix;
     }
     else
     {

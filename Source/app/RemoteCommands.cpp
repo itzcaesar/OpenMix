@@ -27,6 +27,22 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
         else if (p[2] == "gain")        strip.gainDb.store (juce::jlimit (-24.0f, 24.0f, v));
         else if (p[2] == "mute")        strip.mute.store (v > 0.5f);
         else if (p[2] == "solo")        strip.solo.store (v > 0.5f);
+        else if (p[2] == "mono")        strip.mono.store (v > 0.5f);
+        else if (p[2] == "invert")      strip.invertPolarity.store (v > 0.5f);
+        else if (p[2] == "fx" && p.size() >= 4)
+        {
+            const bool on = v > 0.5f;
+            const auto& k = p[3];
+            if      (k == "nr")    strip.fx.denoiseOn.store (on);
+            else if (k == "gate")  strip.fx.gateOn.store (on);
+            else if (k == "eq")    strip.fx.eqOn.store (on);
+            else if (k == "comp")  strip.fx.compOn.store (on);
+            else if (k == "deess") strip.fx.deessOn.store (on);
+            else if (k == "duck")  strip.fx.duckOn.store (on);
+            else if (k == "rev")   strip.fx.reverbOn.store (on);
+            else if (k == "lim")   strip.fx.limiterOn.store (on);
+            else changed = false;
+        }
         else if (p[2] == "send" && p.size() >= 4)
         {
             if (const int b = busIndexFromName (engine, p[3]); b >= 0) strip.busOn[b].store (v > 0.5f);
@@ -47,6 +63,18 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
                 strip.pad.setPosition (strip.pad.x.load(), juce::jlimit (-1.0f, 1.0f, v));
             else if (p[3] == "reset")
                 strip.pad.reset();
+            else if (p[3] == "glide")
+                strip.pad.glideSec.store (juce::jlimit (0.0f, 10.0f, v));
+            else if (p[3] == "snapshot")
+                changed = strip.pad.triggerSnapshot ((int) std::lround (v) - 1);
+            else if (p[3] == "save")
+            {
+                const int idx = (int) std::lround (v) - 1;
+                if (juce::isPositiveAndBelow (idx, VoicePadParams::numSnapshots))
+                    strip.pad.saveSnapshot (idx);
+                else
+                    changed = false;
+            }
             else
                 changed = false;
         }
@@ -73,6 +101,18 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
                 bus.pad.setPosition (bus.pad.x.load(), juce::jlimit (-1.0f, 1.0f, v));
             else if (p[3] == "reset")
                 bus.pad.reset();
+            else if (p[3] == "glide")
+                bus.pad.glideSec.store (juce::jlimit (0.0f, 10.0f, v));
+            else if (p[3] == "snapshot")
+                changed = bus.pad.triggerSnapshot ((int) std::lround (v) - 1);
+            else if (p[3] == "save")
+            {
+                const int idx = (int) std::lround (v) - 1;
+                if (juce::isPositiveAndBelow (idx, VoicePadParams::numSnapshots))
+                    bus.pad.saveSnapshot (idx);
+                else
+                    changed = false;
+            }
             else
                 changed = false;
         }
@@ -148,6 +188,12 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters)
         for (int m = 0; m < VoicePadParams::numModes; ++m)
             activeDots.add (pad.isModeActive (m));
         po->setProperty ("activeModes", activeDots);
+        po->setProperty ("glideSec", (double) pad.glideSec.load());
+        po->setProperty ("activeSnapshot", pad.activeSnapshot.load());
+        juce::Array<juce::var> savedSnaps;
+        for (int sn = 0; sn < VoicePadParams::numSnapshots; ++sn)
+            savedSnaps.add (pad.snapshots[(size_t) sn].saved.load());
+        po->setProperty ("savedSnapshots", savedSnaps);
         return juce::var (po.get());
     };
 
@@ -164,6 +210,20 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters)
         o->setProperty ("gainDb", (double) strip.gainDb.load());
         o->setProperty ("mute", strip.mute.load());
         o->setProperty ("solo", strip.solo.load());
+        o->setProperty ("mono", strip.mono.load());
+        o->setProperty ("invert", strip.invertPolarity.load());
+        {
+            juce::DynamicObject::Ptr fx = new juce::DynamicObject();
+            fx->setProperty ("nr",    strip.fx.denoiseOn.load());
+            fx->setProperty ("gate",  strip.fx.gateOn.load());
+            fx->setProperty ("eq",    strip.fx.eqOn.load());
+            fx->setProperty ("comp",  strip.fx.compOn.load());
+            fx->setProperty ("deess", strip.fx.deessOn.load());
+            fx->setProperty ("duck",  strip.fx.duckOn.load());
+            fx->setProperty ("rev",   strip.fx.reverbOn.load());
+            fx->setProperty ("lim",   strip.fx.limiterOn.load());
+            o->setProperty ("fx", juce::var (fx.get()));
+        }
         if (includeMeters)
             o->setProperty ("peakDb", (double) juce::Decibels::gainToDecibels (juce::jmax (strip.peakL.load(), strip.peakR.load()), -100.0f));
         juce::Array<juce::var> sends;

@@ -8,6 +8,24 @@ struct VoicePadParams
 {
     enum Mode { Voice = 0, Pan = 1, Color = 2, Space = 3 };
     static constexpr int numModes = 4;
+    static constexpr int numSnapshots = 4;
+
+    struct Snapshot
+    {
+        std::atomic<bool> saved { false };
+        std::atomic<int>  mode  { Voice };
+        std::array<std::atomic<float>, numModes> x {};
+        std::array<std::atomic<float>, numModes> y {};
+
+        Snapshot()
+        {
+            for (int m = 0; m < numModes; ++m)
+            {
+                x[(size_t) m].store (0.0f);
+                y[(size_t) m].store (-1.0f);
+            }
+        }
+    };
 
     VoicePadParams()
     {
@@ -15,6 +33,10 @@ struct VoicePadParams
         {
             modeX[(size_t) i].store (0.0f);
             modeY[(size_t) i].store (-1.0f);
+            glideStartX[(size_t) i].store (0.0f);
+            glideStartY[(size_t) i].store (-1.0f);
+            glideTargetX[(size_t) i].store (0.0f);
+            glideTargetY[(size_t) i].store (-1.0f);
         }
     }
 
@@ -27,12 +49,32 @@ struct VoicePadParams
     std::array<std::atomic<float>, numModes> modeX;
     std::array<std::atomic<float>, numModes> modeY;
 
+    // 4 snapshot slots + smooth glide automation across all 4 modes.
+    std::array<Snapshot, numSnapshots> snapshots;
+    std::atomic<float> glideSec { 0.5f };      // 0..10 s
+    std::atomic<int>   activeSnapshot { -1 };
+    std::atomic<bool>  gliding { false };
+    std::atomic<float> glideProgress { 0.0f };
+    std::atomic<float> glideDuration { 0.0f };
+    std::array<std::atomic<float>, numModes> glideStartX;
+    std::array<std::atomic<float>, numModes> glideStartY;
+    std::array<std::atomic<float>, numModes> glideTargetX;
+    std::array<std::atomic<float>, numModes> glideTargetY;
+
+    void cancelGlide() noexcept
+    {
+        gliding.store (false, std::memory_order_release);
+    }
+
     void setModeAndSync (int newMode) noexcept
     {
         const int next = juce::jlimit (0, numModes - 1, newMode);
         const int cur = juce::jlimit (0, numModes - 1, mode.load());
-        modeX[(size_t) cur].store (x.load());
-        modeY[(size_t) cur].store (y.load());
+        if (! gliding.load (std::memory_order_relaxed))
+        {
+            modeX[(size_t) cur].store (x.load());
+            modeY[(size_t) cur].store (y.load());
+        }
         x.store (modeX[(size_t) next].load());
         y.store (modeY[(size_t) next].load());
         mode.store (next);
@@ -40,6 +82,7 @@ struct VoicePadParams
 
     void setPosition (float nx, float ny) noexcept
     {
+        cancelGlide();
         const float cx = juce::jlimit (-1.0f, 1.0f, nx);
         const float cy = juce::jlimit (-1.0f, 1.0f, ny);
         const int cur = juce::jlimit (0, numModes - 1, mode.load());
@@ -53,6 +96,7 @@ struct VoicePadParams
     {
         if (! juce::isPositiveAndBelow (m, numModes))
             return;
+        cancelGlide();
         const float cx = juce::jlimit (-1.0f, 1.0f, nx);
         const float cy = juce::jlimit (-1.0f, 1.0f, ny);
         modeX[(size_t) m].store (cx);
@@ -62,6 +106,116 @@ struct VoicePadParams
             x.store (cx);
             y.store (cy);
         }
+    }
+
+    void saveSnapshot (int index) noexcept
+    {
+        if (! juce::isPositiveAndBelow (index, numSnapshots))
+            return;
+        const int cur = juce::jlimit (0, numModes - 1, mode.load());
+        modeX[(size_t) cur].store (x.load());
+        modeY[(size_t) cur].store (y.load());
+        auto& snap = snapshots[(size_t) index];
+        snap.mode.store (cur);
+        for (int m = 0; m < numModes; ++m)
+        {
+            snap.x[(size_t) m].store (modeX[(size_t) m].load());
+            snap.y[(size_t) m].store (modeY[(size_t) m].load());
+        }
+        snap.saved.store (true);
+        activeSnapshot.store (index);
+    }
+
+    void clearSnapshot (int index) noexcept
+    {
+        if (! juce::isPositiveAndBelow (index, numSnapshots))
+            return;
+        auto& snap = snapshots[(size_t) index];
+        snap.saved.store (false);
+        snap.mode.store (Voice);
+        for (int m = 0; m < numModes; ++m)
+        {
+            snap.x[(size_t) m].store (0.0f);
+            snap.y[(size_t) m].store (-1.0f);
+        }
+        if (activeSnapshot.load() == index)
+            activeSnapshot.store (-1);
+    }
+
+    bool triggerSnapshot (int index) noexcept
+    {
+        if (! juce::isPositiveAndBelow (index, numSnapshots))
+            return false;
+        const auto& snap = snapshots[(size_t) index];
+        if (! snap.saved.load())
+            return false;
+
+        cancelGlide();
+        const float dur = juce::jlimit (0.0f, 10.0f, glideSec.load());
+        activeSnapshot.store (index);
+
+        if (dur <= 0.005f)
+        {
+            for (int m = 0; m < numModes; ++m)
+            {
+                modeX[(size_t) m].store (snap.x[(size_t) m].load());
+                modeY[(size_t) m].store (snap.y[(size_t) m].load());
+            }
+            const int cur = juce::jlimit (0, numModes - 1, mode.load());
+            x.store (modeX[(size_t) cur].load());
+            y.store (modeY[(size_t) cur].load());
+            return true;
+        }
+
+        for (int m = 0; m < numModes; ++m)
+        {
+            glideStartX[(size_t) m].store (modeX[(size_t) m].load());
+            glideStartY[(size_t) m].store (modeY[(size_t) m].load());
+            glideTargetX[(size_t) m].store (snap.x[(size_t) m].load());
+            glideTargetY[(size_t) m].store (snap.y[(size_t) m].load());
+        }
+        glideDuration.store (dur);
+        glideProgress.store (0.0f);
+        gliding.store (true, std::memory_order_release);
+        return true;
+    }
+
+    void advanceGlide (double dtSeconds) noexcept
+    {
+        if (! gliding.load (std::memory_order_acquire))
+            return;
+        const float dur = glideDuration.load();
+        if (dur <= 1.0e-5f || dtSeconds <= 0.0)
+        {
+            for (int m = 0; m < numModes; ++m)
+            {
+                modeX[(size_t) m].store (glideTargetX[(size_t) m].load());
+                modeY[(size_t) m].store (glideTargetY[(size_t) m].load());
+            }
+            const int cur = juce::jlimit (0, numModes - 1, mode.load());
+            x.store (modeX[(size_t) cur].load());
+            y.store (modeY[(size_t) cur].load());
+            gliding.store (false, std::memory_order_release);
+            return;
+        }
+
+        const float nextP = juce::jlimit (0.0f, 1.0f, glideProgress.load() + (float) (dtSeconds / (double) dur));
+        glideProgress.store (nextP);
+        const float eased = nextP * nextP * (3.0f - 2.0f * nextP);
+        for (int m = 0; m < numModes; ++m)
+        {
+            const float sx = glideStartX[(size_t) m].load();
+            const float sy = glideStartY[(size_t) m].load();
+            const float tx = glideTargetX[(size_t) m].load();
+            const float ty = glideTargetY[(size_t) m].load();
+            modeX[(size_t) m].store (sx + eased * (tx - sx));
+            modeY[(size_t) m].store (sy + eased * (ty - sy));
+        }
+        const int cur = juce::jlimit (0, numModes - 1, mode.load());
+        x.store (modeX[(size_t) cur].load());
+        y.store (modeY[(size_t) cur].load());
+        if (nextP >= 1.0f)
+            gliding.store (false, std::memory_order_release);
     }
 
     bool isModeActive (int m) const noexcept
@@ -74,6 +228,7 @@ struct VoicePadParams
 
     void reset() noexcept
     {
+        cancelGlide();
         for (int i = 0; i < numModes; ++i)
         {
             modeX[(size_t) i].store (0.0f);
@@ -82,6 +237,13 @@ struct VoicePadParams
         x.store (0.0f);
         y.store (-1.0f);
         mode.store (Voice);
+        activeSnapshot.store (-1);
+    }
+
+    void resetAllSnapshots() noexcept
+    {
+        for (int s = 0; s < numSnapshots; ++s)
+            clearSnapshot (s);
     }
 };
 
@@ -136,14 +298,15 @@ private:
     juce::SmoothedValue<float> smPanX, smPanY;
 };
 
-class VoicePadComponent : public juce::Component, public juce::SettableTooltipClient
+class VoicePadComponent : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
 {
 public:
     static constexpr int preferredWidth  = 324;
-    static constexpr int preferredHeight = 376;
+    static constexpr int preferredHeight = 420;
     static constexpr int headerHeight    = 70;   // kept for compatibility if referenced
 
     VoicePadComponent (VoicePadParams& p, const juce::String& ownerName);
+    ~VoicePadComponent() override;
 
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
@@ -166,6 +329,9 @@ private:
     void setFromMouse (juce::Point<float>);
     void nudge (float dx, float dy);
     void setMode (int m);
+    void handleSnapshotClick (int idx, bool forceSave);
+    void showSnapshotMenu (int idx);
+    void timerCallback() override;
     juce::String readout() const;
     std::pair<juce::String, juce::String> readoutLabels() const;
     std::pair<juce::String, juce::String> readoutValues() const;
@@ -174,6 +340,9 @@ private:
     juce::String ownerTitle;
     juce::TextButton voiceButton { "Voice" }, panButton { "Pan" }, colorButton { "Color" }, spaceButton { "Space" };
     juce::TextButton resetModeButton { "Reset" }, resetAllButton { "Reset all" };
-    juce::Rectangle<int> titleRowArea, padBoundsArea, readoutRowArea;
+    std::array<juce::TextButton, VoicePadParams::numSnapshots> snapButtons;
+    juce::ComboBox glideBox;
+    juce::Rectangle<int> titleRowArea, padBoundsArea, readoutRowArea, snapshotRowArea;
     bool dragging = false;
+    bool wasGliding = false;
 };

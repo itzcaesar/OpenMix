@@ -1,6 +1,6 @@
 # Troubleshooting & known limits
 
-## Known limits (v0.2.5)
+## Known limits (v0.2.6)
 
 Read these before using OpenMix live. They are honest limits, not bugs
 to work around silently.
@@ -104,11 +104,13 @@ does not come back, re-pick it in the strip or bus source/output menu.
 - **Safe start:** if a plugin crashes OpenMix while a session loads, the
   next start skips plugins.
 - **Core tests** (`ctest`, no JUCE needed): clock drift and jitter,
-  resampling pitch, safety and true-peak limiters, stereo reverb, NaN detection,
-  DC blocker, filter stability, dynamics, denoiser latency at 44.1 and 48 kHz,
-  the EBU loudness reference, RMS metering and loudness normalisation. App tests
-  cover session loading (including old files and collapsed sections), scenes,
-  presets, built-in Pitch Correction (YIN tracking, retune, humanizer, formant
-  shift, editor lifecycle), plugin slot moves, 16/24/32-bit float WAV recording,
-  Routing Matrix rebuilds, the remote and MIDI commands, the soundboard and the
-  hotkey thread. Both run in CI on every push.
+  resampling pitch, safety and true-peak limiters, stereo reverb, Voice Changer
+  (all 6 radio/megaphone modes), `OpenMixDriverABI` ring wrapping / cursor
+  clamping / stall-silence watchdog, NaN detection, DC blocker, filter
+  stability, dynamics, denoiser latency at 44.1 and 48 kHz, the EBU loudness
+  reference, RMS metering and loudness normalisation. App tests cover session
+  loading (including old files, collapsed sections, and VoicePad snapshot/glide
+  state), scenes, presets (with built-in plugin states), built-in Pitch
+  Correction & Voice Changer editors, plugin slot moves, 16/24/32-bit float WAV
+  recording, Routing Matrix rebuilds, phone remote commands, the soundboard and
+  the hotkey thread. Both run in CI on every push.

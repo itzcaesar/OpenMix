@@ -1,8 +1,7 @@
 // Integration unit tests for OpenMix app/engine/creator modules:
-//   - VoicePadParams per-mode circle persistence
-//   - RemoteCommands validation, state JSON, and custom bus display names
-//   - MidiControl JSON round-trip, record toggle, /norm toggle, soundboard trigger
-//   - Soundboard short-clip resampling (< 8 samples)
+//   - VoicePadParams per-mode circle persistence and snapshot glide automation
+//   - RemoteCommands validation, state JSON, strip FX toggles, and custom bus display names
+//   - Soundboard short-clip resampling (< 8 samples), recorder, and presets
 
 #include <JuceHeader.h>
 #include "engine/MixerEngine.h"
@@ -14,7 +13,6 @@
 #include "ui/InsertRack.h"
 #include "ui/RoutingPanel.h"
 #include "app/RemoteCommands.h"
-#include "app/MidiControl.h"
 #include "app/GlobalHotkeys.h"
 #include "app/MixHistory.h"
 #include "app/UpdateChecker.h"
@@ -180,60 +178,22 @@ int main (int argc, char** argv)
                "soundboardNames missing");
     });
 
-    run ("MidiControl: JSON round-trip, /norm note toggle, and record toggle", []
+    run ("RemoteCommands: norm, truepeak, send and sendlevel targets work", []
     {
         MixerEngine engine;
-        MidiControl midi (engine);
-
-        std::vector<MidiControl::Mapping> maps {
-            { true, 1, 60, "bus/A1/norm" },
-            { false, 1, 7, "strip/1/fader" },
-            { true, 1, 61, "soundboard/1/play" }
-        };
-        const auto json = MidiControl::mappingsToJson (maps);
-        const auto back = MidiControl::mappingsFromJson (json);
-        CHECK (back.size() == 3 && back[0].target == "bus/A1/norm" && back[1].number == 7,
-               "MIDI JSON round-trip failed");
-
-        CHECK (! engine.getBus (0).normOn.load(), "norm should start off");
-        midi.applyMapping (maps[0], juce::MidiMessage::noteOn (1, 60, (juce::uint8) 127));
-        CHECK (engine.getBus (0).normOn.load(), "/norm note-on should turn norm ON");
-        midi.applyMapping (maps[0], juce::MidiMessage::noteOn (1, 60, (juce::uint8) 127));
-        CHECK (! engine.getBus (0).normOn.load(), "/norm second note-on should turn norm OFF");
-
-        midi.applyMapping (maps[1], juce::MidiMessage::controllerEvent (1, 7, 127));
-        CHECK (std::abs (engine.getStrip (0).faderDb.load() - 12.0f) < 0.1f, "CC 127 should set fader to +12 dB");
-
-        midi.applyMapping (maps[2], juce::MidiMessage::noteOn (1, 61, (juce::uint8) 127));
-    });
-
-    run ("MidiControl: CC toggles follow the mixer, send and send-level targets work", []
-    {
-        MixerEngine engine;
-        MidiControl midi (engine);
         engine.getBus (3).active.store (true);   // B1
 
-        // A CC mute flips what the mixer has now, even after a mute made elsewhere.
-        const MidiControl::Mapping mute { false, 1, 20, "strip/1/mute" };
-        engine.getStrip (0).mute.store (true);   // muted in the app
-        midi.applyMapping (mute, juce::MidiMessage::controllerEvent (1, 20, 127));
-        CHECK (! engine.getStrip (0).mute.load(), "CC press should unmute a strip muted in the app");
-        midi.applyMapping (mute, juce::MidiMessage::controllerEvent (1, 20, 127));
-        CHECK (! engine.getStrip (0).mute.load(), "holding the CC above 64 should not flip again");
-        midi.applyMapping (mute, juce::MidiMessage::controllerEvent (1, 20, 0));
-        midi.applyMapping (mute, juce::MidiMessage::controllerEvent (1, 20, 127));
-        CHECK (engine.getStrip (0).mute.load(), "release and press again should mute");
+        CHECK (! engine.getBus (0).normOn.load(), "norm should start off");
+        CHECK (applyRemoteCommand (engine, "/openmix/bus/A1/norm", 1.0f), "bus/A1/norm failed");
+        CHECK (engine.getBus (0).normOn.load(), "bus/A1/norm should turn norm ON");
+        CHECK (applyRemoteCommand (engine, "/openmix/bus/A1/truepeak", 1.0f), "bus/A1/truepeak failed");
+        CHECK (engine.getBus (0).tpLimitOn.load(), "bus/A1/truepeak should turn ON");
 
-        // Send on/off and send level (strip/<n>/sendlevel/<bus>).
-        const MidiControl::Mapping send { true, 1, 62, "strip/1/send/B1" };
         const bool before = engine.getStrip (0).busOn[3].load();
-        midi.applyMapping (send, juce::MidiMessage::noteOn (1, 62, (juce::uint8) 127));
-        CHECK (engine.getStrip (0).busOn[3].load() != before, "send note should toggle the B1 send");
-
-        const MidiControl::Mapping level { false, 1, 21, "strip/1/sendlevel/B1" };
-        midi.applyMapping (level, juce::MidiMessage::controllerEvent (1, 21, 0));
-        CHECK (std::abs (engine.getStrip (0).sendDb[3].load() - (-60.0f)) < 0.1f, "CC 0 should set the send to -60 dB, got %f",
-               engine.getStrip (0).sendDb[3].load());
+        CHECK (applyRemoteCommand (engine, "/openmix/strip/1/send/B1", before ? 0.0f : 1.0f), "send toggle failed");
+        CHECK (engine.getStrip (0).busOn[3].load() != before, "send command should toggle B1 send");
+        CHECK (applyRemoteCommand (engine, "/openmix/strip/1/sendlevel/B1", -12.0f), "sendlevel command failed");
+        CHECK (std::abs (engine.getStrip (0).sendDb[3].load() - (-12.0f)) < 0.05f, "sendlevel value mismatch");
     });
 
     run ("RemoteCommands: state without meters stays the same while levels move", []
@@ -1199,8 +1159,10 @@ int main (int argc, char** argv)
         strip.prepare (48000.0, 256);
 
         const auto builtIns = omx::getBuiltInPluginDescriptions();
-        CHECK (builtIns.size() == 1 && omx::isBuiltInPluginDescription (builtIns[0]),
-               "expected built-in Pitch Correction description");
+        CHECK (builtIns.size() == 2
+               && omx::isBuiltInPluginDescription (builtIns[0])
+               && omx::isBuiltInPluginDescription (builtIns[1]),
+               "expected built-in Pitch Correction and Voice Changer descriptions");
 
         juce::String err;
         CHECK (strip.inserts.loadPlugin (0, builtIns[0], engine.getFormatManager(), err),
@@ -1563,6 +1525,95 @@ int main (int argc, char** argv)
         panel.resized();
         CHECK (panel.preferredWidth() > 200 && panel.preferredHeight() > 100,
                "expected positive RoutingPanel dimensions after layout mutation");
+    });
+
+    run ("BuiltIn & Presets: VoiceChanger, StripPreset state persistence, VoicePad glide, and Remote FX", []
+    {
+        MixerEngine engine;
+        auto& s0 = engine.getStrip (0);
+        auto& s1 = engine.getStrip (1);
+        s1.active.store (true);
+
+        // 1. Load built-in Pitch Correction + Voice Changer and customize state
+        juce::String err;
+        CHECK (s0.inserts.loadPlugin (0, omx::PitchCorrectionPlugin::description(), engine.getFormatManager(), err),
+               "failed to load Pitch Correction: %s", err.toRawUTF8());
+        CHECK (s0.inserts.loadPlugin (1, omx::VoiceChangerPlugin::description(), engine.getFormatManager(), err),
+               "failed to load Voice Changer: %s", err.toRawUTF8());
+
+        auto* pitch = dynamic_cast<omx::PitchCorrectionPlugin*> (s0.inserts.getPlugin (0));
+        auto* vc    = dynamic_cast<omx::VoiceChangerPlugin*> (s0.inserts.getPlugin (1));
+        CHECK (pitch != nullptr && vc != nullptr, "expected both built-in plugins in slots 0 and 1");
+        if (pitch && vc)
+        {
+            pitch->setCurrentProgram (1); // Hard Auto-Tune
+            vc->setCurrentProgram (1);    // Bullhorn
+
+            if (auto ed = std::unique_ptr<juce::AudioProcessorEditor> (vc->createEditorAndMakeActive()))
+            {
+                CHECK (ed->getWidth() == 460 && ed->getHeight() == 310,
+                       "unexpected VoiceChangerEditor size %dx%d", ed->getWidth(), ed->getHeight());
+            }
+
+            // 2. VoicePad snapshots + smooth glide automation
+            s0.pad.setModeAndSync (VoicePadParams::Color);
+            s0.pad.setPosition (0.8f, 0.6f);
+            s0.pad.saveSnapshot (0);
+            s0.pad.setPosition (-0.6f, -0.4f);
+            s0.pad.glideSec.store (1.0f);
+            CHECK (s0.pad.triggerSnapshot (0), "snapshot 0 trigger failed");
+            CHECK (s0.pad.gliding.load(), "snapshot with glideSec=1.0 should start gliding");
+            s0.pad.advanceGlide (0.5);
+            const float midX = s0.pad.modeX[VoicePadParams::Color].load();
+            CHECK (midX > -0.6f && midX < 0.8f, "halfway glide expected between -0.6 and 0.8, got %f", midX);
+            s0.pad.advanceGlide (0.6);
+            CHECK (! s0.pad.gliding.load()
+                   && std::abs (s0.pad.modeX[VoicePadParams::Color].load() - 0.8f) < 1.0e-4f,
+                   "glide should finish cleanly at target X=0.8");
+
+            // 3. Save StripPreset on strip 0 -> recall onto strip 1 -> verify insert states & snapshots survive!
+            const auto preset = s0.savePreset();
+            CHECK (! preset.slots[0].stateBase64.empty() && ! preset.slots[1].stateBase64.empty(),
+                   "StripPreset should save built-in plugin states");
+            const int missing = s1.loadPreset (preset, engine.getFormatManager(), nullptr);
+            CHECK (missing == 0, "expected 0 missing plugins recalling preset, got %d", missing);
+            auto* recalledPitch = dynamic_cast<omx::PitchCorrectionPlugin*> (s1.inserts.getPlugin (0));
+            auto* recalledVc    = dynamic_cast<omx::VoiceChangerPlugin*> (s1.inserts.getPlugin (1));
+            CHECK (recalledPitch != nullptr && recalledVc != nullptr, "recalled built-in plugins missing");
+            if (recalledPitch && recalledVc)
+            {
+                const float rSpeed = recalledPitch->getValueTreeState().getRawParameterValue ("retuneSpeed")->load();
+                const int vcMode = juce::roundToInt (recalledVc->getValueTreeState().getRawParameterValue ("mode")->load());
+                CHECK (rSpeed < 1.0f && vcMode == (int) omx::VoiceChangerMode::Megaphone,
+                       "recalled plugin parameters mismatch (retune=%f, mode=%d)", rSpeed, vcMode);
+            }
+            CHECK (s1.pad.snapshots[0].saved.load(), "StripPreset should carry saved VoicePad snapshots");
+        }
+
+        // 4. Phone RemoteCommands strip FX + VoicePad snapshot + VirtualDriver bridge
+        CHECK (applyRemoteCommand (engine, "/openmix/strip/1/fx/rev", 1.0f) && s0.fx.reverbOn.load(),
+               "RemoteCommands failed to toggle strip reverb");
+        CHECK (applyRemoteCommand (engine, "/openmix/strip/1/fx/lim", 1.0f) && s0.fx.limiterOn.load(),
+               "RemoteCommands failed to toggle strip limiter");
+        CHECK (applyRemoteCommand (engine, "/openmix/strip/1/mono", 1.0f) && s0.mono.load(),
+               "RemoteCommands failed to toggle strip mono");
+        CHECK (applyRemoteCommand (engine, "/openmix/strip/1/pad/glide", 0.25f)
+               && std::abs (s0.pad.glideSec.load() - 0.25f) < 1.0e-3f,
+               "RemoteCommands failed to set pad glide");
+        CHECK (applyRemoteCommand (engine, "/openmix/strip/1/pad/snapshot", 1.0f),
+               "RemoteCommands failed to trigger pad snapshot 1");
+
+        const auto js = remoteStateJson (engine, false);
+        juce::var parsed;
+        CHECK (juce::JSON::parse (js, parsed).wasOk()
+               && (bool) parsed["strips"][0]["fx"]["rev"]
+               && parsed["strips"][0]["pad"]["savedSnapshots"].isArray(),
+               "remoteStateJson missing strip fx or savedSnapshots");
+
+        CHECK (DriverBridge::virtualBusIndexForEngineSlot (3) == 0
+               && DriverBridge::virtualBusIndexForEngineSlot (7) == 3
+               && DriverBridge::virtualBusIndexForEngineSlot (0) == -1,
+               "DriverBridge virtual bus slot mapping mismatch");
     });
 
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);

@@ -75,8 +75,8 @@ public:
     // The number of visible rows changed: the owner should re-run its layout.
     std::function<void()> onRowCountChanged;
 
-    static int rowHeight() { return Theme::isCompact() ? 20 : 22; }
-    static int rowGap()    { return 2; }
+    static int rowHeight() { return Theme::isCompact() ? 18 : 22; }
+    static int rowGap()    { return Theme::isCompact() ? 1 : 2; }
 
 private:
     class List;

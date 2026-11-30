@@ -88,7 +88,7 @@ private:
     juce::ComboBox normCombo;   // loudness normalisation: Off / -23 / -16 / -14 LUFS
     juce::Label normGainLabel;  // gain the normaliser is currently applying
 
-    juce::Rectangle<int> outputLegend, limiterLegend, grHeadArea, grTrackArea,
+    juce::Rectangle<int> outputLegend, limiterLegend, grHeadArea, grTrackArea, tpBadgeArea,
                          limiterSectionArea, loudnessLegend, loudnessValueArea,
                          processLegend, insertsLegend, latencyArea;
     juce::String latencyText, lastLoudnessText, lastNormGainText;

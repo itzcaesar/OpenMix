@@ -7,11 +7,11 @@ headphones, the stream and the call.
 
 ![The OpenMix desk: three input strips (Mic, Music, Room mic) and three buses (Phones, Stream, Call), each with a fader, a meter and a coloured name plate.](../assets/openmix-desk.png){ .desk-shot width="1220" height="900" }
 
-This wiki covers **OpenMix 0.2.5**. OpenMix is
+This wiki covers **OpenMix 0.2.6**. OpenMix is
 written in C++20 with JUCE 9 and licensed under the GNU AGPLv3.
 
-- **Latest release:** [`v0.2.5` on GitHub Releases](https://github.com/itzcaesar/OpenMix/releases/latest)
-  (`OpenMix-0.2.5-setup.exe` installer and `OpenMix-windows-x64.zip` portable bundle)
+- **Latest release:** [`v0.2.6` on GitHub Releases](https://github.com/itzcaesar/OpenMix/releases/latest)
+  (`OpenMix-0.2.6-setup.exe` installer and `OpenMix-windows-x64.zip` portable bundle)
 
 ## Quick start: mic to Discord, music to your headphones
 
@@ -38,16 +38,16 @@ Everything is saved automatically.
 | Install it, build it, make a first mix | [Getting started](getting-started.md) |
 | Pick sources, clean up a voice, set sends | [Strips & voice processing](strips.md) |
 | Route to headphones, OBS and Discord | [Buses & outputs](buses.md) |
-| Use Pitch Correction & VST3 plugins | [Plugins](plugins.md) |
-| Control it from a phone, OSC, MIDI or a Stream Deck | [Remote control](remote.md) |
+| Use Pitch Correction, Voice Changer & VST3 plugins | [Plugins](plugins.md) |
+| Control it from a phone or browser on your LAN | [Phone remote](remote.md) |
 | Switch mixes, use hotkeys, record, play sounds | [Scenes, hotkeys & creator tools](creator.md) |
 | Understand the layout, collapsible sections and themes | [Interface & themes](interface.md) |
 | Check the limits before going live | [Troubleshooting & known limits](troubleshooting.md) |
-| See what changed in 0.2.5 or what's planned next | [Changelog](changelog.md) · [Roadmap](roadmap.md) |
+| See what changed in 0.2.6 or what's planned next | [Changelog](changelog.md) · [Roadmap](roadmap.md) |
 
 ## Download
 
-Download the Windows installer (`OpenMix-0.2.5-setup.exe`) or portable zip
+Download the Windows installer (`OpenMix-0.2.6-setup.exe`) or portable zip
 (`OpenMix-windows-x64.zip`) straight from the
 [latest release page](https://github.com/itzcaesar/OpenMix/releases/latest), or
 browse past versions under

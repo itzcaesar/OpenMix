@@ -2,11 +2,13 @@
 
 #include <JuceHeader.h>
 #include "dsp/PitchCorrection.h"
+#include "dsp/VoiceChanger.h"
 
 namespace omx
 {
     inline constexpr const char* kBuiltInFormatName = "OpenMix";
     inline constexpr const char* kPitchCorrectionId = "openmix://pitch-correction";
+    inline constexpr const char* kVoiceChangerId    = "openmix://voice-changer";
 
     void registerBuiltInPluginFormats (juce::AudioPluginFormatManager& manager);
     juce::Array<juce::PluginDescription> getBuiltInPluginDescriptions();
@@ -113,5 +115,60 @@ namespace omx
         std::atomic<float>* pRobot = nullptr;
         std::atomic<float>* pLowLatency = nullptr;
         std::atomic<float>* pRefHz = nullptr;
+        std::atomic<float>* pMix = nullptr;
+    };
+
+    // Real-time radio / megaphone / telephone / intercom / lo-fi voice changer plugin.
+    class VoiceChangerPlugin final : public juce::AudioPluginInstance
+    {
+    public:
+        VoiceChangerPlugin();
+        ~VoiceChangerPlugin() override = default;
+
+        static juce::PluginDescription description();
+
+        const juce::String getName() const override { return "Voice Changer"; }
+        void fillInPluginDescription (juce::PluginDescription& desc) const override { desc = description(); }
+
+        void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+        void releaseResources() override;
+        void reset() override;
+        void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) override;
+        bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+
+        bool hasEditor() const override { return true; }
+        juce::AudioProcessorEditor* createEditor() override;
+
+        double getTailLengthSeconds() const override { return 0.0; }
+        bool acceptsMidi() const override { return false; }
+        bool producesMidi() const override { return false; }
+
+        int getNumPrograms() override { return 6; }
+        int getCurrentProgram() override { return currentProgram; }
+        void setCurrentProgram (int index) override;
+        const juce::String getProgramName (int index) override;
+        void changeProgramName (int, const juce::String&) override {}
+
+        void getStateInformation (juce::MemoryBlock& destData) override;
+        void setStateInformation (const void* data, int sizeInBytes) override;
+
+        juce::AudioProcessorValueTreeState& getValueTreeState() noexcept { return apvts; }
+
+    private:
+        static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+
+        juce::AudioProcessorValueTreeState apvts;
+        omx::VoiceChanger changer;
+        double currentSampleRate = 48000.0;
+        int currentProgram = 0;
+
+        std::atomic<float>* pMode = nullptr;
+        std::atomic<float>* pDrive = nullptr;
+        std::atomic<float>* pTone = nullptr;
+        std::atomic<float>* pBandwidth = nullptr;
+        std::atomic<float>* pGrit = nullptr;
+        std::atomic<float>* pNoise = nullptr;
+        std::atomic<float>* pMix = nullptr;
+        std::atomic<float>* pOutputDb = nullptr;
     };
 }

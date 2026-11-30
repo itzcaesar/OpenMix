@@ -7,9 +7,7 @@
 #include "ui/BusView.h"
 #include "ui/SoundboardPanel.h"
 #include "ui/Theme.h"
-#include "app/OscControl.h"
 #include "app/RemoteServer.h"
-#include "app/MidiControl.h"
 #include "app/UpdateChecker.h"
 #include "app/GlobalHotkeys.h"
 #include "ui/SettingsPanel.h"
@@ -170,8 +168,7 @@ private:
     void saveReplay();
     void applyReplaySettings();
     void setSoundboardShown (bool);
-    void applyOsc();
-    void applyRemote();   // OSC + WebSocket/phone remote + MIDI, from AppSettings
+    void applyRemote();   // Phone / WebSocket remote, from AppSettings
     void showNote (const juce::String&);
     void updateRecordButton();
 
@@ -234,9 +231,7 @@ private:
     bool draggingWindow = false;
     juce::Rectangle<int> restoreBounds;   // set while maximised: the size to go back to
     GlobalHotkeys hotkeys;
-    OscControl osc { engine };
     RemoteServer remoteServer { engine };
-    MidiControl midiControl { engine };
     UpdateChecker updater;
     UpdateReleaseInfo latestUpdate;
     juce::Component::SafePointer<juce::DialogWindow> updateWindow;

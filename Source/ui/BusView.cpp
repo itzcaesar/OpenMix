@@ -222,6 +222,13 @@ void BusView::mouseDown (const juce::MouseEvent& e)
 {
     if (e.eventComponent == this)
     {
+        if (! isSectionCollapsed (SecLimiter) && tpBadgeArea.contains (e.getPosition()))
+        {
+            bus.tpLimitOn.store (! bus.tpLimitOn.load());
+            Session::save (engine);
+            repaint (limiterSectionArea);
+            return;
+        }
         if (const int sec = sectionAt (e.getPosition()); sec != 0)
             toggleSection ((SectionBit) sec, e.mods.isAltDown());
     }
@@ -574,6 +581,11 @@ void BusView::refreshDevice()
             problem = bus.sink == nullptr;
             text = bus.deviceName + (problem ? " (unplugged)" : "");
             break;
+
+        case BusTarget::VirtualDriver:
+            caption = "DRIVER";
+            text = "OpenMix Virtual (" + juce::String (kBusNames[index]) + ")";
+            break;
     }
 
     targetButton.setContent (caption, text, problem);
@@ -612,6 +624,16 @@ void BusView::showTargetMenu()
         engine.setBusOff (index);
         refreshDevice();
     });
+
+    if (DriverBridge::virtualBusIndexForEngineSlot (index) >= 0)
+    {
+        menu.addItem ("OpenMix Virtual Bridge (" + juce::String (kBusNames[index]) + " -> OpenMixASIO)",
+                      true, current == BusTarget::VirtualDriver, [this]
+        {
+            engine.setBusVirtualDriver (index);
+            refreshDevice();
+        });
+    }
 
     menu.addSectionHeader ("Main device");
     const auto pairs = engine.getActiveOutputPairNames();
@@ -687,7 +709,7 @@ void BusView::paint (juce::Graphics& g)
 
     const bool procActive = bus.fx.eqOn.load() || bus.fx.compOn.load() || padButton.getToggleState();
     const bool insActive  = bus.inserts.getNumPlugins() > 0;
-    const bool limActive  = limiting || limiterReductionDb > 0.1f;
+    const bool limActive  = limiting || limiterReductionDb > 0.1f || bus.tpLimitOn.load();
     const bool loudActive = bus.normOn.load();
 
     Theme::drawLegend (g, isVirtual() ? "Virtual out" : "Output", outputLegend, juce::Justification::centred);
@@ -701,16 +723,27 @@ void BusView::paint (juce::Graphics& g)
     for (const int y : dividerYs)
         g.fillRect (1, y, juce::jmax (0, getWidth() - 2), 1);
 
-    // LIMITER: gain reduction of the safety limiter (red while it is limiting hard).
+    // LIMITER: gain reduction of the safety limiter (red while it is limiting hard) + clickable -1 dBTP badge.
     if (! isSectionCollapsed (SecLimiter) && ! grTrackArea.isEmpty())
     {
         g.setFont (Theme::ui (9.5f, true));
         g.setColour (limiting ? t.mute : t.textFaint);
-        g.drawText (limiting ? "LIMITING" : "GR", grHeadArea, juce::Justification::centredLeft);
+        g.drawText (limiting ? "LIMIT" : "GR", grHeadArea.withRight (tpBadgeArea.getX()), juce::Justification::centredLeft);
+
+        const bool tpOn = bus.tpLimitOn.load();
+        const auto bf = tpBadgeArea.toFloat().reduced (0.5f);
+        g.setColour (tpOn ? t.accent : t.selBg);
+        g.fillRoundedRectangle (bf, 2.5f);
+        g.setColour (tpOn ? t.accentEdge : t.line);
+        g.drawRoundedRectangle (bf, 2.5f, 1.0f);
+        g.setFont (Theme::mono (8.5f));
+        g.setColour (tpOn ? t.onAccent : t.textFaint);
+        g.drawText (tpOn ? "-1 dBTP" : "SAFE", tpBadgeArea, juce::Justification::centred);
+
         g.setFont (Theme::mono (10.0f));
         g.setColour (limiterReductionDb > 0.05f ? t.text : t.textFaint);
         g.drawText (limiterReductionDb < 0.05f ? juce::String ("0.0") : "-" + juce::String (limiterReductionDb, 1),
-                    grHeadArea, juce::Justification::centredRight);
+                    grHeadArea.withLeft (tpBadgeArea.getRight()), juce::Justification::centredRight);
 
         auto bar = grTrackArea.toFloat();
         g.setColour (t.meterWell);
@@ -806,7 +839,7 @@ void BusView::resized()
     if (showInserts)
     {
         const int plotBody = showAnalyser ? (2 + (Theme::isCompact() ? 50 : 60)) : 0;
-        const int limBody  = showLimiter  ? (2 + 12 + 2 + 6) : 0;
+        const int limBody  = showLimiter  ? (2 + 14 + 2 + 6) : 0;
         const int loudBody = showLoudness ? (2 + 20 + 3 + 20 + (hasNormGain ? 2 + 11 : 0)) : 0;
         const int belowNeed = divH + legendH + plotBody
                             + divH + legendH + limBody
@@ -846,14 +879,15 @@ void BusView::resized()
     if (showLimiter)
     {
         r.removeFromTop (2);
-        grHeadArea = r.removeFromTop (12);
+        grHeadArea = r.removeFromTop (14);
+        tpBadgeArea = grHeadArea.withSizeKeepingCentre (juce::jmin (44, juce::jmax (34, grHeadArea.getWidth() - 48)), 13);
         r.removeFromTop (2);
         grTrackArea = r.removeFromTop (6);
         limiterSectionArea = limiterLegend.getUnion (grTrackArea);
     }
     else
     {
-        grHeadArea = grTrackArea = {};
+        grHeadArea = tpBadgeArea = grTrackArea = {};
         limiterSectionArea = limiterLegend;
     }
     addDivider();

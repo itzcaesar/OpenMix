@@ -12,7 +12,9 @@
 #include "dsp/Metering.h"
 #include "dsp/TruePeak.h"
 #include "dsp/Reverb.h"
+#include "dsp/VoiceChanger.h"
 #include "dsp/Automix.h"
+#include "../driver/shared/OpenMixDriverABI.h"
 
 #include <cmath>
 #include <cstdio>
@@ -936,6 +938,92 @@ int main()
         }
         CHECK (allFinite && minGain < 0.5f && maxOut <= ceiling + 1.0e-5f,
                "driven sine must clamp below ceiling %.4f (max=%.4f, minGain=%.4f)", ceiling, maxOut, minGain);
+    });
+
+    run ("VoiceChanger: all 6 radio/megaphone modes run cleanly and mix=0 passes dry signal", []
+    {
+        omx::VoiceChanger vc;
+        vc.prepare (48000.0);
+
+        omx::VoiceChangerSettings s;
+        s.mix = 0.0f;
+        std::vector<float> l (512, 0.25f), r (512, -0.25f);
+        vc.process (l.data(), r.data(), 512, s);
+        CHECK (std::abs (l[256] - 0.25f) < 1.0e-4f && std::abs (r[256] - (-0.25f)) < 1.0e-4f,
+               "mix=0 should pass dry audio cleanly");
+
+        s.mix = 1.0f;
+        s.noise = 0.15f;
+        s.grit = 0.35f;
+        for (int m = 0; m < omx::kNumVoiceChangerModes; ++m)
+        {
+            s.mode = m;
+            vc.reset();
+            l.resize (1024); r.resize (1024);
+            for (int i = 0; i < 1024; ++i)
+            {
+                const float x = 0.45f * std::sin (2.0f * std::numbers::pi_v<float> * 440.0f * i / 48000.0f);
+                l[(size_t) i] = x;
+                r[(size_t) i] = x * 0.8f;
+            }
+            vc.process (l.data(), r.data(), 1024, s);
+            bool finite = true;
+            double energy = 0.0;
+            for (int i = 0; i < 1024; ++i)
+            {
+                finite = finite && std::isfinite (l[(size_t) i]) && std::isfinite (r[(size_t) i]);
+                energy += l[(size_t) i] * l[(size_t) i];
+            }
+            CHECK (finite && energy > 0.1, "VoiceChanger mode %d failed (finite=%d, energy=%.4f)",
+                   m, finite ? 1 : 0, energy);
+        }
+    });
+
+    run ("OpenMixDriverABI: ring wrap, untrusted cursor clamping, and stall silence", []
+    {
+        auto sec = std::make_unique<omx::drv::OpenMixVirtualSection>();
+        omx::drv::initSection (*sec, 48000u, 256u);
+        sec->engineOnline.store (1u);
+        sec->heartbeatMs.store (1000u);
+
+        std::array<float, 512> inL {}, inR {}, outL {}, outR {};
+        for (int iter = 0; iter < 40; ++iter) // wraps 20,480 frames (> 2x kRingFrames)
+        {
+            for (size_t i = 0; i < 512; ++i)
+            {
+                inL[i] = 0.5f * std::sin ((float) (iter * 512 + i) * 0.03f);
+                inR[i] = -inL[i];
+            }
+            omx::drv::writeCaptureFrames (sec->captureBuses[0], inL.data(), inR.data(), 512);
+            const uint64_t got = omx::drv::readCaptureFrames (*sec, sec->captureBuses[0],
+                                                              outL.data(), outR.data(), 512, 1020u);
+            CHECK (got == 512, "expected 512 frames on iter %d, got %llu", iter, (unsigned long long) got);
+            if (iter > 0)
+            {
+                double err = 0.0;
+                for (size_t i = 0; i < 512; ++i)
+                    err += std::abs (outL[i] - inL[i]) + std::abs (outR[i] - inR[i]);
+                CHECK (err < 1.0e-3, "ring mismatch on iter %d: err=%.6f", iter, err);
+            }
+        }
+
+        // Simulate corrupted/untrusted consumer read cursor -> must clamp safely and never crash.
+        sec->captureBuses[0].readFrame.store (0xdeadbeefdeadbeefull);
+        const uint64_t recovered = omx::drv::readCaptureFrames (*sec, sec->captureBuses[0],
+                                                                outL.data(), outR.data(), 256, 1020u);
+        CHECK (recovered <= 256 && sec->captureBuses[0].readFrame.load() <= sec->captureBuses[0].writeFrame.load(),
+               "corrupted readFrame cursor must clamp back into valid window");
+
+        // Stalled engine (> kStallTimeoutMs) must emit clean digital silence (0.0f).
+        std::fill (outL.begin(), outL.end(), 1.0f);
+        std::fill (outR.begin(), outR.end(), 1.0f);
+        const uint64_t stalledGot = omx::drv::readCaptureFrames (*sec, sec->captureBuses[0],
+                                                                 outL.data(), outR.data(), 256,
+                                                                 1000u + omx::drv::kStallTimeoutMs + 50u);
+        float maxMag = 0.0f;
+        for (size_t i = 0; i < 256; ++i)
+            maxMag = std::max (maxMag, std::max (std::abs (outL[i]), std::abs (outR[i])));
+        CHECK (stalledGot == 0 && maxMag == 0.0f, "stalled engine must emit pure silence");
     });
 
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);

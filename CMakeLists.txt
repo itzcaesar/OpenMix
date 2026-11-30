@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(OpenMix VERSION 0.2.5 LANGUAGES C CXX)
+project(OpenMix VERSION 0.2.6 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -157,7 +157,6 @@ file(WRITE "${OPENMIX_SHARED_HEADER_DIR}/JuceHeader.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <juce_dsp/juce_dsp.h>
-#include <juce_osc/juce_osc.h>
 #include <juce_cryptography/juce_cryptography.h>
 #if ! DONT_SET_USING_JUCE_NAMESPACE
  using namespace juce;
@@ -193,11 +192,11 @@ add_library(OpenMixShared STATIC
     Source/app/Session.cpp
     Source/app/RemoteCommands.cpp
     Source/app/UpdateChecker.cpp
-    Source/app/MidiControl.cpp
     Source/engine/MixerEngine.cpp
     Source/engine/ChannelStrip.cpp
     Source/engine/VoicePad.cpp
     Source/engine/ExternalIO.cpp
+    Source/engine/DriverBridge.cpp
     Source/engine/AppCapture.cpp
     Source/engine/AppRouting.cpp
     Source/engine/BuiltInPlugins.cpp
@@ -224,7 +223,6 @@ openmix_add_juce_headers_only(OpenMixShared PUBLIC
     juce::juce_audio_processors
     juce::juce_gui_extra
     juce::juce_dsp
-    juce::juce_osc
     juce::juce_cryptography)
 target_precompile_headers(OpenMixShared PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/Source/pch/OpenMixPch.h>")
 target_link_libraries(OpenMixShared
@@ -236,7 +234,6 @@ target_link_libraries(OpenMixShared
         juce::juce_audio_processors
         juce::juce_gui_extra
         juce::juce_dsp
-        juce::juce_osc
         juce::juce_cryptography
         openmix_build_options
         juce::juce_recommended_config_flags
@@ -257,13 +254,27 @@ if(OPENMIX_ENABLE_DEEPFILTERNET)
         VERBATIM)
 endif()
 
+if(WIN32)
+    add_library(OpenMixASIO SHARED
+        driver/OpenMixASIO/OpenMixAsio.cpp
+        driver/OpenMixASIO/OpenMixAsio.def)
+    target_include_directories(OpenMixASIO PRIVATE driver/shared)
+    target_link_libraries(OpenMixASIO PRIVATE advapi32 avrt openmix_build_options)
+    set_target_properties(OpenMixASIO PROPERTIES
+        OUTPUT_NAME "OpenMixASIO"
+        PREFIX "")
+    add_dependencies(OpenMix OpenMixASIO)
+    add_custom_command(TARGET OpenMix POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:OpenMixASIO>" "$<TARGET_FILE_DIR:OpenMix>/OpenMixASIO.dll"
+        VERBATIM)
+endif()
+
 juce_generate_juce_header(OpenMix)
 
 target_sources(OpenMix PRIVATE
     # app shell
     Source/app/Main.cpp
     Source/app/MainComponent.cpp
-    Source/app/OscControl.cpp
     Source/app/RemoteServer.cpp
 
     # plugin host (built separately in OpenMixAppTests with sandbox test macros)

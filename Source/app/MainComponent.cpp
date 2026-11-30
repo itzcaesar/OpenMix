@@ -1059,16 +1059,9 @@ MainComponent::MainComponent()
     if (AppSettings::get().checkForUpdates())
         updater.checkInBackground (false);
 
-    osc.onRecord = [this] (bool on) { if (on != engine.getRecorder().isRecording()) toggleRecording(); };
-    osc.onSaveReplay = [this] { saveReplay(); };
-    osc.onRecallScene = [this] (int index) { recallScene (index); };
-    remoteServer.onRecord = osc.onRecord;
-    remoteServer.onSaveReplay = osc.onSaveReplay;
-    remoteServer.onRecallScene = osc.onRecallScene;
-    midiControl.onRecord = osc.onRecord;
-    midiControl.onSaveReplay = osc.onSaveReplay;
-    midiControl.onRecallScene = osc.onRecallScene;
-    midiControl.setMappings (MidiControl::mappingsFromJson (AppSettings::get().midiMappings()));
+    remoteServer.onRecord = [this] (bool on) { if (on != engine.getRecorder().isRecording()) toggleRecording(); };
+    remoteServer.onSaveReplay = [this] { saveReplay(); };
+    remoteServer.onRecallScene = [this] (int index) { recallScene (index); };
     applyRemote();
 
     // Scenes and global hotkeys
@@ -1755,7 +1748,7 @@ void MainComponent::showSettings (SettingsPanel::Tab initialTab)
     callbacks.checkUpdatesNow    = [this] { updater.checkInBackground (true); };
     callbacks.openUpdater        = [this] { showUpdateDialog(); };
 
-    auto* panel = new SettingsPanel (engine, std::move (callbacks), &midiControl,
+    auto* panel = new SettingsPanel (engine, std::move (callbacks),
                                      latestUpdate.isValid(), latestUpdate.version, initialTab);
     settingsPanelRef = panel;
 
@@ -1905,28 +1898,12 @@ void MainComponent::updateStatus()
     statusBar.setTelemetry (tel);
 
     std::vector<StatusBar::Service> services;
-    if (settings.oscEnabled())
-    {
-        services.push_back ({
-            "OSC", "OSC",
-            osc.isRunning() ? ":" + juce::String (osc.getPort()) : juce::String ("Port busy"),
-            osc.isRunning() ? StatusBar::ServiceState::Running : StatusBar::ServiceState::Error
-        });
-    }
     if (settings.wsEnabled())
     {
         services.push_back ({
             "Phone", "Web",
             remoteServer.isRunning() ? ":" + juce::String (remoteServer.getPort()) : juce::String ("Port busy"),
             remoteServer.isRunning() ? StatusBar::ServiceState::Running : StatusBar::ServiceState::Error
-        });
-    }
-    if (settings.midiEnabled())
-    {
-        services.push_back ({
-            "MIDI", "MIDI",
-            midiControl.isRunning() ? midiControl.getDeviceName() : juce::String ("Standby"),
-            midiControl.isRunning() ? StatusBar::ServiceState::Running : StatusBar::ServiceState::Standby
         });
     }
     statusBar.setServices (std::move (services));
@@ -2183,7 +2160,6 @@ void MainComponent::timerCallback()
 
     if (ticks % 60 == 0)
     {
-        midiControl.maintain();   // reopens the MIDI controller after it was unplugged
         engine.maintainSources();
 
         if (const int mode = AppSettings::get().autoRestart(); mode > 0)
@@ -2506,27 +2482,9 @@ void MainComponent::setSoundboardShown (bool shown)
     console->relayout();
 }
 
-void MainComponent::applyOsc()
-{
-    applyRemote();
-}
-
 void MainComponent::applyRemote()
 {
-    // Each start() is a no-op when that service already runs with the same setting, so
-    // changing one setting doesn't drop the others (phones stay connected, for example).
     auto& settings = AppSettings::get();
-
-    if (! settings.oscEnabled())
-    {
-        osc.stop();
-    }
-    else
-    {
-        juce::String error;
-        if (! osc.start (settings.oscPort(), error))
-            showNote ("OSC remote control is off: " + error);
-    }
 
     if (! settings.wsEnabled())
     {
@@ -2537,17 +2495,6 @@ void MainComponent::applyRemote()
         juce::String error;
         if (! remoteServer.start (settings.wsPort(), error))
             showNote ("Phone / WebSocket remote is off: " + error);
-    }
-
-    if (! settings.midiEnabled() || settings.midiDevice().isEmpty())
-    {
-        midiControl.stop();
-    }
-    else
-    {
-        juce::String error;
-        if (! midiControl.start (settings.midiDevice(), error))
-            showNote ("MIDI remote is off: " + error);
     }
 }
 
@@ -2723,21 +2670,6 @@ void MainComponent::deleteScene (int index)
             }
             safe->hotkeys.setBindings (std::move (kept));
             safe->hotkeys.save();
-
-            // MIDI scene buttons too ("scene/N" is 1-based).
-            std::vector<MidiControl::Mapping> midiKept;
-            for (auto m : safe->midiControl.getMappings())
-            {
-                if (m.target.startsWith ("scene/"))
-                {
-                    const int scene = m.target.fromFirstOccurrenceOf ("/", false, false).getIntValue() - 1;
-                    if (scene == index) continue;
-                    if (scene > index)  m.target = "scene/" + juce::String (scene);
-                }
-                midiKept.push_back (m);
-            }
-            safe->midiControl.setMappings (midiKept);
-            AppSettings::get().setMidiMappings (MidiControl::mappingsToJson (midiKept));
 
             safe->updateSceneButton();
             Session::save (engine);

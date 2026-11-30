@@ -672,13 +672,20 @@ h2{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px}
 .chead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
 .cname{font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.db{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--dim);min-width:60px;text-align:right}
+.db{font-family:ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums;font-size:12px;color:var(--dim);min-width:60px;text-align:right}
 .meter{height:4px;background:var(--well);border-radius:3px;overflow:hidden;margin-bottom:8px}
 .mfill{height:100%;width:0%;background:linear-gradient(90deg,var(--green) 0%,var(--green) 72%,var(--amber) 88%,var(--red) 100%);transition:width .08s linear}
 .srow{display:flex;align-items:center;gap:8px}
 input[type=range]{flex:1;height:30px;accent-color:var(--amber);margin:0}
 .krow{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
 .krow button{flex:1;min-width:56px;padding:6px 8px;font-size:11px}
+.fxrow{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-top:7px}
+.fxrow button{padding:5px 4px;font-size:11px}
+.snaprow{display:flex;gap:6px;margin-top:8px;align-items:center}
+.snaprow button{flex:1;position:relative;padding:6px 4px}
+.snaprow button.has::after{content:'';position:absolute;top:4px;right:5px;width:5px;height:5px;border-radius:50%;background:var(--amber)}
+.snaprow button.on.has::after{background:#111}
+select{background:#252933;color:var(--text);border:1px solid #394050;border-radius:7px;padding:6px 8px;font-size:11px;font-weight:600}
 .pills{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
 .pill{padding:7px 11px;border-radius:999px;font-size:12px}
 .padwrap{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:8px}
@@ -735,6 +742,20 @@ input[type=range]{flex:1;height:30px;accent-color:var(--amber);margin:0}
       <div class="srow" style="margin-top:10px;justify-content:space-between">
         <span id="xyReadout" class="db" style="text-align:left">X 0.00  Y -1.00</span>
         <button onclick="resetPad()">Reset Pad</button>
+      </div>
+      <div class="snaprow">
+        <button id="sn0" onclick="trigSnap(0)">S1</button>
+        <button id="sn1" onclick="trigSnap(1)">S2</button>
+        <button id="sn2" onclick="trigSnap(2)">S3</button>
+        <button id="sn3" onclick="trigSnap(3)">S4</button>
+        <select id="glideSel" onchange="setGlide(this.value)">
+          <option value="0">Instant</option>
+          <option value="0.25">0.25 s</option>
+          <option value="0.5" selected>0.5 s</option>
+          <option value="1">1.0 s</option>
+          <option value="2">2.0 s</option>
+          <option value="4">4.0 s</option>
+        </select>
       </div>
     </div>
   </div>
@@ -800,6 +821,18 @@ function selectedPadPath(){
 }
 function setPadMode(m){cmd(selectedPadPath()+'/mode',m);}
 function resetPad(){cmd(selectedPadPath()+'/reset',1);}
+function trigSnap(i){
+  const cur=getCurTarget();
+  const saved=cur&&cur.obj.pad&&cur.obj.pad.savedSnapshots&&cur.obj.pad.savedSnapshots[i];
+  cmd(selectedPadPath()+(saved?'/snapshot':'/save'),i+1);
+}
+function setGlide(v){cmd(selectedPadPath()+'/glide',parseFloat(v));}
+function getCurTarget(){
+  if(!state)return null;
+  const [k,id]=selTarget.split(':');
+  if(k==='strip')return {obj:(state.strips||[]).find(s=>String(s.index)===id)};
+  return {obj:(state.buses||[]).find(b=>b.name===id)};
+}
 function sendXy(cx,cy){
   const el=document.getElementById('xyPad').getBoundingClientRect();
   const x=Math.max(-1,Math.min(1,((cx-el.left)/el.width)*2-1));
@@ -831,16 +864,21 @@ function ensureCard(parent,key,html){
 function syncStripCard(parent,st){
   const key='s'+st.index;
   let el=parent.querySelector('[data-k="'+key+'"]');
+  const fxKeys=[['nr','NR'],['gate','Gate'],['eq','EQ'],['comp','Comp'],['deess','DS'],['duck','Duck'],['rev','Rev'],['lim','Lim']];
   if(!el){
     el=document.createElement('div');el.className='card';el.dataset.k=key;
     el.innerHTML='<div class="chead"><span class="cname"></span><span class="db"></span></div>'
       +'<div class="meter"><div class="mfill"></div></div>'
       +'<div class="srow"><input type="range" class="fdr" min="-60" max="12" step="0.5"><button class="mute">Mute</button><button class="solo">Solo</button></div>'
-      +'<div class="gainbox"><span>Gain</span><input type="range" class="gn" min="-24" max="24" step="0.5"><span class="gdb db"></span></div>';
+      +'<div class="gainbox"><span>Gain</span><input type="range" class="gn" min="-24" max="24" step="0.5"><span class="gdb db"></span></div>'
+      +'<div class="fxrow">'+fxKeys.map(k=>'<button data-fx="'+k[0]+'">'+k[1]+'</button>').join('')+'</div>';
     bindSlider(el.querySelector('.fdr'),key+'f',v=>{cmd('/openmix/strip/'+st.index+'/fader',v);el.querySelector('.chead .db').textContent=fmtDb(v);});
     bindSlider(el.querySelector('.gn'),key+'g',v=>{cmd('/openmix/strip/'+st.index+'/gain',v);el.querySelector('.gdb').textContent=fmtDb(v);});
     el.querySelector('.mute').onclick=()=>cmd('/openmix/strip/'+st.index+'/mute',el.dataset.mute==='1'?0:1);
     el.querySelector('.solo').onclick=()=>cmd('/openmix/strip/'+st.index+'/solo',el.dataset.solo==='1'?0:1);
+    el.querySelectorAll('[data-fx]').forEach(b=>{
+      b.onclick=()=>cmd('/openmix/strip/'+st.index+'/fx/'+b.dataset.fx,b.classList.contains('on')?0:1);
+    });
     parent.appendChild(el);
   }
   el.dataset.mute=st.mute?'1':'0';el.dataset.solo=st.solo?'1':'0';
@@ -852,6 +890,7 @@ function syncStripCard(parent,st){
   el.querySelector('.mfill').style.width=meterPct(st.peakDb??-100)+'%';
   el.querySelector('.mute').classList.toggle('on',!!st.mute);
   el.querySelector('.solo').classList.toggle('on',!!st.solo);
+  if(st.fx)el.querySelectorAll('[data-fx]').forEach(b=>b.classList.toggle('on',!!st.fx[b.dataset.fx]));
 }
 function syncBusCard(parent,bs){
   const key='b_'+bs.name;
@@ -916,6 +955,17 @@ function renderPadView(){
       const mb=document.getElementById('m'+m);
       mb.classList.toggle('on',p.mode===m);
       mb.classList.toggle('has',!!(p.activeModes&&p.activeModes[m]));
+    }
+    for(let s=0;s<4;s++){
+      const sb=document.getElementById('sn'+s);
+      const saved=!!(p.savedSnapshots&&p.savedSnapshots[s]);
+      sb.classList.toggle('has',saved);
+      sb.classList.toggle('on',saved&&p.activeSnapshot===s);
+    }
+    const gs=document.getElementById('glideSel');
+    if(gs&&document.activeElement!==gs){
+      const gv=p.glideSec??0.5;
+      gs.value=gv<0.05?'0':gv<0.35?'0.25':gv<0.75?'0.5':gv<1.5?'1':gv<3?'2':'4';
     }
     updatePuck(p.x||0,p.y??-1);
   }

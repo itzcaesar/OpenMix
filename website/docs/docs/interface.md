@@ -20,8 +20,8 @@ The full design direction lives in the repo at `docs/DESIGN.md`.
 - **Soundboard:** a bar under the desk (View > Soundboard; browse online
   clips via View > Soundboard browser...).
 - **Bottom bar:** `LIVE` / `OFFLINE` status pill, engine CPU%, recording,
-  plugin scan and `LOCKED` badges, clickable `OSC`, `Web` and `MIDI` chips
-  when enabled, and on the right the audio device capsule (driver, sample rate,
+  plugin scan and `LOCKED` badges, a clickable `Web` chip when Phone Remote
+  is enabled, and on the right the audio device capsule (driver, sample rate,
   buffer/latency and dropouts). Click the audio capsule for Audio settings, or
   the `Web` chip for the LAN QR code.
 
@@ -49,7 +49,7 @@ plugins, and sources and devices, are not undone.
   `session-backup.xml`); **Load settings on startup** starts with a chosen
   file every time; **Reset settings** restarts with a fresh desk (also with
   a backup). Then the 6-tab **Settings** window (`General`, `Console & UI`,
-  `Audio & Recording`, `Plugins`, `Remote & MIDI`, `Updates & About`),
+  `Audio & Recording`, `Plugins`, `Phone Remote`, `Updates & About`),
   hotkeys, recording options, the recordings folder, and checkboxes for close
   to the tray, run on Windows startup, show the window on startup, always on
   top and **Lock controls** (the desk ignores the mouse and keyboard; menus,
