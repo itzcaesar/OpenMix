@@ -1,4 +1,5 @@
 #include "engine/PluginSandbox.h"
+#include "engine/BuiltInPlugins.h"
 #include "dsp/AudioSafety.h"
 #include "dsp/DelayLine.h"
 
@@ -374,6 +375,7 @@ int PluginSandbox::runWorker (const juce::String& mapping, const juce::String& e
 
     juce::AudioPluginFormatManager formats;
     juce::addDefaultFormatsToManager (formats);
+    omx::registerBuiltInPluginFormats (formats);
     std::array<std::unique_ptr<juce::AudioPluginInstance>, kNumSlots> plugins;
     std::array<std::array<juce::AudioProcessorParameter*, kSandboxMaxParameters>, kNumSlots> params {};
     auto lastParamBits = std::make_unique<std::array<std::array<LONG, kSandboxMaxParameters>, kNumSlots>>();

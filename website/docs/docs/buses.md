@@ -73,12 +73,17 @@ slots A1–A4 are always **Hardware**, B1–B4 always **Virtual**.
 
 ## Processing and inserts
 
-**EQ**, **Comp** and **Voice pad** keys and up to 6 **inserts**, the same as on a strip.
+**EQ**, **Comp** and **Voice pad** keys and up to 6 **inserts** (built-in
+**Pitch Correction** and VST3 plugins, all 6 slots visible without scrolling),
+the same as on a strip. Click **PROCESSING**, **INSERT**, **ANALYSER**,
+**LIMITER** or **LOUDNESS** to collapse or expand any section on a bus
+(**Alt+click** toggles all columns; collapsed headers display an amber dot when
+active).
 The compressor has adjustable Threshold, Ratio, Knee (0–18 dB), Attack
 (0.1–100 ms) and Release (10–1000 ms).
 Switching EQ or Comp fades over about 20 ms, so it never clicks.
 
-**Bus path:** sum, EQ, compressor, inserts, loudness normalisation,
+**Bus path:** sum, EQ, compressor, inserts, voice pad, loudness normalisation,
 fader, monitor dim and mono (monitor bus only), true-peak limiter, safety
 limiter.
 
@@ -127,5 +132,5 @@ limiter, talkback to this bus, remove the bus.
   integrated LUFS and keep phase correlation above `0`.
 - **Multitrack safety net:** When recording live via
   [Recording and replay](creator.md#recording-and-replay), set Record options
-  to save **both strips and buses** so you always have isolated 24-bit WAV
-  stems alongside your bus mixes.
+  to save **both strips and buses** in **24-bit** or **32-bit float** WAV so you
+  always have isolated stems alongside your bus mixes.

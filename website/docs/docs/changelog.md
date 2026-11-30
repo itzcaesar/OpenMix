@@ -5,6 +5,18 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.5 (2026-11-30)
+
+Built-in strip Reverb (`Rev`) and 4x-oversampled True-Peak Limiter (`Lim`),
+built-in `Pitch Correction` insert plugin (`openmix://pitch-correction`:
+FFT-accelerated YIN + epoch-tracked Catmull-Rom TD-PSOLA, retune speed,
+humanizer, formant preserve/shift, transpose, vibrato, robot mode, 6 presets),
+collapsible strip and bus sections fitting all 6 insert slots without scrolling,
+6-tab Settings window with 16/24/32-bit float WAV recording and meter peak-hold
+modes, embedded Inter + JetBrains Mono typography with Direct2D Smooth AA,
+redesigned VoicePad popover and StatusBar, plus Routing Matrix and plugin
+window reopen fixes.
+
 ## 0.2.4 (2026-11-30)
 
 Pinned `Virtual Cable` strip on the left of the Inputs bank, `<none>` default

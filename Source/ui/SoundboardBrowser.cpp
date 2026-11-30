@@ -192,7 +192,7 @@ private:
                     safe->list.scrollToEnsureRowIsOnscreen (0);
                     safe->setStatus (safe->sounds.empty()
                         ? "No sounds found for " + desc + "."
-                        : juce::String ((int) safe->sounds.size()) + " sounds · " + desc + " · Page " + juce::String (safe->currentPage),
+                        : juce::String ((int) safe->sounds.size()) + juce::String::fromUTF8 (" sounds \xc2\xb7 ") + desc + juce::String::fromUTF8 (" \xc2\xb7 Page ") + juce::String (safe->currentPage),
                         safe->sounds.empty());
                     safe->updatePaginationControls();
                 });

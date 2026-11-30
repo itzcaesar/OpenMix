@@ -16,9 +16,28 @@ class BusView : public juce::Component
 {
 public:
     BusView (MixerEngine&, int index);
+    ~BusView() override;
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+
+    enum SectionBit : int
+    {
+        SecProcessing = 1 << 0,
+        SecInserts    = 1 << 1,
+        SecAnalyser   = 1 << 2,
+        SecLimiter    = 1 << 3,
+        SecLoudness   = 1 << 4
+    };
+
+    int getCollapsedMask() const noexcept { return collapsedMask; }
+    bool isSectionCollapsed (SectionBit s) const noexcept { return (collapsedMask & (int) s) != 0; }
+    void setCollapsedMask (int mask, bool notify = true);
+    void toggleSection (SectionBit s, bool allBuses = false);
+    int requiredBayTop() const;
 
     void refreshDevice();
     void refreshFromBus();
@@ -26,7 +45,7 @@ public:
 
     std::function<void()> onLayoutChanged;   // removed, or the monitor bus changed
 
-    void setBayTop (int y) { bayTop = y; }   // same fader-bay line as every other column
+    void setBayTop (int) {}
 
     // Column width limits; compact mode narrows them (Theme::isCompact()).
     // A bus gets about 3/4 of a strip's width (see ConsoleContent::resized).
@@ -59,6 +78,9 @@ private:
     StripKey muteButton { "M" }, monButton { "MON" };
     StripKey eqKey { "EQ" }, compKey { "Comp" }, padButton { "Voice pad" };
     InsertRack inserts;
+    int sectionAt (juce::Point<int>) const;
+    int collapsedMask = 0;
+    int hoveredSection = 0;
     bool inLayout = false;
     int bayTop = 0;
     FaderSection faderSection;

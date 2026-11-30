@@ -4,6 +4,72 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.5] - 2026-11-30
+
+### Added
+
+- **Built-in strip Reverb (`Rev`) & True-Peak Limiter (`Lim`):** two new
+  `PROCESSING` keys on every input strip (`8` keys total in a `2x4` grid:
+  `NR, Gate, EQ, Comp, DS, Duck, Rev, Lim`). Includes a stereo Freeverb-derived
+  room reverb (Room, Damping, Pre-delay `0–100 ms`, Stereo Width, Mix) and a
+  4x-oversampled per-strip true-peak limiter (Drive `0..24 dB`, Ceiling
+  `-24..-0.1 dBTP`, Release `10..500 ms`, live GR meter, 48-sample latency
+  compensation), persisted across sessions, scenes, strip presets, copy/paste,
+  and undo/redo.
+- **Built-in `Pitch Correction` insert plugin (`openmix://pitch-correction`):**
+  available at the top of **+ Add plugin** on every strip and bus. Uses
+  FFT-accelerated YIN pitch tracking (CMNDF thresholding, parabolic sub-sample
+  interpolation, 3-frame median outlier filtering, high-frequency sibilance/breath
+  gating) and epoch-tracked Catmull-Rom normalized TD-PSOLA synthesis with
+  16-cent note hysteresis, exponential Retune Speed (`0–400 ms`), Humanize
+  (`0–100%`) on sustained notes, Formant Preserve & Formant Shift
+  (`-12..+12 st`), Transpose (`-12..+12 st`), Vibrato, Robot mode, Low-latency
+  (`~26.7 ms` at `48 kHz`) and Full-range (`~42.7 ms` down to `48 Hz`) tracking
+  modes, 6 built-in presets, custom 12-note scale mask, and a `540x420` custom
+  editor with live detected/target note and cents meter.
+- **Collapsible console sections:** click any section header on strips (`INPUT`,
+  `PROCESSING`, `INSERT`, `SENDS`) or buses (`PROCESSING`, `INSERT`, `ANALYSER`,
+  `LIMITER`, `LOUDNESS`) to collapse or expand it (`Alt+click` toggles all
+  columns at once; also available in strip/bus `...` menus and **View > Console
+  sections**), with persistent state and amber active-summary indicators when
+  collapsed.
+- **6-tab Settings window & recording/metering options:** rebuilt Settings with
+  a sidebar (`General`, `Console & UI`, `Audio & Recording`, `Plugins`,
+  `Remote & MIDI`, `Updates & About`), live audio device summary card, **16-bit
+  / 24-bit / 32-bit IEEE float WAV** recording bit depth, custom recordings
+  folder picker, meter peak-hold ballistics (`Off`, `Standard 1.5s`, `Long 4s`,
+  `Infinite`), optional 10-second digital-silence input alert, and destructive
+  action confirmations.
+
+### Changed
+
+- **Typography, theme & console layout overhaul:** embedded **Inter** (Regular,
+  Medium, SemiBold, Bold) and **JetBrains Mono** (Regular, Medium) with smooth
+  symmetric Direct2D anti-aliasing (`Smooth AA` vs `Grid-fitted`) and a `System`
+  font fallback; refined rounded `4.5 px` controls (including rounded port/URL
+  text boxes), lamp glows, button variants, spectrum analyser dB/octave grid +
+  gradients, redesigned `324x376` **VoicePad** popover (**Reset** / **Reset
+  all** buttons and live axis readouts), upgraded **StatusBar** service chips &
+  audio capsule, and a dynamic per-column fader bay (`1520x968` default window)
+  that shows all 6 insert slots without scrolling while eliminating empty vertical
+  gaps.
+
+### Fixed
+
+- **Pitch Correction crash & generic editor fallback:** fixed early `setSize`
+  null-child access when opening `PitchCorrectionEditor` and notified
+  `AudioProcessor::editorBeingDeleted` in `PluginWindow` and
+  `~PitchCorrectionEditor` so reopening never falls back to
+  `juce::GenericAudioProcessorEditor`.
+- **Routing Matrix stack-overflow crash:** unified layout-key generation between
+  `RoutingPanel::rebuild()` and `RoutingPanel::sync()` to stop infinite
+  `rebuild <-> sync` recursion when opening the Routing Matrix, and guarded
+  single-instance window focus + theme updates.
+- **Console rendering & UTF-8 text fixes:** fixed raw UTF-8 middle-dot (`·`)
+  mojibake across status/settings/soundboard labels, fixed `SENDS` divider and
+  `0 dB` fader scale tick/hairline overlaps, and fixed GitHub repository URL in
+  Settings > Updates & About.
+
 ## [0.2.4] - 2026-11-30
 
 ### Added

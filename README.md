@@ -13,20 +13,25 @@ them up, and send a separate mix to your headphones, the stream and the call.
 
 ## Features
 
-- **Inputs:** up to 8 strips. Each takes a channel of your audio interface (ASIO, WASAPI or
-  DirectSound), any other Windows input, one app's audio, or everything an output device plays.
+- **Inputs:** up to 8 regular strips plus a dedicated **Virtual Cable** strip. Each strip takes a
+  channel of your audio interface (ASIO, WASAPI or DirectSound), any other Windows input, one
+  app's audio, or everything an output device plays.
 - **Voice processing on every strip & bus:** RNNoise and DeepFilterNet 3 noise removal, gate,
-  filters, 8-band EQ, compressor, de-esser, ducking, and a voice pad on strips; EQ, compressor,
-  voice pad, inserts and limiter on buses.
-- **VST3 plugins** on every strip and bus, with crash-safe scanning/probing, zero-IPC
-  in-process rendering across parallel audio workers by default, and optional worker-process
-  audio isolation in Settings.
+  filters, 8-band EQ, compressor, de-esser, ducking, stereo room reverb, true-peak strip limiter,
+  and a 4-mode voice pad on strips; EQ, compressor, voice pad, inserts and limiter on buses.
+- **Built-in Pitch Correction & VST3 plugins** on every strip and bus: studio-grade built-in
+  **Pitch Correction** (`openmix://pitch-correction`, FFT-YIN + TD-PSOLA with retune speed,
+  humanizer, formant preserve/shift, vibrato, robot mode and presets) alongside up to 6 VST3 slots
+  with crash-safe scanning/probing, zero-IPC in-process rendering across parallel audio workers by
+  default, and optional worker-process audio isolation in Settings.
 - **Outputs:** up to 8 buses (A1-A4 hardware, B1-B4 virtual) to any output, each with EQ,
   compressor, voice pad, plugins and a true-peak safety limiter. A routing matrix shows every send in one
   grid, plus mix-minus, automix, talkback and monitor controls.
-- **Creator tools:** multitrack recorder, replay buffer, 32-pad soundboard with built-in
-  Myinstants browser and local cache, spectrum, true peak, correlation and LUFS on every bus.
-- **Scenes and global hotkeys** that work while a game has focus.
+- **Creator tools:** multitrack 16/24/32-bit float WAV recorder, replay buffer, 32-pad soundboard
+  with built-in Myinstants browser and local cache, spectrum, true peak, correlation and LUFS on every bus.
+- **Collapsible desk, scenes & global hotkeys:** collapsible strip and bus sections that keep all
+  6 insert slots visible without scrolling, instant scene recall with crossfades, and global hotkeys
+  that work while a game has focus.
 - **Remote control & updates:** OSC, a tabbed phone/browser remote with LAN link & QR code,
   MIDI controllers, Stream Deck, and in-app release updates.
 
@@ -87,18 +92,19 @@ to `OpenMix.exe` and press F5.
 | `Source/app/` | Window, menus, session saving, settings, auto-updater, hotkeys, OSC/MIDI/phone remote |
 | `Source/engine/` | Parallel mixer engine, strips, plugin hosting (in-process & optional sandbox), device and app capture |
 | `Source/creator/` | Recorder, replay buffer, soundboard, Myinstants browser client |
-| `Source/dsp/` | Real-time DSP: filters, dynamics, limiter, loudness, noise removal |
-| `Source/ui/` | Theme, widgets, strip and bus views, panels |
+| `Source/dsp/` | Real-time DSP: filters, dynamics, reverb, pitch correction, true-peak limiter, loudness, noise removal |
+| `Source/ui/` | Embedded fonts, theme, widgets, collapsible strip and bus views, 6-tab settings & panels |
 | `tests/` | `CoreTests` (DSP, no JUCE) and `AppTests` (engine, sessions, remote), run by `ctest` |
 | `installer/` | Inno Setup installer and the signing script |
 | `docs/`, `website/` | Design notes, [code signing](docs/SIGNING.md), the [virtual driver plan](docs/VIRTUAL_DRIVER_PLAN.md), and the user guide source |
 
-**Releases:** push a version tag (`git tag v0.2.4`, `git push origin v0.2.4`). CI builds and
+**Releases:** push a version tag (`git tag v0.2.5`, `git push origin v0.2.5`). CI builds and
 tests the app and attaches the zip and installer to a GitHub release.
 
 ## License
 
 GNU AGPLv3 (see `LICENSE`). Built on JUCE (AGPLv3 option), with RNNoise v0.1.1
-(BSD-3-Clause, `Source/third_party/rnnoise/COPYING`) and DeepFilterNet `libDF` v0.5.6 (MIT or
-Apache-2.0, `external/DeepFilterNet/`). DeepFilterNet model weights are downloaded
+(BSD-3-Clause, `Source/third_party/rnnoise/COPYING`), DeepFilterNet `libDF` v0.5.6 (MIT or
+Apache-2.0, `external/DeepFilterNet/`), and embedded Inter and JetBrains Mono fonts
+(SIL Open Font License 1.1, `resources/fonts/`). DeepFilterNet model weights are downloaded
 separately and are not included in releases.

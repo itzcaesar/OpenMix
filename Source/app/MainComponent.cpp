@@ -150,6 +150,25 @@ void ConsoleContent::relayout()
     repaint();
 }
 
+int ConsoleContent::requiredBayTop() const
+{
+    int need = Theme::isCompact() ? 220 : 240;
+    for (int s = 0; s < kNumStrips; ++s)
+        if (engine.getStrip (s).active.load())
+            need = juce::jmax (need, strips[(size_t) s]->requiredBayTop());
+    for (int b = 0; b < kNumBuses; ++b)
+        if (engine.getBus (b).active.load())
+            need = juce::jmax (need, buses[(size_t) b]->requiredBayTop());
+    return need;
+}
+
+int ConsoleContent::minimumHeight() const
+{
+    const int minBay = Theme::isCompact() ? 168 : 184;
+    const int sb = soundboard.isVisible() ? SoundboardPanel::barHeight() + Theme::s2 : 0;
+    return 26 + requiredBayTop() + minBay + consolePad() + sb;
+}
+
 int ConsoleContent::minimumWidth() const
 {
     const bool hasVirtualStrip = engine.getStrip (kVirtualCableStrip).active.load();
@@ -245,7 +264,7 @@ void ConsoleContent::resized()
 
     // Section legends, with the add buttons at their right end. The pinned virtual-cable
     // strip sits on the far left with its own legend; Inputs + "+ Strip" sit to its right.
-    auto legends = r.removeFromTop (30);
+    auto legends = r.removeFromTop (26);
     auto allInputsLegend = legends.removeFromLeft (inputsW);
     virtualStripLegend = hasVirtualStrip ? allInputsLegend.removeFromLeft (virtualStripW) : juce::Rectangle<int>();
     if (inputGroupGap > 0)
@@ -264,10 +283,12 @@ void ConsoleContent::resized()
     virtualLegend = nB > 0 ? outputsLegend.withTrimmedLeft (aW + busGroupGap).withWidth (bW) : juce::Rectangle<int>();
     groupDividerTop = legends.getBottom();
 
-    // One fader bay for every column: faders, meters and mute rows line up across the desk,
-    // whatever sits above them.
-    const int bayHeight = juce::jlimit (250, 380, (int) (r.getHeight() * 0.44f));
-    const int bayTop = r.getHeight() - bayHeight;
+    // Fader bay rises right up to meet needTop (zero empty gap under INSERT at any window size),
+    // while shortening down to minBay as plugins 1..6 are added so all 6 slots stay visible.
+    const int minBay = Theme::isCompact() ? 168 : 184;
+    const int needTop = requiredBayTop();
+    const int bayHeight = juce::jmax (minBay, r.getHeight() - needTop);
+    const int bayTop = juce::jmax (120, r.getHeight() - bayHeight);
 
     // Pinned temporary virtual-cable strip on the far left, separated from regular inputs.
     inputGroupDividerX = 0;
@@ -319,171 +340,476 @@ void ConsoleContent::resized()
 //==============================================================================
 // StatusDisplay
 
+    namespace
+{
+    int textWidthPx (const juce::Font& f, const juce::String& s)
+    {
+        return (int) std::ceil (juce::GlyphArrangement::getStringWidth (f, s)) + 3;
+    }
+
+    juce::String compactDriverName (const juce::String& rawType)
+    {
+        if (rawType.containsIgnoreCase ("ASIO"))
+            return "ASIO";
+        if (rawType.containsIgnoreCase ("Exclusive"))
+            return "WASAPI EXCL";
+        if (rawType.containsIgnoreCase ("Windows Audio") || rawType.containsIgnoreCase ("WASAPI"))
+            return "WASAPI";
+        if (rawType.containsIgnoreCase ("DirectSound"))
+            return "DSOUND";
+        return rawType.toUpperCase();
+    }
+}
+
 StatusDisplay::StatusDisplay() : juce::Button ({})
 {
     makeClickable (*this);
     setWantsKeyboardFocus (true);
-    setTooltip ("Audio settings: driver (ASIO or Windows Audio), device, channels, sample rate and buffer size.");
+    setTooltip ("Audio settings: driver (ASIO or Windows Audio), output device, channels, sample rate and buffer size.");
+}
+
+void StatusDisplay::setAudioState (const State& s)
+{
+    if (audio.active == s.active
+        && audio.driverBadge == s.driverBadge
+        && audio.deviceName == s.deviceName
+        && audio.rateAndBuf == s.rateAndBuf
+        && audio.latency == s.latency
+        && audio.dropouts == s.dropouts)
+        return;
+
+    audio = s;
+    repaint();
+}
+
+int StatusDisplay::idealWidth (int maxWidth) const
+{
+    const auto badgeFont = Theme::ui (10.0f, true).withExtraKerningFactor (0.04f);
+    const auto nameFont  = Theme::ui (11.5f, true);
+    const auto monoFont  = Theme::mono (11.0f);
+
+    if (! audio.active)
+    {
+        const int w = 34 + textWidthPx (nameFont, juce::String::fromUTF8 ("No audio device \xc2\xb7 Setup..."));
+        return juce::jmin (maxWidth, juce::jmax (170, w));
+    }
+
+    int w = 22;   // outer horizontal padding + slack
+    if (audio.driverBadge.isNotEmpty())
+        w += textWidthPx (badgeFont, audio.driverBadge) + 14 + 8;
+
+    const int devW = juce::jmin (250, textWidthPx (nameFont, audio.deviceName));
+    w += devW;
+
+    if (audio.rateAndBuf.isNotEmpty())
+        w += 18 + textWidthPx (monoFont, audio.rateAndBuf);
+    if (audio.latency.isNotEmpty())
+        w += 18 + textWidthPx (monoFont, audio.latency);
+    if (audio.dropouts > 0)
+    {
+        const juce::String dropTxt = juce::String (audio.dropouts) + (audio.dropouts == 1 ? " xrun" : " xruns");
+        w += 14 + textWidthPx (monoFont, dropTxt) + 12;
+    }
+
+    return juce::jlimit (170, juce::jmax (170, maxWidth), w);
 }
 
 void StatusDisplay::paintButton (juce::Graphics& g, bool highlighted, bool down)
 {
     const auto& t = Theme::p();
+    const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
+    const float radius = 5.0f;
 
-    // Plain text like the rest of the status bar; hover shows that it opens Audio settings.
-    if (highlighted || down)
-    {
-        g.setColour (down ? t.raised.darker (0.1f) : t.raised);
-        g.fillRoundedRectangle (getLocalBounds().toFloat(), Theme::controlRadius);
-    }
+    auto fill = down ? t.selBg.darker (0.08f)
+              : highlighted ? (t.dark ? t.raised : t.selBg.darker (0.04f))
+                            : t.selBg;
+    g.setColour (fill);
+    g.fillRoundedRectangle (bounds, radius);
+
+    const auto edge = ! audio.active ? t.meterMid.withAlpha (0.65f)
+                                     : t.line.interpolatedWith (t.controlEdge, highlighted ? 0.78f : 0.35f);
+    g.setColour (edge);
+    g.drawRoundedRectangle (bounds, radius, 1.0f);
+
     if (hasKeyboardFocus (false))
-        Theme::drawFocusRing (g, getLocalBounds().toFloat());
+        Theme::drawFocusRing (g, bounds, radius);
 
-    auto area = getLocalBounds().reduced (Theme::s2, 0);
-    const auto nameFont = Theme::ui (11.5f, true), valueFont = Theme::mono (11.0f);
+    auto area = getLocalBounds().reduced (10, 0);
+    const auto badgeFont = Theme::ui (10.0f, true).withExtraKerningFactor (0.04f);
+    const auto nameFont  = Theme::ui (11.5f, true);
+    const auto monoFont  = Theme::mono (11.0f);
 
-    // Right-aligned, last segment first, so the device name is what gets cut on a narrow window.
-    for (int i = segments.size(); --i >= 0;)
+    if (! audio.active)
     {
-        const auto& seg = segments[i];
-        const auto& font = i == 0 ? nameFont : valueFont;
-        g.setFont (font);
-        const int natural = juce::GlyphArrangement::getStringWidthInt (font, seg);
-        const int w = juce::jmin (natural, area.getWidth());
-        if (w <= 0)
-            break;
-        g.setColour (i == 0 ? t.text : t.textDim);
-        g.drawText (seg, area.removeFromRight (w), juce::Justification::centredRight, true);
-
-        if (i > 0 && area.getWidth() > 30)
-        {
-            area.removeFromRight (Theme::s2);
-            g.setColour (t.line);
-            g.fillRect (area.getRight(), area.getCentreY() - 6, 1, 12);
-            area.removeFromRight (Theme::s2);
-        }
+        g.setColour (t.meterMid);
+        g.fillEllipse (area.removeFromLeft (9).withSizeKeepingCentre (6, 6).toFloat());
+        area.removeFromLeft (7);
+        g.setFont (nameFont);
+        g.setColour (t.text);
+        g.drawText (juce::String::fromUTF8 ("No audio device \xc2\xb7 Setup..."), area, juce::Justification::centredLeft, true);
+        return;
     }
+
+    // Left driver badge ("ASIO", "WASAPI")
+    if (audio.driverBadge.isNotEmpty() && area.getWidth() > 120)
+    {
+        const int bw = textWidthPx (badgeFont, audio.driverBadge) + 12;
+        auto badge = area.removeFromLeft (bw).withSizeKeepingCentre (bw, 17).toFloat();
+        g.setColour (t.dark ? t.raised.withAlpha (0.95f) : t.panel);
+        g.fillRoundedRectangle (badge, 3.5f);
+        g.setColour (t.textDim);
+        g.setFont (badgeFont);
+        g.drawText (audio.driverBadge, badge, juce::Justification::centred, false);
+        area.removeFromLeft (8);
+    }
+
+    auto drawRightSep = [&]
+    {
+        area.removeFromRight (8);
+        g.setColour (t.line);
+        g.fillRect (area.getRight(), area.getCentreY() - 6, 1, 12);
+        area.removeFromRight (8);
+    };
+
+    // Rightmost: dropout badge (shown only when > 0 so clean sessions stay uncluttered)
+    if (audio.dropouts > 0 && area.getWidth() > 130)
+    {
+        const juce::String dropTxt = juce::String (audio.dropouts) + (audio.dropouts == 1 ? " xrun" : " xruns");
+        const int dw = textWidthPx (monoFont, dropTxt) + 12;
+        auto pill = area.removeFromRight (dw).withSizeKeepingCentre (dw, 18).toFloat();
+        g.setColour (t.mute.withAlpha (0.18f));
+        g.fillRoundedRectangle (pill, 3.5f);
+        g.setColour (t.dark ? juce::Colour (0xffff8589) : t.mute);
+        g.setFont (monoFont);
+        g.drawText (dropTxt, pill, juce::Justification::centred, false);
+        area.removeFromRight (8);
+    }
+
+    // Latency
+    if (audio.latency.isNotEmpty() && area.getWidth() > 120)
+    {
+        const int lw = textWidthPx (monoFont, audio.latency);
+        g.setFont (monoFont);
+        g.setColour (t.textDim);
+        g.drawText (audio.latency, area.removeFromRight (lw), juce::Justification::centredRight, false);
+        drawRightSep();
+    }
+
+    // Sample rate & buffer
+    if (audio.rateAndBuf.isNotEmpty() && area.getWidth() > 140)
+    {
+        const int rw = textWidthPx (monoFont, audio.rateAndBuf);
+        g.setFont (monoFont);
+        g.setColour (t.textDim);
+        g.drawText (audio.rateAndBuf, area.removeFromRight (rw), juce::Justification::centredRight, false);
+        drawRightSep();
+    }
+
+    // Device name gets remaining space and truncates cleanly only if needed
+    const int naturalDevW = textWidthPx (nameFont, audio.deviceName);
+    g.setFont (nameFont);
+    g.setColour (t.text);
+    g.drawText (audio.deviceName, area, juce::Justification::centredLeft, area.getWidth() < naturalDevW);
 }
 
 //==============================================================================
 // StatusBar
 
+void StatusBar::setTelemetry (const Telemetry& next)
+{
+    if (telemetry.live == next.live
+        && telemetry.locked == next.locked
+        && telemetry.cpuPercent == next.cpuPercent
+        && telemetry.recBadge == next.recBadge
+        && telemetry.scanBadge == next.scanBadge
+        && telemetry.noteText == next.noteText)
+        return;
+
+    telemetry = next;
+    repaint();
+}
+
 void StatusBar::setServices (std::vector<Service> s)
 {
     const bool same = s.size() == services.size()
         && std::equal (s.begin(), s.end(), services.begin(), [] (const Service& a, const Service& b)
-                       { return a.name == b.name && a.detail == b.detail && a.running == b.running; });
+                       { return a.id == b.id && a.label == b.label && a.detail == b.detail && a.state == b.state; });
     if (same)
         return;
     services = std::move (s);
-    setTitle ("Status");
+    setTitle ("Status bar");
     repaint();
 }
 
 void StatusBar::paint (juce::Graphics& g)
 {
     const auto& t = Theme::p();
-    g.setColour (t.panel);
+    const auto barBg = t.dark ? juce::Colour (0xff1e1e23) : t.panel.darker (0.03f);
+    g.setColour (barBg);
     g.fillRect (getLocalBounds());
     g.setColour (t.line);
     g.fillRect (getLocalBounds().withHeight (1));
 
+    constexpr int pillH = 26;
+    constexpr float pillR = 5.0f;
     auto area = getLocalBounds().reduced (consolePad(), 0).withTrimmedRight (reservedRight);
+    livePillBounds = lockPillBounds = {};
 
-    // LIVE indicator: the audio device is running.
-    auto liveArea = area.removeFromLeft (74);
-    g.setColour (isLive ? t.meterLow : t.textFaint);
-    g.fillEllipse (liveArea.removeFromLeft (10).withSizeKeepingCentre (8, 8).toFloat());
-    liveArea.removeFromLeft (5);
-    g.setFont (Theme::ui (11.5f, true));
-    g.setColour (isLive ? t.text : t.textFaint);
-    g.drawText (isLive ? "LIVE" : "OFFLINE", liveArea, juce::Justification::centredLeft);
-
-    area.removeFromLeft (Theme::s3);
-    g.setColour (t.line);
-    g.fillRect (area.getX(), area.getCentreY() - 7, 1, 14);
-    area.removeFromLeft (Theme::s3);
-
-    // Right: one lamp per switched-on remote service, lit while it is listening.
-    serviceBounds.clear();
-    serviceBounds.resize (services.size());
+    // 1. Engine LIVE / OFFLINE pill (exact padding math so text never clips)
     {
-        const auto nameFont = Theme::ui (11.5f, true), detailFont = Theme::mono (11.0f);
+        const juce::String stateTxt = telemetry.live ? "LIVE" : "OFFLINE";
+        const auto font = Theme::ui (11.0f, true).withExtraKerningFactor (0.05f);
+        const int txtW = textWidthPx (font, stateTxt);
+        const int pillW = 10 + 8 + 6 + txtW + 12;
+        livePillBounds = area.removeFromLeft (pillW).withSizeKeepingCentre (pillW, pillH);
+        const auto pf = livePillBounds.toFloat().reduced (0.5f);
+        const auto stateCol = telemetry.live ? t.meterLow : t.meterMid;
+
+        g.setColour (stateCol.withAlpha (hoverLive ? 0.22f : 0.13f));
+        g.fillRoundedRectangle (pf, pillR);
+        g.setColour (stateCol.withAlpha (hoverLive ? 0.60f : 0.38f));
+        g.drawRoundedRectangle (pf, pillR, 1.0f);
+
+        auto inner = livePillBounds;
+        inner.removeFromLeft (10);
+        g.setColour (stateCol);
+        g.fillEllipse (inner.removeFromLeft (8).withSizeKeepingCentre (7, 7).toFloat());
+        inner.removeFromLeft (6);
+        inner.removeFromRight (8);
+        g.setFont (font);
+        g.setColour (telemetry.live ? t.text : stateCol);
+        g.drawText (stateTxt, inner, juce::Justification::centredLeft, false);
+    }
+
+    area.removeFromLeft (8);
+
+    // 2. Engine CPU load capsule (matching 26 px pill height)
+    if (telemetry.live && area.getWidth() > 140)
+    {
+        const auto lblFont = Theme::ui (10.5f, true).withExtraKerningFactor (0.04f);
+        const auto valFont = Theme::mono (11.0f);
+        const juce::String pctTxt = juce::String (juce::jlimit (0, 999, telemetry.cpuPercent)) + "%";
+        const int cpuLblW = textWidthPx (lblFont, "CPU");
+        const int pctW    = juce::jmax (30, textWidthPx (valFont, pctTxt));
+        constexpr int barW = 44;
+        const int cellW = 10 + cpuLblW + 8 + barW + 8 + pctW + 10;
+
+        auto cpuPill = area.removeFromLeft (cellW).withSizeKeepingCentre (cellW, pillH);
+        const auto cf = cpuPill.toFloat().reduced (0.5f);
+        g.setColour (t.selBg);
+        g.fillRoundedRectangle (cf, pillR);
+        g.setColour (t.line.interpolatedWith (t.controlEdge, 0.28f));
+        g.drawRoundedRectangle (cf, pillR, 1.0f);
+
+        auto inner = cpuPill;
+        inner.removeFromLeft (10);
+        g.setFont (lblFont);
+        g.setColour (t.textDim);
+        g.drawText ("CPU", inner.removeFromLeft (cpuLblW), juce::Justification::centredLeft, false);
+        inner.removeFromLeft (8);
+
+        auto barTrack = inner.removeFromLeft (barW).withSizeKeepingCentre (barW, 6).toFloat();
+        g.setColour (t.well);
+        g.fillRoundedRectangle (barTrack, 3.0f);
+        g.setColour (t.line);
+        g.drawRoundedRectangle (barTrack.reduced (0.5f), 3.0f, 1.0f);
+
+        const float frac = juce::jlimit (0.0f, 1.0f, (float) telemetry.cpuPercent / 100.0f);
+        if (frac > 0.01f)
+        {
+            const auto loadCol = telemetry.cpuPercent >= 85 ? t.meterHigh
+                               : telemetry.cpuPercent >= 65 ? t.meterMid
+                                                            : t.meterLow;
+            g.setColour (loadCol);
+            g.fillRoundedRectangle (barTrack.reduced (1.0f).withWidth (juce::jmax (2.5f, (barTrack.getWidth() - 2.0f) * frac)), 2.5f);
+        }
+
+        inner.removeFromLeft (8);
+        inner.removeFromRight (8);
+        g.setFont (valFont);
+        g.setColour (telemetry.cpuPercent >= 85 ? t.meterHigh : t.text);
+        g.drawText (pctTxt, inner, juce::Justification::centredLeft, false);
+
+        area.removeFromLeft (8);
+    }
+
+    // 3. Right side of StatusBar (just left of StatusDisplay): clickable Remote Service chips
+    serviceBounds.assign (services.size(), {});
+    if (! services.empty() && area.getWidth() > 140)
+    {
+        const auto nameFont   = Theme::ui (11.0f, true);
+        const auto detailFont = Theme::mono (10.5f);
+
+        if (reservedRight > 20)
+        {
+            g.setColour (t.line);
+            g.fillRect (area.getRight() + 7, area.getCentreY() - 8, 1, 16);
+        }
+
         for (int i = (int) services.size(); --i >= 0;)
         {
             const auto& s = services[(size_t) i];
-            const int nameW = juce::GlyphArrangement::getStringWidthInt (nameFont, s.name);
-            const int detailW = juce::jmin (160, juce::GlyphArrangement::getStringWidthInt (detailFont, s.detail));
-            const int w = 10 + 5 + nameW + 6 + detailW;
-            if (w > area.getWidth() - 120)
-                break;   // the left side keeps room for the engine readout
+            const int nw = textWidthPx (nameFont, s.label);
+            const int fullDw = s.detail.isNotEmpty() ? textWidthPx (detailFont, s.detail) : 0;
+            const int dw = juce::jmin (140, fullDw);
+            const int chipW = 10 + 7 + 6 + nw + (dw > 0 ? 6 + dw : 0) + 11;
+            if (chipW > area.getWidth() - 90)
+                break;
 
-            auto cell = area.removeFromRight (w);
-            serviceBounds[(size_t) i] = cell;
-            area.removeFromRight (Theme::s4);
-            g.setColour (s.running ? t.meterLow : t.mute);
-            g.fillEllipse (cell.removeFromLeft (10).withSizeKeepingCentre (7, 7).toFloat());
-            cell.removeFromLeft (5);
+            auto chip = area.removeFromRight (chipW).withSizeKeepingCentre (chipW, pillH);
+            serviceBounds[(size_t) i] = chip;
+            area.removeFromRight (8);
+
+            const bool hot = (hoveredService == i);
+            const auto cf = chip.toFloat().reduced (0.5f);
+            g.setColour (hot ? (t.dark ? t.raised : t.selBg.darker (0.04f)) : t.selBg);
+            g.fillRoundedRectangle (cf, pillR);
+            g.setColour (t.line.interpolatedWith (t.controlEdge, hot ? 0.75f : 0.32f));
+            g.drawRoundedRectangle (cf, pillR, 1.0f);
+
+            const auto dotCol = s.state == ServiceState::Running ? t.meterLow
+                              : s.state == ServiceState::Error   ? t.mute
+                                                                 : t.meterMid;
+            auto inner = chip;
+            inner.removeFromLeft (10);
+            g.setColour (dotCol);
+            g.fillEllipse (inner.removeFromLeft (7).withSizeKeepingCentre (6, 6).toFloat());
+            inner.removeFromLeft (6);
+
             g.setFont (nameFont);
             g.setColour (t.text);
-            g.drawText (s.name, cell.removeFromLeft (nameW), juce::Justification::centredLeft);
-            cell.removeFromLeft (6);
-            g.setFont (detailFont);
-            g.setColour (t.textDim);
-            g.drawText (s.detail, cell, juce::Justification::centredLeft, true);
+            g.drawText (s.label, inner.removeFromLeft (nw), juce::Justification::centredLeft, false);
+
+            if (dw > 0)
+            {
+                inner.removeFromLeft (6);
+                inner.removeFromRight (9);
+                g.setFont (detailFont);
+                g.setColour (s.state == ServiceState::Error ? (t.dark ? juce::Colour (0xffff8589) : t.mute) : t.textDim);
+                g.drawText (s.detail, inner, juce::Justification::centredLeft, dw < fullDw);
+            }
         }
     }
 
-    const auto font = Theme::mono (12.0f);
-    g.setFont (font);
-    for (int i = 0; i < segments.size(); ++i)
+    // 4. Optional status badges (LOCKED, REC, Plugin Scan, Toast Note) with exact padding so full text fits
+    auto drawBadge = [&] (const juce::String& text, juce::Colour accentCol, bool monoText = false,
+                          juce::Rectangle<int>* outBounds = nullptr, bool hovered = false)
     {
-        const auto& seg = segments[i];
-        const bool isFirst = i == 0;
-        const int natural = juce::GlyphArrangement::getStringWidthInt (font, seg);
-        const int w = isFirst ? juce::jmin (natural, area.getWidth()) : natural;
-        if (w > area.getWidth() || w <= 0)
-            break;
+        if (text.isEmpty() || area.getWidth() < 80)
+            return;
+        const auto f = monoText ? Theme::mono (11.0f) : Theme::ui (11.0f, true);
+        const int txtW = textWidthPx (f, text);
+        const int naturalW = 10 + 7 + 6 + txtW + 12;
+        const int w = juce::jmin (naturalW, area.getWidth());
+        auto pill = area.removeFromLeft (w).withSizeKeepingCentre (w, pillH);
+        if (outBounds != nullptr)
+            *outBounds = pill;
+        area.removeFromLeft (8);
 
-        g.setColour (isFirst ? t.text : t.textDim);
-        g.drawText (seg, area.removeFromLeft (w), juce::Justification::centredLeft, true);
+        const auto pf = pill.toFloat().reduced (0.5f);
+        g.setColour (accentCol.withAlpha (hovered ? 0.22f : 0.14f));
+        g.fillRoundedRectangle (pf, pillR);
+        g.setColour (accentCol.withAlpha (hovered ? 0.65f : 0.42f));
+        g.drawRoundedRectangle (pf, pillR, 1.0f);
 
-        if (i < segments.size() - 1 && area.getWidth() > 30)
-        {
-            area.removeFromLeft (Theme::s3);
-            g.setColour (t.line);
-            g.fillRect (area.getX(), area.getCentreY() - 7, 1, 14);
-            area.removeFromLeft (Theme::s3);
-        }
+        auto inner = pill;
+        inner.removeFromLeft (10);
+        g.setColour (accentCol);
+        g.fillEllipse (inner.removeFromLeft (7).withSizeKeepingCentre (6, 6).toFloat());
+        inner.removeFromLeft (6);
+        inner.removeFromRight (9);
+        g.setFont (f);
+        g.setColour (t.text);
+        g.drawText (text, inner, juce::Justification::centredLeft, w < naturalW);
+    };
+
+    if (telemetry.locked)
+        drawBadge ("LOCKED", t.accent, false, &lockPillBounds, hoverLock);
+    if (telemetry.recBadge.isNotEmpty())
+        drawBadge (telemetry.recBadge, t.mute, true);
+    if (telemetry.scanBadge.isNotEmpty())
+        drawBadge (telemetry.scanBadge, t.accent, false);
+
+    if (telemetry.noteText.isNotEmpty() && area.getWidth() > 90)
+    {
+        const auto noteFont = Theme::ui (11.5f);
+        const int txtW = textWidthPx (noteFont, telemetry.noteText);
+        const int naturalW = 11 + 6 + 7 + txtW + 14;
+        const int w = juce::jmin (naturalW, area.getWidth());
+        auto pill = area.removeFromLeft (w).withSizeKeepingCentre (w, pillH);
+        const auto pf = pill.toFloat().reduced (0.5f);
+        g.setColour (t.selBg);
+        g.fillRoundedRectangle (pf, pillR);
+        g.setColour (t.accent.withAlpha (0.58f));
+        g.drawRoundedRectangle (pf, pillR, 1.0f);
+
+        auto inner = pill;
+        inner.removeFromLeft (11);
+        g.setColour (t.accent);
+        g.fillEllipse (inner.removeFromLeft (6).withSizeKeepingCentre (6, 6).toFloat());
+        inner.removeFromLeft (7);
+        inner.removeFromRight (10);
+        g.setFont (noteFont);
+        g.setColour (t.text);
+        g.drawText (telemetry.noteText, inner, juce::Justification::centredLeft, w < naturalW);
     }
 }
 
 int StatusBar::hitTestService (juce::Point<int> p) const
 {
     for (int i = 0; i < (int) serviceBounds.size() && i < (int) services.size(); ++i)
-        if (serviceBounds[(size_t) i].expanded (4, 4).contains (p))
+        if (! serviceBounds[(size_t) i].isEmpty() && serviceBounds[(size_t) i].expanded (2, 3).contains (p))
             return i;
     return -1;
 }
 
 void StatusBar::mouseMove (const juce::MouseEvent& e)
 {
-    const int idx = hitTestService (e.getPosition());
-    setMouseCursor (idx >= 0 && services[(size_t) idx].name == "Phone"
+    const auto pos = e.getPosition();
+    const int nextSvc = hitTestService (pos);
+    const bool nextLive = ! livePillBounds.isEmpty() && livePillBounds.expanded (2, 3).contains (pos);
+    const bool nextLock = ! lockPillBounds.isEmpty() && lockPillBounds.expanded (2, 3).contains (pos);
+
+    if (nextSvc != hoveredService || nextLive != hoverLive || nextLock != hoverLock)
+    {
+        hoveredService = nextSvc;
+        hoverLive = nextLive;
+        hoverLock = nextLock;
+        repaint();
+    }
+
+    setMouseCursor ((hoveredService >= 0 || hoverLive || hoverLock)
                         ? juce::MouseCursor::PointingHandCursor
                         : juce::MouseCursor::NormalCursor);
 }
 
 void StatusBar::mouseExit (const juce::MouseEvent&)
 {
+    if (hoveredService >= 0 || hoverLive || hoverLock)
+    {
+        hoveredService = -1;
+        hoverLive = hoverLock = false;
+        repaint();
+    }
     setMouseCursor (juce::MouseCursor::NormalCursor);
 }
 
 void StatusBar::mouseUp (const juce::MouseEvent& e)
 {
-    const int idx = hitTestService (e.getPosition());
+    const auto pos = e.getPosition();
+    if (! livePillBounds.isEmpty() && livePillBounds.expanded (2, 3).contains (pos))
+    {
+        if (onEngineClicked) onEngineClicked();
+        return;
+    }
+    if (! lockPillBounds.isEmpty() && lockPillBounds.expanded (2, 3).contains (pos))
+    {
+        if (onLockClicked) onLockClicked();
+        return;
+    }
+    const int idx = hitTestService (pos);
     if (idx >= 0 && onServiceClicked)
-        onServiceClicked (services[(size_t) idx].name);
+        onServiceClicked (services[(size_t) idx].id, serviceBounds[(size_t) idx]);
 }
 
 //==============================================================================
@@ -497,8 +823,10 @@ MainComponent::MainComponent()
     if (session != nullptr)
         Theme::setDark (session->getStringAttribute ("theme", "dark") != "light");
 
-    // Appearance preferences (AppSettings): compact density.
+    // Appearance & typography preferences (AppSettings).
     Theme::setCompact (AppSettings::get().compactMode());
+    Fonts::setModernFontEnabled (AppSettings::get().modernFont());
+    Fonts::setSmoothAntiAliasing (AppSettings::get().smoothFontAA());
     applyTheme();
 
     engine.setPluginSandboxEnabled (AppSettings::get().pluginSandboxEnabled());
@@ -561,10 +889,28 @@ MainComponent::MainComponent()
 
     statusDisplay.onClick = [this] { showAudioSettings(); };
     addAndMakeVisible (statusDisplay);
-    statusBar.onServiceClicked = [this] (const juce::String& name)
+    statusBar.onEngineClicked = [this] { showAudioSettings(); };
+    statusBar.onLockClicked = [this]
     {
-        if (name == "Phone")
-            showPhoneRemote (&statusBar);
+        AppSettings::get().setLockControls (false);
+        applyLock();
+        showNote ("Controls unlocked");
+    };
+    statusBar.onServiceClicked = [this] (const juce::String& id, juce::Rectangle<int> chipBounds)
+    {
+        if (id == "Phone")
+        {
+            const int port = remoteServer.isRunning() ? remoteServer.getPort() : AppSettings::get().wsPort();
+            const auto urls = RemoteServer::getReachableUrls (port);
+            auto panel = std::make_unique<PhoneRemotePanel> (
+                urls, remoteServer.isRunning(), port,
+                [this] { showSettings (SettingsPanel::Tab::Remote); });
+            juce::CallOutBox::launchAsynchronously (std::move (panel), getLocalArea (&statusBar, chipBounds), this);
+        }
+        else
+        {
+            showSettings (SettingsPanel::Tab::Remote);
+        }
     };
 
     // Window buttons (the header is the window's title bar).
@@ -574,10 +920,10 @@ MainComponent::MainComponent()
     for (auto* d : { &minimiseDot, &maximiseDot, &closeDot })
         addAndMakeVisible (*d);
 
-    // Menu bar: Mixer / View / Setup, flat text buttons that open menus.
+    // Menu bar: Mixer / View / Setup, framed toolbar menu pills with chevrons.
     for (auto* b : { &mixerMenuButton, &viewMenuButton, &setupMenuButton })
     {
-        b->getProperties().set ("flat", true);
+        b->getProperties().set ("menubar", true);
         makeClickable (*b);
         addAndMakeVisible (*b);
     }
@@ -610,7 +956,7 @@ MainComponent::MainComponent()
 
 
     fixButton.onClick = [this] { showAudioSettings(); };
-    makeClickable (fixButton);
+    makeButtonVariant (fixButton, "primary");
     addChildComponent (fixButton);
 
     console = std::make_unique<ConsoleContent> (engine);
@@ -739,7 +1085,7 @@ MainComponent::MainComponent()
     changeListenerCallback (&engine.getDeviceManager());
     startTimerHz (30);
 
-    setSize (1320, 880);
+    setSize (1520, 968);
 }
 
 MainComponent::~MainComponent()
@@ -778,6 +1124,19 @@ void MainComponent::applyTheme()
         soundboardBrowserWindow->setBackgroundColour (Theme::p().window);
         soundboardBrowserWindow->sendLookAndFeelChange();
         soundboardBrowserWindow->repaint();
+    }
+
+    for (auto* ref : { settingsPanelRef.getComponent(), routingPanelRef.getComponent() })
+    {
+        if (ref != nullptr)
+        {
+            if (auto* dlg = ref->findParentComponentOfClass<juce::DialogWindow>())
+            {
+                dlg->setBackgroundColour (Theme::p().window);
+                dlg->sendLookAndFeelChange();
+                dlg->repaint();
+            }
+        }
     }
 
     sendLookAndFeelChange();
@@ -1349,20 +1708,60 @@ void MainComponent::showAudioSettings()
     o.launchAsync();
 }
 
-void MainComponent::showSettings()
+void MainComponent::showSettings (SettingsPanel::Tab initialTab)
 {
-    auto* panel = new SettingsPanel (
-        engine, [this] { toggleTheme(); }, [this] { applyRemote(); }, [this] { showHotkeys(); }, &midiControl,
-        // Accent or compact changed: repaint everything and re-run the layout.
-        [this] { applyTheme(); resized(); },
-        [this] { updater.checkInBackground (true); },
-        [this] { showUpdateDialog(); },
-        latestUpdate.isValid(), latestUpdate.version);
+    if (auto* existing = settingsPanelRef.getComponent())
+    {
+        if (auto* sp = dynamic_cast<SettingsPanel*> (existing))
+            sp->selectTab (initialTab);
+        if (auto* dlg = existing->findParentComponentOfClass<juce::DialogWindow>())
+            dlg->toFront (true);
+        return;
+    }
+
+    SettingsPanel::Callbacks callbacks;
+    callbacks.applyTheme = [this]
+    {
+        applyTheme();
+        Session::save (engine);
+    };
+    callbacks.appearanceChanged = [this]
+    {
+        if (auto* w = window())
+            w->setAlwaysOnTop (AppSettings::get().alwaysOnTop());
+        applyLock();
+        setSoundboardShown (AppSettings::get().soundboardShown());
+        applyTheme();
+        resized();
+        updateStatus();
+    };
+    callbacks.remoteChanged = [this]
+    {
+        applyRemote();
+        updateStatus();
+    };
+    callbacks.recordingChanged = [this]
+    {
+        applyReplaySettings();
+        updateRecordButton();
+    };
+    callbacks.openAudioSettings  = [this] { showAudioSettings(); };
+    callbacks.restartAudioEngine = [this] { restartAudioEngine (true); };
+    callbacks.openHotkeys        = [this] { showHotkeys(); };
+    callbacks.openRouting        = [this] { showRouting(); };
+    callbacks.importSession      = [this] { loadSettings(); };
+    callbacks.exportSession      = [this] { saveSettings(); };
+    callbacks.resetSession       = [this] { resetSettings(); };
+    callbacks.checkUpdatesNow    = [this] { updater.checkInBackground (true); };
+    callbacks.openUpdater        = [this] { showUpdateDialog(); };
+
+    auto* panel = new SettingsPanel (engine, std::move (callbacks), &midiControl,
+                                     latestUpdate.isValid(), latestUpdate.version, initialTab);
     settingsPanelRef = panel;
-    // Fits inside the main window (it scrolls only when the window is smaller than the panel).
-    const auto inside = getScreenBounds().reduced (24, 40);
-    panel->setSize (juce::jmin (SettingsPanel::preferredWidth, inside.getWidth()),
-                    juce::jmin (panel->getHeight(), inside.getHeight() - 30));
+
+    const auto inside = getScreenBounds().reduced (24, 36);
+    panel->setSize (juce::jmin (SettingsPanel::preferredWidth, juce::jmax (700, inside.getWidth())),
+                    juce::jmin (SettingsPanel::preferredHeight, juce::jmax (460, inside.getHeight() - 28)));
 
     juce::DialogWindow::LaunchOptions o;
     o.content.setOwned (panel);
@@ -1381,7 +1780,7 @@ void MainComponent::showPhoneRemote (juce::Component* anchor)
     const auto urls = RemoteServer::getReachableUrls (port);
     auto panel = std::make_unique<PhoneRemotePanel> (
         urls, remoteServer.isRunning(), port,
-        [this] { showSettings(); });
+        [this] { showSettings (SettingsPanel::Tab::Remote); });
 
     const auto targetBounds = anchor != nullptr
         ? getLocalArea (anchor, anchor->getLocalBounds().withLeft (juce::jmax (0, anchor->getWidth() - 180)))
@@ -1442,6 +1841,7 @@ void MainComponent::updateStatus()
 {
     statusSegments.clearQuick();
     auto& dm = engine.getDeviceManager();
+    StatusDisplay::State audioState;
 
     if (auto* device = dm.getCurrentAudioDevice())
     {
@@ -1450,20 +1850,23 @@ void MainComponent::updateStatus()
         const double latencyMs = sr > 0 ? 1000.0 * (bs + device->getInputLatencyInSamples() + device->getOutputLatencyInSamples()) / sr : 0.0;
         const int dropouts = juce::jmax (0, device->getXRunCount()) + engine.getLinkDropouts();
 
-        // The header readout is the audio device's own numbers; CPU lives in the bottom bar
-        // (the engine's measurement), so the two never show different CPU figures.
-        statusSegments.add (device->getTypeName() + "  " + device->getName());
-        statusSegments.add (juce::String (sr / 1000.0, 1) + " kHz / " + juce::String (bs) + " smp");
-        statusSegments.add (juce::String (latencyMs, 1) + " ms");
+        audioState.active      = true;
+        audioState.driverBadge = compactDriverName (device->getTypeName());
+        audioState.deviceName  = device->getName();
+        audioState.rateAndBuf  = juce::String (sr / 1000.0, std::fmod (sr, 1000.0) == 0.0 ? 0 : 1) + " kHz / " + juce::String (bs);
+        audioState.latency     = juce::String (latencyMs, 1) + " ms";
+        audioState.dropouts    = dropouts;
+
+        statusSegments.add (device->getTypeName() + " " + device->getName());
+        statusSegments.add (audioState.rateAndBuf);
+        statusSegments.add (audioState.latency);
         statusSegments.add (juce::String (dropouts) + (dropouts == 1 ? " dropout" : " dropouts"));
     }
     else
     {
-        statusSegments.add ("No audio device. Open Audio settings to choose one.");
+        audioState.active = false;
+        statusSegments.add ("No audio device. Click to open Audio settings.");
     }
-
-    if (note.isNotEmpty() && juce::Time::getMillisecondCounter() < noteUntilMs)
-        statusSegments.insert (0, note);
 
     const bool split = engine.mainDeviceHasSplitClocks();
     if (split != showBanner)
@@ -1473,37 +1876,83 @@ void MainComponent::updateStatus()
         resized();
     }
 
-    statusDisplay.setSegments (statusSegments);
+    statusDisplay.setAudioState (audioState);
     statusDisplay.setTitle ("Audio settings. " + statusSegments.joinIntoString (", "));
+    statusDisplay.setTooltip ("Click to configure audio driver, device, sample rate and buffer.\n"
+                              + statusSegments.joinIntoString (juce::String::fromUTF8 ("  \xc2\xb7  ")));
     repaint (bannerArea);
 
-    // Bottom status bar: LIVE, the engine's CPU, background work, and which remote-control
-    // services are listening (the device itself is in the header readout).
-    juce::StringArray bottom;
-    const bool live = dm.getCurrentAudioDevice() != nullptr;
-    statusBar.setLive (live);
-    bottom.add (live ? "Engine CPU " + juce::String (juce::roundToInt (engine.getCpuUsagePercent())) + "%"
-                     : juce::String ("No audio device. Click the readout in the header to choose one."));
+    auto& settings = AppSettings::get();
+    StatusBar::Telemetry tel;
+    tel.live = audioState.active;
+    tel.locked = settings.lockControls();
+    tel.cpuPercent = audioState.active ? juce::roundToInt (engine.getCpuUsagePercent()) : 0;
+
+    if (engine.getRecorder().isRecording())
+    {
+        const int elapsed = (int) engine.getRecorder().getElapsedSeconds();
+        tel.recBadge = "REC " + juce::String (elapsed / 60).paddedLeft ('0', 2) + ":"
+                     + juce::String (elapsed % 60).paddedLeft ('0', 2);
+    }
 
     auto& scanner = engine.getScanner();
     if (scanner.isScanning() && scanner.getNumToScan() > 0)
-        bottom.add ("Scanning plugins " + juce::String (scanner.getNumDone()) + " of " + juce::String (scanner.getNumToScan()));
-    if (engine.getRecorder().isRecording())
-        bottom.add ("Recording " + juce::String ((int) engine.getRecorder().getElapsedSeconds() / 60) + ":"
-                    + juce::String ((int) engine.getRecorder().getElapsedSeconds() % 60).paddedLeft ('0', 2));
-    statusBar.setSegments (bottom);
+        tel.scanBadge = "Scan " + juce::String (scanner.getNumDone()) + "/" + juce::String (scanner.getNumToScan());
 
-    auto& settings = AppSettings::get();
+    if (note.isNotEmpty() && juce::Time::getMillisecondCounter() < noteUntilMs)
+        tel.noteText = note;
+
+    statusBar.setTelemetry (tel);
+
     std::vector<StatusBar::Service> services;
     if (settings.oscEnabled())
-        services.push_back ({ "OSC", osc.isRunning() ? "UDP " + juce::String (osc.getPort()) : juce::String ("port in use"), osc.isRunning() });
+    {
+        services.push_back ({
+            "OSC", "OSC",
+            osc.isRunning() ? ":" + juce::String (osc.getPort()) : juce::String ("Port busy"),
+            osc.isRunning() ? StatusBar::ServiceState::Running : StatusBar::ServiceState::Error
+        });
+    }
     if (settings.wsEnabled())
-        services.push_back ({ "Phone", remoteServer.isRunning() ? "TCP " + juce::String (remoteServer.getPort()) : juce::String ("port in use"),
-                              remoteServer.isRunning() });
+    {
+        services.push_back ({
+            "Phone", "Web",
+            remoteServer.isRunning() ? ":" + juce::String (remoteServer.getPort()) : juce::String ("Port busy"),
+            remoteServer.isRunning() ? StatusBar::ServiceState::Running : StatusBar::ServiceState::Error
+        });
+    }
     if (settings.midiEnabled())
-        services.push_back ({ "MIDI", midiControl.isRunning() ? midiControl.getDeviceName() : juce::String ("not connected"),
-                              midiControl.isRunning() });
+    {
+        services.push_back ({
+            "MIDI", "MIDI",
+            midiControl.isRunning() ? midiControl.getDeviceName() : juce::String ("Standby"),
+            midiControl.isRunning() ? StatusBar::ServiceState::Running : StatusBar::ServiceState::Standby
+        });
+    }
     statusBar.setServices (std::move (services));
+
+    // Keep the audio capsule width matched to its exact content so there's never an awkward gap or collision.
+    if (! statusBar.getBounds().isEmpty())
+    {
+        auto bar = statusBar.getBounds();
+        const int maxRight = juce::jmin (580, bar.getWidth() * 50 / 100);
+        const int pillW = statusDisplay.idealWidth (maxRight);
+        const bool showAudioPill = bar.getWidth() > 380;
+        statusDisplay.setVisible (showAudioPill);
+        if (showAudioPill)
+        {
+            const auto target = bar.withLeft (bar.getRight() - consolePad() - pillW)
+                                   .withRight (bar.getRight() - consolePad())
+                                   .withSizeKeepingCentre (pillW, 26);
+            if (statusDisplay.getBounds() != target)
+                statusDisplay.setBounds (target);
+            statusBar.setReservedRight (pillW + 16);
+        }
+        else
+        {
+            statusBar.setReservedRight (0);
+        }
+    }
 }
 
 namespace
@@ -1601,6 +2050,16 @@ uint64_t fastMixHash (const MixerEngine& engine) noexcept
         hashCombine (h, (uint64_t) st.fx.duckSource.load());
         hashFloat (h, st.fx.duckDepthDb.load());
         hashFloat (h, st.fx.duckThresholdDb.load());
+        hashCombine (h, (uint64_t) st.fx.reverbOn.load());
+        hashFloat (h, st.fx.reverbRoom.load());
+        hashFloat (h, st.fx.reverbDamp.load());
+        hashFloat (h, st.fx.reverbPreDelayMs.load());
+        hashFloat (h, st.fx.reverbWidth.load());
+        hashFloat (h, st.fx.reverbMix.load());
+        hashCombine (h, (uint64_t) st.fx.limiterOn.load());
+        hashFloat (h, st.fx.limiterDriveDb.load());
+        hashFloat (h, st.fx.limiterCeilingDb.load());
+        hashFloat (h, st.fx.limiterReleaseMs.load());
     }
 
     for (int b = 0; b < kNumBuses; ++b)
@@ -1678,22 +2137,29 @@ void MainComponent::timerCallback()
 
     // A mic or device input that gives digital silence for 10 s is unplugged, muted at the
     // device or blocked by Windows privacy. Quiet rooms still have a noise floor above this.
-    for (int s = 0; s < kNumStrips; ++s)
+    if (! AppSettings::get().silenceAlertEnabled())
     {
-        auto& strip = engine.getStrip (s);
-        const int src = strip.sourceType.load();
-        const float peak = strip.inputPeak.exchange (-1.0f);
-        auto& silent = silentTicks[(size_t) s];
-        const bool hardware = src == (int) SourceType::Main || src == (int) SourceType::Device;
-        if (! strip.active.load() || strip.mute.load() || ! hardware || peak < 0.0f || peak > 1.0e-5f)
+        silentTicks.fill (0);
+    }
+    else
+    {
+        for (int s = 0; s < kNumStrips; ++s)
         {
-            silent = 0;
-            continue;
+            auto& strip = engine.getStrip (s);
+            const int src = strip.sourceType.load();
+            const float peak = strip.inputPeak.exchange (-1.0f);
+            auto& silent = silentTicks[(size_t) s];
+            const bool hardware = src == (int) SourceType::Main || src == (int) SourceType::Device;
+            if (! strip.active.load() || strip.mute.load() || ! hardware || peak < 0.0f || peak > 1.0e-5f)
+            {
+                silent = 0;
+                continue;
+            }
+            if (++silent == 300)
+                showNote (engine.getStripName (s)
+                          + " has had no signal for 10 seconds. Check the cable, the device's mute switch"
+                            " or Windows microphone privacy.");
         }
-        if (++silent == 300)
-            showNote (engine.getStripName (s)
-                      + " has had no signal for 10 seconds. Check the cable, the device's mute switch"
-                        " or Windows microphone privacy.");
     }
 
     // Undo history: a new step whenever the mix changed, but not mid-drag.
@@ -1781,14 +2247,17 @@ void MainComponent::paint (juce::Graphics& g)
     g.setColour (t.line);
     g.fillRect (headerArea.withTop (headerArea.getBottom() - 1));
 
-    // App icon + name
-    auto brand = headerArea.reduced (consolePad(), 0).removeFromLeft (110);
+    // App icon + name + clean vertical divider before Mixer / View / Setup
+    auto brand = headerArea.reduced (consolePad(), 0).removeFromLeft (114);
     static const auto icon = TrayIcon::makeIcon (48);
     g.drawImage (icon, brand.removeFromLeft (24).withSizeKeepingCentre (24, 24).toFloat(), juce::RectanglePlacement::centred);
     brand.removeFromLeft (Theme::s2);
     g.setColour (t.text);
-    g.setFont (Theme::ui (16.0f, true));
-    g.drawText ("OpenMix", brand, juce::Justification::centredLeft);
+    g.setFont (Theme::ui (15.5f, true));
+    g.drawText ("OpenMix", brand, juce::Justification::centredLeft, false);
+
+    g.setColour (t.line);
+    g.fillRect (consolePad() + 114, headerArea.getCentreY() - 10, 1, 20);
 
     // Divider between the transport group (record, replay) and the window tools.
     if (transportDividerX > 0)
@@ -2517,7 +2986,15 @@ void MainComponent::undoMix (bool redo)
 
 void MainComponent::showRouting()
 {
+    if (auto* existing = routingPanelRef.getComponent())
+    {
+        if (auto* dlg = existing->findParentComponentOfClass<juce::DialogWindow>())
+            dlg->toFront (true);
+        return;
+    }
+
     auto* panel = new RoutingPanel (engine);
+    routingPanelRef = panel;
     const auto inside = getScreenBounds().reduced (24, 40);
     panel->setSize (juce::jmin (juce::jmax (420, panel->preferredWidth()), inside.getWidth()),
                     juce::jmin (panel->preferredHeight(), inside.getHeight() - 30));
@@ -2575,6 +3052,41 @@ void MainComponent::showViewMenu()
         resized();
     });
     menu.addItem ("Dark theme", true, Theme::isDark(), [this] { toggleTheme(); });
+    menu.addSeparator();
+    {
+        juce::PopupMenu secs;
+        secs.addItem ("Expand all sections", [this]
+        {
+            for (auto& s : console->strips) s->setCollapsedMask (0, false);
+            for (auto& b : console->buses)  b->setCollapsedMask (0, false);
+            console->relayout();
+        });
+        secs.addSeparator();
+        secs.addItem ("Collapse all Processing", [this]
+        {
+            for (auto& s : console->strips) s->setCollapsedMask (s->getCollapsedMask() | StripView::SecProcessing, false);
+            for (auto& b : console->buses)  b->setCollapsedMask (b->getCollapsedMask() | BusView::SecProcessing, false);
+            console->relayout();
+        });
+        secs.addItem ("Collapse all Inserts", [this]
+        {
+            for (auto& s : console->strips) s->setCollapsedMask (s->getCollapsedMask() | StripView::SecInserts, false);
+            for (auto& b : console->buses)  b->setCollapsedMask (b->getCollapsedMask() | BusView::SecInserts, false);
+            console->relayout();
+        });
+        secs.addItem ("Collapse all Strip Sends", [this]
+        {
+            for (auto& s : console->strips) s->setCollapsedMask (s->getCollapsedMask() | StripView::SecSends, false);
+            console->relayout();
+        });
+        secs.addItem ("Collapse all Bus Analysers & Loudness", [this]
+        {
+            for (auto& b : console->buses)
+                b->setCollapsedMask (b->getCollapsedMask() | BusView::SecAnalyser | BusView::SecLoudness, false);
+            console->relayout();
+        });
+        menu.addSubMenu ("Console sections", secs);
+    }
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (viewMenuButton));
 }
 
@@ -2832,17 +3344,18 @@ void MainComponent::resized()
 
     // Menu bar, left to right: name | Mixer View Setup | scene stepper (centre) |
     // Record, its options, Replay, Soundboard, update (right).
-    headerArea = r.removeFromTop (38);
+    headerArea = r.removeFromTop (44);
     auto header = headerArea.reduced (consolePad(), 0);
-    constexpr int h = 24;
-    header.removeFromLeft (104);
+    constexpr int h = 28;
+    header.removeFromLeft (126);
 
     for (auto* b : { &mixerMenuButton, &viewMenuButton, &setupMenuButton })
     {
-        const int w = juce::GlyphArrangement::getStringWidthInt (Theme::ui (13.0f, true), b->getButtonText()) + 20;
+        const int w = textWidthPx (Theme::ui (12.0f, true), b->getButtonText()) + 34;
         b->setBounds (header.removeFromLeft (w).withSizeKeepingCentre (w, h));
+        header.removeFromLeft (6);
     }
-    header.removeFromLeft (Theme::s3);
+    header.removeFromLeft (Theme::s2);
 
     const bool narrowHeader = getWidth() < 1140;
     const int updateW     = narrowHeader ? 104 : 124;
@@ -2902,16 +3415,27 @@ void MainComponent::resized()
         bannerArea = {};
     }
 
-    // Bottom status bar: LIVE, engine CPU, background work and remote services on the left,
-    // the audio device readout (opens Audio settings) on the right.
+    // Bottom status bar: LIVE pill, CPU load meter, status badges, clickable remote service chips,
+    // and the right-aligned audio device capsule (opens Audio settings).
     {
-        auto bar = r.removeFromBottom (28);
+        auto bar = r.removeFromBottom (40);
         statusBar.setBounds (bar);
-        const int statusW = juce::jmin (560, bar.getWidth() / 2);
-        statusDisplay.setVisible (statusW > 160);
-        statusDisplay.setBounds (bar.removeFromRight (statusW).reduced (consolePad() - Theme::s2, 4));
-        statusDisplay.toFront (false);
-        statusBar.setReservedRight (statusW);
+        const int maxRight = juce::jmin (580, bar.getWidth() * 50 / 100);
+        const int pillW = statusDisplay.idealWidth (maxRight);
+        const bool showAudioPill = bar.getWidth() > 380;
+        statusDisplay.setVisible (showAudioPill);
+        if (showAudioPill)
+        {
+            statusDisplay.setBounds (bar.withLeft (bar.getRight() - consolePad() - pillW)
+                                        .withRight (bar.getRight() - consolePad())
+                                        .withSizeKeepingCentre (pillW, 26));
+            statusDisplay.toFront (false);
+            statusBar.setReservedRight (pillW + 16);
+        }
+        else
+        {
+            statusBar.setReservedRight (0);
+        }
     }
     r.removeFromBottom (Theme::s2);
 

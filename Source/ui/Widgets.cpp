@@ -1,11 +1,18 @@
 #include "ui/Widgets.h"
 #include "ui/Theme.h"
 #include "ui/OpenMixLookAndFeel.h"
+#include "app/AppSettings.h"
 
 void makeLamp (juce::TextButton& b, const char* kind)
 {
     b.getProperties().set ("lamp", kind);
     b.setClickingTogglesState (std::strcmp (kind, "key") != 0);
+    makeClickable (b);
+}
+
+void makeButtonVariant (juce::Button& b, const char* variant)
+{
+    b.getProperties().set ("variant", variant);
     makeClickable (b);
 }
 
@@ -41,12 +48,19 @@ void LevelMeter::update (Channel& c, float peak, float rms)
     if (c.level < 1.0e-4f) c.level = 0.0f;
     c.rms = juce::jmax (rms, c.rms * 0.92f);   // RMS decays slower than peak: it reads sustained level
     if (c.rms < 1.0e-4f) c.rms = 0.0f;
-    if (peak >= c.hold)
+
+    const int holdMode = AppSettings::get().meterPeakHoldMode();
+    if (holdMode == 0)
     {
         c.hold = peak;
-        c.holdFrames = 45;
+        c.holdFrames = 0;
     }
-    else if (--c.holdFrames <= 0)
+    else if (peak >= c.hold)
+    {
+        c.hold = peak;
+        c.holdFrames = holdMode == 2 ? 120 : 45;
+    }
+    else if (holdMode != 3 && --c.holdFrames <= 0)
     {
         c.hold *= 0.9f;
         if (c.hold < 1.0e-4f) c.hold = 0.0f;
@@ -245,7 +259,8 @@ void FaderSection::resized()
     content.removeFromLeft (scaleW);
     auto meterArea = content.removeFromRight (meterW);
     content.removeFromRight (gap);
-    fader.setTextBoxStyle (juce::Slider::TextBoxAbove, false, juce::jlimit (36, 64, content.getWidth()), 20);
+    const int boxH = r.getHeight() < 150 ? 18 : 20;
+    fader.setTextBoxStyle (juce::Slider::TextBoxAbove, false, juce::jlimit (36, 64, content.getWidth()), boxH);
     fader.setBounds (content);
 
     peakArea = meterArea.removeFromTop (fader.getTextBoxHeight()).expanded (3, 0);
@@ -292,13 +307,13 @@ void FaderSection::paint (juce::Graphics& g)
         g.setColour (db == 0.0 ? t.textDim : t.textFaint);
         g.fillRect (scaleRight - (db == 0.0 ? 6 : 4), y, db == 0.0 ? 6 : 4, 1);
 
-        if (db != 0.0 && (std::abs (y - lastLabelY) < 13 || std::abs (y - zeroY) < 13))
+        if (db != 0.0 && (std::abs (y - lastLabelY) < 11 || std::abs (y - zeroY) < 11))
             continue;
         if (db != 0.0)
             lastLabelY = y;
 
         const auto label = db <= -60.0 ? juce::String ("inf") : (db > 0 ? "+" : "") + juce::String ((int) db);
-        g.drawText (label, 0, y - 6, scaleRight - 6, 12, juce::Justification::centredRight);
+        g.drawText (label, 0, y - 6, scaleRight - 8, 12, juce::Justification::centredRight);
     }
 }
 
@@ -483,43 +498,49 @@ void ChipButton::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown
 {
     const auto& t = Theme::p();
     auto r = getLocalBounds().toFloat().reduced (0.5f);
+    const float radius = juce::jmin (Theme::controlRadius, r.getHeight() * 0.35f);
 
     auto fill = t.selBg;
-    if (isDown)             fill = fill.darker (0.14f);
-    else if (isHighlighted) fill = t.dark ? fill.brighter (0.10f) : fill.darker (0.04f);
+    if (isDown)             fill = fill.darker (0.10f);
+    else if (isHighlighted) fill = t.dark ? t.selBg.brighter (0.14f) : t.selBg.darker (0.04f);
     g.setColour (fill);
-    g.fillRoundedRectangle (r, Theme::controlRadius);
-    g.setColour (problem ? t.mute : t.controlEdge);
-    g.drawRoundedRectangle (r, Theme::controlRadius, problem ? 1.5f : 1.0f);
+    g.fillRoundedRectangle (r, radius);
 
-    auto content = getLocalBounds().reduced (6, 0);
+    const auto border = problem ? t.mute : t.line.interpolatedWith (t.controlEdge, isHighlighted ? 0.78f : 0.38f);
+    g.setColour (border);
+    g.drawRoundedRectangle (r, radius, problem ? 1.4f : 1.0f);
+
+    auto content = getLocalBounds().reduced (7, 0);
 
     // Chevron (it opens a menu)
-    auto chev = content.removeFromRight (10).toFloat().withSizeKeepingCentre (8.0f, 5.0f);
+    auto chev = content.removeFromRight (10).toFloat().withSizeKeepingCentre (7.5f, 4.5f);
     juce::Path p;
     p.startNewSubPath (chev.getX(), chev.getY());
     p.lineTo (chev.getCentreX(), chev.getBottom());
     p.lineTo (chev.getRight(), chev.getY());
-    g.setColour (t.textDim);
+    g.setColour (isHighlighted ? t.text : t.textDim);
     g.strokePath (p, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    content.removeFromRight (6);
+    content.removeFromRight (5);
 
     if (caption.isNotEmpty())
     {
-        const auto capFont = Theme::ui (11.0f, true);
-        const int cw = juce::GlyphArrangement::getStringWidthInt (capFont, caption) + 2;
-        g.setColour (t.textFaint);
+        const auto capFont = Theme::ui (10.0f, true).withExtraKerningFactor (0.03f);
+        const int cw = juce::GlyphArrangement::getStringWidthInt (capFont, caption) + 8;
+        auto badge = content.removeFromLeft (cw).withSizeKeepingCentre (cw, juce::jmin (15, content.getHeight() - 4)).toFloat();
+        g.setColour (problem ? t.mute.withAlpha (0.20f) : (t.dark ? t.raised.withAlpha (0.8f) : t.panel));
+        g.fillRoundedRectangle (badge, 3.0f);
+        g.setColour (problem ? (t.dark ? juce::Colour (0xffff8589) : t.mute) : t.textDim);
         g.setFont (capFont);
-        g.drawText (caption, content.removeFromLeft (cw), juce::Justification::centredLeft);
+        g.drawText (caption, badge, juce::Justification::centred);
         content.removeFromLeft (6);
     }
 
     g.setColour (t.text);
-    g.setFont (Theme::ui (13.0f));
+    g.setFont (Theme::ui (12.0f));
     g.drawText (text, content, juce::Justification::centredLeft, true);
 
     if (hasKeyboardFocus (false))
-        Theme::drawFocusRing (g, getLocalBounds().toFloat());
+        Theme::drawFocusRing (g, getLocalBounds().toFloat(), radius);
 }
 
 //==============================================================================
@@ -562,20 +583,27 @@ void MenuDotsButton::paintButton (juce::Graphics& g, bool isHighlighted, bool is
 {
     const auto& t = Theme::p();
     const auto r = getLocalBounds().toFloat().reduced (0.5f);
-    auto fill = t.raised;
-    if (isDown)             fill = fill.darker (0.12f);
-    else if (isHighlighted) fill = t.dark ? fill.brighter (0.10f) : fill.darker (0.04f);
-    g.setColour (fill);
-    g.fillRoundedRectangle (r, Theme::controlRadius);
-    g.setColour (t.controlEdge);
-    g.drawRoundedRectangle (r, Theme::controlRadius, 1.0f);
+    const float radius = juce::jmin (Theme::controlRadius, r.getHeight() * 0.35f);
+    const bool compactIcon = r.getHeight() <= 20.0f;
 
-    g.setColour (t.textDim);
+    if (! compactIcon || isHighlighted || isDown)
+    {
+        auto fill = isDown ? (t.dark ? juce::Colour (0xff2b2b32) : juce::Colour (0xffdcdce2))
+                  : isHighlighted ? (t.dark ? juce::Colour (0xff4a4a55) : juce::Colours::white)
+                                  : (t.dark ? juce::Colour (0xff3c3c45) : juce::Colour (0xffefeff3));
+        g.setColour (fill);
+        g.fillRoundedRectangle (r, radius);
+        g.setColour (t.line.interpolatedWith (t.controlEdge, isHighlighted ? 0.75f : 0.35f));
+        g.drawRoundedRectangle (r, radius, 1.0f);
+    }
+
+    g.setColour (isHighlighted ? t.text : t.textDim);
+    const float step = compactIcon ? 4.2f : 5.0f;
     for (int i = -1; i <= 1; ++i)
-        g.fillEllipse (r.getCentreX() + (float) i * 5.0f - 1.5f, r.getCentreY() - 1.5f, 3.0f, 3.0f);
+        g.fillEllipse (r.getCentreX() + (float) i * step - 1.4f, r.getCentreY() - 1.4f, 2.8f, 2.8f);
 
     if (hasKeyboardFocus (false))
-        Theme::drawFocusRing (g, getLocalBounds().toFloat());
+        Theme::drawFocusRing (g, getLocalBounds().toFloat(), radius);
 }
 
 //==============================================================================

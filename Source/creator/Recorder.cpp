@@ -1,4 +1,5 @@
 #include "creator/Recorder.h"
+#include "app/AppSettings.h"
 
 static std::unique_ptr<juce::AudioFormatWriter> openWav (const juce::File& file, double sampleRate)
 {
@@ -7,10 +8,15 @@ static std::unique_ptr<juce::AudioFormatWriter> openWav (const juce::File& file,
     if (static_cast<juce::FileOutputStream*> (stream.get())->failedToOpen())
         return {};
 
-    return juce::WavAudioFormat().createWriterFor (stream, juce::AudioFormatWriterOptions{}
-                                                               .withSampleRate (sampleRate)
-                                                               .withNumChannels (2)
-                                                               .withBitsPerSample (24));
+    const int bits = AppSettings::get().recordBitDepth();
+    auto opts = juce::AudioFormatWriterOptions{}
+                    .withSampleRate (sampleRate)
+                    .withNumChannels (2)
+                    .withBitsPerSample (bits);
+    if (bits == 32)
+        opts = opts.withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
+
+    return juce::WavAudioFormat().createWriterFor (stream, opts);
 }
 
 //==============================================================================
@@ -29,6 +35,9 @@ Recorder::~Recorder()
 
 juce::File Recorder::getRecordingsFolder()
 {
+    const auto custom = AppSettings::get().recordingsFolder();
+    if (custom != juce::File())
+        return custom;
     return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("OpenMix Recordings");
 }
 

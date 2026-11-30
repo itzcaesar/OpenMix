@@ -9,7 +9,7 @@
 // Pop-over panels opened from a strip or bus: one per built-in processor,
 // plus wet/dry insert mix and bus send panels.
 
-enum class Processor { Denoise, Gate, Eq, Comp, DeEss, Duck };
+enum class Processor { Denoise, Gate, Eq, Comp, DeEss, Duck, Reverb, Limiter };
 
 juce::String processorShortName (Processor);   // label on the strip key, e.g. "NR"
 juce::String processorName (Processor);        // full name, e.g. "Noise removal"

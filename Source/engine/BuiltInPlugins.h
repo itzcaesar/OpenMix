@@ -1,0 +1,117 @@
+#pragma once
+
+#include <JuceHeader.h>
+#include "dsp/PitchCorrection.h"
+
+namespace omx
+{
+    inline constexpr const char* kBuiltInFormatName = "OpenMix";
+    inline constexpr const char* kPitchCorrectionId = "openmix://pitch-correction";
+
+    void registerBuiltInPluginFormats (juce::AudioPluginFormatManager& manager);
+    juce::Array<juce::PluginDescription> getBuiltInPluginDescriptions();
+    bool isBuiltInPluginDescription (const juce::PluginDescription& desc) noexcept;
+
+    class BuiltInPluginFormat final : public juce::AudioPluginFormat
+    {
+    public:
+        BuiltInPluginFormat() = default;
+        ~BuiltInPluginFormat() override = default;
+
+        juce::String getName() const override { return kBuiltInFormatName; }
+        void findAllTypesForFile (juce::OwnedArray<juce::PluginDescription>& results,
+                                  const juce::String& fileOrIdentifier) override;
+        bool fileMightContainThisPluginType (const juce::String& fileOrIdentifier) override;
+        juce::String getNameOfPluginFromIdentifier (const juce::String& fileOrIdentifier) override;
+        bool pluginNeedsRescanning (const juce::PluginDescription&) override { return false; }
+        bool doesPluginStillExist (const juce::PluginDescription&) override;
+        bool canScanForPlugins() const override { return false; }
+        bool isTrivialToScan() const override { return true; }
+        juce::StringArray searchPathsForPlugins (const juce::FileSearchPath&, bool, bool) override { return {}; }
+        juce::FileSearchPath getDefaultLocationsToSearch() override { return {}; }
+        bool requiresUnblockedMessageThreadDuringCreation (const juce::PluginDescription&) const noexcept override { return false; }
+
+    protected:
+        void createPluginInstance (const juce::PluginDescription&,
+                                   double initialSampleRate,
+                                   int initialBufferSize,
+                                   PluginCreationCallback) override;
+    };
+
+    // Real-time Pitch Correction / Autotune insert plugin backed by omx::PitchCorrector.
+    class PitchCorrectionPlugin final : public juce::AudioPluginInstance,
+                                        private juce::AudioProcessorValueTreeState::Listener,
+                                        private juce::AsyncUpdater
+    {
+    public:
+        PitchCorrectionPlugin();
+        ~PitchCorrectionPlugin() override;
+
+        static juce::PluginDescription description();
+
+        const juce::String getName() const override { return "Pitch Correction"; }
+        void fillInPluginDescription (juce::PluginDescription& desc) const override { desc = description(); }
+
+        void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+        void releaseResources() override;
+        void reset() override;
+        void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) override;
+        bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+
+        bool hasEditor() const override { return true; }
+        juce::AudioProcessorEditor* createEditor() override;
+
+        double getTailLengthSeconds() const override { return 0.0; }
+        bool acceptsMidi() const override { return false; }
+        bool producesMidi() const override { return false; }
+
+        int getNumPrograms() override { return 6; }
+        int getCurrentProgram() override { return currentProgram; }
+        void setCurrentProgram (int index) override;
+        const juce::String getProgramName (int index) override;
+        void changeProgramName (int, const juce::String&) override {}
+
+        void getStateInformation (juce::MemoryBlock& destData) override;
+        void setStateInformation (const void* data, int sizeInBytes) override;
+
+        juce::AudioProcessorValueTreeState& getValueTreeState() noexcept { return apvts; }
+        const omx::PitchCorrector& getActiveCorrector() const noexcept
+        {
+            return activeLowLatency.load (std::memory_order_relaxed) ? correctorLowLat : correctorFullRange;
+        }
+
+        // Applies a scale preset directly onto note_0..note_11 parameters (message thread).
+        void applyKeyAndScaleToNotes();
+
+    private:
+        static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+        void parameterChanged (const juce::String& parameterID, float newValue) override;
+        void handleAsyncUpdate() override;
+
+        juce::AudioProcessorValueTreeState apvts;
+
+        omx::PitchCorrector correctorLowLat;
+        omx::PitchCorrector correctorFullRange;
+        double currentSampleRate = 48000.0;
+        std::atomic<bool> activeLowLatency { true };
+        bool lastProcessedLowLat = true;
+        std::atomic<bool> suppressingScaleSync { false };
+        int currentProgram = 0;
+
+        // Raw parameter value pointers (audio-thread safe atomic reads)
+        std::atomic<float>* pKey = nullptr;
+        std::atomic<float>* pScale = nullptr;
+        std::array<std::atomic<float>*, 12> pNotes {};
+        std::atomic<float>* pRetune = nullptr;
+        std::atomic<float>* pAmount = nullptr;
+        std::atomic<float>* pHumanize = nullptr;
+        std::atomic<float>* pFormantPreserve = nullptr;
+        std::atomic<float>* pFormantShift = nullptr;
+        std::atomic<float>* pTranspose = nullptr;
+        std::atomic<float>* pVibDepth = nullptr;
+        std::atomic<float>* pVibRate = nullptr;
+        std::atomic<float>* pRobot = nullptr;
+        std::atomic<float>* pLowLatency = nullptr;
+        std::atomic<float>* pRefHz = nullptr;
+    };
+}

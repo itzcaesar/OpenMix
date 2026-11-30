@@ -11,6 +11,7 @@
 #include "dsp/Loudness.h"
 #include "dsp/Metering.h"
 #include "dsp/TruePeak.h"
+#include "dsp/Reverb.h"
 #include "dsp/Automix.h"
 
 #include <cmath>
@@ -842,6 +843,99 @@ int main()
             CHECK (std::isfinite (x), "biquad went non-finite at sample %d", i);
             if (! std::isfinite (x)) break;
         }
+    });
+
+    run ("Reverb: dry bypass at mix=0, stereo width, pre-delay, finite tail across rates", []
+    {
+        for (const double sr : { 44100.0, 48000.0, 96000.0 })
+        {
+            omx::Reverb rev;
+            rev.mix = 0.0f;
+            rev.roomSize = 0.7f;
+            rev.damping = 0.4f;
+            rev.preDelayMs = 0.0f;
+            rev.width = 1.0f;
+            rev.prepare (sr);
+
+            std::vector<float> l (512, 0.0f), r (512, 0.0f);
+            l[0] = r[0] = 0.8f;
+            rev.process (l.data(), r.data(), 512);
+            CHECK (std::abs (l[0] - 0.8f) < 1.0e-5f && std::abs (r[0] - 0.8f) < 1.0e-5f,
+                   "mix=0 should pass dry signal unchanged (%.1f Hz)", sr);
+
+            // Enable wet mix + 20 ms pre-delay and feed a short burst -> stereo tail should ring out.
+            rev.reset();
+            rev.mix = 0.5f;
+            rev.preDelayMs = 20.0f;
+            rev.width = 1.0f;
+            rev.reset();
+
+            const int N = (int) (sr * 0.25);
+            l.assign ((size_t) N, 0.0f);
+            r.assign ((size_t) N, 0.0f);
+            for (int i = 0; i < 64; ++i)
+                l[(size_t) i] = r[(size_t) i] = 0.5f * std::sin (2.0f * std::numbers::pi_v<float> * 800.0f * i / (float) sr);
+
+            rev.process (l.data(), r.data(), N);
+
+            bool allFinite = true;
+            double earlyWet = 0.0, tailEnergy = 0.0, diffEnergy = 0.0;
+            const int preStart = 64 + 16;
+            const int preSafeEnd = std::max (preStart, (int) (0.015 * sr));
+            for (int i = preStart; i < preSafeEnd; ++i)
+                earlyWet += std::abs (l[(size_t) i]);
+            for (int i = (int) (0.060 * sr); i < N; ++i)
+            {
+                if (! std::isfinite (l[(size_t) i]) || ! std::isfinite (r[(size_t) i]))
+                    allFinite = false;
+                tailEnergy += l[(size_t) i] * l[(size_t) i];
+                diffEnergy += std::abs (l[(size_t) i] - r[(size_t) i]);
+            }
+            CHECK (allFinite, "reverb produced non-finite output at %.1f Hz", sr);
+            CHECK (earlyWet < 1.0e-4, "pre-delay failed to isolate burst before comb onset (%.6f)", earlyWet);
+            CHECK (tailEnergy > 1.0e-4 && diffEnergy > 1.0e-4, "expected stereo reverb tail at %.1f Hz", sr);
+
+            // Width = 0 collapses wet stereo into identical L/R channels.
+            rev.width = 0.0f;
+            rev.preDelayMs = 0.0f;
+            rev.reset();
+            l.assign (4096, 0.0f);
+            r.assign (4096, 0.0f);
+            for (int i = 0; i < 64; ++i)
+                l[(size_t) i] = r[(size_t) i] = 0.4f;
+            rev.process (l.data(), r.data(), 4096);
+            double monoDiff = 0.0;
+            for (int i = 0; i < 4096; ++i)
+                monoDiff += std::abs (l[(size_t) i] - r[(size_t) i]);
+            CHECK (monoDiff < 1.0e-3, "width=0 should match L and R wet paths (diff=%.5f)", monoDiff);
+        }
+    });
+
+    run ("TruePeakLimiter: setReleaseSeconds clamps driven sine under ceiling", []
+    {
+        omx::TruePeakLimiter lim;
+        lim.prepare (48000.0, 0.15f);
+        lim.setReleaseSeconds (0.05f);
+
+        const float ceiling = std::pow (10.0f, -1.0f / 20.0f);
+        const float drive   = std::pow (10.0f, 12.0f / 20.0f);
+        std::vector<float> l (2048), r (2048);
+        for (int i = 0; i < 2048; ++i)
+        {
+            const float s = drive * std::sin (2.0f * std::numbers::pi_v<float> * 997.0f * i / 48000.0f);
+            l[(size_t) i] = r[(size_t) i] = s;
+        }
+
+        const float minGain = lim.process (l.data(), r.data(), 2048, ceiling);
+        float maxOut = 0.0f;
+        bool allFinite = true;
+        for (int i = 0; i < 2048; ++i)
+        {
+            allFinite = allFinite && std::isfinite (l[(size_t) i]) && std::isfinite (r[(size_t) i]);
+            maxOut = std::max (maxOut, std::max (std::abs (l[(size_t) i]), std::abs (r[(size_t) i])));
+        }
+        CHECK (allFinite && minGain < 0.5f && maxOut <= ceiling + 1.0e-5f,
+               "driven sine must clamp below ceiling %.4f (max=%.4f, minGain=%.4f)", ceiling, maxOut, minGain);
     });
 
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);

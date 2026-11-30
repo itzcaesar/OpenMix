@@ -28,8 +28,10 @@ private:
     };
 
     void timerCallback() override { sync(); }
+    juce::String buildLayoutKey() const;
     void rebuild();
     void sync();
+    void syncValues();
     bool isStripRow (int row) const noexcept { return row < kNumStrips; }
     std::atomic<bool>& onFlag (const Cell&);
     std::atomic<float>& levelDb (const Cell&);

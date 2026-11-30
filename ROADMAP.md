@@ -19,7 +19,7 @@ stands:
 | VST3 chains on every strip **and** every bus, drag to reorder, wet/dry, per-slot bypass | 1, 5 | Done |
 | Crash-safe plugin scanning and processing | 5 | Done (process probe + NaN/exception guard in-process by default; optional worker isolation in Settings) |
 | Built-in neural-network denoise, no plugin needed | 4 | RNNoise and DeepFilterNet 3 done |
-| Built-in pitch correction and voice changer (formant shift, robot, radio) | 4 | Open |
+| Built-in pitch correction and voice changer (formant shift, robot, radio) | 4 | Pitch correction, humanizer, formant shift & robot done; radio/megaphone FX open |
 | **Per-app routing**: Spotify, a game or Discord on its own strip without changing the Windows default device | 3 | Done |
 | Capture what any output device plays, no virtual cable | 3 | Done |
 | Auto-ducking (music dips when you talk), with any strip as the sidechain | 4 | Done |
@@ -95,18 +95,17 @@ fader, and the mic + effects go to B1 as Discord's input.
 
 Built-in so the basics work without third-party plugins:
 
-- [x] Gate, compressor, 8-band EQ and de-esser per strip; safety limiter per bus
+- [x] Gate, compressor, 8-band EQ, de-esser, reverb and limiter per strip; safety limiter per bus
 - [x] Bus EQ and compressor, VST3 inserts on every bus; safety limiter per bus
 - [x] Solo, mono, polarity invert, per-send levels (send matrix instead of on/off)
 - [x] Ducking: lower music when the mic talks (sidechain from one strip to another)
-- [x] Recorder: every bus and/or strip to WAV (`juce::AudioFormatWriter::ThreadedWriter`)
-- [x] Meter improvements: peak hold with a held-peak readout, latching clip lamp, LUFS on buses
+- [x] Recorder: every bus and/or strip to 16-bit, 24-bit or 32-bit float WAV (`juce::AudioFormatWriter::ThreadedWriter`) with selectable output folder
+- [x] Meter improvements: peak hold (Off / 1.5 s / 4 s / Infinite) with a held-peak readout, latching clip lamp, LUFS on buses
 - [x] RMS alongside peak on the meters (solid bar inside the peak ladder, on strips, buses and the soundboard)
 - [x] Loudness normalisation per bus: slow gain towards -14 / -16 / -23 LUFS, clamped to +/-12 dB, saved with the session and scenes
 - [x] Built-in neural-network denoise: RNNoise (light, 10 ms frames, any sample rate)
 - [x] DeepFilterNet 3 as a "high quality" option (more CPU, adds latency; external model archive)
-- [ ] Built-in pitch correction (YIN/McLeod pitch detection + PSOLA shift, key/scale, speed)
-      and voice changer presets (formant shift, robot, radio, megaphone)
+- [x] Built-in pitch correction (`Pitch Correction` built-in plugin: FFT-accelerated YIN + epoch-tracked Catmull-Rom TD-PSOLA, key/scale, retune speed, humanizer, formant preserve/shift, transpose, vibrato, robot mode, 6 presets); dedicated radio/megaphone distortion presets still open
 - [x] Replay buffer: keep the last 30-120 s of one bus in RAM, save on Ctrl+Shift+S
 - [x] Soundboard: 32 pads across 4 pages (WAV/MP3/FLAC/Ogg/AIFF + MediaFoundation M4A/AAC), keys 1-8, own volume and bus sends, plus built-in Myinstants browser & local cache
 - [x] Spectrum analyzer per bus (FFT on a UI-side FIFO copy, never on the audio thread)
@@ -194,12 +193,12 @@ drivers per bus. Full architecture and engineering checklist:
 - [x] Global hotkeys: mute, push to talk, soundboard pads, recording, replay, scenes
 - [x] Scenes: save and recall the mix (levels, mutes, sends, processing), OSC recall
 - [x] MIDI controller mapping (learnable CC/note to fader, mute, soundboard, record), WebSocket API + phone remote (built-in page at `http://<PC>:8080/`, `GET /api/state`, `POST /api/command`, `ws://.../ws`), Stream Deck via its OSC plugin or a WebSocket plugin against the same paths
-- [x] Dark/light themes, resizable UI (laptop to desktop), channel names and colours, settings window
+- [x] Dark/light themes, resizable UI (laptop to desktop), channel names and colours, embedded Inter + JetBrains Mono typography with smooth AA toggle, 6-tab settings window
 - [x] Compact mode with narrower strips and buses (one accent colour, amber)
-- [x] Desk UI: narrow identical columns with labelled sections on strips (Input / Processing / Insert / Sends) and buses (Output / Processing / Insert / Analyser / Limiter / Loudness); gain, HPF, LPF and send-level knobs, Ø/MONO keys, one aligned fader bay with a coloured name plate
-- [x] Bus groups: Hardware (A1-A3) and Virtual (B1-B3) with group labels and a divider; custom bus names (group stays slot-based); "+ Bus" asks for the group, then an optional name
+- [x] Desk UI: narrow identical columns with collapsible labelled sections on strips (Input / Processing / Insert / Sends) and buses (Output / Processing / Insert / Analyser / Limiter / Loudness); gain, HPF, LPF and send-level knobs, Ø/MONO keys, dynamic per-column fader bay fitting all 6 insert slots with an aligned coloured name plate
+- [x] Bus groups: Hardware (A1-A4) and Virtual (B1-B4) with group labels and a divider; custom bus names (group stays slot-based); "+ Bus" asks for the group, then an optional name
 - [x] Limiter gain-reduction meter per bus; MON key for the monitor bus
-- [x] Bottom status bar: LIVE, engine CPU%, scan/recording progress, remote-service lamps
+- [x] Bottom status bar: LIVE/OFFLINE pill, engine CPU%, scan/recording/locked badges, clickable OSC/Web/MIDI service chips, right-aligned audio device capsule
 - [x] Crash handler + log file; "safe mode" start that skips plugins
 - [x] Installer (Inno Setup, built by CI for tags); app and installer signed by CI once a certificate is added (docs/SIGNING.md). Driver signing still open
 - [x] Update check (opt-in, GitHub releases)

@@ -1,12 +1,46 @@
 # Plugins
 
+Every input strip and output bus has a 6-slot **INSERT** rack where all 6 slots
+fit visibly without scrolling. Click **INSERT** to collapse the rack when not
+editing (an amber dot marks active slots while collapsed).
+
+## Built-in Pitch Correction
+
+OpenMix ships a zero-dependency **Pitch Correction** plugin
+(`openmix://pitch-correction`) listed right at the top of **+ Add plugin** on
+every strip and bus, using the same bypass crossfade, wet/dry mix, A/B compare,
+presets and automatic latency compensation as VST3 inserts.
+
+- **Pitch & synthesis engine:** FFT-accelerated YIN pitch detection (cumulative
+  mean normalized difference thresholding, parabolic sub-sample lag
+  interpolation, 3-frame median outlier rejection, and high-frequency sibilance
+  / breath gating so consonants pass untouched) paired with epoch-tracked
+  Catmull-Rom normalized TD-PSOLA synthesis and 16-cent note hysteresis.
+- **Scale & note mask:** choose **Key** (`C` through `B`), **Scale**
+  (*Chromatic*, *Major*, *Natural Minor*, *Harmonic Minor*, *Major Pentatonic*,
+  *Minor Pentatonic*, or *Custom*), and toggle individual notes (`C`–`B`) in the
+  12-key mask.
+- **Controls:** **Retune Speed** (`0–400 ms`, `0 ms` = hard snap),
+  **Humanize** (`0–100%`, relaxes correction on sustained notes while catching
+  note entries), **Formant Preserve** toggle, **Formant Shift** (`-12..+12`
+  semitones), **Transpose** (`-12..+12` semitones), **Vibrato Depth** (`0–100`
+  cents) & **Rate** (`2–9 Hz`), **Robot** mode (locks pitch to the selected
+  root note), and **Mix** (`0–100%`).
+- **Tracking range:** **Low-latency** (`~26.7 ms` at `48 kHz`, tracks down to
+  `75 Hz`) for live speaking/singing, or **Full-range** (`~42.7 ms`, tracks
+  down to `48 Hz`) for bass voices.
+- **Presets & meter:** 6 built-in presets (*Subtle Vocal*, *Natural Pop*,
+  *Hard Tune*, *Deep Voice*, *Chipmunk*, *Robot*) plus a live detected note,
+  target note and `-50..+50` cents tuning meter in its `540x420` editor.
+
 ## VST3 plugins
 
-"+ Add plugin" lists the VST3 plugins in
-`C:\Program Files\Common Files\VST3`, grouped by maker when there are
+"+ Add plugin" also lists the VST3 plugins in
+`C:\Program Files\Common Files\VST3` (plus any custom folders configured in
+**Settings > Plugins**), grouped by maker when there are
 many. They are scanned in the background, each in its own process, so a
 plugin that crashes while being scanned is skipped instead of taking
-OpenMix down (Settings > Retry skipped plugins tries them again). A plugin
+OpenMix down (**Settings > Plugins > Retry skipped plugins** tries them again). A plugin
 that only takes too long, or is still being scanned when you quit, is
 scanned again next time instead.
 

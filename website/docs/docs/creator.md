@@ -23,7 +23,8 @@ faders. Mutes, routing and processing still switch at once.
 
 ## Global hotkeys
 
-**Settings > Hotkeys** (or **Hotkeys...** in the Scene menu). These work
+**Settings > General > Hotkeys...** (or **Setup > Hotkeys...**, or **Hotkeys...**
+in the Scene menu). These work
 in any app, also while a game is in front, and the keys still reach that
 app, so pick combinations it doesn't use (for example with Ctrl+Alt).
 
@@ -46,20 +47,23 @@ app, so pick combinations it doesn't use (for example with Ctrl+Alt).
 ## Recording and replay
 
 - **Record** (Ctrl+Shift+R) writes every bus, every strip, or both, to
-  one WAV file each in `Documents\OpenMix Recordings\<date and time>`
-  (a second take in the same second gets its own folder).
+  one **16-bit**, **24-bit** (default) or **32-bit IEEE float** WAV file each in
+  `Documents\OpenMix Recordings\<date and time>` (or a custom folder set in
+  **Settings > Audio & Recording**; a second take in the same second gets its
+  own folder).
   While recording, the button shows the elapsed time. Changing the sample
   rate in Audio settings stops the recording, so the files never play back
   at the wrong speed.
-- The dots next to Record choose what to record, set the **replay
-  buffer** and open the recordings folder.
+- The dots next to Record (and **Settings > Audio & Recording**) choose what to
+  record, pick the WAV bit depth, set the **replay buffer**, and choose or open
+  the recordings folder.
 - **Replay buffer:** keeps the last 30, 60 or 120 seconds of one bus in
   memory. **Replay** (Ctrl+Shift+S) saves them as a WAV file; saving
   twice never overwrites the first.
-- **Best practices:** Record **both** strips and buses when you want
-  isolated 24-bit stems (dry/processed mic, game, music) alongside the live
-  bus mixes, and lock all Windows/OpenMix devices to `48000 Hz` beforehand so
-  you never have to change sample rates mid-session.
+- **Best practices:** Record **both** strips and buses in **24-bit** or
+  **32-bit float** WAV when you want isolated stems (processed mic, game,
+  music) alongside the live bus mixes, and lock all Windows/OpenMix devices to
+  `48000 Hz` beforehand so you never have to change sample rates mid-session.
 
 ## Soundboard
 

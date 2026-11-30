@@ -139,7 +139,9 @@ private:
 class VoicePadComponent : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    static constexpr int headerHeight = 30;   // mode switch above the pad
+    static constexpr int preferredWidth  = 324;
+    static constexpr int preferredHeight = 376;
+    static constexpr int headerHeight    = 70;   // kept for compatibility if referenced
 
     VoicePadComponent (VoicePadParams& p, const juce::String& ownerName);
 
@@ -160,12 +162,18 @@ public:
 
 private:
     juce::Rectangle<float> padArea() const;
+    juce::Rectangle<float> travelArea() const;
     void setFromMouse (juce::Point<float>);
     void nudge (float dx, float dy);
     void setMode (int m);
     juce::String readout() const;
+    std::pair<juce::String, juce::String> readoutLabels() const;
+    std::pair<juce::String, juce::String> readoutValues() const;
 
     VoicePadParams& params;
+    juce::String ownerTitle;
     juce::TextButton voiceButton { "Voice" }, panButton { "Pan" }, colorButton { "Color" }, spaceButton { "Space" };
+    juce::TextButton resetModeButton { "Reset" }, resetAllButton { "Reset all" };
+    juce::Rectangle<int> titleRowArea, padBoundsArea, readoutRowArea;
     bool dragging = false;
 };

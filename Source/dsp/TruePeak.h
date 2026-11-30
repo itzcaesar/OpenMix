@@ -86,8 +86,20 @@ namespace omx
 
         void prepare (double sampleRate, float releaseSeconds = 0.15f) noexcept
         {
-            release = (float) std::exp (-1.0 / (releaseSeconds * sampleRate));
+            sr = (sampleRate > 0.0 && std::isfinite (sampleRate)) ? sampleRate : 48000.0;
+            currentReleaseSec = std::clamp (releaseSeconds, 0.005f, 2.0f);
+            release = (float) std::exp (-1.0 / (currentReleaseSec * sr));
             reset();
+        }
+
+        void setReleaseSeconds (float releaseSeconds) noexcept
+        {
+            const float clamped = std::clamp (releaseSeconds, 0.005f, 2.0f);
+            if (std::abs (clamped - currentReleaseSec) > 1.0e-4f && sr > 0.0)
+            {
+                currentReleaseSec = clamped;
+                release = (float) std::exp (-1.0 / (currentReleaseSec * sr));
+            }
         }
 
         void reset() noexcept
@@ -132,6 +144,8 @@ namespace omx
         std::array<std::array<float, latency>, 2> delayed {};
         std::array<float, 3> targets { 1.0f, 1.0f, 1.0f };
         int pos = 0;
+        double sr = 48000.0;
+        float currentReleaseSec = 0.15f;
         float release = 0.9998f, gain = 1.0f;
     };
 

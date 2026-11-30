@@ -12,6 +12,7 @@
 #include "app/MidiControl.h"
 #include "app/UpdateChecker.h"
 #include "app/GlobalHotkeys.h"
+#include "ui/SettingsPanel.h"
 
 // The console: input strips on the left, the master section (buses) on the right.
 // The bus row is split into two visual groups -- HARDWARE (slots 0-2) and VIRTUAL
@@ -34,17 +35,9 @@ public:
     void addBus()    { showAddBusMenu(); }
     std::function<void()> onSizeChanged;   // the minimum width changed (MainComponent resizes)
 
+    int requiredBayTop() const;
     int minimumWidth() const;
-    // Tall enough for the strip's top sections (input, filter, processing, preset) plus
-    // the pad and at least one insert row above the fader bay; shorter windows scroll.
-    // The desk is tall: the strip's sections (input, processing, inserts, voice
-    // pad, sends) plus the fader bay need ~950 px of console height (900 compact)
-    // before anything squeezes. Shorter windows scroll instead of crushing the
-    // strips -- the inserts are the only part that shrinks, and they scroll.
-    int minimumHeight() const
-    {
-        return (Theme::isCompact() ? 640 : 685) + (soundboard.isVisible() ? SoundboardPanel::barHeight() + Theme::s2 : 0);
-    }
+    int minimumHeight() const;
 
     std::array<std::unique_ptr<StripView>, kNumStrips> strips;
     std::array<std::unique_ptr<BusView>, kNumBuses> buses;
@@ -61,24 +54,40 @@ private:
     int inputGroupDividerX = 0, dividerX = 0, groupDividerX = 0, groupDividerTop = 0, groupDividerBottom = 0, deskBottom = 0;
 };
 
-// The bottom status bar: a LIVE indicator, the engine's CPU and background work on the left,
-// and a lamp per remote-control service that is switched on (OSC, phone remote, MIDI) on
-// the right, lit while it is actually listening.
+// The bottom status bar: engine LIVE pill, CPU load bar, recording/scan/lock badges, transient
+// toast notes, and clickable remote-service chips (OSC, Web, MIDI) next to the audio device capsule.
 class StatusBar : public juce::Component
 {
 public:
+    enum class ServiceState { Running, Standby, Error };
+
     struct Service
     {
-        juce::String name, detail;
-        bool running = false;
+        juce::String id;       // "OSC", "Phone", "MIDI"
+        juce::String label;    // "OSC", "Web", "MIDI"
+        juce::String detail;   // ":9000", ":8080", "Standby", device name
+        ServiceState state = ServiceState::Standby;
+    };
+
+    struct Telemetry
+    {
+        bool live = false;
+        bool locked = false;
+        int cpuPercent = 0;
+        juce::String recBadge;    // e.g. "REC 01:24"
+        juce::String scanBadge;   // e.g. "Scan 12/48"
+        juce::String noteText;    // transient toast message
     };
 
     StatusBar() = default;
-    void setSegments (const juce::StringArray& s) { if (s != segments) { segments = s; repaint(); } }
+    void setTelemetry (const Telemetry& t);
     void setServices (std::vector<Service> s);
-    void setLive (bool live) { if (live != isLive) { isLive = live; repaint(); } }
-    void setReservedRight (int w) { reservedRight = w; }   // the device readout sits there
-    std::function<void (const juce::String& name)> onServiceClicked;
+    void setReservedRight (int w) { if (reservedRight != w) { reservedRight = w; repaint(); } }
+
+    std::function<void()> onEngineClicked;
+    std::function<void()> onLockClicked;
+    std::function<void (const juce::String& id, juce::Rectangle<int> chipBounds)> onServiceClicked;
+
     void paint (juce::Graphics&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
@@ -86,24 +95,36 @@ public:
 
 private:
     int hitTestService (juce::Point<int>) const;
-    juce::StringArray segments;
+    Telemetry telemetry;
     std::vector<Service> services;
     std::vector<juce::Rectangle<int>> serviceBounds;
+    juce::Rectangle<int> livePillBounds, lockPillBounds;
+    int hoveredService = -1;
+    bool hoverLive = false, hoverLock = false;
     int reservedRight = 0;
-    bool isLive = false;
 };
 
-// The header's status readout (device, rate, latency, CPU, dropouts). It is also the way into
-// Audio settings: one control instead of a readout plus a separate button.
+// Interactive audio device capsule on the right side of the bottom status bar; opens Audio settings.
 class StatusDisplay : public juce::Button
 {
 public:
+    struct State
+    {
+        bool active = false;
+        juce::String driverBadge;   // "ASIO", "WASAPI", etc.
+        juce::String deviceName;
+        juce::String rateAndBuf;    // "48.0 kHz · 480"
+        juce::String latency;       // "20.0 ms"
+        int dropouts = 0;
+    };
+
     StatusDisplay();
-    void setSegments (const juce::StringArray& s) { segments = s; repaint(); }
+    void setAudioState (const State& s);
+    int idealWidth (int maxWidth) const;
     void paintButton (juce::Graphics&, bool isHighlighted, bool isDown) override;
 
 private:
-    juce::StringArray segments;
+    State audio;
 };
 
 // Window buttons in the header: minimise, maximise / restore, close. Drawn by
@@ -139,7 +160,7 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void timerCallback() override;
     void showAudioSettings();
-    void showSettings();
+    void showSettings (SettingsPanel::Tab initialTab = SettingsPanel::Tab::General);
     void toggleTheme();
     void applyTheme();
     void updateStatus();
@@ -220,6 +241,7 @@ private:
     UpdateReleaseInfo latestUpdate;
     juce::Component::SafePointer<juce::DialogWindow> updateWindow;
     juce::Component::SafePointer<juce::Component> settingsPanelRef;
+    juce::Component::SafePointer<juce::Component> routingPanelRef;
     juce::String note;
     juce::uint32 noteUntilMs = 0;
     int lastExternalChanges = 0;
