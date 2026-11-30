@@ -30,8 +30,24 @@ public:
     static void clearSelection();
 
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+
+    enum SectionBit : int
+    {
+        SecTrim       = 1 << 0,
+        SecProcessing = 1 << 1,
+        SecInserts    = 1 << 2,
+        SecSends      = 1 << 3
+    };
+
+    int getCollapsedMask() const noexcept { return collapsedMask; }
+    bool isSectionCollapsed (SectionBit s) const noexcept { return (collapsedMask & (int) s) != 0; }
+    void setCollapsedMask (int mask, bool notify = true);
+    void toggleSection (SectionBit s, bool allStrips = false);
+    int requiredBayTop() const;
 
     void refreshDevice();
     void refreshFromStrip();
@@ -42,9 +58,8 @@ public:
     // Around a paste: the strips about to change (after = false), then the same strips again.
     static inline std::function<void (const juce::Array<int>& strips, bool after)> onPasteStep;   // the strip was removed, or buses changed
 
-    // Where the fader bay starts (from the top of the strip); the console sets the same value
-    // on every column so faders line up.
-    void setBayTop (int y) { bayTop = y; }
+    // Unused compatibility hook (each strip sizes its own upper rack and fader bay top-to-bottom).
+    void setBayTop (int) {}
 
     // Column width limits; compact mode narrows them (Theme::isCompact()).
     static int minWidth() { return Theme::isCompact() ? 78 : 84; }
@@ -89,7 +104,7 @@ private:
     ChipButton sourceButton;
     DbSlider gainKnob, hpfKnob, lpfKnob;
     StripKey invertButton { juce::String::fromUTF8 ("\xc3\x98") }, monoButton { "MONO" };
-    std::array<StripKey, 6> processKeys;
+    std::array<StripKey, 8> processKeys;
     juce::String selectedPreset;
     InsertRack inserts;
     std::array<StripKey, kNumBuses> sendButtons;
@@ -102,6 +117,9 @@ private:
                          gainLabel, hpfLabel, lpfLabel, latencyArea;
     std::vector<int> dividerYs;   // y of each 1 px section divider, in strip coords
     juce::String latencyText;
+    int sectionAt (juce::Point<int>) const;
+    int collapsedMask = 0;
+    int hoveredSection = 0;
     int bayTop = 0;
     bool inLayout = false;
     bool selected = false;

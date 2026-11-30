@@ -314,11 +314,12 @@ void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSample
 //==============================================================================
 // UI
 
-VoicePadComponent::VoicePadComponent (VoicePadParams& p, const juce::String& ownerName) : params (p)
+VoicePadComponent::VoicePadComponent (VoicePadParams& p, const juce::String& ownerName)
+    : params (p), ownerTitle (ownerName)
 {
-    // Two-key mode switch; the selected key lights up like a lit hardware key.
+    // Connected 4-tab mode selector; selected tab lights up cleanly.
     voiceButton.setConnectedEdges (juce::Button::ConnectedOnRight);
-    panButton.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+    panButton.setConnectedEdges   (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
     colorButton.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
     spaceButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
     for (auto* b : { &voiceButton, &panButton, &colorButton, &spaceButton })
@@ -326,6 +327,7 @@ VoicePadComponent::VoicePadComponent (VoicePadParams& p, const juce::String& own
         makeLamp (*b, "key");
         addAndMakeVisible (b);
     }
+
     colorButton.setTitle (ownerName + " pad mode: color");
     spaceButton.setTitle (ownerName + " pad mode: space");
     colorButton.setTooltip ("Color: blend between four voice characters. Warm and bright at the bottom, radio and close mic at the top.");
@@ -334,16 +336,39 @@ VoicePadComponent::VoicePadComponent (VoicePadParams& p, const juce::String& own
     spaceButton.onClick = [this] { setMode (VoicePadParams::Space); };
 
     voiceButton.setTitle (ownerName + " pad mode: voice");
-    panButton.setTitle (ownerName + " pad mode: pan");
+    panButton.setTitle   (ownerName + " pad mode: pan");
     voiceButton.setTooltip ("Voice: left/right tilts 80 Hz and 1 kHz (Lo to Hi). Bottom half adds 10 kHz brightness; top half adds a low-passed slapback echo.");
-    panButton.setTooltip ("Pan: left/right places the sound, up makes it wider.");
+    panButton.setTooltip   ("Pan: left/right places the sound, up widens the stereo image up to 200%.");
     voiceButton.onClick = [this] { setMode (VoicePadParams::Voice); };
     panButton.onClick   = [this] { setMode (VoicePadParams::Pan); };
+
+    makeButtonVariant (resetModeButton, "subtle");
+    resetModeButton.setTitle ("Reset current mode");
+    resetModeButton.setTooltip ("Reset this tab back to its neutral home position (Home or double-click pad).");
+    resetModeButton.onClick = [this]
+    {
+        params.setPosition (0.0f, -1.0f);
+        refreshFromParams();
+    };
+    addAndMakeVisible (resetModeButton);
+
+    makeButtonVariant (resetAllButton, "subtle");
+    resetAllButton.setTitle ("Reset all Voice Pad modes");
+    resetAllButton.setTooltip ("Reset Voice, Pan, Color and Space back to flat/bypass.");
+    resetAllButton.onClick = [this]
+    {
+        const int cur = params.mode.load();
+        params.reset();
+        params.setModeAndSync (cur);
+        refreshFromParams();
+    };
+    addAndMakeVisible (resetAllButton);
 
     setTitle (ownerName + " voice pad");
     setWantsKeyboardFocus (true);
     makeClickable (*this);
-    setTooltip ("Drag the puck, or use the arrow keys (Shift for fine steps). Double-click or Home resets it.");
+    setTooltip ("Drag the puck, or use the arrow keys (Shift for fine steps). Double-click the pad or press Home to reset.");
+    setSize (preferredWidth, preferredHeight);
     refreshFromParams();
 }
 
@@ -354,6 +379,13 @@ void VoicePadComponent::refreshFromParams()
     panButton.setToggleState   (m == VoicePadParams::Pan,   juce::dontSendNotification);
     colorButton.setToggleState (m == VoicePadParams::Color, juce::dontSendNotification);
     spaceButton.setToggleState (m == VoicePadParams::Space, juce::dontSendNotification);
+
+    bool anyActive = false;
+    for (int i = 0; i < VoicePadParams::numModes; ++i)
+        anyActive = anyActive || params.isModeActive (i);
+    resetModeButton.setEnabled (params.isModeActive (m));
+    resetAllButton.setEnabled (anyActive);
+
     setDescription (readout());
     repaint();
 }
@@ -366,12 +398,31 @@ void VoicePadComponent::setMode (int m)
 
 void VoicePadComponent::resized()
 {
-    auto top = getLocalBounds().removeFromTop (headerHeight - 4);
-    const int w = top.getWidth() / 4;
-    voiceButton.setBounds (top.removeFromLeft (w));
-    panButton.setBounds (top.removeFromLeft (w));
-    colorButton.setBounds (top.removeFromLeft (w));
-    spaceButton.setBounds (top);
+    auto r = getLocalBounds().reduced (12);
+
+    titleRowArea = r.removeFromTop (24);
+    {
+        auto header = titleRowArea;
+        resetAllButton.setBounds  (header.removeFromRight (66).reduced (0, 1));
+        header.removeFromRight (6);
+        resetModeButton.setBounds (header.removeFromRight (52).reduced (0, 1));
+    }
+    r.removeFromTop (8);
+
+    auto tabs = r.removeFromTop (28);
+    {
+        const int w = tabs.getWidth() / 4;
+        voiceButton.setBounds (tabs.removeFromLeft (w));
+        panButton.setBounds   (tabs.removeFromLeft (w));
+        colorButton.setBounds (tabs.removeFromLeft (w));
+        spaceButton.setBounds (tabs);
+    }
+    r.removeFromTop (10);
+
+    readoutRowArea = r.removeFromBottom (38);
+    r.removeFromBottom (10);
+
+    padBoundsArea = r;
 }
 
 void VoicePadComponent::paintOverChildren (juce::Graphics& g)
@@ -386,35 +437,58 @@ void VoicePadComponent::paintOverChildren (juce::Graphics& g)
         if (! params.isModeActive (m))
             continue;
         const auto b = buttons[m]->getBounds().toFloat();
-        g.setColour (m == activeMode ? t.text : t.accent);
-        g.fillEllipse (b.getRight() - 8.5f, b.getY() + 4.0f, 4.5f, 4.5f);
+        g.setColour (m == activeMode ? t.onAccent : t.accent);
+        g.fillEllipse (b.getRight() - 9.0f, b.getY() + 5.0f, 4.5f, 4.5f);
     }
 }
 
 juce::Rectangle<float> VoicePadComponent::padArea() const
 {
-    return getLocalBounds().withTrimmedTop (headerHeight).toFloat().reduced (0.5f);
+    if (! padBoundsArea.isEmpty())
+        return padBoundsArea.toFloat().reduced (0.5f);
+    return getLocalBounds().reduced (12).withTrimmedTop (70).withTrimmedBottom (48).toFloat().reduced (0.5f);
 }
 
-juce::String VoicePadComponent::readout() const
+juce::Rectangle<float> VoicePadComponent::travelArea() const
+{
+    return padArea().reduced (24.0f, 24.0f);
+}
+
+std::pair<juce::String, juce::String> VoicePadComponent::readoutLabels() const
+{
+    switch (params.mode.load())
+    {
+        case VoicePadParams::Voice:
+        {
+            const float y01 = (params.y.load() + 1.0f) * 0.5f;
+            return { "TONE TILT", y01 <= 0.5f ? "BRIGHTNESS" : "SLAPBACK ECHO" };
+        }
+        case VoicePadParams::Color: return { "PRIMARY",   "SECONDARY" };
+        case VoicePadParams::Space: return { "PLACEMENT", "ROOM DISTANCE" };
+        default:                    return { "PAN",       "STEREO WIDTH" };
+    }
+}
+
+std::pair<juce::String, juce::String> VoicePadComponent::readoutValues() const
 {
     const float x = params.x.load();
     const float y01 = (params.y.load() + 1.0f) * 0.5f;
+    const int m = params.mode.load();
 
-    if (params.mode.load() == VoicePadParams::Voice)
+    if (m == VoicePadParams::Voice)
     {
-        const juce::String color = x < -0.08f ? "Lo " + juce::String (juce::roundToInt (-x * 100.0f)) + "%"
-                                 : x > 0.08f ? "Hi " + juce::String (juce::roundToInt (x * 100.0f)) + "%"
+        const juce::String tone = x < -0.06f ? "Lo " + juce::String (juce::roundToInt (-x * 100.0f)) + "%"
+                                : x >  0.06f ? "Hi " + juce::String (juce::roundToInt (x * 100.0f)) + "%"
                                              : "Flat";
-        const juce::String yText = y01 <= 0.5f ? "Brightness " + juce::String (juce::roundToInt (y01 * 200.0f)) + "%"
-                                               : "Echo " + juce::String (juce::roundToInt ((y01 - 0.5f) * 200.0f)) + "%";
-        return color + "  " + yText;
+        const juce::String fx = y01 <= 0.5f ? juce::String (juce::roundToInt (y01 * 200.0f)) + "%"
+                                            : juce::String (juce::roundToInt ((y01 - 0.5f) * 200.0f)) + "%";
+        return { tone, fx };
     }
 
     const int pan = juce::roundToInt (x * 100.0f);
-    const juce::String panText = pan == 0 ? juce::String ("C") : (pan < 0 ? "L" : "R") + juce::String (std::abs (pan));
+    const juce::String panText = pan == 0 ? juce::String ("Center") : (pan < 0 ? "L " : "R ") + juce::String (std::abs (pan));
 
-    if (params.mode.load() == VoicePadParams::Color)
+    if (m == VoicePadParams::Color)
     {
         const float u = (x + 1.0f) * 0.5f, v = y01;
         const float w[4] { (1 - u) * (1 - v), u * (1 - v), (1 - u) * v, u * v };
@@ -423,118 +497,194 @@ juce::String VoicePadComponent::readout() const
         for (int i = 1; i < 4; ++i) if (w[i] > w[a]) a = i;
         int b = a == 0 ? 1 : 0;
         for (int i = 0; i < 4; ++i) if (i != a && w[i] > w[b]) b = i;
-        return juce::String (names[a]) + " " + juce::String (juce::roundToInt (w[a] * 100)) + "%  "
-             + names[b] + " " + juce::String (juce::roundToInt (w[b] * 100)) + "%";
+        return { juce::String (names[a]) + " " + juce::String (juce::roundToInt (w[a] * 100)) + "%",
+                 juce::String (names[b]) + " " + juce::String (juce::roundToInt (w[b] * 100)) + "%" };
     }
 
-    if (params.mode.load() == VoicePadParams::Space)
-        return "Pan " + panText + "  Distance " + juce::String (juce::roundToInt (y01 * 100.0f)) + "%";
+    if (m == VoicePadParams::Space)
+        return { panText, juce::String (juce::roundToInt (y01 * 100.0f)) + "%" };
 
-    return "Pan " + panText + "  Width " + juce::String (juce::roundToInt (100.0f + y01 * 100.0f)) + "%";
+    return { panText, juce::String (juce::roundToInt (100.0f + y01 * 100.0f)) + "%" };
+}
+
+juce::String VoicePadComponent::readout() const
+{
+    const auto [lblA, lblB] = readoutLabels();
+    const auto [valA, valB] = readoutValues();
+    return lblA + " " + valA + "  " + lblB + " " + valB;
 }
 
 void VoicePadComponent::paint (juce::Graphics& g)
 {
     const auto& t = Theme::p();
     const auto area = padArea();
+    const auto inner = travelArea();
     const int padMode = params.mode.load();
 
-    // Recessed rubber pad
-    g.setColour (t.well);
-    g.fillRoundedRectangle (area, Theme::controlRadius);
-    g.setColour (isMouseOverOrDragging() || hasKeyboardFocus (false) ? t.controlEdge : t.line);
-    g.drawRoundedRectangle (area, Theme::controlRadius, 1.0f);
+    // Header title
+    {
+        auto titleLeft = titleRowArea.withTrimmedRight (128);
+        g.setFont (Theme::ui (11.0f, true).withExtraKerningFactor (0.05f));
+        g.setColour (t.textFaint);
+        const int badgeW = juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), "VOICE PAD") + 4;
+        g.drawText ("VOICE PAD", titleLeft.removeFromLeft (badgeW), juce::Justification::centredLeft);
 
-    const auto inner = area.reduced (10.0f);
+        if (ownerTitle.isNotEmpty())
+        {
+            titleLeft.removeFromLeft (4);
+            g.setFont (Theme::ui (12.5f, true));
+            g.setColour (t.text);
+            g.drawText (ownerTitle, titleLeft, juce::Justification::centredLeft, true);
+        }
+    }
 
-    // Centre axes and edge ticks: position references, not a background grid.
-    g.setColour (t.line);
-    g.drawVerticalLine ((int) inner.getCentreX(), inner.getY(), inner.getBottom());
-    if (padMode != VoicePadParams::Color)
-        g.drawHorizontalLine ((int) inner.getCentreY(), inner.getX(), inner.getRight());
-    g.setColour (t.textFaint);
+    // Recessed XY pad canvas
+    const auto padBg = t.dark ? t.meterWell.interpolatedWith (t.well, 0.45f) : t.well;
+    g.setColour (padBg);
+    g.fillRoundedRectangle (area, Theme::panelRadius);
+    g.setColour (isMouseOverOrDragging() || hasKeyboardFocus (false)
+                     ? t.line.interpolatedWith (t.controlEdge, 0.7f)
+                     : t.line);
+    g.drawRoundedRectangle (area, Theme::panelRadius, 1.0f);
+
+    // Subtle quarter guide grid + crisp center axes inside the travel zone
+    g.setColour (t.line.withAlpha (0.24f));
+    g.drawRoundedRectangle (inner, 3.0f, 1.0f);
     for (int i = 1; i < 4; ++i)
     {
-        const float fx = inner.getX() + inner.getWidth() * (float) i / 4.0f;
-        const float fy = inner.getY() + inner.getHeight() * (float) i / 4.0f;
-        g.drawVerticalLine ((int) fx, area.getBottom() - 5.0f, area.getBottom() - 1.0f);
-        g.drawHorizontalLine ((int) fy, area.getX() + 1.0f, area.getX() + 5.0f);
+        if (i == 2)
+            continue;
+        const float fx = inner.getX() + inner.getWidth() * (float) i * 0.25f;
+        const float fy = inner.getY() + inner.getHeight() * (float) i * 0.25f;
+        g.fillRect (std::round (fx), inner.getY(), 1.0f, inner.getHeight());
+        g.fillRect (inner.getX(), std::round (fy), inner.getWidth(), 1.0f);
     }
 
-    // Legends
-    g.setFont (Theme::ui (11.5f, true));
+    g.setColour (t.line.withAlpha (0.72f));
+    g.fillRect (std::round (inner.getCentreX()), inner.getY(), 1.0f, inner.getHeight());
+    if (padMode != VoicePadParams::Color)
+        g.fillRect (inner.getX(), std::round (inner.getCentreY()), inner.getWidth(), 1.0f);
+
+    // Subtle home-origin marker at (0, -1)
+    {
+        const float hx = inner.getCentreX();
+        const float hy = inner.getBottom();
+        g.setColour (t.controlEdge.withAlpha (0.45f));
+        g.drawEllipse (hx - 3.5f, hy - 3.5f, 7.0f, 7.0f, 1.0f);
+    }
+
+    // Corner & axis legends placed cleanly in the outer 24 px margin ring
+    g.setFont (Theme::ui (10.0f, true).withExtraKerningFactor (0.05f));
     g.setColour (t.textFaint);
-    const auto legends = area.reduced (8.0f, 5.0f).toNearestInt();
+    const auto marginBox = area.reduced (10.0f, 6.0f).toNearestInt();
+
     if (padMode == VoicePadParams::Color)
     {
-        g.drawText ("RADIO", legends, juce::Justification::topLeft);
-        g.drawText ("CLOSE", legends, juce::Justification::topRight);
-        g.drawText ("WARM", legends.withTrimmedBottom (20), juce::Justification::bottomLeft);
-        g.drawText ("BRIGHT", legends.withTrimmedBottom (20), juce::Justification::bottomRight);
+        g.drawText ("RADIO",     marginBox, juce::Justification::topLeft);
+        g.drawText ("CLOSE MIC", marginBox, juce::Justification::topRight);
+        g.drawText ("WARM",      marginBox, juce::Justification::bottomLeft);
+        g.drawText ("BRIGHT",    marginBox, juce::Justification::bottomRight);
     }
     else
     {
-        const bool space = padMode == VoicePadParams::Space;
-        g.drawText (padMode == VoicePadParams::Voice ? "FX ECHO" : space ? "FAR" : "WIDE", legends, juce::Justification::centredTop);
-        if (padMode == VoicePadParams::Voice)
+        const bool isVoice = padMode == VoicePadParams::Voice;
+        const bool isSpace = padMode == VoicePadParams::Space;
+        g.drawText (isVoice ? "SLAPBACK ECHO" : isSpace ? "DISTANT ROOM" : "WIDE (200%)",
+                    marginBox, juce::Justification::centredTop);
+
+        if (isVoice)
         {
-            const juce::Rectangle<int> midLabel (legends.getX(), (int) inner.getCentreY() - 16, legends.getWidth(), 14);
-            g.drawText ("BRIGHTNESS", midLabel, juce::Justification::centred);
+            const juce::String midText = "BRIGHTNESS";
+            const int mw = juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), midText) + 10;
+            const juce::Rectangle<float> pill (inner.getCentreX() - (float) mw * 0.5f,
+                                               inner.getCentreY() - 15.0f, (float) mw, 13.0f);
+            g.setColour (padBg.withAlpha (0.90f));
+            g.fillRoundedRectangle (pill, 3.0f);
+            g.setColour (t.textFaint);
+            g.drawText (midText, pill, juce::Justification::centred);
         }
-        g.drawText (padMode == VoicePadParams::Voice ? "LO" : "L", legends.withTrimmedBottom (20), juce::Justification::bottomLeft);
-        g.drawText (padMode == VoicePadParams::Voice ? "HI" : "R", legends.withTrimmedBottom (20), juce::Justification::bottomRight);
-        if (padMode == VoicePadParams::Voice)
-            g.drawText ("FLAT", legends.withTrimmedBottom (20), juce::Justification::centredBottom);
+
+        g.drawText (isVoice ? "LO" : "LEFT",  marginBox, juce::Justification::bottomLeft);
+        g.drawText (isVoice ? "HI" : "RIGHT", marginBox, juce::Justification::bottomRight);
     }
 
-    // Readout: what the position does, in numbers. It is two values, drawn
-    // left- and right-aligned on the bottom line so the puck -- which rests
-    // at bottom centre -- sits between them instead of on top of the text
-    // (a centred readout ran straight under the puck and the two halves
-    // looked overlapped). The corner legends sit 20 px above this line.
-    g.setFont (Theme::mono (10.0f));
-    g.setColour (dragging ? t.text : t.textDim);
-    const auto readoutText = readout();
-    const int split = readoutText.indexOf ("  ");
-    if (split > 0)
-    {
-        g.drawText (readoutText.substring (0, split), legends, juce::Justification::bottomLeft);
-        g.drawText (readoutText.substring (split).trimStart(), legends, juce::Justification::bottomRight);
-    }
-    else
-    {
-        g.drawText (readoutText, legends, juce::Justification::centredBottom);
-    }
-
-    // Puck (raised, so it gets the small shadow)
+    // Puck + active crosshair projection lines
     const float px = juce::jmap (params.x.load(), -1.0f, 1.0f, inner.getX(), inner.getRight());
     const float py = juce::jmap (params.y.load(), -1.0f, 1.0f, inner.getBottom(), inner.getY());
-    const float r = 7.5f;
-    g.setColour (juce::Colours::black.withAlpha (t.dark ? 0.45f : 0.2f));
-    g.fillEllipse (px - r, py - r + 1.5f, r * 2.0f, r * 2.0f);
+    const bool active = params.isModeActive (padMode);
+
+    if (active || dragging)
+    {
+        g.setColour (t.accent.withAlpha (dragging ? 0.30f : 0.14f));
+        g.fillRect (std::round (px), inner.getY(), 1.0f, inner.getHeight());
+        g.fillRect (inner.getX(), std::round (py), inner.getWidth(), 1.0f);
+    }
+
+    const float r = dragging ? 9.0f : 8.0f;
+    if (active || dragging || isMouseOver())
+    {
+        g.setColour (t.accent.withAlpha (dragging ? 0.24f : 0.14f));
+        g.fillEllipse (px - r * 1.9f, py - r * 1.9f, r * 3.8f, r * 3.8f);
+    }
+    g.setColour (juce::Colours::black.withAlpha (t.dark ? 0.50f : 0.22f));
+    g.fillEllipse (px - r, py - r + 1.8f, r * 2.0f, r * 2.0f);
     g.setColour (t.accent);
     g.fillEllipse (px - r, py - r, r * 2.0f, r * 2.0f);
-    g.setColour (t.dark ? t.accent.darker (0.5f) : t.accentEdge);
-    g.drawEllipse (px - r, py - r, r * 2.0f, r * 2.0f, 1.5f);
+    g.setColour (t.dark ? juce::Colours::white.withAlpha (0.35f) : t.accentEdge);
+    g.drawEllipse (px - r, py - r, r * 2.0f, r * 2.0f, 1.3f);
+    g.setColour (t.onAccent.withAlpha (0.75f));
+    g.fillEllipse (px - 2.2f, py - 2.2f, 4.4f, 4.4f);
 
     if (hasKeyboardFocus (false))
-        Theme::drawFocusRing (g, area.expanded (1.0f));
+        Theme::drawFocusRing (g, area.expanded (1.5f), Theme::panelRadius);
+
+    // Bottom parameter readout cards (outside the pad so labels never collide with the puck)
+    if (! readoutRowArea.isEmpty())
+    {
+        const auto [lblA, lblB] = readoutLabels();
+        const auto [valA, valB] = readoutValues();
+
+        auto row = readoutRowArea;
+        const int cellW = (row.getWidth() - 8) / 2;
+        auto cellA = row.removeFromLeft (cellW);
+        row.removeFromLeft (8);
+        auto cellB = row;
+
+        auto drawCell = [&] (juce::Rectangle<int> cell, const juce::String& lbl, const juce::String& val)
+        {
+            const auto cf = cell.toFloat().reduced (0.5f);
+            g.setColour (t.selBg);
+            g.fillRoundedRectangle (cf, Theme::controlRadius);
+            g.setColour (t.line);
+            g.drawRoundedRectangle (cf, Theme::controlRadius, 1.0f);
+
+            auto innerCell = cell.reduced (8, 4);
+            g.setFont (Theme::ui (9.5f, true).withExtraKerningFactor (0.04f));
+            g.setColour (t.textFaint);
+            g.drawText (lbl, innerCell.removeFromTop (12), juce::Justification::centredLeft, true);
+
+            g.setFont (Theme::mono (12.0f));
+            g.setColour (active || dragging ? t.text : t.textDim);
+            g.drawText (val, innerCell, juce::Justification::centredLeft, true);
+        };
+
+        drawCell (cellA, lblA, valA);
+        drawCell (cellB, lblB, valB);
+    }
 }
 
 void VoicePadComponent::setFromMouse (juce::Point<float> pos)
 {
-    const auto inner = padArea().reduced (10.0f);
+    const auto inner = travelArea();
     params.setPosition (juce::jmap (pos.x, inner.getX(), inner.getRight(), -1.0f, 1.0f),
                         juce::jmap (pos.y, inner.getBottom(), inner.getY(), -1.0f, 1.0f));
-    setDescription (readout());
-    repaint();
+    refreshFromParams();
 }
 
 void VoicePadComponent::nudge (float dx, float dy)
 {
     params.setPosition (params.x.load() + dx, params.y.load() + dy);
-    setDescription (readout());
-    repaint();
+    refreshFromParams();
 }
 
 bool VoicePadComponent::keyPressed (const juce::KeyPress& k)
@@ -574,8 +724,11 @@ void VoicePadComponent::mouseUp (const juce::MouseEvent&)
     repaint();
 }
 
-void VoicePadComponent::mouseDoubleClick (const juce::MouseEvent&)
+void VoicePadComponent::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    params.setPosition (0.0f, -1.0f);
-    refreshFromParams();
+    if (padArea().contains (e.position))
+    {
+        params.setPosition (0.0f, -1.0f);
+        refreshFromParams();
+    }
 }

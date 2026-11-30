@@ -13,9 +13,9 @@ They are off by default (Settings).
 
 ## Phone / browser remote and WebSocket API
 
-Settings > "Phone / browser remote and WebSocket API" (TCP port 8080
+**Settings > Remote & MIDI** > *Phone / Browser Remote & WebSocket* (TCP port 8080
 unless you change it). Settings displays your PC's live LAN link (`http://<LAN IP>:8080/`)
-with **Copy link** and **QR / Open...** buttons, and clicking **Phone** in the bottom status bar
+with **Copy link** and **QR / Open...** buttons, and clicking **Web** in the bottom status bar
 opens the scannable QR code and URL switcher anytime.
 
 The phone UI gives you tabs for **Mixer** (live peak meters, dB readouts, faders, gain, mute,
@@ -35,7 +35,7 @@ The same port is the API:
 
 ## OSC
 
-Off by default (Settings). While it's on, OpenMix listens on a UDP port
+Off by default (**Settings > Remote & MIDI**). While it's on, OpenMix listens on a UDP port
 (9000 unless you change it). Values are dB unless noted (out-of-range
 values are clamped, NaN and infinity are ignored); strips and pads count
 from 1.
@@ -59,7 +59,7 @@ from 1.
 
 ## MIDI controllers
 
-Settings > "MIDI controller": pick a device, then pick a target, press
+**Settings > Remote & MIDI** > *MIDI Controller*: pick a device, then pick a target, press
 **Learn...**, and move a knob or press a key on the controller. Targets:
 each strip's fader, gain, mute, solo, send on/off and send level per bus;
 each bus's fader, mute and loudness normalisation; soundboard pads,

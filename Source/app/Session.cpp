@@ -130,6 +130,16 @@ static void saveProcessing (juce::XmlElement& x, const ProcessingParams& fx)
     e->setAttribute ("duckSource", fx.duckSource.load());
     e->setAttribute ("duckDepth", fx.duckDepthDb.load());
     e->setAttribute ("duckThreshold", fx.duckThresholdDb.load());
+    e->setAttribute ("reverbOn", fx.reverbOn.load());
+    e->setAttribute ("reverbRoom", fx.reverbRoom.load());
+    e->setAttribute ("reverbDamp", fx.reverbDamp.load());
+    e->setAttribute ("reverbPreDelay", fx.reverbPreDelayMs.load());
+    e->setAttribute ("reverbWidth", fx.reverbWidth.load());
+    e->setAttribute ("reverbMix", fx.reverbMix.load());
+    e->setAttribute ("limiterOn", fx.limiterOn.load());
+    e->setAttribute ("limiterDrive", fx.limiterDriveDb.load());
+    e->setAttribute ("limiterCeiling", fx.limiterCeilingDb.load());
+    e->setAttribute ("limiterRelease", fx.limiterReleaseMs.load());
 }
 
 // EQ bands from a <Processing> element, clamped to each band's range. Files from the
@@ -192,6 +202,16 @@ static void loadProcessing (const juce::XmlElement* e, ProcessingParams& fx)
     fx.duckSource.store (e->getIntAttribute ("duckSource", -1));
     fx.duckDepthDb.store (f ("duckDepth", -12.0));
     fx.duckThresholdDb.store (f ("duckThreshold", -40.0));
+    fx.reverbOn.store (e->getBoolAttribute ("reverbOn"));
+    fx.reverbRoom.store (juce::jlimit (0.0f, 1.0f, f ("reverbRoom", 0.45)));
+    fx.reverbDamp.store (juce::jlimit (0.0f, 1.0f, f ("reverbDamp", 0.50)));
+    fx.reverbPreDelayMs.store (juce::jlimit (0.0f, 100.0f, f ("reverbPreDelay", 15.0)));
+    fx.reverbWidth.store (juce::jlimit (0.0f, 1.0f, f ("reverbWidth", 1.0)));
+    fx.reverbMix.store (juce::jlimit (0.0f, 1.0f, f ("reverbMix", 0.20)));
+    fx.limiterOn.store (e->getBoolAttribute ("limiterOn"));
+    fx.limiterDriveDb.store (juce::jlimit (0.0f, 24.0f, f ("limiterDrive", 0.0)));
+    fx.limiterCeilingDb.store (juce::jlimit (-24.0f, -0.1f, f ("limiterCeiling", -1.0)));
+    fx.limiterReleaseMs.store (juce::jlimit (10.0f, 500.0f, f ("limiterRelease", 100.0)));
 }
 
 // Plugin state copies for Session::save (message thread only).
@@ -354,6 +374,16 @@ static void saveStripPresetXml (juce::XmlElement& parent, const juce::String& na
     fx->setAttribute ("duckSource", p.duckSource);
     fx->setAttribute ("duckDepth", p.duckDepthDb);
     fx->setAttribute ("duckThreshold", p.duckThresholdDb);
+    fx->setAttribute ("reverbOn", p.reverbOn);
+    fx->setAttribute ("reverbRoom", p.reverbRoom);
+    fx->setAttribute ("reverbDamp", p.reverbDamp);
+    fx->setAttribute ("reverbPreDelay", p.reverbPreDelayMs);
+    fx->setAttribute ("reverbWidth", p.reverbWidth);
+    fx->setAttribute ("reverbMix", p.reverbMix);
+    fx->setAttribute ("limiterOn", p.limiterOn);
+    fx->setAttribute ("limiterDrive", p.limiterDriveDb);
+    fx->setAttribute ("limiterCeiling", p.limiterCeilingDb);
+    fx->setAttribute ("limiterRelease", p.limiterReleaseMs);
 
     for (int s = 0; s < p.numSlots; ++s)
     {
@@ -430,6 +460,16 @@ static bool loadStripPresetXml (const juce::XmlElement& e, juce::String& name, o
         p.duckSource = fx->getIntAttribute ("duckSource", -1);
         p.duckDepthDb = (float) fx->getDoubleAttribute ("duckDepth", -12.0);
         p.duckThresholdDb = (float) fx->getDoubleAttribute ("duckThreshold", -40.0);
+        p.reverbOn = fx->getBoolAttribute ("reverbOn");
+        p.reverbRoom = juce::jlimit (0.0f, 1.0f, (float) fx->getDoubleAttribute ("reverbRoom", 0.45));
+        p.reverbDamp = juce::jlimit (0.0f, 1.0f, (float) fx->getDoubleAttribute ("reverbDamp", 0.50));
+        p.reverbPreDelayMs = juce::jlimit (0.0f, 100.0f, (float) fx->getDoubleAttribute ("reverbPreDelay", 15.0));
+        p.reverbWidth = juce::jlimit (0.0f, 1.0f, (float) fx->getDoubleAttribute ("reverbWidth", 1.0));
+        p.reverbMix = juce::jlimit (0.0f, 1.0f, (float) fx->getDoubleAttribute ("reverbMix", 0.20));
+        p.limiterOn = fx->getBoolAttribute ("limiterOn");
+        p.limiterDriveDb = juce::jlimit (0.0f, 24.0f, (float) fx->getDoubleAttribute ("limiterDrive", 0.0));
+        p.limiterCeilingDb = juce::jlimit (-24.0f, -0.1f, (float) fx->getDoubleAttribute ("limiterCeiling", -1.0));
+        p.limiterReleaseMs = juce::jlimit (10.0f, 500.0f, (float) fx->getDoubleAttribute ("limiterRelease", 100.0));
     }
 
     p.numSlots = 0;

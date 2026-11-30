@@ -58,6 +58,8 @@ jobs:
           Copy-Item README.md, LICENSE dist/
           New-Item -ItemType Directory -Force dist/DeepFilterNet | Out-Null
           Copy-Item external/DeepFilterNet/LICENSE-MIT, external/DeepFilterNet/LICENSE-APACHE dist/DeepFilterNet/
+          New-Item -ItemType Directory -Force dist/fonts | Out-Null
+          Copy-Item resources/fonts/Inter-OFL.txt, resources/fonts/JetBrainsMono-OFL.txt dist/fonts/
           Compress-Archive -Path dist/* -DestinationPath OpenMix-windows-x64.zip -Force
 
       - name: Upload artifact

@@ -14,6 +14,8 @@ public:
     // Re-reads Theme::p(); call after Theme::setDark(), then repaint.
     void applyPalette();
 
+    juce::Typeface::Ptr getTypefaceForFont (const juce::Font&) override;
+
     juce::Button* createDocumentWindowButton (int buttonType) override;
     void positionDocumentWindowButtons (juce::DocumentWindow&, int, int, int, int,
                                         juce::Button*, juce::Button*, juce::Button*, bool) override;
@@ -31,6 +33,8 @@ public:
     void drawComboBox (juce::Graphics&, int width, int height, bool isButtonDown,
                        int buttonX, int buttonY, int buttonW, int buttonH, juce::ComboBox&) override;
     juce::Font getComboBoxFont (juce::ComboBox&) override;
+    void fillTextEditorBackground (juce::Graphics&, int width, int height, juce::TextEditor&) override;
+    void drawTextEditorOutline (juce::Graphics&, int width, int height, juce::TextEditor&) override;
 
     void drawAlertBox (juce::Graphics&, juce::AlertWindow&, const juce::Rectangle<int>& textArea, juce::TextLayout&) override;
     int getAlertWindowButtonHeight() override;

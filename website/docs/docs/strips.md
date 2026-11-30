@@ -7,7 +7,11 @@ input (Workaround #1 until OpenMix can afford EV driver signing in
 strip**). Every strip is the same narrow
 column, top to bottom in the order the audio flows: INPUT, PROCESSING,
 INSERT, SENDS, the **Voice pad** button, then the fader bay with the name
-plate at the bottom.
+plate at the bottom. Click any section header (**INPUT**, **PROCESSING**,
+**INSERT**, **SENDS**) to collapse or expand it on that strip (**Alt+click**
+toggles every column at once, or use **View > Console sections**); when a
+section is collapsed, an amber dot on its right marks that processing,
+inserts or sends inside it are active.
 
 ## 1. Input
 
@@ -57,8 +61,9 @@ same controls.
 
 ## 2. Processing
 
-Six keys in two columns, amber while on. Click a key for its settings;
-Space switches it on or off without opening the panel.
+Eight keys in two columns (`NR`, `Gate`, `EQ`, `Comp`, `DS`, `Duck`, `Rev`,
+`Lim`), amber while on. Click a key for its settings; Space switches it on or
+off without opening the panel.
 
 - **NR** noise removal offers two choices. **RNNoise** is lightweight and
   adds about 20 ms at 48 kHz; other sample rates add about 1 ms for
@@ -75,10 +80,18 @@ Space switches it on or off without opening the panel.
   and Release. Knee ranges from 0 to 18 dB, Attack from 0.1 to 100 ms,
   and Release from 10 to 1000 ms. **DS** softens harsh S sounds. **Duck**
   lowers this strip while another strip has signal (music under your voice).
+- **Rev** adds a stereo Freeverb-derived room reverb after inserts and the
+  voice pad (so pitch correction and dynamics track your dry voice cleanly).
+  Controls: **Room** (`0–100%`), **Damping** (`0–100%`), **Pre-delay**
+  (`0–100 ms`), **Width** (`0–100%`) and **Mix** (`0–100%`).
+- **Lim** is a per-strip 4x-oversampled lookahead true-peak limiter (`48`
+  samples / `1 ms` @ `48 kHz` latency, compensated across strips) with
+  **Drive** (`0..24 dB`), **Ceiling** (`-24..-0.1 dBTP`) and **Release**
+  (`10..500 ms`).
 - In the **DS** panel, set the detector between 2.5 and 12 kHz to suit the
   voice; its high-shelf cut follows just below that frequency.
-- Gate, compressor, de-esser and ducking show a gain-reduction meter in
-  their panel.
+- Gate, compressor, de-esser, ducking and strip limiter show a gain-reduction
+  meter in their panel.
 
 ### The EQ
 
@@ -99,7 +112,9 @@ Eight bands, on every strip and bus: a low shelf (**LS**), six bells
 
 ## 3. Insert
 
-Up to 6 VST3 plugins. See [Plugins](plugins.md).
+Up to 6 built-in or VST3 plugins (including OpenMix's built-in **Pitch
+Correction**), all visible in the rack without scrolling. See
+[Plugins](plugins.md).
 
 ## 4. Sends
 
@@ -115,10 +130,12 @@ One row per active bus: a key with the bus's name and a level knob.
 
 ## 5. Voice pad
 
-**Voice pad** opens the strip's XY pad in a popup. Double-click or Home
-resets the puck. *Voice*, *Color*, *Space* and *Pan* keep independent DSP
-state and run persistently in series across mode switches (lit dots on the
-mode buttons show which modules are active; strip reset resets all four).
+**Voice pad** opens the strip's `324x376` XY pad popover with live X/Y
+parameter readouts, **Reset** (resets the current mode) and **Reset all**
+(resets all four modes). Double-click or Home on the surface also resets the
+active puck. *Voice*, *Color*, *Space* and *Pan* keep independent DSP state and
+run persistently in series across mode switches (lit dots on the mode buttons
+show which modules are active; strip reset resets all four).
 
 - *Voice*: X = 3-band constant-Q EQ tone tilt from Lo (full) to Hi (bright).
   Y = the lower half boosts high-end brightness/presence (`10 kHz`), and the
@@ -129,12 +146,14 @@ mode buttons show which modules are active; strip reset resets all four).
 
 ## 6. Fader bay
 
-The bay is the same height on every strip and bus, so faders line up
-across the desk.
+Every strip and bus anchors its bottom keys, latency readout and coloured name
+plate along the same horizontal line across the desk, while the fader bay rises
+dynamically to fill any vertical space freed by collapsed sections or shorter
+insert chains.
 
 - **Fader** (-inf to +12 dB) with its value above, and the **meter**
-  (peak ladder, RMS bar, held peak above it; click the meter to reset the
-  clip light).
+  (peak ladder, RMS bar, held peak above it with configurable hold ballistics in
+  **Settings > Console & UI**; click the meter to reset the clip light).
 - **M** mutes the strip (red). **S** solos it (yellow) on the **monitor
   bus**, the bus with **MON** lit. **SAFE** (solo-safe) keeps the strip
   playing on the monitor bus while another strip is soloed. Stream and
@@ -228,5 +247,6 @@ and still talk to the guests.
   set them all the same way.
 
 **Signal path:** gain, polarity/mono, DC blocker, noise removal, gate,
-HPF/LPF, EQ, compressor, de-esser, inserts, voice pad, ducking and automix, latency
-alignment and sync delay, mute, fader, sends.
+HPF/LPF, EQ, compressor, de-esser, inserts, voice pad, reverb, strip true-peak
+limiter, ducking and automix, latency alignment and sync delay, mute, fader,
+sends.

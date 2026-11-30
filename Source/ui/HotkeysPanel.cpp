@@ -23,7 +23,7 @@ public:
         addAndMakeVisible (keys);
 
         remove.setTitle ("Remove the hotkey for " + action);
-        makeClickable (remove);
+        makeButtonVariant (remove, "danger");
         addAndMakeVisible (remove);
     }
 
@@ -55,7 +55,7 @@ HotkeysPanel::HotkeysPanel (GlobalHotkeys& h, juce::StringArray strips, juce::Ar
 
     addButton.setTooltip ("Pick what the hotkey does, then press its keys.");
     addButton.onClick = [this] { showAddMenu(); };
-    makeClickable (addButton);
+    makeButtonVariant (addButton, "primary");
     addAndMakeVisible (addButton);
 
     rebuild();

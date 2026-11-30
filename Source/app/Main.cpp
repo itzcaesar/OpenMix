@@ -144,8 +144,8 @@ public:
             setResizeLimits (960, 600, 8000, 5000);
 
             const auto display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
-            const auto area = display != nullptr ? display->userBounds.toNearestInt() : juce::Rectangle<int> (1366, 728);
-            centreWithSize (juce::jmin (1480, area.getWidth() - 40), juce::jmin (940, area.getHeight() - 40));
+            const auto area = display != nullptr ? display->userBounds.toNearestInt() : juce::Rectangle<int> (1600, 1000);
+            centreWithSize (juce::jmin (1520, area.getWidth() - 24), juce::jmin (968, area.getHeight() - 24));
             setVisible (visible);
 
             if (auto* peer = getPeer())

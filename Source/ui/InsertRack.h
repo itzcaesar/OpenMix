@@ -9,11 +9,47 @@
 class PluginWindow : public juce::DocumentWindow
 {
 public:
-    PluginWindow (juce::AudioPluginInstance&, std::function<void()> onCloseFn);
-    ~PluginWindow() override;
-    void closeButtonPressed() override;
+    PluginWindow (juce::AudioPluginInstance& p, std::function<void()> onCloseFn)
+        : DocumentWindow (p.getName(), Theme::p().window, DocumentWindow::closeButton),
+          plugin (p),
+          onClose (std::move (onCloseFn))
+    {
+        setUsingNativeTitleBar (false);
+        setTitleBarHeight (26);
+        setTitleBarTextCentred (false);
+
+        if (auto* editor = p.createEditorAndMakeActive())
+        {
+            setContentOwned (editor, true);
+            setResizable (editor->isResizable(), false);
+        }
+        else
+        {
+            auto* generic = new juce::GenericAudioProcessorEditor (p);
+            generic->setSize (420, 360);
+            setContentOwned (generic, true);
+            setResizable (true, false);
+        }
+
+        centreWithSize (getWidth(), getHeight());
+        setVisible (true);
+    }
+
+    ~PluginWindow() override
+    {
+        if (auto* ed = dynamic_cast<juce::AudioProcessorEditor*> (getContentComponent()))
+            plugin.editorBeingDeleted (ed);
+        clearContentComponent();
+    }
+
+    void closeButtonPressed() override
+    {
+        // Defer so the window isn't deleted from inside its own callback.
+        juce::MessageManager::callAsync ([fn = onClose] { if (fn) fn(); });
+    }
 
 private:
+    juce::AudioPluginInstance& plugin;
     std::function<void()> onClose;
 };
 
@@ -39,8 +75,8 @@ public:
     // The number of visible rows changed: the owner should re-run its layout.
     std::function<void()> onRowCountChanged;
 
-    static int rowHeight() { return Theme::isCompact() ? 22 : 26; }
-    static int rowGap()    { return Theme::isCompact() ? 2 : 3; }
+    static int rowHeight() { return Theme::isCompact() ? 20 : 22; }
+    static int rowGap()    { return 2; }
 
 private:
     class List;

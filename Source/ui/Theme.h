@@ -1,6 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "ui/Fonts.h"
 
 // Design tokens for both themes. Components read Theme::p() at paint time, so switching theme
 // is just setDark() + repaint. Direction and reasons: docs/DESIGN.md.
@@ -147,18 +148,18 @@ namespace Theme
 
     // Spacing scale and shapes
     constexpr int s1 = 4, s2 = 8, s3 = 12, s4 = 16, s5 = 24;
-    constexpr float controlRadius = 3.0f;
-    constexpr float panelRadius = 5.0f;
+    constexpr float controlRadius = 4.5f;
+    constexpr float panelRadius = 6.0f;
 
-    // Typography
+    // Typography (embedded Inter + JetBrains Mono with smooth Direct2D outline AA)
     inline juce::Font ui (float size, bool semibold = false)
     {
-        return juce::Font (juce::FontOptions ("Segoe UI", size, semibold ? juce::Font::bold : juce::Font::plain));
+        return Fonts::ui (size, semibold);
     }
 
     inline juce::Font mono (float size)
     {
-        return juce::Font (juce::FontOptions ("Cascadia Mono", size, juce::Font::plain));
+        return Fonts::mono (size);
     }
 
     // Small-caps section legend ("INPUT", "INSERT")
@@ -168,6 +169,48 @@ namespace Theme
         g.setColour (p().textFaint);
         g.setFont (ui (10.0f, true).withExtraKerningFactor (0.04f));
         g.drawText (label.toUpperCase(), area, just);
+    }
+
+    // Clickable collapsible section header with vector disclosure chevron and active-state dot when collapsed.
+    inline void drawCollapsibleLegend (juce::Graphics& g, const juce::String& label, juce::Rectangle<int> area,
+                                       bool collapsed, bool hovered = false, bool hasActiveSummary = false)
+    {
+        if (area.isEmpty())
+            return;
+        const auto& t = p();
+        if (hovered)
+        {
+            g.setColour (t.text.withAlpha (t.dark ? 0.07f : 0.05f));
+            g.fillRoundedRectangle (area.toFloat(), 3.0f);
+        }
+
+        const auto chevBox = area.withWidth (12).toFloat().withSizeKeepingCentre (6.0f, 6.0f);
+        juce::Path chev;
+        if (collapsed)
+        {
+            chev.startNewSubPath (chevBox.getX() + 1.5f, chevBox.getY() + 0.5f);
+            chev.lineTo (chevBox.getRight() - 1.0f, chevBox.getCentreY());
+            chev.lineTo (chevBox.getX() + 1.5f, chevBox.getBottom() - 0.5f);
+        }
+        else
+        {
+            chev.startNewSubPath (chevBox.getX() + 0.5f, chevBox.getY() + 1.5f);
+            chev.lineTo (chevBox.getCentreX(), chevBox.getBottom() - 1.0f);
+            chev.lineTo (chevBox.getRight() - 0.5f, chevBox.getY() + 1.5f);
+        }
+        g.setColour (hovered ? t.text : t.textDim);
+        g.strokePath (chev, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        g.setColour (hovered ? t.text : (collapsed ? t.textDim : t.textFaint));
+        g.setFont (ui (10.0f, true).withExtraKerningFactor (0.04f));
+        g.drawText (label.toUpperCase(), area.reduced (13, 0), juce::Justification::centred);
+
+        if (collapsed && hasActiveSummary)
+        {
+            const auto dot = area.withLeft (area.getRight() - 11).toFloat().withSizeKeepingCentre (5.5f, 5.5f);
+            g.setColour (t.accent);
+            g.fillEllipse (dot);
+        }
     }
 
     // 2 px focus ring in the theme's focus colour (R-32)
@@ -182,8 +225,13 @@ namespace Theme
     {
         const auto& t = p();
         g.setColour (t.panel);
-        g.fillRoundedRectangle (area, 3.0f);
+        g.fillRoundedRectangle (area, panelRadius - 1.0f);
+        if (t.dark && area.getHeight() > 24.0f)
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.03f));
+            g.fillRect (area.getX() + 4.0f, area.getY() + 1.0f, juce::jmax (0.0f, area.getWidth() - 8.0f), 1.0f);
+        }
         g.setColour (t.line);
-        g.drawRoundedRectangle (area.reduced (0.5f), 3.0f, 1.0f);
+        g.drawRoundedRectangle (area.reduced (0.5f), panelRadius - 1.0f, 1.0f);
     }
 }

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(OpenMix VERSION 0.2.4 LANGUAGES C CXX)
+project(OpenMix VERSION 0.2.5 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -173,6 +173,20 @@ namespace ProjectInfo
 #endif
 ")
 
+juce_add_binary_data(OpenMixFonts
+    HEADER_NAME "OpenMixFontData.h"
+    NAMESPACE FontBinary
+    SOURCES
+        resources/fonts/Inter-Regular.ttf
+        resources/fonts/Inter-Medium.ttf
+        resources/fonts/Inter-SemiBold.ttf
+        resources/fonts/Inter-Bold.ttf
+        resources/fonts/JetBrainsMono-Regular.ttf
+        resources/fonts/JetBrainsMono-Medium.ttf)
+if(MSVC)
+    target_compile_options(OpenMixFonts PRIVATE /W0)
+endif()
+
 add_library(OpenMixShared STATIC
     Source/app/AppSettings.cpp
     Source/app/GlobalHotkeys.cpp
@@ -186,12 +200,16 @@ add_library(OpenMixShared STATIC
     Source/engine/ExternalIO.cpp
     Source/engine/AppCapture.cpp
     Source/engine/AppRouting.cpp
+    Source/engine/BuiltInPlugins.cpp
     Source/engine/PluginScanner.cpp
     Source/creator/Recorder.cpp
     Source/creator/Soundboard.cpp
     Source/creator/MyinstantsClient.cpp
     Source/creator/MediaDecode.cpp
     Source/dsp/Denoiser.cpp
+    Source/dsp/PitchCorrection.cpp
+    Source/ui/Fonts.cpp
+    Source/ui/RoutingPanel.cpp
     Source/ui/Widgets.cpp
     Source/ui/OpenMixLookAndFeel.cpp)
 target_include_directories(OpenMixShared PRIVATE Source "${OPENMIX_SHARED_HEADER_DIR}")
@@ -212,6 +230,7 @@ target_precompile_headers(OpenMixShared PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMA
 target_link_libraries(OpenMixShared
     PUBLIC
         rnnoise
+        OpenMixFonts
     PRIVATE
         juce::juce_audio_utils
         juce::juce_audio_processors
@@ -262,8 +281,7 @@ target_sources(OpenMix PRIVATE
     Source/ui/AnalyserPanel.cpp
     Source/ui/SoundboardPanel.cpp
     Source/ui/SoundboardBrowser.cpp
-    Source/ui/HotkeysPanel.cpp
-    Source/ui/RoutingPanel.cpp)
+    Source/ui/HotkeysPanel.cpp)
 
 target_include_directories(OpenMix PRIVATE Source)
 if(OPENMIX_ENABLE_VST2)

@@ -7,7 +7,7 @@ headphones, the stream and the call.
 
 ![The OpenMix desk: three input strips (Mic, Music, Room mic) and three buses (Phones, Stream, Call), each with a fader, a meter and a coloured name plate.](../assets/openmix-desk.png){ .desk-shot width="1220" height="900" }
 
-This wiki covers **OpenMix 0.2.4**. OpenMix is
+This wiki covers **OpenMix 0.2.5**. OpenMix is
 written in C++20 with JUCE 9 and licensed under the GNU AGPLv3.
 
 ## Quick start: mic to Discord, music to your headphones

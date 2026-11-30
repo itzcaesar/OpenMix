@@ -21,6 +21,8 @@ juce::String processorShortName (Processor p)
         case Processor::Comp:    return "Comp";
         case Processor::DeEss:   return "DS";
         case Processor::Duck:    return "Duck";
+        case Processor::Reverb:  return "Rev";
+        case Processor::Limiter: return "Lim";
     }
     return {};
 }
@@ -35,6 +37,8 @@ juce::String processorName (Processor p)
         case Processor::Comp:    return "Compressor";
         case Processor::DeEss:   return "De-esser";
         case Processor::Duck:    return "Ducking";
+        case Processor::Reverb:  return "Reverb";
+        case Processor::Limiter: return "Limiter";
     }
     return {};
 }
@@ -49,6 +53,8 @@ std::atomic<bool>& processorOn (ProcessingParams& fx, Processor p)
         case Processor::Comp:    return fx.compOn;
         case Processor::DeEss:   return fx.deessOn;
         case Processor::Duck:    return fx.duckOn;
+        case Processor::Reverb:  return fx.reverbOn;
+        case Processor::Limiter: return fx.limiterOn;
     }
     return fx.gateOn;
 }
@@ -1416,6 +1422,296 @@ namespace
     };
 
     //==========================================================================
+    // Interactive Reverb decay visual (pre-delay + decay envelope; X = Room, Y = Mix)
+
+    class ReverbVisual final : public juce::Component, public juce::SettableTooltipClient
+    {
+    public:
+        ReverbVisual (ProcessingParams& p, std::function<void()> onEdit)
+            : fx (p), notifyEdit (std::move (onEdit))
+        {
+            makeClickable (*this);
+            setTooltip ("Drag left/right for Room size and up/down for Wet mix. Double-click to reset.");
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            const auto& t = Theme::p();
+            const bool active = fx.reverbOn.load();
+            const float room = std::clamp (fx.reverbRoom.load(), 0.0f, 1.0f);
+            const float damp = std::clamp (fx.reverbDamp.load(), 0.0f, 1.0f);
+            const float preMs = std::clamp (fx.reverbPreDelayMs.load(), 0.0f, 100.0f);
+            const float mix = std::clamp (fx.reverbMix.load(), 0.0f, 1.0f);
+
+            auto inner = drawVisualFrame (g, getLocalBounds(),
+                {
+                    { "MIX",  juce::String (juce::roundToInt (mix * 100.0f)) + "%", mix > 0.01f },
+                    { "ROOM", juce::String (juce::roundToInt (room * 100.0f)) + "%", false },
+                    { "DAMP", juce::String (juce::roundToInt (damp * 100.0f)) + "%", false },
+                    { "PRE",  juce::String (juce::roundToInt (preMs)) + " ms", false }
+                }, active);
+
+            inner.removeFromBottom (12);
+            plot = inner.toFloat();
+            if (plot.getWidth() < 40.0f || plot.getHeight() < 30.0f)
+                return;
+
+            for (const float frac : { 0.25f, 0.5f, 0.75f })
+            {
+                const float x = plot.getX() + plot.getWidth() * frac;
+                g.setColour (t.line.withAlpha (0.28f));
+                g.fillRect (x, plot.getY(), 1.0f, plot.getHeight());
+            }
+
+            // Early impulse + pre-delay gap + exponential room decay tail
+            const float prePx = (preMs / 100.0f) * plot.getWidth() * 0.22f;
+            const float startX = plot.getX() + prePx;
+            const float baseLineY = plot.getBottom() - 2.0f;
+            const float peakY = baseLineY - mix * (plot.getHeight() - 8.0f);
+            const float tailSpan = std::max (20.0f, (plot.getRight() - startX) * (0.25f + 0.75f * room));
+            const float decayRate = 2.6f + 4.2f * damp;
+
+            juce::Path env, fill;
+            env.startNewSubPath (plot.getX(), baseLineY);
+            env.lineTo (plot.getX(), plot.getY() + 6.0f);
+            env.lineTo (plot.getX() + 2.0f, baseLineY);
+
+            fill.startNewSubPath (startX, baseLineY);
+            env.startNewSubPath (startX, baseLineY);
+            constexpr int steps = 40;
+            for (int i = 0; i <= steps; ++i)
+            {
+                const float u = (float) i / (float) steps;
+                const float x = startX + u * tailSpan;
+                const float amp = std::exp (-u * decayRate);
+                const float y = baseLineY - amp * (baseLineY - peakY);
+                env.lineTo (x, y);
+                fill.lineTo (x, y);
+            }
+            fill.lineTo (startX + tailSpan, baseLineY);
+            fill.closeSubPath();
+
+            g.setColour ((active ? t.accent : t.textFaint).withAlpha (0.18f));
+            g.fillPath (fill);
+            g.setColour (active ? t.accent : t.textFaint);
+            g.strokePath (env, juce::PathStrokeType (1.8f));
+
+            const auto node = nodePos();
+            drawNodeHandle (g, node, "R", active, hovered, dragging);
+            if (dragging)
+                drawFloatingTag (g, plot, node,
+                    "Room " + juce::String (juce::roundToInt (room * 100.0f)) + "%  Mix " + juce::String (juce::roundToInt (mix * 100.0f)) + "%");
+        }
+
+        void mouseMove (const juce::MouseEvent& e) override
+        {
+            const bool h = ! plot.isEmpty() && e.position.getDistanceFrom (nodePos()) < 18.0f;
+            if (h != hovered) { hovered = h; repaint(); }
+        }
+
+        void mouseExit (const juce::MouseEvent&) override
+        {
+            if (hovered) { hovered = false; repaint(); }
+        }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (plot.contains (e.position))
+            {
+                dragging = true;
+                applyDrag (e.position);
+            }
+        }
+
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            if (dragging)
+                applyDrag (e.position);
+        }
+
+        void mouseUp (const juce::MouseEvent&) override
+        {
+            if (dragging) { dragging = false; repaint(); }
+        }
+
+        void mouseDoubleClick (const juce::MouseEvent& e) override
+        {
+            if (! plot.contains (e.position)) return;
+            fx.reverbRoom.store (0.45f);
+            fx.reverbMix.store (0.20f);
+            if (notifyEdit) notifyEdit();
+            repaint();
+        }
+
+    private:
+        juce::Point<float> nodePos() const noexcept
+        {
+            return { linearToX (fx.reverbRoom.load(), plot.getX(), plot.getWidth(), 0.0f, 1.0f),
+                     dbToY (fx.reverbMix.load(), plot.getY(), plot.getHeight(), 0.0f, 1.0f) };
+        }
+
+        void applyDrag (juce::Point<float> pt)
+        {
+            const float room = std::round (xToLinear (pt.x, plot.getX(), plot.getWidth(), 0.0f, 1.0f) * 100.0f) * 0.01f;
+            const float mix  = std::round (yToDb (pt.y, plot.getY(), plot.getHeight(), 0.0f, 1.0f) * 100.0f) * 0.01f;
+            fx.reverbRoom.store (std::clamp (room, 0.0f, 1.0f));
+            fx.reverbMix.store (std::clamp (mix, 0.0f, 1.0f));
+            if (notifyEdit) notifyEdit();
+            repaint();
+        }
+
+        ProcessingParams& fx;
+        std::function<void()> notifyEdit;
+        juce::Rectangle<float> plot;
+        bool hovered = false, dragging = false;
+    };
+
+    //==========================================================================
+    // Interactive Strip Limiter visual (transfer curve with Drive + Ceiling + GR)
+
+    class LimiterVisual final : public juce::Component, public juce::SettableTooltipClient
+    {
+    public:
+        LimiterVisual (ProcessingParams& p, std::function<float()> grFn, std::function<void()> onEdit)
+            : fx (p), getGrDb (std::move (grFn)), notifyEdit (std::move (onEdit))
+        {
+            makeClickable (*this);
+            setTooltip ("Drag left/right for Drive and up/down for Ceiling. Double-click to reset.");
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            const auto& t = Theme::p();
+            const bool active = fx.limiterOn.load();
+            const float drive = std::clamp (fx.limiterDriveDb.load(), 0.0f, 24.0f);
+            const float ceil  = std::clamp (fx.limiterCeilingDb.load(), -24.0f, -0.1f);
+            const float rel   = std::clamp (fx.limiterReleaseMs.load(), 10.0f, 500.0f);
+            const float gr    = getGrDb ? getGrDb() : 0.0f;
+
+            auto inner = drawVisualFrame (g, getLocalBounds(),
+                {
+                    { "DRIVE", "+" + juce::String (drive, 1) + " dB", drive > 0.05f },
+                    { "CEIL",  juce::String (ceil, 1) + " dB", false },
+                    { "REL",   juce::String (juce::roundToInt (rel)) + " ms", false },
+                    { "GR",    gr < 0.05f ? juce::String ("0.0 dB") : "-" + juce::String (gr, 1) + " dB", gr > 0.2f }
+                }, active);
+
+            inner.removeFromBottom (12);
+            inner.removeFromLeft (24);
+            plot = inner.toFloat();
+            if (plot.getWidth() < 40.0f || plot.getHeight() < 30.0f)
+                return;
+
+            for (const float db : { -24.0f, -18.0f, -12.0f, -6.0f, 0.0f })
+            {
+                const float x = linearToX (db, plot.getX(), plot.getWidth(), -30.0f, 0.0f);
+                const float y = dbToY (db, plot.getY(), plot.getHeight(), -30.0f, 0.0f);
+                g.setColour (t.line.withAlpha (0.28f));
+                g.fillRect (x, plot.getY(), 1.0f, plot.getHeight());
+                g.fillRect (plot.getX(), y, plot.getWidth(), 1.0f);
+                g.setFont (Theme::mono (9.0f));
+                g.setColour (t.textFaint);
+                g.drawText (juce::String ((int) db), juce::Rectangle<float> (x - 12.0f, plot.getBottom() + 1.0f, 24.0f, 11.0f),
+                            juce::Justification::centred);
+                g.drawText (juce::String ((int) db), juce::Rectangle<float> (plot.getX() - 25.0f, y - 5.0f, 22.0f, 10.0f),
+                            juce::Justification::centredRight);
+            }
+
+            // Unity reference diagonal
+            g.setColour (t.line);
+            g.drawLine (plot.getX(), plot.getBottom(), plot.getRight(), plot.getY(), 1.0f);
+
+            // Ceiling line
+            const float ceilY = dbToY (ceil, plot.getY(), plot.getHeight(), -30.0f, 0.0f);
+            g.setColour ((active ? t.accent : t.textFaint).withAlpha (0.45f));
+            g.drawLine (plot.getX(), ceilY, plot.getRight(), ceilY, 1.0f);
+
+            // Driven + brickwall limited transfer curve
+            juce::Path p;
+            constexpr int steps = 40;
+            for (int i = 0; i <= steps; ++i)
+            {
+                const float inDb = -30.0f + 30.0f * (float) i / (float) steps;
+                const float outDb = active ? std::min (ceil, inDb + drive) : inDb;
+                const float x = linearToX (inDb, plot.getX(), plot.getWidth(), -30.0f, 0.0f);
+                const float y = dbToY (outDb, plot.getY(), plot.getHeight(), -30.0f, 0.0f);
+                if (i == 0) p.startNewSubPath (x, y);
+                else        p.lineTo (x, y);
+            }
+            g.setColour (active ? t.accent : t.textFaint);
+            g.strokePath (p, juce::PathStrokeType (2.0f));
+
+            const auto node = nodePos();
+            drawNodeHandle (g, node, "L", active, hovered, dragging);
+            if (dragging)
+                drawFloatingTag (g, plot, node, "+" + juce::String (drive, 1) + " dB  " + juce::String (ceil, 1) + " dB");
+        }
+
+        void mouseMove (const juce::MouseEvent& e) override
+        {
+            const bool h = ! plot.isEmpty() && e.position.getDistanceFrom (nodePos()) < 18.0f;
+            if (h != hovered) { hovered = h; repaint(); }
+        }
+
+        void mouseExit (const juce::MouseEvent&) override
+        {
+            if (hovered) { hovered = false; repaint(); }
+        }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (plot.contains (e.position))
+            {
+                dragging = true;
+                applyDrag (e.position);
+            }
+        }
+
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            if (dragging)
+                applyDrag (e.position);
+        }
+
+        void mouseUp (const juce::MouseEvent&) override
+        {
+            if (dragging) { dragging = false; repaint(); }
+        }
+
+        void mouseDoubleClick (const juce::MouseEvent& e) override
+        {
+            if (! plot.contains (e.position)) return;
+            fx.limiterDriveDb.store (0.0f);
+            fx.limiterCeilingDb.store (-1.0f);
+            if (notifyEdit) notifyEdit();
+            repaint();
+        }
+
+    private:
+        juce::Point<float> nodePos() const noexcept
+        {
+            return { linearToX (fx.limiterDriveDb.load(), plot.getX(), plot.getWidth(), 0.0f, 24.0f),
+                     dbToY (fx.limiterCeilingDb.load(), plot.getY(), plot.getHeight(), -24.0f, -0.1f) };
+        }
+
+        void applyDrag (juce::Point<float> pt)
+        {
+            const float drive = std::round (xToLinear (pt.x, plot.getX(), plot.getWidth(), 0.0f, 24.0f) * 2.0f) * 0.5f;
+            const float ceil  = std::round (yToDb (pt.y, plot.getY(), plot.getHeight(), -24.0f, -0.1f) * 10.0f) * 0.1f;
+            fx.limiterDriveDb.store (std::clamp (drive, 0.0f, 24.0f));
+            fx.limiterCeilingDb.store (std::clamp (ceil, -24.0f, -0.1f));
+            if (notifyEdit) notifyEdit();
+            repaint();
+        }
+
+        ProcessingParams& fx;
+        std::function<float()> getGrDb;
+        std::function<void()> notifyEdit;
+        juce::Rectangle<float> plot;
+        bool hovered = false, dragging = false;
+    };
+
+    //==========================================================================
     // Interactive Noise Removal visual (live voice-activity sparkline + amount)
 
     class DenoiseVisual final : public juce::Component, public juce::SettableTooltipClient
@@ -2074,6 +2370,30 @@ ProcessorPanel::ProcessorPanel (MixerEngine& e, ProcessingParams& params, Proces
             makeClickable (duckSource);
             addAndMakeVisible (duckSource);
             height = 450;
+            break;
+
+        case Processor::Reverb:
+            width = 450;
+            setVisual (std::make_unique<ReverbVisual> (fx, onVisualEdit), 152);
+            addKnob ({ "Mix", 0, 100, 1, " %", fx.reverbMix, 0.0, 100.0 });
+            addKnob ({ "Room", 0, 100, 1, " %", fx.reverbRoom, 0.0, 100.0 });
+            addKnob ({ "Damping", 0, 100, 1, " %", fx.reverbDamp, 0.0, 100.0 });
+            addKnob ({ "Pre-delay", 0, 100, 1, " ms", fx.reverbPreDelayMs, 20.0 });
+            addKnob ({ "Width", 0, 100, 1, " %", fx.reverbWidth, 0.0, 100.0 });
+            setMeter (nullptr, {});
+            setHelp ("Stereo room reverb after inserts. Pre-delay separates speech clarity from the tail; Damping rolls off high frequencies.");
+            height = 400;
+            break;
+
+        case Processor::Limiter:
+            width = 410;
+            setVisual (std::make_unique<LimiterVisual> (fx, grFn, onVisualEdit), 156);
+            addKnob ({ "Drive", 0, 24, 0.5, " dB", fx.limiterDriveDb });
+            addKnob ({ "Ceiling", -24, -0.1, 0.1, " dB", fx.limiterCeilingDb });
+            addKnob ({ "Release", 10, 500, 1, " ms", fx.limiterReleaseMs, 100.0 });
+            setMeter (&fx.limiterGain, "Reduction");
+            setHelp ("4x-oversampled true-peak lookahead limiter (~0.15 ms latency). Drive boosts into Ceiling so peaks stay clean without clipping.");
+            height = 410;
             break;
     }
 

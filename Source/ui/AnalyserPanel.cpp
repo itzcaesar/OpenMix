@@ -82,29 +82,50 @@ void MiniSpectrum::paint (juce::Graphics& g)
     auto outer = getLocalBounds().toFloat();
     g.setColour (t.meterWell);
     g.fillRoundedRectangle (outer, Theme::controlRadius);
-    g.setColour (t.line);
+    g.setColour (isMouseOver() ? t.line.interpolatedWith (t.controlEdge, 0.65f) : t.line);
     g.drawRoundedRectangle (outer.reduced (0.5f), Theme::controlRadius, 1.0f);
 
-    auto r = outer.reduced (4.0f, 4.0f);
-    g.setColour (t.line.withAlpha (0.45f));
-    for (int gy = 1; gy < 4; ++gy)
+    auto r = outer.reduced (5.0f, 5.0f);
+    if (r.getWidth() < 16.0f || r.getHeight() < 16.0f)
+        return;
+
+    // Subtle dB horizontal guides (-12, -24, -36, -48, -60 dB) + octave vertical guides (100, 1k, 10k Hz)
+    g.setColour (t.line.withAlpha (0.38f));
+    for (int gy = 1; gy < 6; ++gy)
     {
-        const float y = r.getY() + r.getHeight() * (float) gy * 0.25f;
-        g.drawHorizontalLine (juce::roundToInt (y), r.getX(), r.getRight());
+        const float y = r.getY() + r.getHeight() * (float) gy / 6.0f;
+        g.fillRect (r.getX(), std::round (y), r.getWidth(), 1.0f);
+    }
+    for (double hz : { 100.0, 1000.0, 10000.0 })
+    {
+        const float frac = (float) (std::log (hz / 30.0) / std::log (600.0));
+        const float gx = r.getX() + frac * r.getWidth();
+        g.setColour (t.line.withAlpha (0.28f));
+        g.fillRect (std::round (gx), r.getY(), 1.0f, r.getHeight());
     }
 
-    // Bars, -72 .. 0 dB, in the meters' green (it is a level display, like the meters).
-    const float bw = r.getWidth() / numBands;
+    // 32 log-spaced spectrum bars (-72 .. 0 dB) with unlit track, vertical level gradient, and crisp peak cap
+    const float bw = r.getWidth() / (float) numBands;
+    const float barW = juce::jmax (1.2f, bw - 1.2f);
     for (int b = 0; b < numBands; ++b)
     {
-        const float prop = juce::jlimit (0.0f, 1.0f, (bands[(size_t) b] + 72.0f) / 72.0f);
+        const float db = bands[(size_t) b];
+        const float prop = juce::jlimit (0.0f, 1.0f, (db + 72.0f) / 72.0f);
         const float h = prop * r.getHeight();
-        g.setColour (t.meterLow.withAlpha (0.12f));
-        g.fillRect (r.getX() + b * bw + 0.5f, r.getY(), bw - 1.0f, r.getHeight());
-        if (h > 0.5f)
+        const float bx = r.getX() + (float) b * bw + (bw - barW) * 0.5f;
+
+        g.setColour (t.meterLow.withAlpha (0.09f));
+        g.fillRect (bx, r.getY(), barW, r.getHeight());
+
+        if (h > 0.8f)
         {
-            g.setColour (t.meterLow);
-            g.fillRect (r.getX() + b * bw + 0.5f, r.getBottom() - h, bw - 1.0f, h);
+            const auto topCol = db > -6.0f ? t.meterMid : t.meterLow;
+            g.setGradientFill (juce::ColourGradient::vertical (topCol, r.getBottom() - h,
+                                                               t.meterLow.withAlpha (0.72f), r.getBottom()));
+            g.fillRect (bx, r.getBottom() - h, barW, h);
+
+            g.setColour (topCol.brighter (0.25f));
+            g.fillRect (bx, r.getBottom() - h, barW, juce::jmin (1.8f, h));
         }
     }
 

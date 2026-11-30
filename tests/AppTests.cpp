@@ -6,7 +6,13 @@
 
 #include <JuceHeader.h>
 #include "engine/MixerEngine.h"
+#include "engine/BuiltInPlugins.h"
+#include "app/AppSettings.h"
 #include "app/Session.h"
+#include "ui/Theme.h"
+#include "ui/OpenMixLookAndFeel.h"
+#include "ui/InsertRack.h"
+#include "ui/RoutingPanel.h"
 #include "app/RemoteCommands.h"
 #include "app/MidiControl.h"
 #include "app/GlobalHotkeys.h"
@@ -1117,6 +1123,446 @@ int main (int argc, char** argv)
         CHECK (setup.outputDeviceName.isEmpty() && setup.inputDeviceName.isEmpty(),
                "fresh start should keep output and input at <none>, got out='%s' in='%s'",
                setup.outputDeviceName.toRawUTF8(), setup.inputDeviceName.toRawUTF8());
+    });
+
+    run ("Strip Reverb & Limiter: DSP processing, GR meter, latency, presets & session persistence", []
+    {
+        MixerEngine engine;
+        auto& strip = engine.getStrip (0);
+        strip.prepare (48000.0, 256);
+
+        strip.fx.reverbOn.store (true);
+        strip.fx.reverbRoom.store (0.72f);
+        strip.fx.reverbDamp.store (0.35f);
+        strip.fx.reverbPreDelayMs.store (10.0f);
+        strip.fx.reverbWidth.store (0.90f);
+        strip.fx.reverbMix.store (0.40f);
+
+        strip.fx.limiterOn.store (true);
+        strip.fx.limiterDriveDb.store (12.0f);
+        strip.fx.limiterCeilingDb.store (-3.0f);
+        strip.fx.limiterReleaseMs.store (60.0f);
+
+        // Save preset + capture scene before audio run
+        const auto preset = strip.savePreset();
+        CHECK (preset.reverbOn && std::abs (preset.reverbRoom - 0.72f) < 1.0e-4f
+               && preset.limiterOn && std::abs (preset.limiterCeilingDb - (-3.0f)) < 1.0e-4f,
+               "strip preset did not capture reverb/limiter params");
+
+        auto scene = Session::captureScene (engine);
+        CHECK (scene != nullptr, "captureScene returned null");
+
+        std::vector<float> in (256, 0.0f);
+        juce::AudioBuffer<float> out (2, 256), preOut (2, 256);
+        const float ceilingGain = juce::Decibels::decibelsToGain (-3.0f);
+        float steadyMax = 0.0f;
+
+        for (int blk = 0; blk < 20; ++blk)
+        {
+            for (int i = 0; i < 256; ++i)
+            {
+                const int idx = blk * 256 + i;
+                in[(size_t) i] = (blk < 16) ? (0.8f * std::sin (2.0f * 3.14159265f * 440.0f * idx / 48000.0f)) : 0.0f;
+            }
+            strip.process (in.data(), in.data(), out, preOut, 256);
+            if (blk >= 2 && blk < 16)
+                steadyMax = std::max (steadyMax, std::max (out.getMagnitude (0, 0, 256), out.getMagnitude (1, 0, 256)));
+        }
+
+        const float minLimiterGain = strip.fx.limiterGain.load();
+        CHECK (minLimiterGain < 0.7f, "expected strip limiter gain reduction (<0.7), got %.3f", minLimiterGain);
+        CHECK (steadyMax <= ceilingGain + 0.03f, "limiter output %.4f exceeded ceiling %.4f", steadyMax, ceilingGain);
+        CHECK (strip.latencySamples.load() >= omx::TruePeakLimiter::latency,
+               "expected limiter lookahead latency >= %d, got %d",
+               omx::TruePeakLimiter::latency, strip.latencySamples.load());
+
+        // Restore into a second strip via loadPreset & scene
+        auto& strip2 = engine.getStrip (1);
+        strip2.resetToDefaults();
+        strip2.loadPreset (preset, engine.getFormatManager());
+        CHECK (strip2.fx.reverbOn.load() && std::abs (strip2.fx.reverbMix.load() - 0.40f) < 1.0e-4f
+               && strip2.fx.limiterOn.load() && std::abs (strip2.fx.limiterDriveDb.load() - 12.0f) < 1.0e-4f,
+               "loadPreset failed to restore reverb/limiter params");
+
+        strip.resetToDefaults();
+        CHECK (! strip.fx.reverbOn.load() && ! strip.fx.limiterOn.load(), "resetToDefaults failed to clear reverb/limiter");
+        Session::applyScene (*scene, engine);
+        CHECK (strip.fx.reverbOn.load() && std::abs (strip.fx.reverbPreDelayMs.load() - 10.0f) < 1.0e-4f
+               && strip.fx.limiterOn.load() && std::abs (strip.fx.limiterReleaseMs.load() - 60.0f) < 1.0e-4f,
+               "Session::applyScene failed to restore reverb/limiter params");
+    });
+
+    run ("BuiltIn Pitch Correction plugin: tracks 430Hz -> 440Hz, humanize safe, state round-trips", []
+    {
+        MixerEngine engine;
+        auto& strip = engine.getStrip (0);
+        strip.prepare (48000.0, 256);
+
+        const auto builtIns = omx::getBuiltInPluginDescriptions();
+        CHECK (builtIns.size() == 1 && omx::isBuiltInPluginDescription (builtIns[0]),
+               "expected built-in Pitch Correction description");
+
+        juce::String err;
+        CHECK (strip.inserts.loadPlugin (0, builtIns[0], engine.getFormatManager(), err),
+               "loadPlugin failed for Pitch Correction: %s", err.toRawUTF8());
+
+        auto* plugin = dynamic_cast<omx::PitchCorrectionPlugin*> (strip.inserts.getPlugin (0));
+        CHECK (plugin != nullptr, "expected PitchCorrectionPlugin instance in slot 0");
+        if (plugin == nullptr)
+            return;
+
+        CHECK (plugin->getLatencySamples() > 0, "expected non-zero Pitch Correction latency");
+
+        auto& apvts = plugin->getValueTreeState();
+        auto setParam = [&] (const juce::String& id, float v)
+        {
+            if (auto* p = apvts.getParameter (id))
+                p->setValueNotifyingHost (p->convertTo0to1 (v));
+        };
+
+        // Configure hard snap in Chromatic/Major with 0% humanize -> 430 Hz should snap to 440 Hz (MIDI 69).
+        setParam ("lowLatency", 1.0f);
+        setParam ("scale", (float) omx::ScaleType::Chromatic);
+        setParam ("retuneSpeed", 0.0f);
+        setParam ("amount", 100.0f);
+        setParam ("humanize", 0.0f);
+        setParam ("formantPreserve", 1.0f);
+
+        // Silence sanity check
+        juce::AudioBuffer<float> buf (2, 256);
+        juce::MidiBuffer midi;
+        buf.clear();
+        plugin->processBlock (buf, midi);
+        bool silenceClean = true;
+        for (int i = 0; i < 256; ++i)
+            silenceClean = silenceClean && std::isfinite (buf.getSample (0, i)) && std::abs (buf.getSample (0, i)) < 1.0e-5f;
+        CHECK (silenceClean, "silence through Pitch Correction was noisy or non-finite");
+
+        // Feed a 430 Hz harmonic vocal waveform at 48 kHz and check pitch tracking + steady-state zero-crossing freq.
+        std::vector<float> steadyOut;
+        for (int blk = 0; blk < 40; ++blk)
+        {
+            for (int i = 0; i < 256; ++i)
+            {
+                const double t = (double) (blk * 256 + i) / 48000.0;
+                const float x = (float) (0.45 * std::sin (2.0 * juce::MathConstants<double>::pi * 430.0 * t)
+                                       + 0.22 * std::sin (4.0 * juce::MathConstants<double>::pi * 430.0 * t)
+                                       + 0.10 * std::sin (6.0 * juce::MathConstants<double>::pi * 430.0 * t));
+                buf.setSample (0, i, x);
+                buf.setSample (1, i, x);
+            }
+            plugin->processBlock (buf, midi);
+            if (blk >= 20)
+                for (int i = 0; i < 256; ++i)
+                    steadyOut.push_back (buf.getSample (0, i));
+        }
+
+        const auto& corr = plugin->getActiveCorrector();
+        const float conf = corr.voicedConfidence.load();
+        const float detMidi = corr.detectedMidiNote.load();
+        const float corMidi = corr.correctedMidiNote.load();
+        CHECK (conf > 0.6f, "expected voiced confidence > 0.6 on 430Hz vocal wave, got %.3f", conf);
+        CHECK (detMidi > 68.3f && detMidi < 68.9f, "expected detected MIDI ~68.6 (430 Hz), got %.2f", detMidi);
+        CHECK (std::abs (corMidi - 69.0f) < 0.15f, "expected corrected MIDI ~69.0 (440 Hz), got %.2f", corMidi);
+
+        // Estimate fundamental period from positive-going zero crossings across steadyOut.
+        // Autocorrelation on steadyOut verifies output shifted up near 440 Hz (~109 samples/period at 48k).
+        double bestR = -1.0;
+        int bestLag = 0;
+        for (int lag = 85; lag <= 135; ++lag)
+        {
+            double num = 0.0, d0 = 0.0, d1 = 0.0;
+            for (size_t i = 0; i + (size_t) lag < steadyOut.size(); ++i)
+            {
+                const double a = steadyOut[i], b = steadyOut[i + (size_t) lag];
+                num += a * b; d0 += a * a; d1 += b * b;
+            }
+            const double r = (d0 > 0.0 && d1 > 0.0) ? (num / std::sqrt (d0 * d1)) : 0.0;
+            if (r > bestR) { bestR = r; bestLag = lag; }
+        }
+        const double measuredHz = bestLag > 0 ? 48000.0 / (double) bestLag : 0.0;
+        CHECK (bestR > 0.97, "expected clean periodic 440Hz output (bestR > 0.97), got %.3f", bestR);
+        CHECK (std::abs (measuredHz - 440.0) < 3.5, "expected shifted audio ~440 Hz, got %.1f Hz (lag %d)", measuredHz, bestLag);
+
+        float maxDiff = 0.0f;
+        for (size_t i = 1; i < steadyOut.size(); ++i)
+            maxDiff = std::max (maxDiff, std::abs (steadyOut[i] - steadyOut[i - 1]));
+        CHECK (maxDiff < 0.16f, "detected waveform discontinuity/crackle (maxDiff=%.4f)", maxDiff);
+
+        // Low-latency 105 Hz male baritone -> 103.8 Hz (G#2, nearest chromatic note to MIDI 44.20)
+        plugin->reset();
+        std::vector<float> steady105;
+        for (int blk = 0; blk < 45; ++blk)
+        {
+            for (int i = 0; i < 256; ++i)
+            {
+                const double t = (double) (blk * 256 + i) / 48000.0;
+                float x = 0.0f;
+                for (int h = 1; h <= 6; ++h)
+                    x += (0.4f / (float) h) * (float) std::sin (2.0 * juce::MathConstants<double>::pi * (double) h * 105.0 * t);
+                buf.setSample (0, i, x);
+                buf.setSample (1, i, x);
+            }
+            plugin->processBlock (buf, midi);
+            if (blk >= 25)
+                for (int i = 0; i < 256; ++i)
+                    steady105.push_back (buf.getSample (0, i));
+        }
+
+        double minRms = 1.0e9, maxRms = 0.0;
+        for (size_t off = 0; off + 480 <= steady105.size(); off += 480)
+        {
+            double s2 = 0.0;
+            for (size_t i = 0; i < 480; ++i)
+                s2 += (double) steady105[off + i] * (double) steady105[off + i];
+            const double rms = std::sqrt (s2 / 480.0);
+            minRms = std::min (minRms, rms);
+            maxRms = std::max (maxRms, rms);
+        }
+        CHECK (maxRms > 0.05 && minRms > 0.65 * maxRms,
+               "expected stable 105->103.8Hz baritone envelope without grain dropouts (minRms=%.4f maxRms=%.4f)",
+               minRms, maxRms);
+
+        double bestR105 = -1.0;
+        int bestLag105 = 0;
+        for (int lag = 320; lag <= 560; ++lag)
+        {
+            double num = 0.0, d0 = 0.0, d1 = 0.0;
+            for (size_t i = 0; i + (size_t) lag < steady105.size(); ++i)
+            {
+                const double a = steady105[i], b = steady105[i + (size_t) lag];
+                num += a * b; d0 += a * a; d1 += b * b;
+            }
+            const double r = (d0 > 0.0 && d1 > 0.0) ? (num / std::sqrt (d0 * d1)) : 0.0;
+            if (r > bestR105) { bestR105 = r; bestLag105 = lag; }
+        }
+        const double measured105Hz = bestLag105 > 0 ? 48000.0 / (double) bestLag105 : 0.0;
+        CHECK (bestR105 > 0.90 && std::abs (measured105Hz - 103.83) < 2.0,
+               "expected baritone 105Hz -> ~103.8 Hz (G#2) (got %.1f Hz, r=%.3f)", measured105Hz, bestR105);
+
+        // Engage 100% Humanize and verify relaxation + finite output.
+        setParam ("humanize", 100.0f);
+        for (int blk = 0; blk < 12; ++blk)
+        {
+            for (int i = 0; i < 256; ++i)
+            {
+                const double t = (double) (blk * 256 + i) / 48000.0;
+                const float x = (float) (0.45 * std::sin (2.0 * juce::MathConstants<double>::pi * 430.0 * t));
+                buf.setSample (0, i, x);
+                buf.setSample (1, i, x);
+            }
+            plugin->processBlock (buf, midi);
+        }
+        bool humanizeFinite = true;
+        for (int i = 0; i < 256; ++i)
+            humanizeFinite = humanizeFinite && std::isfinite (buf.getSample (0, i));
+        CHECK (humanizeFinite, "Humanize mode produced non-finite output");
+
+        // State round-trip via MemoryBlock (used by Session::save / loadChain)
+        setParam ("key", 4.0f); // E
+        setParam ("transpose", -3.0f);
+        juce::MemoryBlock state;
+        plugin->getStateInformation (state);
+        CHECK (state.getSize() > 0, "expected non-empty Pitch Correction state");
+
+        setParam ("key", 0.0f);
+        setParam ("transpose", 0.0f);
+        plugin->setStateInformation (state.getData(), (int) state.getSize());
+        CHECK (juce::roundToInt (apvts.getRawParameterValue ("key")->load()) == 4
+               && std::abs (apvts.getRawParameterValue ("transpose")->load() - (-3.0f)) < 0.01f,
+               "Pitch Correction stateInformation did not round-trip parameters");
+
+        // Editor creation, layout and paint lifecycle (guards against early setSize / null knob crash)
+        {
+            std::unique_ptr<juce::AudioProcessorEditor> ed (plugin->createEditorIfNeeded());
+            CHECK (ed != nullptr, "expected non-null PitchCorrectionEditor");
+            if (ed != nullptr)
+            {
+                CHECK (ed->getWidth() == 540 && ed->getHeight() == 420,
+                       "expected PitchCorrectionEditor size 540x420, got %dx%d",
+                       ed->getWidth(), ed->getHeight());
+                ed->resized();
+                juce::Image img (juce::Image::ARGB, 540, 420, true);
+                juce::Graphics g (img);
+                ed->paintEntireComponent (g, true);
+                plugin->editorBeingDeleted (ed.get());
+                ed.reset();
+            }
+        }
+
+        // PluginWindow close and reopen must never fall back to GenericAudioProcessorEditor
+        {
+            auto w1 = std::make_unique<PluginWindow> (*plugin, [] {});
+            CHECK (w1->getContentComponent() != nullptr
+                   && dynamic_cast<juce::GenericAudioProcessorEditor*> (w1->getContentComponent()) == nullptr
+                   && w1->getContentComponent()->getWidth() == 540,
+                   "first PluginWindow did not host custom PitchCorrectionEditor");
+            w1.reset();
+
+            auto w2 = std::make_unique<PluginWindow> (*plugin, [] {});
+            CHECK (w2->getContentComponent() != nullptr
+                   && dynamic_cast<juce::GenericAudioProcessorEditor*> (w2->getContentComponent()) == nullptr
+                   && w2->getContentComponent()->getWidth() == 540,
+                   "reopened PluginWindow fell back to GenericAudioProcessorEditor");
+            w2.reset();
+        }
+    });
+
+    run ("AppSettings, 32-bit float Recorder, LevelMeter peak-hold modes & VoicePadComponent paint", []
+    {
+        auto& s = AppSettings::get();
+        const int origBits = s.recordBitDepth();
+        const auto origRecDir = s.recordingsFolder();
+        const int origHold = s.meterPeakHoldMode();
+        const bool origSilence = s.silenceAlertEnabled();
+        const bool origConfirm = s.confirmDestructiveActions();
+
+        // 1. Verify bit depth clamping, custom recordings folder, and 32-bit float WAV writing
+        const auto tmpRecDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                   .getNonexistentChildFile ("openmix-rec-settings-test", {}, false);
+        s.setRecordingsFolder (tmpRecDir);
+        CHECK (Recorder::getRecordingsFolder() == tmpRecDir, "custom recordings folder did not override default");
+
+        s.setRecordBitDepth (32);
+        CHECK (s.recordBitDepth() == 32, "expected 32-bit float setting");
+        s.setRecordBitDepth (99);
+        CHECK (s.recordBitDepth() == 24, "invalid bit depth should fall back to 24-bit");
+        s.setRecordBitDepth (32);
+
+        {
+            Recorder rec;
+            juce::String err;
+            CHECK (rec.start ({ { "Bus A1", true, 0 } }, 48000.0, err), "Recorder::start failed: %s", err.toRawUTF8());
+            std::vector<float> l (256, 0.5f), r (256, -0.5f);
+            rec.writeBus (0, l.data(), r.data(), 256);
+            juce::Thread::sleep (40);
+            const auto outFolder = rec.getLastFolder();
+            rec.stop();
+
+            const auto wavFile = outFolder.getChildFile ("Bus A1.wav");
+            CHECK (wavFile.existsAsFile(), "32-bit float WAV file was not written");
+            std::unique_ptr<juce::AudioFormatReader> reader (juce::WavAudioFormat().createReaderFor (wavFile.createInputStream().release(), true));
+            CHECK (reader != nullptr && reader->bitsPerSample == 32 && reader->usesFloatingPointData,
+                   "expected 32-bit IEEE float WAV");
+        }
+        tmpRecDir.deleteRecursively();
+
+        // 2. Verify meter peak hold modes & toggle preferences
+        s.setMeterPeakHoldMode (3);
+        CHECK (s.meterPeakHoldMode() == 3, "expected infinite hold mode");
+        s.setSilenceAlertEnabled (false);
+        s.setConfirmDestructiveActions (false);
+        CHECK (! s.silenceAlertEnabled() && ! s.confirmDestructiveActions(), "boolean settings did not persist");
+
+        // Restore user settings
+        s.setRecordBitDepth (origBits);
+        s.setRecordingsFolder (origRecDir);
+        s.setMeterPeakHoldMode (origHold);
+        s.setSilenceAlertEnabled (origSilence);
+        s.setConfirmDestructiveActions (origConfirm);
+
+        // 3. Verify embedded Inter + JetBrains Mono typefaces and smooth AA flags
+        Fonts::setModernFontEnabled (true);
+        Fonts::setSmoothAntiAliasing (true);
+        const auto uiFont = Theme::ui (12.5f, false);
+        const auto uiSemi = Theme::ui (12.5f, true);
+        const auto monoF  = Theme::mono (11.5f);
+        CHECK (uiFont.getTypefacePtr() != nullptr && uiSemi.getTypefacePtr() != nullptr && monoF.getTypefacePtr() != nullptr,
+               "embedded Inter / JetBrains Mono typefaces failed to load");
+        CHECK (! uiFont.getDirect2DHinting() && ! monoF.getDirect2DHinting(),
+               "smooth AA should disable Direct2D bytecode hinting");
+
+        // 4. Verify VoicePadComponent layout and OpenMixLookAndFeel button/pad painting in both themes
+        OpenMixLookAndFeel laf;
+        VoicePadParams padParams;
+        padParams.setPosition (-0.35f, 0.4f);
+        VoicePadComponent padComp (padParams, "Mic 1");
+        padComp.setLookAndFeel (&laf);
+        CHECK (padComp.getWidth() == VoicePadComponent::preferredWidth
+               && padComp.getHeight() == VoicePadComponent::preferredHeight,
+               "unexpected VoicePadComponent dimensions");
+        padComp.resized();
+
+        for (bool dark : { true, false })
+        {
+            Theme::setDark (dark);
+            laf.applyPalette();
+            for (int m = 0; m < VoicePadParams::numModes; ++m)
+            {
+                padParams.setModeAndSync (m);
+                padComp.refreshFromParams();
+                juce::Image img (juce::Image::ARGB, padComp.getWidth(), padComp.getHeight(), true);
+                juce::Graphics g (img);
+                padComp.paintEntireComponent (g, true);
+            }
+        }
+        Theme::setDark (true);
+        laf.applyPalette();
+        {
+            juce::TextEditor portBox;
+            portBox.setLookAndFeel (&laf);
+            portBox.setSize (120, 28);
+            portBox.setText ("8080", false);
+            juce::Image edImg (juce::Image::ARGB, 120, 28, true, juce::SoftwareImageType{});
+            {
+                juce::Graphics eg (edImg);
+                portBox.paintEntireComponent (eg, true);
+            }
+            CHECK (edImg.getPixelAt (0, 0).getAlpha() < 32 && edImg.getPixelAt (60, 14).getAlpha() == 255,
+                   "expected rounded TextEditor corners (corner alpha=%d, centre alpha=%d)",
+                   (int) edImg.getPixelAt (0, 0).getAlpha(), (int) edImg.getPixelAt (60, 14).getAlpha());
+            portBox.setLookAndFeel (nullptr);
+        }
+
+        // 5. Verify collapsible legend painting, 6-slot InsertRack height budget, and collapsed-mask persistence
+        {
+            CHECK (InsertRack::heightForRows (kNumSlots) <= 146,
+                   "expected 6-slot InsertRack height <= 146 px, got %d", InsertRack::heightForRows (kNumSlots));
+            const int origStripMask = s.stripCollapsedMask (0);
+            const int origBusMask   = s.busCollapsedMask (0);
+            s.setStripCollapsedMask (0, 0x0a);
+            s.setBusCollapsedMask (0, 0x15);
+            CHECK (s.stripCollapsedMask (0) == 0x0a && s.busCollapsedMask (0) == 0x15,
+                   "collapsed section masks did not persist");
+            s.setStripCollapsedMask (0, origStripMask);
+            s.setBusCollapsedMask (0, origBusMask);
+
+            juce::Image legImg (juce::Image::ARGB, 140, 18, true, juce::SoftwareImageType{});
+            {
+                juce::Graphics lg (legImg);
+                Theme::drawCollapsibleLegend (lg, "Processing", { 0, 0, 140, 18 }, true, true, true);
+            }
+            CHECK (legImg.getPixelAt (134, 9).getAlpha() > 0, "expected active summary dot on collapsed legend");
+        }
+        padComp.setLookAndFeel (nullptr);
+    });
+
+    run ("RoutingPanel: builds, syncs, resizes and paints without recursion on default names and reordered buses", []
+    {
+        MixerEngine engine;
+        engine.getStrip (0).active.store (true);
+        engine.getStrip (0).name = {};   // blank raw name -> displays default "Input 1" via getStripName()
+        engine.getBus (3).active.store (true);   // virtual bus B1 exercises non-linear getBusDisplayOrder()
+
+        RoutingPanel panel (engine);
+        CHECK (panel.preferredWidth() > 200 && panel.preferredHeight() > 100,
+               "expected positive RoutingPanel preferred dimensions");
+
+        panel.setSize (panel.preferredWidth(), panel.preferredHeight());
+        panel.resized();
+        {
+            juce::Image img (juce::Image::ARGB, panel.getWidth(), panel.getHeight(), true);
+            juce::Graphics g (img);
+            panel.paintEntireComponent (g, true);
+        }
+
+        // Mutate strip name and activate another bus -> triggers clean rebuild path on next timer tick / paint
+        engine.getStrip (0).name = "Host Mic";
+        engine.addBus (1, false);
+        panel.setSize (panel.preferredWidth(), panel.preferredHeight());
+        panel.resized();
+        CHECK (panel.preferredWidth() > 200 && panel.preferredHeight() > 100,
+               "expected positive RoutingPanel dimensions after layout mutation");
     });
 
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);

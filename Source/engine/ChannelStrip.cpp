@@ -29,6 +29,11 @@ void ChannelStrip::prepare (double newSampleRate, int maxBlockSize)
     eq.prepare (sampleRate);
     comp.prepare (sampleRate);
     deesser.prepare (sampleRate);
+    reverb.prepare (sampleRate);
+    reverbWasOn = false;
+    stripLimiter.prepare (sampleRate, 0.10f);
+    limiterDriveGain.reset (sampleRate, 0.015);
+    limiterDriveGain.setCurrentAndTargetValue (1.0f);
     denoiseWasOn = false;
 
     // Latency compensation: up to 500 ms per strip.
@@ -97,6 +102,12 @@ void ChannelStrip::resetToDefaults()
     fx.deessOn.store (false);    fx.deessThresholdDb.store (-30.0f); fx.deessMaxDb.store (10.0f);
     fx.deessFreqHz.store (6500.0f);
     fx.duckOn.store (false);     fx.duckSource.store (-1); fx.duckDepthDb.store (-12.0f); fx.duckThresholdDb.store (-40.0f);
+    fx.reverbOn.store (false);   fx.reverbRoom.store (0.45f); fx.reverbDamp.store (0.50f);
+    fx.reverbPreDelayMs.store (15.0f); fx.reverbWidth.store (1.0f); fx.reverbMix.store (0.20f);
+    fx.limiterOn.store (false);  fx.limiterDriveDb.store (0.0f); fx.limiterCeilingDb.store (-1.0f); fx.limiterReleaseMs.store (100.0f);
+    reverb.reset();
+    stripLimiter.reset();
+    reverbWasOn = false;
 }
 
 //==============================================================================
@@ -130,6 +141,11 @@ omx::StripPreset ChannelStrip::savePreset() const
     p.deessFreqHz = fx.deessFreqHz.load();
     p.duckOn = fx.duckOn.load();             p.duckSource = fx.duckSource.load();
     p.duckDepthDb = fx.duckDepthDb.load();   p.duckThresholdDb = fx.duckThresholdDb.load();
+    p.reverbOn = fx.reverbOn.load();         p.reverbRoom = fx.reverbRoom.load();
+    p.reverbDamp = fx.reverbDamp.load();     p.reverbPreDelayMs = fx.reverbPreDelayMs.load();
+    p.reverbWidth = fx.reverbWidth.load();   p.reverbMix = fx.reverbMix.load();
+    p.limiterOn = fx.limiterOn.load();       p.limiterDriveDb = fx.limiterDriveDb.load();
+    p.limiterCeilingDb = fx.limiterCeilingDb.load(); p.limiterReleaseMs = fx.limiterReleaseMs.load();
 
     for (int b = 0; b < kNumBuses; ++b)
     {
@@ -194,6 +210,16 @@ int ChannelStrip::loadPreset (const omx::StripPreset& p, juce::AudioPluginFormat
     fx.duckOn.store (p.duckOn);
     fx.duckSource.store (juce::isPositiveAndBelow (p.duckSource, kNumStrips) ? p.duckSource : -1);
     fx.duckDepthDb.store (p.duckDepthDb);   fx.duckThresholdDb.store (p.duckThresholdDb);
+    fx.reverbOn.store (p.reverbOn);
+    fx.reverbRoom.store (juce::jlimit (0.0f, 1.0f, p.reverbRoom));
+    fx.reverbDamp.store (juce::jlimit (0.0f, 1.0f, p.reverbDamp));
+    fx.reverbPreDelayMs.store (juce::jlimit (0.0f, 100.0f, p.reverbPreDelayMs));
+    fx.reverbWidth.store (juce::jlimit (0.0f, 1.0f, p.reverbWidth));
+    fx.reverbMix.store (juce::jlimit (0.0f, 1.0f, p.reverbMix));
+    fx.limiterOn.store (p.limiterOn);
+    fx.limiterDriveDb.store (juce::jlimit (0.0f, 24.0f, p.limiterDriveDb));
+    fx.limiterCeilingDb.store (juce::jlimit (-24.0f, -0.1f, p.limiterCeilingDb));
+    fx.limiterReleaseMs.store (juce::jlimit (10.0f, 500.0f, p.limiterReleaseMs));
 
     for (int b = 0; b < kNumBuses; ++b)
     {
@@ -462,12 +488,55 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
         storeMin (fx.deessGain, deesser.process (L, R, numSamples));
     }
 
-    // 3. VST3 inserts
+    // 3. VST3 / built-in inserts
     inserts.process (L, R, numSamples, latency);
-    latencySamples.store (latency, std::memory_order_relaxed);
 
     // 4. VoicePad
     padProcessor.process (out, numSamples);
+
+    // 4b. Built-in Reverb (runs post-inserts so pitch/dynamics track dry voice)
+    const bool revOn = fx.reverbOn.load();
+    if (revOn)
+    {
+        if (! reverbWasOn)
+            reverb.reset();
+        reverb.roomSize = juce::jlimit (0.0f, 1.0f, fx.reverbRoom.load());
+        reverb.damping = juce::jlimit (0.0f, 1.0f, fx.reverbDamp.load());
+        reverb.preDelayMs = juce::jlimit (0.0f, 100.0f, fx.reverbPreDelayMs.load());
+        reverb.width = juce::jlimit (0.0f, 1.0f, fx.reverbWidth.load());
+        reverb.mix = juce::jlimit (0.0f, 1.0f, fx.reverbMix.load());
+        reverb.process (L, R, numSamples);
+    }
+    reverbWasOn = revOn;
+
+    // 4c. Built-in 4x-oversampled True-Peak Limiter
+    if (fx.limiterOn.load())
+    {
+        const float driveGain = juce::Decibels::decibelsToGain (juce::jlimit (0.0f, 24.0f, fx.limiterDriveDb.load()));
+        limiterDriveGain.setTargetValue (driveGain);
+        if (limiterDriveGain.isSmoothing())
+        {
+            const float start = limiterDriveGain.getCurrentValue();
+            limiterDriveGain.skip (numSamples);
+            const float end = limiterDriveGain.getCurrentValue();
+            out.applyGainRamp (0, numSamples, start, end);
+        }
+        else if (std::abs (driveGain - 1.0f) > 1.0e-5f)
+        {
+            out.applyGain (0, numSamples, driveGain);
+        }
+
+        stripLimiter.setReleaseSeconds (juce::jlimit (10.0f, 500.0f, fx.limiterReleaseMs.load()) * 0.001f);
+        const float ceiling = juce::Decibels::decibelsToGain (juce::jlimit (-24.0f, -0.1f, fx.limiterCeilingDb.load()));
+        storeMin (fx.limiterGain, stripLimiter.process (L, R, numSamples, ceiling));
+        latency += omx::TruePeakLimiter::latency;
+    }
+    else
+    {
+        limiterDriveGain.setCurrentAndTargetValue (1.0f);
+    }
+
+    latencySamples.store (latency, std::memory_order_relaxed);
 
     // Last line of defence before the buses.
     if (AudioSafety::containsNonFinite (L, numSamples) || AudioSafety::containsNonFinite (R, numSamples))
@@ -476,7 +545,7 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
         padProcessor.reset();
         dcBlocker.reset();
         hpf.reset(); lpf.reset();
-        gate.reset(); eq.reset(); comp.reset(); deesser.reset(); denoiser.reset();
+        gate.reset(); eq.reset(); comp.reset(); deesser.reset(); reverb.reset(); stripLimiter.reset(); denoiser.reset();
     }
 
     // Automix level: before ducking and the automix gain itself, so it never feeds back.

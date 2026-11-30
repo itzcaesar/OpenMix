@@ -1,4 +1,5 @@
 #include "engine/PluginScanner.h"
+#include "engine/BuiltInPlugins.h"
 
 static constexpr int childTimeoutMs = 30000;   // a plugin that takes longer than this to open is skipped
 
@@ -111,6 +112,7 @@ int PluginScanner::runChildProbe (const juce::String& fileOrIdentifier)
 {
     juce::AudioPluginFormatManager fm;
     juce::addDefaultFormatsToManager (fm);
+    omx::registerBuiltInPluginFormats (fm);
 
     for (auto* format : fm.getFormats())
     {
@@ -283,6 +285,7 @@ int PluginScanner::runChildScan (const juce::String& fileOrIdentifier, const juc
 {
     juce::AudioPluginFormatManager fm;
     juce::addDefaultFormatsToManager (fm);
+    omx::registerBuiltInPluginFormats (fm);
 
     // Try every registered format in turn. A .vst3 file yields nothing from the
     // VST2 format (and a .dll nothing from VST3), so the first format that

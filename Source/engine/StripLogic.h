@@ -77,6 +77,8 @@ namespace omx
         float deessFreqHz = 6500.0f;
         bool duckOn = false;      int duckSource = -1;   // strip index, -1 = none
         float duckDepthDb = -12.0f, duckThresholdDb = -40.0f;
+        bool reverbOn = false;    float reverbRoom = 0.45f, reverbDamp = 0.50f, reverbPreDelayMs = 15.0f, reverbWidth = 1.0f, reverbMix = 0.20f;
+        bool limiterOn = false;   float limiterDriveDb = 0.0f, limiterCeilingDb = -1.0f, limiterReleaseMs = 100.0f;
         bool hpfOn = false;       float hpfHz = 80.0f;    // 20..1000 Hz
         bool lpfOn = false;       float lpfHz = 18000.0f; // 1k..20k Hz
 

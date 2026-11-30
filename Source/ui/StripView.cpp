@@ -1,6 +1,7 @@
 #include "ui/StripView.h"
 #include "ui/Theme.h"
 #include "app/Session.h"
+#include "app/AppSettings.h"
 #include "engine/AppCapture.h"
 
 // A small rotary knob for the narrow strip (green value ring, see OpenMixLookAndFeel).
@@ -119,7 +120,18 @@ StripView::StripView (MixerEngine& e, int i)
     };
     addAndMakeVisible (monoButton);
 
-    inserts.onRowCountChanged = [this] { if (! inLayout && getHeight() > 0) resized(); };
+    collapsedMask = AppSettings::get().stripCollapsedMask (index) & 0x0f;
+
+    inserts.onRowCountChanged = [this]
+    {
+        if (! inLayout && getHeight() > 0)
+        {
+            resized();
+            repaint();
+            if (onLayoutChanged)
+                onLayoutChanged();
+        }
+    };
     addAndMakeVisible (inserts);
 
     // Processing keys: click opens the panel, Space switches the processor on/off directly.
@@ -168,8 +180,8 @@ StripView::StripView (MixerEngine& e, int i)
         addChildComponent (knob);
     }
 
+    makeLamp (padButton, "key");
     padButton.setTooltip ("Voice pad: tone and echo, pan, colour and space on one XY pad.");
-    makeClickable (padButton);
     padButton.onClick = [this] { openVoicePad(); };
     addAndMakeVisible (padButton);
 
@@ -323,8 +335,107 @@ void StripView::showSyncDelayDialog()
     }), true);
 }
 
+int StripView::sectionAt (juce::Point<int> p) const
+{
+    if (inputLegend.expanded (0, 2).contains (p))   return SecTrim;
+    if (processLegend.expanded (0, 2).contains (p)) return SecProcessing;
+    if (insertsLegend.expanded (0, 2).contains (p)) return SecInserts;
+    if (sendsLegend.expanded (0, 2).contains (p))   return SecSends;
+    return 0;
+}
+
+void StripView::setCollapsedMask (int mask, bool notify)
+{
+    mask &= 0x0f;
+    if (collapsedMask == mask)
+        return;
+
+    collapsedMask = mask;
+    AppSettings::get().setStripCollapsedMask (index, collapsedMask);
+    updateKeys();
+    if (getHeight() > 0)
+        resized();
+    repaint();
+    if (notify && onLayoutChanged)
+        onLayoutChanged();
+}
+
+void StripView::toggleSection (SectionBit s, bool allStripsFlag)
+{
+    const bool collapse = ! isSectionCollapsed (s);
+    auto apply = [s, collapse] (StripView& v, bool notify)
+    {
+        const int next = collapse ? (v.collapsedMask | (int) s) : (v.collapsedMask & ~(int) s);
+        v.setCollapsedMask (next, notify);
+    };
+
+    if (allStripsFlag)
+    {
+        for (auto* v : allStrips)
+            if (v != nullptr && v != this)
+                apply (*v, false);
+    }
+    else
+    {
+        forOtherSelected ([&apply] (StripView& o) { apply (o, false); });
+    }
+    apply (*this, true);
+}
+
+int StripView::requiredBayTop() const
+{
+    constexpr int legendH = 15, gap = 3, divH = 9;
+    const int keyH = Theme::isCompact() ? 18 : 19;
+    const int sendH = Theme::isCompact() ? 19 : 20;
+    const int knobD = Theme::isCompact() ? 24 : 26;
+    const int nSends = engine.getNumActiveBuses();
+    const int visRows = juce::jlimit (1, kNumSlots, inserts.getVisibleRowCount());
+
+    int topH = 5;
+    topH += 16 + 2 + 22;
+    if (! isSectionCollapsed (SecTrim))
+        topH += gap + (11 + knobD + 9) + gap + keyH;
+    topH += divH;
+
+    topH += legendH + (isSectionCollapsed (SecProcessing) ? 0 : (2 + 4 * keyH + 3 * 2)) + divH;
+    topH += legendH + (isSectionCollapsed (SecInserts) ? 0 : (2 + InsertRack::heightForRows (visRows))) + divH;
+    topH += legendH + (isSectionCollapsed (SecSends) ? 0 : (2 + nSends * sendH));
+    topH += 5 + keyH + 11;   // Voice pad + fader-bay divider
+    return topH;
+}
+
+void StripView::mouseMove (const juce::MouseEvent& e)
+{
+    const int s = e.eventComponent == this ? sectionAt (e.getPosition()) : 0;
+    if (s != hoveredSection)
+    {
+        hoveredSection = s;
+        setMouseCursor (s != 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        repaint();
+    }
+}
+
+void StripView::mouseExit (const juce::MouseEvent&)
+{
+    if (hoveredSection != 0)
+    {
+        hoveredSection = 0;
+        setMouseCursor (juce::MouseCursor::NormalCursor);
+        repaint();
+    }
+}
+
 void StripView::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.eventComponent == this)
+    {
+        if (const int sec = sectionAt (e.getPosition()); sec != 0)
+        {
+            toggleSection ((SectionBit) sec, e.mods.isAltDown());
+            return;
+        }
+    }
+
     for (int k = 0; k < 3; ++k)
         if (e.eventComponent == &paintKey (k))
         {
@@ -464,6 +575,15 @@ void StripView::tick()
     faderSection.tick();
     inserts.tick();
 
+    bool padActive = false;
+    for (int m = 0; m < VoicePadParams::numModes && ! padActive; ++m)
+        padActive = strip.pad.isModeActive (m);
+    if (padActive != padButton.getToggleState())
+    {
+        padButton.setToggleState (padActive, juce::dontSendNotification);
+        padButton.setTitle (displayName() + " voice pad" + (padActive ? ", active" : ""));
+    }
+
     const double sr = engine.getSampleRate();
     const auto text = "LATENCY " + juce::String (sr > 0.0 ? 1000.0 * strip.latencySamples.load() / sr : 0.0, 1) + " ms";
     if (text != latencyText)
@@ -482,6 +602,12 @@ void StripView::updateKeys()
     muteButton.setToggleState (strip.mute.load(), juce::dontSendNotification);
     soloButton.setToggleState (strip.solo.load(), juce::dontSendNotification);
     safeButton.setToggleState (strip.soloSafe.load(), juce::dontSendNotification);
+
+    bool padActive = false;
+    for (int m = 0; m < VoicePadParams::numModes && ! padActive; ++m)
+        padActive = strip.pad.isModeActive (m);
+    padButton.setToggleState (padActive, juce::dontSendNotification);
+    padButton.setTitle (name + " voice pad" + (padActive ? ", active" : ""));
 
     for (int k = 0; k < (int) processKeys.size(); ++k)
     {
@@ -508,13 +634,14 @@ void StripView::updateKeys()
         btn.setTitle ("Send " + name + " to " + busName);
         btn.setTooltip ("Send " + name + " to " + busName + ". Right-click (or M) for level and pre-fader."
                         + (pre ? " Pre-fader." : ""));
-        btn.setVisible (busActive);
+        const bool showSend = busActive && ! isSectionCollapsed (SecSends);
+        btn.setVisible (showSend);
 
         knob.setValue (strip.sendDb[b].load(), juce::dontSendNotification);
         knob.setTitle ("Send level " + name + " to " + busName);
         knob.setTooltip ("Send level " + dbText (strip.sendDb[b].load()) + " dB. Double-click or Home for 0 dB.");
         knob.getProperties().set ("off", ! on);
-        knob.setVisible (busActive);
+        knob.setVisible (showSend);
         knob.repaint();
     }
 }
@@ -703,6 +830,17 @@ void StripView::showStripMenu()
     menu.addItem ("Copy strip", [this] { copyStrip(); });
     menu.addItem (selected ? "Paste strip to the selected strips" : "Paste strip", stripClipboard != nullptr, false, [this] { pasteStrip(); });
 
+    {
+        juce::PopupMenu secs;
+        secs.addItem ("Trim & filters", true, ! isSectionCollapsed (SecTrim), [this] { toggleSection (SecTrim); });
+        secs.addItem ("Processing",     true, ! isSectionCollapsed (SecProcessing), [this] { toggleSection (SecProcessing); });
+        secs.addItem ("Inserts",        true, ! isSectionCollapsed (SecInserts), [this] { toggleSection (SecInserts); });
+        secs.addItem ("Sends",          true, ! isSectionCollapsed (SecSends), [this] { toggleSection (SecSends); });
+        secs.addSeparator();
+        secs.addItem ("Expand all sections", collapsedMask != 0, false, [this] { setCollapsedMask (0); });
+        menu.addSubMenu ("Sections (click header or Alt+click for all)", secs);
+    }
+
     menu.addSeparator();
     menu.addItem (isReservedVirtualStrip (index) ? "Hide Virtual Cable..." : "Remove strip...",
                   engine.getNumActiveStrips() > 1, false, [this] { confirmRemove(); });
@@ -712,6 +850,15 @@ void StripView::showStripMenu()
 
 void StripView::confirmRemove()
 {
+    if (! AppSettings::get().confirmDestructiveActions())
+    {
+        inserts.closeAllEditors();
+        engine.removeStrip (index);
+        if (onLayoutChanged)
+            onLayoutChanged();
+        return;
+    }
+
     const auto name = displayName();
     const bool reserved = isReservedVirtualStrip (index);
     juce::Component::SafePointer<StripView> safe (this);
@@ -970,37 +1117,46 @@ void StripView::paint (juce::Graphics& g)
     const auto& t = Theme::p();
     Theme::drawFaceplate (g, getLocalBounds().toFloat());
 
-    Theme::drawLegend (g, isReservedVirtualStrip (index) ? juce::String ("Virtual Cable")
-                                                         : "Input " + juce::String (index + 1),
-                       inputLegend, juce::Justification::centred);
-    Theme::drawLegend (g, "Processing", processLegend, juce::Justification::centred);
-    Theme::drawLegend (g, "Insert", insertsLegend, juce::Justification::centred);
-    Theme::drawLegend (g, "Sends", sendsLegend, juce::Justification::centred);
+    const bool trimActive = std::abs (strip.gainDb.load()) > 0.05f || strip.fx.hpfOn.load()
+                         || strip.fx.lpfOn.load() || strip.invertPolarity.load() || strip.mono.load();
+    bool procActive = false;
+    for (int p = 0; p < (int) processKeys.size() && ! procActive; ++p)
+        procActive = processorOn (strip.fx, (Processor) p).load();
+    const bool insActive = strip.inserts.getNumPlugins() > 0;
+    bool sendsActive = false;
+    for (int b = 0; b < kNumBuses && ! sendsActive; ++b)
+        sendsActive = engine.getBus (b).active.load() && strip.busOn[b].load();
+
+    Theme::drawCollapsibleLegend (g, isReservedVirtualStrip (index) ? juce::String ("Virtual Cable")
+                                                                    : "Input " + juce::String (index + 1),
+                                  inputLegend, isSectionCollapsed (SecTrim), hoveredSection == SecTrim, trimActive);
+    Theme::drawCollapsibleLegend (g, "Processing", processLegend, isSectionCollapsed (SecProcessing), hoveredSection == SecProcessing, procActive);
+    Theme::drawCollapsibleLegend (g, "Insert",     insertsLegend, isSectionCollapsed (SecInserts),    hoveredSection == SecInserts,    insActive);
+    Theme::drawCollapsibleLegend (g, "Sends",      sendsLegend,   isSectionCollapsed (SecSends),      hoveredSection == SecSends,      sendsActive);
 
     g.setColour (t.line);
     for (const int y : dividerYs)
-        g.fillRect (0, y, getWidth(), 1);
+        g.fillRect (1, y, juce::jmax (0, getWidth() - 2), 1);
 
     // Knob captions above, values below.
-    auto knobText = [&] (juce::Rectangle<int> area, const char* name, const juce::String& value, bool off)
+    if (! isSectionCollapsed (SecTrim))
     {
-        if (area.isEmpty())
-            return;
-        g.setFont (Theme::ui (10.0f, true));
-        g.setColour (t.textFaint);
-        g.drawText (name, area.removeFromTop (11), juce::Justification::centred);
-        area.removeFromTop (gainKnob.getHeight());
-        g.setFont (Theme::mono (10.0f));
-        g.setColour (off ? t.textFaint : t.textDim);
-        g.drawText (value, area, juce::Justification::centred);
-    };
-    knobText (gainLabel, "GAIN", dbText (strip.gainDb.load()), false);
-    knobText (hpfLabel, "HPF", strip.fx.hpfOn.load() ? hzText (strip.fx.hpfHz.load()) : juce::String ("off"), ! strip.fx.hpfOn.load());
-    knobText (lpfLabel, "LPF", strip.fx.lpfOn.load() ? hzText (strip.fx.lpfHz.load()) : juce::String ("off"), ! strip.fx.lpfOn.load());
-
-    // A hairline above the fader bay, the same height on every column.
-    g.setColour (t.line);
-    g.fillRect (0, (bayTop > 0 ? bayTop : getHeight() / 2) - 4, getWidth(), 1);
+        auto knobText = [&] (juce::Rectangle<int> area, const char* name, const juce::String& value, bool off)
+        {
+            if (area.isEmpty())
+                return;
+            g.setFont (Theme::ui (9.5f, true));
+            g.setColour (t.textFaint);
+            g.drawText (name, area.removeFromTop (11), juce::Justification::centred);
+            area.removeFromTop (gainKnob.getHeight());
+            g.setFont (Theme::mono (9.5f));
+            g.setColour (off ? t.textFaint : t.textDim);
+            g.drawText (value, area, juce::Justification::centred);
+        };
+        knobText (gainLabel, "GAIN", dbText (strip.gainDb.load()), false);
+        knobText (hpfLabel, "HPF", strip.fx.hpfOn.load() ? hzText (strip.fx.hpfHz.load()) : juce::String ("off"), ! strip.fx.hpfOn.load());
+        knobText (lpfLabel, "LPF", strip.fx.lpfOn.load() ? hzText (strip.fx.lpfHz.load()) : juce::String ("off"), ! strip.fx.lpfOn.load());
+    }
 
     g.setFont (Theme::ui (9.5f, true));
     g.setColour (t.textFaint);
@@ -1010,89 +1166,136 @@ void StripView::paint (juce::Graphics& g)
 void StripView::resized()
 {
     const juce::ScopedValueSetter<bool> layoutGuard (inLayout, true);
-    constexpr int sidePad = 5, legendH = 12, gap = 4, keyH = 19;
+    constexpr int sidePad = 5, legendH = 15, gap = 3, divH = 9;
+    const int keyH = Theme::isCompact() ? 18 : 19;
+    const int sendH = Theme::isCompact() ? 19 : 20;
+    const int knobD = Theme::isCompact() ? 24 : 26;
+    const int minBayH = Theme::isCompact() ? 162 : 178;
     auto r = getLocalBounds().reduced (sidePad, sidePad);
-    const int split = bayTop > 0 ? bayTop : getHeight() / 2;
-    auto top = r.withBottom (split - sidePad);
-    auto bay = r.withTop (split);
     dividerYs.clear();
 
-    // INPUT n (legend) + options, source, knobs, polarity / mono.
+    auto addDivider = [&]
     {
-        auto row = top.removeFromTop (16);
+        r.removeFromTop (4);
+        dividerYs.push_back (r.getY());
+        r.removeFromTop (5);   // 1 px line + 4 px clear margin below
+    };
+
+    // 1. INPUT n (legend) + options, source, optional knobs + polarity / mono.
+    {
+        auto row = r.removeFromTop (16);
         menuButton.setBounds (row.removeFromRight (18));
-        inputLegend = row.withTrimmedLeft (18);
+        inputLegend = row;
     }
-    top.removeFromTop (2);
-    sourceButton.setBounds (top.removeFromTop (22));
-    top.removeFromTop (gap);
+    r.removeFromTop (2);
+    sourceButton.setBounds (r.removeFromTop (22));
+
+    const bool showTrim = ! isSectionCollapsed (SecTrim);
+    gainKnob.setVisible (showTrim);
+    hpfKnob.setVisible (showTrim);
+    lpfKnob.setVisible (showTrim);
+    invertButton.setVisible (showTrim);
+    monoButton.setVisible (showTrim);
+    if (showTrim)
     {
-        constexpr int knobD = 28;
-        auto row = top.removeFromTop (11 + knobD + 11);
-        const int w = row.getWidth() / 3;
-        juce::Rectangle<int>* labels[] { &gainLabel, &hpfLabel, &lpfLabel };
-        DbSlider* knobs[] { &gainKnob, &hpfKnob, &lpfKnob };
-        for (int k = 0; k < 3; ++k)
+        r.removeFromTop (gap);
         {
-            auto cell = k == 2 ? row : row.removeFromLeft (w);
-            *labels[k] = cell;
-            knobs[k]->setBounds (cell.withTrimmedTop (11).withHeight (knobD).withSizeKeepingCentre (knobD, knobD));
+            auto row = r.removeFromTop (11 + knobD + 9);
+            const int w = row.getWidth() / 3;
+            juce::Rectangle<int>* labels[] { &gainLabel, &hpfLabel, &lpfLabel };
+            DbSlider* knobs[] { &gainKnob, &hpfKnob, &lpfKnob };
+            for (int k = 0; k < 3; ++k)
+            {
+                auto cell = k == 2 ? row : row.removeFromLeft (w);
+                *labels[k] = cell;
+                knobs[k]->setBounds (cell.withTrimmedTop (11).withHeight (knobD).withSizeKeepingCentre (knobD, knobD));
+            }
+        }
+        r.removeFromTop (gap);
+        {
+            auto row = r.removeFromTop (keyH);
+            const int bw = (row.getWidth() - 3) / 2;
+            invertButton.setBounds (row.removeFromLeft (bw));
+            row.removeFromLeft (3);
+            monoButton.setBounds (row);
         }
     }
-    top.removeFromTop (gap);
+    else
     {
-        auto row = top.removeFromTop (keyH);
-        const int bw = (row.getWidth() - 3) / 2;
-        invertButton.setBounds (row.removeFromLeft (bw));
-        row.removeFromLeft (3);
-        monoButton.setBounds (row);
+        gainLabel = hpfLabel = lpfLabel = {};
     }
-    top.removeFromTop (gap);
-    dividerYs.push_back (top.getY() - 2);
+    addDivider();
 
-    // PROCESSING keys, 2 columns x 3 rows.
-    processLegend = top.removeFromTop (legendH);
+    // 2. PROCESSING keys, 2 columns x 4 rows.
+    processLegend = r.removeFromTop (legendH);
+    const bool showProc = ! isSectionCollapsed (SecProcessing);
+    for (auto& k : processKeys)
+        k.setVisible (showProc);
+    if (showProc)
     {
-        auto grid = top.removeFromTop (3 * keyH + 2 * 3);
+        r.removeFromTop (2);
+        auto grid = r.removeFromTop (4 * keyH + 3 * 2);
         const int kw = (grid.getWidth() - 3) / 2;
         for (int k = 0; k < (int) processKeys.size(); ++k)
-            processKeys[(size_t) k].setBounds (grid.getX() + (k % 2) * (kw + 3), grid.getY() + (k / 2) * (keyH + 3),
+            processKeys[(size_t) k].setBounds (grid.getX() + (k % 2) * (kw + 3), grid.getY() + (k / 2) * (keyH + 2),
                                                k % 2 == 0 ? kw : grid.getWidth() - kw - 3, keyH);
     }
-    top.removeFromTop (gap);
-    dividerYs.push_back (top.getY() - 2);
+    addDivider();
 
-    // Bottom of the top section: SENDS (one row per active bus), then the voice pad button.
+    // 3. INSERT: exact height for visible rows (1..6), leaving zero empty gap below it.
     const int nSends = engine.getNumActiveBuses();
-    constexpr int sendH = 22;
-    padButton.setBounds (top.removeFromBottom (keyH));
-    top.removeFromBottom (gap);
-    auto sendsBlock = top.removeFromBottom (legendH + nSends * sendH);
-    top.removeFromBottom (gap);
-    dividerYs.push_back (sendsBlock.getY() - 3);
+    const bool showSends = ! isSectionCollapsed (SecSends);
+    const bool showInserts = ! isSectionCollapsed (SecInserts);
+    insertsLegend = r.removeFromTop (legendH);
+    inserts.setVisible (showInserts);
+    if (showInserts)
+    {
+        const int belowNeed = divH + legendH + (showSends ? 2 + nSends * sendH : 0) + 5 + keyH + 11 + minBayH;
+        const int visRows = juce::jlimit (1, kNumSlots, inserts.getVisibleRowCount());
+        const int wantRackH = InsertRack::heightForRows (visRows);
+        const int maxAvail = juce::jmax (InsertRack::heightForRows (1), r.getHeight() - 2 - belowNeed);
+        const int rackH = juce::jmin (wantRackH, maxAvail);
+        r.removeFromTop (2);
+        inserts.setBounds (r.removeFromTop (rackH));
+    }
+    else
+    {
+        inserts.setBounds ({});
+    }
+    addDivider();
 
-    sendsLegend = sendsBlock.removeFromTop (legendH);
+    // 4. SENDS + Voice pad, stacked directly below INSERT.
+    sendsLegend = r.removeFromTop (legendH);
     for (int b : engine.getBusDisplayOrder())
     {
-        if (! engine.getBus (b).active.load())
-            continue;
-        auto row = sendsBlock.removeFromTop (sendH);
-        sendKnobs[(size_t) b].setBounds (row.removeFromRight (sendH));
-        row.removeFromRight (3);
-        sendButtons[(size_t) b].setBounds (row.reduced (0, 1));
+        const bool active = engine.getBus (b).active.load();
+        sendButtons[(size_t) b].setVisible (active && showSends);
+        sendKnobs[(size_t) b].setVisible (active && showSends);
     }
+    if (showSends && nSends > 0)
+    {
+        r.removeFromTop (2);
+        for (int b : engine.getBusDisplayOrder())
+        {
+            if (! engine.getBus (b).active.load())
+                continue;
+            auto row = r.removeFromTop (sendH);
+            sendKnobs[(size_t) b].setBounds (row.removeFromRight (sendH));
+            row.removeFromRight (3);
+            sendButtons[(size_t) b].setBounds (row.reduced (0, 1));
+        }
+    }
+    r.removeFromTop (5);
+    padButton.setBounds (r.removeFromTop (keyH));
 
-    // INSERT: whatever is left in the middle.
-    insertsLegend = top.removeFromTop (legendH);
-    const int insertsAvail = top.getHeight();
-    const int rackH = insertsAvail <= 0 ? 0
-        : juce::jlimit (InsertRack::heightForRows (1), InsertRack::heightForRows (kNumSlots), insertsAvail);
-    inserts.setBounds (rackH > 0 ? top.removeFromTop (rackH) : juce::Rectangle<int>());
+    // 5. Fader-bay divider + Fader bay taking all remaining height down to the strip bottom.
+    r.removeFromTop (5);
+    dividerYs.push_back (r.getY());
+    r.removeFromTop (6);
 
-    // Fader bay: name plate, latency, M / S / SAFE along the bottom, fader + meter above.
-    tape.setBounds (bay.removeFromBottom (24));
-    latencyArea = bay.removeFromBottom (14);
-    auto keys = bay.removeFromBottom (20);
+    tape.setBounds (r.removeFromBottom (22));
+    latencyArea = r.removeFromBottom (13);
+    auto keys = r.removeFromBottom (keyH);
     {
         const int w = (keys.getWidth() - 6) / 3;
         muteButton.setBounds (keys.removeFromLeft (w));
@@ -1101,14 +1304,14 @@ void StripView::resized()
         keys.removeFromLeft (3);
         safeButton.setBounds (keys);
     }
-    bay.removeFromBottom (3);
-    faderSection.setBounds (bay);
+    r.removeFromBottom (3);
+    faderSection.setBounds (r);
 }
 
 void StripView::openVoicePad()
 {
     auto padView = std::make_unique<VoicePadComponent> (strip.pad, displayName());
-    padView->setSize (240, VoicePadComponent::headerHeight + 170);
+    padView->setSize (VoicePadComponent::preferredWidth, VoicePadComponent::preferredHeight);
     auto* top = popupParent();
     juce::CallOutBox::launchAsynchronously (std::move (padView), top->getLocalArea (&padButton, padButton.getLocalBounds()), top);
 }

@@ -158,8 +158,8 @@
 <main id="top">
   <div class="wrap hero">
     <h1>A mixing desk for your mic, music and calls.</h1>
-    <p class="lede">OpenMix is a free, open-source audio mixer for Windows. Every source gets its own strip with noise removal, gate, EQ and compression, and every bus is its own mix: one for your headphones, one for the stream, one for the call.</p>
-    <p class="facts">Version 0.2.4 &middot; Windows 10 and 11 &middot; AGPLv3 &middot; C++ and JUCE</p>
+    <p class="lede">OpenMix is a free, open-source audio mixer for Windows. Every source gets its own strip with noise removal, gate, EQ, compression, reverb, pitch correction and limiting, and every bus is its own mix: one for your headphones, one for the stream, one for the call.</p>
+    <p class="facts">Version 0.2.5 &middot; Windows 10 and 11 &middot; AGPLv3 &middot; C++ and JUCE</p>
     <div class="actions">
       <a class="btn primary" href="#download">Download for Windows</a>
       <a class="btn" href="docs/getting-started/">Read the setup guide</a>
@@ -185,7 +185,11 @@
           <span>EQ</span>
           <span class="on">Comp</span>
           <span>DS</span>
+          <span>Duck</span>
+          <span>Rev</span>
+          <span>Lim</span>
           <span class="lbl">INSERT</span>
+          <span>Pitch Correction</span>
           <span>+ Add plugin</span>
           <span class="lbl">SENDS</span>
           <span class="on">Phones</span>
@@ -195,8 +199,8 @@
         </div>
         <ul class="notes">
           <li><b>Any source</b><p>A channel of your audio interface (ASIO or Windows Audio), another Windows input, a single app such as Spotify or a game, or everything an output device plays. Unplug a device or close an app and the strip reconnects when it comes back.</p></li>
-          <li><b>Voice clean-up</b><p>RNNoise or DeepFilterNet 3 noise removal, a gate with hold, high- and low-pass filters, an 8-band EQ, a compressor and a de-esser. Ducking lowers music while you talk.</p></li>
-          <li><b>Your plugins</b><p>Six VST3 slots per strip and bus, running zero-latency in-process across multi-core audio workers by default (with crash/NaN auto-bypass) or in optional isolated worker processes via Settings.</p></li>
+          <li><b>Voice clean-up &amp; polish</b><p>RNNoise or DeepFilterNet 3 noise removal, a gate with hold, high- and low-pass filters, an 8-band EQ, compressor, de-esser, stereo room reverb and a 4x-oversampled true-peak strip limiter. Ducking lowers music while you talk, and any section collapses with a click.</p></li>
+          <li><b>Built-in Pitch Correction &amp; VST3 plugins</b><p>Six insert slots per strip and bus—visible at once without scrolling—starting with OpenMix's built-in <b>Pitch Correction</b> (FFT-YIN + TD-PSOLA, retune speed, humanizer, formant preserve/shift, vibrato, robot mode) plus your VST3 plugins running zero-latency in-process across multi-core workers (or isolated in child processes via Settings).</p></li>
           <li><b>Sends</b><p>A key and a level knob per bus decide where the strip goes and how loud. Right-click a send for pre-fader.</p></li>
         </ul>
       </div>
@@ -229,10 +233,10 @@
 
   <section aria-labelledby="more-h">
     <div class="wrap">
-      <h2 id="more-h">Also in 0.2.4</h2>
+      <h2 id="more-h">Also in 0.2.5</h2>
       <dl class="more">
-        <div><dt>Bus processing</dt><dd>EQ, compressor, Voice pad and VST3 inserts on every bus, a true-peak safety limiter at -0.3 dBFS, a spectrum analyser, correlation meter and short-term LUFS with optional normalisation to -14, -16 or -23 LUFS.</dd></div>
-        <div><dt>Recording</dt><dd>Multitrack WAV recording of every bus, every strip, or both, plus a replay buffer that keeps the last 30, 60 or 120 seconds of one bus.</dd></div>
+        <div><dt>Bus processing</dt><dd>EQ, compressor, Voice pad and VST3/built-in inserts on every bus, a true-peak safety limiter at -0.3 dBFS, a spectrum analyser, correlation meter and short-term LUFS with optional normalisation to -14, -16 or -23 LUFS.</dd></div>
+        <div><dt>Recording</dt><dd>Multitrack 16-bit, 24-bit or 32-bit float WAV recording of every bus, every strip, or both into a custom folder, plus a replay buffer that keeps the last 30, 60 or 120 seconds of one bus.</dd></div>
         <div><dt>Scenes and hotkeys</dt><dd>Save the whole mix as a scene and step through scenes from the header. Global hotkeys for mute, push to talk, talkback, the soundboard and scenes work while a game has focus.</dd></div>
         <div><dt>Soundboard &amp; Myinstants</dt><dd>32 pads across 4 pages for WAV, MP3, FLAC, Ogg, AIFF and M4A/AAC clips, plus a built-in Myinstants browser with local caching and hardware-only preview.</dd></div>
         <div><dt>Remote control</dt><dd>A tabbed phone remote over Wi-Fi with LAN link &amp; QR code (meters, faders, sends, VoicePad, soundboard, scenes), OSC (<code>/openmix/strip/1/fader</code>), MIDI learn, and Stream Deck. All off until you switch them on.</dd></div>
@@ -255,7 +259,7 @@
   <section id="download" aria-labelledby="dl-h">
     <div class="wrap">
       <h2 id="dl-h">Download</h2>
-      <p class="intro">Installers and portable zips are published on the <a href="https://github.com/itzcaesar/OpenMix/releases/latest">GitHub Releases page</a> (latest release: <code>v0.2.4</code>), and every push to <code>main</code> builds an automated CI artifact.</p>
+      <p class="intro">Installers and portable zips are published on the <a href="https://github.com/itzcaesar/OpenMix/releases/latest">GitHub Releases page</a> (latest release: <code>v0.2.5</code>), and every push to <code>main</code> builds an automated CI artifact.</p>
       <div class="get">
         <div class="box">
           <h3>Latest build</h3>

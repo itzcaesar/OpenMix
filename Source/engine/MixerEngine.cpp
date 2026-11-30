@@ -1,4 +1,5 @@
 #include "engine/MixerEngine.h"
+#include "engine/BuiltInPlugins.h"
 #ifndef NOMINMAX
  #define NOMINMAX
 #endif
@@ -162,6 +163,7 @@ MixerEngine::MixerEngine()
 {
     workerPool = std::make_unique<AudioWorkerPool>();
     juce::addDefaultFormatsToManager (formatManager);
+    omx::registerBuiltInPluginFormats (formatManager);
     scanner = std::make_unique<PluginScanner> (formatManager);
 
     for (auto& s : strips)

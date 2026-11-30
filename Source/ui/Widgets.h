@@ -5,6 +5,7 @@
 // Shared controls for the mixer UI. All colours come from Theme::p() at paint time.
 
 void makeLamp (juce::TextButton&, const char* kind);      // "accent", "mute" or "key"
+void makeButtonVariant (juce::Button&, const char* variant); // "primary", "danger" or "subtle"
 void makeClickable (juce::Component&);                    // pointing-hand cursor (R-39)
 
 //==============================================================================
@@ -28,7 +29,7 @@ public:
 private:
     struct Channel { float level = 0.0f, hold = 0.0f, rms = 0.0f; int holdFrames = 0; };
     void update (Channel&, float peak, float rms);
-    void resetClip() { clipped = false; repaint(); }
+    void resetClip() { clipped = false; left.hold = right.hold = 0.0f; left.holdFrames = right.holdFrames = 0; repaint(); }
     void drawLadder (juce::Graphics&, juce::Rectangle<float>, const Channel&);
 
     std::atomic<float>& peakL;

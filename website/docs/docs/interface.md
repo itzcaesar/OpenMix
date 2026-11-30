@@ -19,14 +19,16 @@ The full design direction lives in the repo at `docs/DESIGN.md`.
   a divider between the groups.
 - **Soundboard:** a bar under the desk (View > Soundboard; browse online
   clips via View > Soundboard browser...).
-- **Bottom bar:** LIVE, the engine's own CPU%, plugin scanning and
-  recording progress, a lamp for each remote you switched on (OSC, phone,
-  MIDI), and on the right the audio device, sample rate, buffer, latency
-  and dropouts. Click the device readout for Audio settings.
+- **Bottom bar:** `LIVE` / `OFFLINE` status pill, engine CPU%, recording,
+  plugin scan and `LOCKED` badges, clickable `OSC`, `Web` and `MIDI` chips
+  when enabled, and on the right the audio device capsule (driver, sample rate,
+  buffer/latency and dropouts). Click the audio capsule for Audio settings, or
+  the `Web` chip for the LAN QR code.
 
 ## Menus
 
-- **Mixer:** add a strip, add a bus, the routing matrix, undo and redo,
+- **Mixer:** add a strip, add a bus, show/hide the pinned **Virtual Cable**
+  strip, solo before the fader (PFL), the routing matrix, undo and redo,
   save the mix as a new scene, scenes, hotkeys.
 
 **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y or Ctrl+Shift+Z) step through mix
@@ -35,7 +37,10 @@ bypass and wet/dry. A whole fader drag is one step, and up to 100 steps are
 kept. Pasting a strip is one step too, and undoing it brings back the
 strip's plugins and their settings. Adding or removing strips, buses and
 plugins, and sources and devices, are not undone.
-- **View:** soundboard, compact desk, dark theme.
+- **View:** soundboard, soundboard browser, compact desk, dark theme, and
+  **Console sections** (collapse or expand `Input`, `Processing`, `Inserts` or
+  `Sends` across strips, or `Processing`, `Inserts`, `Analyser`, `Limiter` or
+  `Loudness` across buses).
 - **Setup:** audio device; **Restart audio engine** (Ctrl+R) reopens the
   main device and every extra device; **Auto restart audio engine** does it
   by itself when the main device stops, or whenever any device is plugged
@@ -43,20 +48,26 @@ plugins, and sources and devices, are not undone.
   (loading restarts OpenMix and keeps your current settings as
   `session-backup.xml`); **Load settings on startup** starts with a chosen
   file every time; **Reset settings** restarts with a fresh desk (also with
-  a backup). Then settings, hotkeys, recording options, the recordings
-  folder, and checkboxes for close to the tray, run on Windows startup,
-  show the window on startup, always on top and **Lock controls** (the desk
-  ignores the mouse and keyboard; menus, scenes and hotkeys still work).
+  a backup). Then the 6-tab **Settings** window (`General`, `Console & UI`,
+  `Audio & Recording`, `Plugins`, `Remote & MIDI`, `Updates & About`),
+  hotkeys, recording options, the recordings folder, and checkboxes for close
+  to the tray, run on Windows startup, show the window on startup, always on
+  top and **Lock controls** (the desk ignores the mouse and keyboard; menus,
+  scenes and hotkeys still work).
 
 ## Columns
 
-- **The same grid on every column.** Small-caps section labels (INPUT,
-  PROCESSING, INSERT, SENDS on a strip; OUTPUT, PROCESSING, INSERT,
-  ANALYSER, LIMITER, LOUDNESS on a bus) with a hairline between sections.
-- **One fader bay for the whole desk.** Every column ends in the same bay
-  at the same height: fader and meter, the M / S / SAFE (or M / MON) keys,
-  latency, and the name plate. Faders line up across the desk, as on a
-  real console.
+- **The same collapsible grid on every column.** Small-caps section headers
+  (`INPUT`, `PROCESSING`, `INSERT`, `SENDS` on a strip; `OUTPUT`, `PROCESSING`,
+  `INSERT`, `ANALYSER`, `LIMITER`, `LOUDNESS` on a bus) with a disclosure
+  chevron and a 1 px hairline between sections. Click any header to collapse or
+  expand that section (`Alt+click` toggles every column at once); an amber dot
+  on a collapsed header marks active processing, inserts or sends inside it.
+- **Dynamic fader bay with aligned footers.** All 6 insert slots fit visibly
+  without scrolling, the fader bay rises per column to fill any collapsed space
+  without empty gaps, and the bottom M / S / SAFE (or M / MON) keys, latency
+  readout and coloured name plate stay strictly aligned across the desk (`1520
+  x 968` default window fits the full desk and Soundboard).
 - **Name plates** along the bottom in the channel's colour: grey, teal,
   blue, purple, pink, olive, orange, red or green for strips (from the
   strip menu), fixed colours for buses. The text on each plate is black or
@@ -75,11 +86,15 @@ plugins, and sources and devices, are not undone.
 
 ## Themes and density
 
-- Dark and light themes (View > Dark theme, or Settings).
-- **Compact desk** (View > Compact desk): narrower strips and buses and
-  shorter plugin rows, so more channels fit on a laptop screen. The fader
-  bay stays aligned.
-- Segoe UI for text; Cascadia Mono for numeric readouts (dB, kHz, ms).
+- Dark and light themes (**View > Dark theme**, or **Settings > Console & UI**).
+- **Compact desk** (**View > Compact desk**): narrower strips and buses and
+  shorter plugin rows, so more channels fit on a laptop screen.
+- **Meter peak hold** (**Settings > Console & UI**): *Off*, *Standard (1.5 s)*,
+  *Long (4 s)* or *Infinite* (click meter to reset).
+- **Embedded typography:** **Inter** for UI labels and **JetBrains Mono** for
+  fixed-width numeric readouts (`dB`, `kHz`, `ms`), with a **Smooth AA** vs
+  **Grid-fitted** Direct2D rendering toggle and an optional **System** font
+  (`Segoe UI` / `Cascadia Mono`) fallback in **Settings > Console & UI**.
   Nothing is drawn smaller than 10 px, so text stays sharp at 100% display
   scaling.
 

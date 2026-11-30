@@ -6,6 +6,13 @@ OpenMixLookAndFeel::OpenMixLookAndFeel()
     applyPalette();
 }
 
+juce::Typeface::Ptr OpenMixLookAndFeel::getTypefaceForFont (const juce::Font& font)
+{
+    if (auto tf = Fonts::defaultTypefaceFor (font))
+        return tf;
+    return LookAndFeel_V4::getTypefaceForFont (font);
+}
+
 void OpenMixLookAndFeel::applyPalette()
 {
     const auto& t = Theme::p();
@@ -36,7 +43,7 @@ void OpenMixLookAndFeel::applyPalette()
     setColour (juce::Label::outlineWhenEditingColourId, t.focus);
     setColour (juce::TextEditor::backgroundColourId, t.selBg);
     setColour (juce::TextEditor::textColourId, t.text);
-    setColour (juce::TextEditor::outlineColourId, t.controlEdge);
+    setColour (juce::TextEditor::outlineColourId, t.line.interpolatedWith (t.controlEdge, t.dark ? 0.36f : 0.45f));
     setColour (juce::TextEditor::focusedOutlineColourId, t.focus);
     setColour (juce::TextEditor::highlightColourId, t.text.withAlpha (0.25f));
     setColour (juce::TextEditor::highlightedTextColourId, t.text);
@@ -217,156 +224,365 @@ void OpenMixLookAndFeel::drawDocumentWindowTitleBar (juce::DocumentWindow& windo
 //==============================================================================
 // Buttons
 
+namespace
+{
+    juce::Path makeButtonPath (juce::Rectangle<float> bounds, float radius, int connectedEdges)
+    {
+        const bool flatL = (connectedEdges & juce::Button::ConnectedOnLeft)   != 0;
+        const bool flatR = (connectedEdges & juce::Button::ConnectedOnRight)  != 0;
+        const bool flatT = (connectedEdges & juce::Button::ConnectedOnTop)    != 0;
+        const bool flatB = (connectedEdges & juce::Button::ConnectedOnBottom) != 0;
+
+        juce::Path p;
+        p.addRoundedRectangle (bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight(),
+                               radius, radius,
+                               ! flatL && ! flatT,
+                               ! flatR && ! flatT,
+                               ! flatL && ! flatB,
+                               ! flatR && ! flatB);
+        return p;
+    }
+
+    juce::Colour subtleBorder (const Theme::Palette& t, bool highlighted)
+    {
+        return t.line.interpolatedWith (t.controlEdge, highlighted ? 0.78f : (t.dark ? 0.36f : 0.45f));
+    }
+}
+
 void OpenMixLookAndFeel::drawLamp (juce::Graphics& g, juce::Rectangle<float> area, bool on, juce::Colour lampColour)
 {
     const auto& t = Theme::p();
     if (on)
     {
+        if (t.dark)
+        {
+            g.setColour (lampColour.withAlpha (0.24f));
+            g.fillRoundedRectangle (area.expanded (2.0f), 3.5f);
+        }
         g.setColour (lampColour);
-        g.fillRoundedRectangle (area, 1.5f);
+        g.fillRoundedRectangle (area, 2.2f);
     }
     else
     {
-        g.setColour (t.dark ? t.well : t.panel);
-        g.fillRoundedRectangle (area, 1.5f);
+        g.setColour (t.dark ? t.well : t.panel.darker (0.04f));
+        g.fillRoundedRectangle (area, 2.2f);
     }
-    // The outline is what makes the lamp's shape readable on the light panel (amber is 1.9:1 there).
-    g.setColour (on && t.dark ? lampColour.darker (0.4f) : t.controlEdge);
-    g.drawRoundedRectangle (area.reduced (0.5f), 1.5f, 1.0f);
+    // The outline keeps the lamp shape crisp on both dark and light surfaces.
+    g.setColour (on ? (t.dark ? lampColour.brighter (0.25f).withAlpha (0.75f) : t.accentEdge)
+                    : subtleBorder (t, false));
+    g.drawRoundedRectangle (area.reduced (0.5f), 2.2f, 1.0f);
 }
 
 juce::Font OpenMixLookAndFeel::getTextButtonFont (juce::TextButton& button, int buttonHeight)
 {
     if (button.getProperties()["micro"])
         return Theme::mono (10.5f);
-    return Theme::ui (juce::jlimit (11.0f, 13.0f, (float) buttonHeight * 0.55f), true);
+    const float sz = buttonHeight <= 20 ? 11.0f
+                   : buttonHeight <= 25 ? 12.0f
+                                        : 12.5f;
+    return Theme::ui (sz, true);
 }
 
 void OpenMixLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& button, const juce::Colour&,
                                                bool isHighlighted, bool isDown)
 {
     const auto& t = Theme::p();
-    const auto bounds = button.getLocalBounds().toFloat().reduced (0.5f);
-    const auto lamp = button.getProperties()["lamp"].toString();
-    const bool on = button.getToggleState();
+    const int edges = button.getConnectedEdgeFlags();
+    auto bounds = button.getLocalBounds().toFloat();
+    bounds = bounds.withTrimmedLeft   ((edges & juce::Button::ConnectedOnLeft)   ? 0.0f : 0.5f)
+                   .withTrimmedRight  ((edges & juce::Button::ConnectedOnRight)  ? 0.5f : 0.5f)
+                   .withTrimmedTop    ((edges & juce::Button::ConnectedOnTop)    ? 0.0f : 0.5f)
+                   .withTrimmedBottom ((edges & juce::Button::ConnectedOnBottom) ? 0.5f : 0.5f);
 
-    // Menu-bar buttons: just text until hovered or pressed.
-    if (button.getProperties()["flat"])
+    if (bounds.isEmpty())
+        return;
+
+    const float radius = juce::jmin (Theme::controlRadius, bounds.getHeight() * 0.35f);
+    const auto lamp = button.getProperties()["lamp"].toString();
+    const auto variant = button.getProperties()["variant"].toString();
+    const bool on = button.getToggleState();
+    const bool enabled = button.isEnabled();
+    const float alpha = enabled ? 1.0f : 0.48f;
+
+    // Header menu-bar buttons ("Mixer", "View", "Setup"): sleek framed pill + chevron.
+    if (button.getProperties()["menubar"])
     {
-        if (isDown || isHighlighted)
+        juce::Colour topFill, bottomFill, borderCol;
+        if (on || isDown)
         {
-            g.setColour (isDown ? t.raised.darker (0.1f) : t.raised);
-            g.fillRoundedRectangle (bounds, Theme::controlRadius);
+            topFill = bottomFill = t.dark ? t.accent.withAlpha (0.18f) : t.accent.withAlpha (0.22f);
+            borderCol = t.accent.withAlpha (0.60f);
         }
+        else if (isHighlighted)
+        {
+            topFill    = t.dark ? juce::Colour (0xff454550) : juce::Colours::white;
+            bottomFill = t.dark ? juce::Colour (0xff363640) : juce::Colour (0xffe8e8ee);
+            borderCol  = subtleBorder (t, true);
+        }
+        else
+        {
+            topFill    = t.dark ? juce::Colour (0xff27272d) : t.selBg;
+            bottomFill = t.dark ? juce::Colour (0xff232329) : t.selBg.darker (0.03f);
+            borderCol  = t.line.interpolatedWith (t.controlEdge, t.dark ? 0.25f : 0.35f);
+        }
+
+        g.setGradientFill (juce::ColourGradient::vertical (topFill.withMultipliedAlpha (alpha), bounds.getY(),
+                                                           bottomFill.withMultipliedAlpha (alpha), bounds.getBottom()));
+        g.fillRoundedRectangle (bounds, radius);
+        g.setColour (borderCol.withMultipliedAlpha (alpha));
+        g.drawRoundedRectangle (bounds, radius, 1.0f);
+
+        const auto chev = bounds.withLeft (bounds.getRight() - 20.0f).withSizeKeepingCentre (7.0f, 4.0f);
+        juce::Path p;
+        p.startNewSubPath (chev.getX(), chev.getY());
+        p.lineTo (chev.getCentreX(), chev.getBottom());
+        p.lineTo (chev.getRight(), chev.getY());
+        g.setColour ((isHighlighted || on ? t.text : t.textDim).withMultipliedAlpha (alpha));
+        g.strokePath (p, juce::PathStrokeType (1.45f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
         if (button.hasKeyboardFocus (false))
-            Theme::drawFocusRing (g, bounds.expanded (0.5f));
+            Theme::drawFocusRing (g, bounds.expanded (0.5f), radius);
         return;
     }
 
-    juce::Colour fill = t.raised;
-    juce::Colour edge = t.controlEdge;
-
-    // Lit keys: amber when on, red for mute, yellow for solo (colour = state).
-    if (on && (lamp == "key" || lamp == "mutekey" || lamp == "solokey"))
+    // Flat buttons: pill only when hovered, pressed or toggled on.
+    if (button.getProperties()["flat"])
     {
-        fill = lamp == "mutekey" ? t.mute : lamp == "solokey" ? t.meterMid : t.accent;
-        edge = fill.darker (0.35f);
+        if (on || isDown || isHighlighted)
+        {
+            auto fill = on ? (t.dark ? t.accent.withAlpha (0.16f) : t.accent.withAlpha (0.22f))
+                      : isDown ? (t.dark ? t.raised.darker (0.08f) : t.raised.darker (0.06f))
+                               : (t.dark ? t.raised.withAlpha (0.75f) : t.raised);
+            g.setColour (fill.withMultipliedAlpha (alpha));
+            g.fillPath (makeButtonPath (bounds, radius, edges));
+            if (on)
+            {
+                g.setColour (t.accent.withAlpha (t.dark ? 0.45f : 0.65f));
+                g.strokePath (makeButtonPath (bounds, radius, edges), juce::PathStrokeType (1.0f));
+            }
+        }
+        if (button.hasKeyboardFocus (false))
+            Theme::drawFocusRing (g, bounds.expanded (0.5f), radius);
+        return;
     }
 
-    if (isDown)               fill = fill.darker (0.12f);
-    else if (isHighlighted)   fill = t.dark ? fill.brighter (0.10f) : fill.darker (0.04f);
-    if (! button.isEnabled()) fill = fill.withMultipliedAlpha (0.5f);
+    const auto shape = makeButtonPath (bounds, radius, edges);
+    const bool isLitKey = on && (lamp == "key" || lamp == "mutekey" || lamp == "solokey");
+    const bool isUnlitKey = ! on && (lamp == "key" || lamp == "mutekey" || lamp == "solokey");
+    const bool isPrimary = (variant == "primary") && ! isLitKey;
+    const bool isDanger  = (variant == "danger")  && ! isLitKey;
+    const bool isSubtle  = (variant == "subtle")  && ! isLitKey;
 
-    g.setColour (fill);
-    g.fillRoundedRectangle (bounds, Theme::controlRadius);
-    g.setColour (edge);
-    g.drawRoundedRectangle (bounds, Theme::controlRadius, 1.0f);
+    // Tactile 1 px drop shadow beneath standard/primary raised buttons when not pressed.
+    if (enabled && ! isDown && ! isSubtle && bounds.getHeight() >= 22.0f && edges == 0)
+    {
+        g.setColour (juce::Colours::black.withAlpha (t.dark ? 0.28f : 0.08f));
+        g.fillRoundedRectangle (bounds.translated (0.0f, 1.0f), radius);
+    }
+
+    juce::Colour topFill, bottomFill, edge;
+    bool drawSheen = ! isDown && enabled;
+
+    if (isLitKey || isPrimary)
+    {
+        const juce::Colour base = (isLitKey && lamp == "mutekey") ? t.mute
+                                : (isLitKey && lamp == "solokey") ? t.meterMid
+                                                                  : t.accent;
+        if (isDown)
+        {
+            topFill = base.darker (0.14f);
+            bottomFill = base.darker (0.06f);
+        }
+        else if (isHighlighted)
+        {
+            topFill = base.brighter (0.14f);
+            bottomFill = base;
+        }
+        else
+        {
+            topFill = base.brighter (0.06f);
+            bottomFill = base.darker (0.08f);
+        }
+        edge = t.dark ? base.brighter (0.22f).withAlpha (0.72f) : t.accentEdge;
+    }
+    else if (isDanger)
+    {
+        const auto tint = t.mute;
+        if (isDown)
+        {
+            topFill = bottomFill = t.raised.interpolatedWith (tint, 0.28f).darker (0.08f);
+        }
+        else if (isHighlighted)
+        {
+            topFill = t.raised.interpolatedWith (tint, 0.24f).brighter (t.dark ? 0.06f : 0.0f);
+            bottomFill = t.raised.interpolatedWith (tint, 0.18f);
+        }
+        else
+        {
+            topFill = t.raised.interpolatedWith (tint, 0.12f);
+            bottomFill = t.raised.interpolatedWith (tint, 0.08f).darker (0.04f);
+        }
+        edge = tint.withAlpha (isHighlighted ? 0.80f : 0.48f);
+    }
+    else if (isSubtle)
+    {
+        drawSheen = false;
+        if (isDown)
+            topFill = bottomFill = t.selBg.darker (0.06f);
+        else if (isHighlighted)
+            topFill = bottomFill = t.raised;
+        else
+            topFill = bottomFill = t.selBg.interpolatedWith (t.panel, 0.35f);
+        edge = subtleBorder (t, isHighlighted);
+    }
+    else if (isUnlitKey)
+    {
+        if (isDown)
+        {
+            topFill = bottomFill = t.dark ? juce::Colour (0xff25252b) : t.panel.darker (0.08f);
+        }
+        else if (isHighlighted)
+        {
+            topFill = t.dark ? juce::Colour (0xff43434c) : juce::Colours::white;
+            bottomFill = t.dark ? juce::Colour (0xff373740) : juce::Colour (0xffe6e6eb);
+        }
+        else
+        {
+            topFill = t.dark ? juce::Colour (0xff373740) : juce::Colour (0xfff4f4f6);
+            bottomFill = t.dark ? juce::Colour (0xff2e2e35) : juce::Colour (0xffe4e4e9);
+        }
+        edge = subtleBorder (t, isHighlighted);
+    }
+    else
+    {
+        // Standard sculpted action button
+        if (isDown)
+        {
+            topFill = bottomFill = t.dark ? juce::Colour (0xff2b2b32) : juce::Colour (0xffdcdce2);
+        }
+        else if (isHighlighted)
+        {
+            topFill = t.dark ? juce::Colour (0xff4c4c57) : juce::Colours::white;
+            bottomFill = t.dark ? juce::Colour (0xff3d3d46) : juce::Colour (0xffe6e6ec);
+        }
+        else
+        {
+            topFill = t.dark ? juce::Colour (0xff42424c) : juce::Colours::white;
+            bottomFill = t.dark ? juce::Colour (0xff34343c) : juce::Colour (0xffececf1);
+        }
+        edge = subtleBorder (t, isHighlighted);
+    }
+
+    g.setGradientFill (juce::ColourGradient::vertical (topFill.withMultipliedAlpha (alpha), bounds.getY(),
+                                                       bottomFill.withMultipliedAlpha (alpha), bounds.getBottom()));
+    g.fillPath (shape);
+
+    if (drawSheen && bounds.getWidth() > 12.0f)
+    {
+        const float sheenAlpha = (isLitKey || isPrimary) ? 0.24f : (t.dark ? 0.08f : 0.65f);
+        g.setColour (juce::Colours::white.withAlpha (sheenAlpha));
+        const float inset = (edges & (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight)) ? 1.5f : radius * 0.75f;
+        g.fillRect (bounds.getX() + inset, bounds.getY() + 0.8f, juce::jmax (0.0f, bounds.getWidth() - inset * 2.0f), 1.0f);
+    }
+
+    g.setColour (edge.withMultipliedAlpha (alpha));
+    g.strokePath (shape, juce::PathStrokeType (1.0f));
 
     if (lamp == "accent" || lamp == "mute")
     {
-        const auto lampArea = juce::Rectangle<float> (8.0f, 8.0f)
-                                  .withCentre ({ bounds.getX() + 11.0f, bounds.getCentreY() });
+        const auto lampArea = juce::Rectangle<float> (7.5f, 7.5f)
+                                  .withCentre ({ bounds.getX() + 11.5f, bounds.getCentreY() });
         drawLamp (g, lampArea, on, lamp == "mute" ? t.mute : t.accent);
     }
 
     if (button.hasKeyboardFocus (false))
-        Theme::drawFocusRing (g, bounds.expanded (0.5f));
+        Theme::drawFocusRing (g, bounds.expanded (0.5f), radius);
 }
 
-void OpenMixLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& button, bool, bool)
+void OpenMixLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& button, bool isHighlighted, bool)
 {
     const auto& t = Theme::p();
     const auto lamp = button.getProperties()["lamp"].toString();
+    const auto variant = button.getProperties()["variant"].toString();
     const bool on = button.getToggleState();
+    const bool isLitKey = on && (lamp == "key" || lamp == "mutekey" || lamp == "solokey");
 
     auto area = button.getLocalBounds();
-    if (lamp == "accent" || lamp == "mute")
-        area.removeFromLeft (16);   // room for the lamp
+    if (button.getProperties()["menubar"])
+        area = area.withTrimmedLeft (11).withTrimmedRight (21);
+    else if (lamp == "accent" || lamp == "mute")
+        area = area.withTrimmedLeft (20).withTrimmedRight (6);
+    else
+        area = area.reduced (6, 0);
 
     g.setFont (getTextButtonFont (button, button.getHeight()));
-    g.setColour (on && lamp == "mutekey" ? t.onMute
-                 : on && (lamp == "key" || lamp == "solokey") ? t.onAccent
-                 : (lamp.isNotEmpty() && ! on) ? t.textDim : t.text);
-    if (! button.isEnabled())
-        g.setColour (t.textFaint);
 
-    g.drawFittedText (button.getButtonText(), area.reduced (4, 0), juce::Justification::centred, 1);
+    juce::Colour textCol = t.text;
+    if (button.getProperties()["flat"] && on)
+        textCol = t.dark ? t.accent : t.text;
+    else if (isLitKey && lamp == "mutekey")
+        textCol = t.onMute;
+    else if (isLitKey || variant == "primary")
+        textCol = t.onAccent;
+    else if (variant == "danger")
+        textCol = t.dark ? juce::Colour (0xffff8589) : juce::Colour (0xffb42328);
+    else if (lamp.isNotEmpty() && ! on)
+        textCol = isHighlighted ? t.text : t.textDim;
+
+    if (! button.isEnabled())
+        textCol = t.textFaint.withMultipliedAlpha (0.75f);
+
+    g.setColour (textCol);
+    g.drawFittedText (button.getButtonText(), area, juce::Justification::centred, 1);
 }
 
 void OpenMixLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& button, bool isHighlighted, bool isDown)
 {
     const auto& t = Theme::p();
-    const auto box = juce::Rectangle<float> (16.0f, 16.0f).withCentre ({ 10.0f, (float) button.getHeight() * 0.5f });
+    const bool on = button.getToggleState();
+    const bool enabled = button.isEnabled();
+    const float alpha = enabled ? 1.0f : 0.5f;
+    const auto box = juce::Rectangle<float> (17.0f, 17.0f).withCentre ({ 10.5f, (float) button.getHeight() * 0.5f });
 
-    g.setColour (isHighlighted ? t.raised.brighter (t.dark ? 0.1f : 0.0f) : t.raised);
-    g.fillRoundedRectangle (box, Theme::controlRadius);
-    g.setColour (t.controlEdge);
-    g.drawRoundedRectangle (box.reduced (0.5f), Theme::controlRadius, 1.0f);
+    drawTickBox (g, button, box.getX(), box.getY(), box.getWidth(), box.getHeight(),
+                 on, enabled, isHighlighted, isDown);
 
-    if (button.getToggleState())
-    {
-        juce::Path tick;
-        tick.startNewSubPath (box.getX() + 3.5f, box.getCentreY());
-        tick.lineTo (box.getX() + 6.8f, box.getBottom() - 4.0f);
-        tick.lineTo (box.getRight() - 3.5f, box.getY() + 4.0f);
-        g.setColour (t.text);
-        g.strokePath (tick, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    }
-
-    g.setColour (button.isEnabled() ? t.text : t.textFaint);
-    g.setFont (Theme::ui (13.5f));
-    g.drawFittedText (button.getButtonText(), button.getLocalBounds().withTrimmedLeft (26), juce::Justification::centredLeft, 2);
+    g.setColour ((enabled ? t.text : t.textFaint).withMultipliedAlpha (enabled ? 1.0f : alpha));
+    g.setFont (Theme::ui (13.0f));
+    g.drawFittedText (button.getButtonText(), button.getLocalBounds().withTrimmedLeft (28), juce::Justification::centredLeft, 2);
 
     if (button.hasKeyboardFocus (false))
-        Theme::drawFocusRing (g, box.expanded (3.0f));
-
-    juce::ignoreUnused (isDown);
+        Theme::drawFocusRing (g, box.expanded (2.5f));
 }
 
 void OpenMixLookAndFeel::drawTickBox (juce::Graphics& g, juce::Component&, float x, float y, float w, float h,
-                                      bool ticked, bool isEnabled, bool shouldDrawButtonAsHighlighted, bool)
+                                      bool ticked, bool isEnabled, bool shouldDrawButtonAsHighlighted, bool isDown)
 {
     const auto& t = Theme::p();
-    const auto box = juce::Rectangle<float> (x, y, w, h).withSizeKeepingCentre (juce::jmin (w, 16.0f), juce::jmin (h, 16.0f));
+    const auto box = juce::Rectangle<float> (x, y, w, h).withSizeKeepingCentre (juce::jmin (w, 17.0f), juce::jmin (h, 17.0f));
+    const float alpha = isEnabled ? 1.0f : 0.48f;
 
-    auto fill = t.raised;
-    if (shouldDrawButtonAsHighlighted)
-        fill = t.dark ? fill.brighter (0.10f) : fill.darker (0.04f);
-    if (! isEnabled)
-        fill = fill.withMultipliedAlpha (0.5f);
+    juce::Colour fill = ticked ? t.accent : t.selBg;
+    if (isDown)
+        fill = fill.darker (0.10f);
+    else if (shouldDrawButtonAsHighlighted)
+        fill = ticked ? fill.brighter (0.10f) : (t.dark ? t.raised : t.selBg.darker (0.04f));
 
-    g.setColour (fill);
-    g.fillRoundedRectangle (box, Theme::controlRadius);
-    g.setColour (ticked ? t.accentEdge : t.controlEdge);
-    g.drawRoundedRectangle (box.reduced (0.5f), Theme::controlRadius, 1.0f);
+    g.setColour (fill.withMultipliedAlpha (alpha));
+    g.fillRoundedRectangle (box, 4.0f);
+
+    const auto edge = ticked ? (t.dark ? t.accent.brighter (0.2f).withAlpha (0.75f) : t.accentEdge)
+                             : subtleBorder (t, shouldDrawButtonAsHighlighted);
+    g.setColour (edge.withMultipliedAlpha (alpha));
+    g.drawRoundedRectangle (box.reduced (0.5f), 4.0f, 1.0f);
 
     if (ticked)
     {
         juce::Path tick;
-        tick.startNewSubPath (box.getX() + 3.5f, box.getCentreY());
-        tick.lineTo (box.getX() + 6.8f, box.getBottom() - 4.0f);
-        tick.lineTo (box.getRight() - 3.5f, box.getY() + 4.0f);
-        g.setColour (t.accent);
+        tick.startNewSubPath (box.getX() + 3.8f, box.getCentreY() + 0.3f);
+        tick.lineTo (box.getX() + 7.0f, box.getBottom() - 4.2f);
+        tick.lineTo (box.getRight() - 3.6f, box.getY() + 4.3f);
+        g.setColour (t.onAccent.withMultipliedAlpha (alpha));
         g.strokePath (tick, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 }
@@ -376,14 +592,17 @@ void OpenMixLookAndFeel::drawComboBox (juce::Graphics& g, int width, int height,
 {
     const auto& t = Theme::p();
     const auto r = juce::Rectangle<int> (width, height).toFloat().reduced (0.5f);
+    const float alpha = box.isEnabled() ? 1.0f : 0.5f;
 
     auto fill = t.selBg;
-    if (isButtonDown)              fill = fill.darker (0.10f);
-    else if (box.isMouseOver())    fill = t.dark ? fill.brighter (0.08f) : fill.darker (0.03f);
-    g.setColour (fill);
+    if (isButtonDown)              fill = fill.darker (0.08f);
+    else if (box.isMouseOver())    fill = t.dark ? t.selBg.brighter (0.12f) : t.selBg.darker (0.03f);
+    g.setColour (fill.withMultipliedAlpha (alpha));
     g.fillRoundedRectangle (r, Theme::controlRadius);
-    g.setColour (box.hasKeyboardFocus (false) ? t.focus : t.controlEdge);
-    g.drawRoundedRectangle (r, Theme::controlRadius, box.hasKeyboardFocus (false) ? 1.8f : 1.0f);
+
+    const bool focused = box.hasKeyboardFocus (false);
+    g.setColour ((focused ? t.focus : subtleBorder (t, box.isMouseOver())).withMultipliedAlpha (alpha));
+    g.drawRoundedRectangle (r, Theme::controlRadius, focused ? 1.6f : 1.0f);
 
     const auto chev = r.withLeft (r.getRight() - 22.0f).withSizeKeepingCentre (8.0f, 4.5f);
     juce::Path p;
@@ -397,6 +616,28 @@ void OpenMixLookAndFeel::drawComboBox (juce::Graphics& g, int width, int height,
 juce::Font OpenMixLookAndFeel::getComboBoxFont (juce::ComboBox&)
 {
     return Theme::ui (13.0f);
+}
+
+void OpenMixLookAndFeel::fillTextEditorBackground (juce::Graphics& g, int width, int height, juce::TextEditor& ed)
+{
+    const auto r = juce::Rectangle<int> (width, height).toFloat().reduced (0.5f);
+    const float radius = juce::jmin (Theme::controlRadius, r.getHeight() * 0.35f);
+    const float alpha = ed.isEnabled() ? 1.0f : 0.5f;
+    g.setColour (ed.findColour (juce::TextEditor::backgroundColourId).withMultipliedAlpha (alpha));
+    g.fillRoundedRectangle (r, radius);
+}
+
+void OpenMixLookAndFeel::drawTextEditorOutline (juce::Graphics& g, int width, int height, juce::TextEditor& ed)
+{
+    const auto& t = Theme::p();
+    const auto r = juce::Rectangle<int> (width, height).toFloat().reduced (0.5f);
+    const float radius = juce::jmin (Theme::controlRadius, r.getHeight() * 0.35f);
+    const float alpha = ed.isEnabled() ? 1.0f : 0.5f;
+    const bool focused = ed.isEnabled() && ed.hasKeyboardFocus (true) && ! ed.isReadOnly();
+    const auto col = focused ? ed.findColour (juce::TextEditor::focusedOutlineColourId)
+                             : subtleBorder (t, ed.isMouseOver() && ! ed.isReadOnly());
+    g.setColour (col.withMultipliedAlpha (alpha));
+    g.drawRoundedRectangle (r, radius, focused ? 1.5f : 1.0f);
 }
 
 void OpenMixLookAndFeel::drawAlertBox (juce::Graphics& g, juce::AlertWindow& alert,
@@ -728,12 +969,12 @@ juce::Label* OpenMixLookAndFeel::createSliderTextBox (juce::Slider& slider)
 
 void OpenMixLookAndFeel::drawCallOutBoxBackground (juce::CallOutBox&, juce::Graphics& g, const juce::Path& path, juce::Image&)
 {
-    // Popover panels: a raised plate with a real edge (it sits above the desk, so it gets the shadow).
+    // Popover panels: elevated floating surface with soft shadow and crisp border.
     const auto& t = Theme::p();
-    juce::DropShadow (juce::Colours::black.withAlpha (t.dark ? 0.5f : 0.25f), 12, { 0, 3 }).drawForPath (g, path);
+    juce::DropShadow (juce::Colours::black.withAlpha (t.dark ? 0.58f : 0.24f), 16, { 0, 4 }).drawForPath (g, path);
     g.setColour (t.panel);
     g.fillPath (path);
-    g.setColour (t.controlEdge);
+    g.setColour (t.line.interpolatedWith (t.controlEdge, 0.55f));
     g.strokePath (path, juce::PathStrokeType (1.0f));
 }
 

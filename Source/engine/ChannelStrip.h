@@ -10,6 +10,8 @@
 #include "dsp/Dynamics.h"
 #include "dsp/Denoiser.h"
 #include "dsp/Metering.h"
+#include "dsp/Reverb.h"
+#include "dsp/TruePeak.h"
 
 // Capacity. Slots 0..kNumUserStrips-1 are the 8 regular input strips; the last slot
 // (kVirtualCableStrip) is reserved solely for the temporary Workaround #1 virtual-cable
@@ -101,8 +103,22 @@ struct ProcessingParams
     std::atomic<float> duckDepthDb { -12.0f };
     std::atomic<float> duckThresholdDb { -40.0f };
 
+    // Built-in stereo reverb (post-inserts, pre-limiter).
+    std::atomic<bool>  reverbOn { false };
+    std::atomic<float> reverbRoom { 0.45f };        // 0..1
+    std::atomic<float> reverbDamp { 0.50f };        // 0..1
+    std::atomic<float> reverbPreDelayMs { 15.0f };  // 0..100 ms
+    std::atomic<float> reverbWidth { 1.0f };        // 0..1
+    std::atomic<float> reverbMix { 0.20f };         // 0..1
+
+    // Built-in 4x-oversampled true-peak limiter (post-reverb, pre-ducking).
+    std::atomic<bool>  limiterOn { false };
+    std::atomic<float> limiterDriveDb { 0.0f };     // 0..24 dB
+    std::atomic<float> limiterCeilingDb { -1.0f };  // -24..-0.1 dB
+    std::atomic<float> limiterReleaseMs { 100.0f }; // 10..500 ms
+
     // Meters for the UI: lowest gain since the UI last read it (1 = nothing happening).
-    std::atomic<float> gateGain { 1.0f }, compGain { 1.0f }, deessGain { 1.0f }, duckGain { 1.0f };
+    std::atomic<float> gateGain { 1.0f }, compGain { 1.0f }, deessGain { 1.0f }, duckGain { 1.0f }, limiterGain { 1.0f };
     std::atomic<float> voiceProbability { 0.0f };
     std::atomic<bool>  denoiseUnavailable { false }; // selected denoiser or model isn't available
     std::atomic<bool>  denoiseLoading { false };
@@ -251,6 +267,10 @@ private:
     omx::ParametricEq eq;
     omx::Compressor comp;
     omx::DeEsser deesser;
+    omx::Reverb reverb;
+    bool reverbWasOn = false;
+    omx::TruePeakLimiter stripLimiter;
+    juce::SmoothedValue<float> limiterDriveGain;
     bool denoiseWasOn = false;
     omx::Denoiser::Model denoiseWasModel = omx::Denoiser::Model::RNNoise;
 

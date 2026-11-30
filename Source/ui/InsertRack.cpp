@@ -1,47 +1,9 @@
 #include "ui/InsertRack.h"
+#include "engine/BuiltInPlugins.h"
 #include "ui/Panels.h"
 #include "ui/Theme.h"
 #include "app/AppSettings.h"
 #include <thread>
-
-//==============================================================================
-// PluginWindow
-
-PluginWindow::PluginWindow (juce::AudioPluginInstance& plugin, std::function<void()> onCloseFn)
-    : DocumentWindow (plugin.getName(), Theme::p().window, DocumentWindow::closeButton),
-      onClose (std::move (onCloseFn))
-{
-    setUsingNativeTitleBar (false);
-    setTitleBarHeight (26);
-    setTitleBarTextCentred (false);
-
-    if (auto* editor = plugin.createEditorAndMakeActive())
-    {
-        setContentOwned (editor, true);
-        setResizable (editor->isResizable(), false);
-    }
-    else
-    {
-        auto* generic = new juce::GenericAudioProcessorEditor (plugin);
-        generic->setSize (420, 360);
-        setContentOwned (generic, true);
-        setResizable (true, false);
-    }
-
-    centreWithSize (getWidth(), getHeight());
-    setVisible (true);
-}
-
-PluginWindow::~PluginWindow()
-{
-    clearContentComponent();
-}
-
-void PluginWindow::closeButtonPressed()
-{
-    // Defer so the window isn't deleted from inside its own callback.
-    juce::MessageManager::callAsync ([fn = onClose] { if (fn) fn(); });
-}
 
 //==============================================================================
 // The slot rows plus a drop indicator while dragging.
@@ -316,6 +278,15 @@ void InsertRack::showPluginMenu (int slot)
 
     juce::PopupMenu menu;
 
+    const auto builtIns = omx::getBuiltInPluginDescriptions();
+    if (! builtIns.isEmpty())
+    {
+        menu.addSectionHeader ("Built-in");
+        for (const auto& d : builtIns)
+            menu.addItem (d.name, [this, slot, d] { loadPluginAsync (slot, d); });
+        menu.addSeparator();
+    }
+
     if (scanner.isScanning())
     {
         const auto current = scanner.getCurrentPluginName();
@@ -391,7 +362,7 @@ void InsertRack::loadPluginAsync (int slot, const juce::PluginDescription& desc,
     // Crash-safe loading (on by default) probes the plugin in a child process.
     // Audio rendering is also isolated in a worker; this main-process instance
     // remains available for the existing editor and session/preset state.
-    if (AppSettings::get().pluginProbeEnabled())
+    if (AppSettings::get().pluginProbeEnabled() && ! omx::isBuiltInPluginDescription (desc))
     {
         using Probe = PluginScanner::ProbeResult;
         juce::Component::SafePointer<InsertRack> safe (this);

@@ -49,13 +49,14 @@ ctest --test-dir build -C Release
   and **Virtual** (B1 to B4, up to 8 buses total); **+ Bus** asks for the
   group first, then an optional custom name, and takes the next free slot in
   that group.
-- Every strip and bus ends in the same **fader bay**, so faders, meters and
-  keys line up across the desk. The number above each meter is the held
-  peak; a red bar under it marks 0 dBFS or more.
-- The **bottom bar** shows LIVE, the engine's own CPU%, plugin scanning
-  and recording progress, a lamp for each remote you switched on (OSC,
-  phone, MIDI), and on the right the audio device, sample rate, buffer,
-  latency and dropouts. Click that readout for Audio settings.
+- Every strip and bus anchors its bottom keys, latency readout and coloured
+  name plate along the same line across the desk, while section headers click to
+  collapse or expand (**Alt+click** toggles all columns). The number above each
+  meter is the held peak; a red bar under it marks 0 dBFS or more.
+- The **bottom bar** shows `LIVE` / `OFFLINE`, the engine's own CPU%, plugin
+  scanning, recording and `LOCKED` badges, clickable `OSC`, `Web` and `MIDI`
+  chips when enabled, and on the right the audio device capsule (driver, sample
+  rate, buffer/latency and dropouts). Click the audio capsule for Audio settings.
 - A warning banner appears if the main device's input and output are two
   different Windows devices, because their clocks drift and that crackles.
   The banner explains the fix.
@@ -141,26 +142,39 @@ these settings across your **Playback** and **Recording** devices:
 
 ## Settings
 
-Settings holds: light or dark theme, compact mode, hotkeys, start with Windows, start minimized, keep running
-in the tray when the window closes, plugin scanning, crash-safe probing and optional audio worker isolation,
-presets and VST3 folders, the update check, OSC, phone / WebSocket and MIDI
-remote control, and the log folder. In the tray, double-click opens the
-mixer; right-click to quit.
+**Setup > Settings** is organized into six sidebar tabs:
 
-The **update check** is off by default. When on, OpenMix asks GitHub once
-at startup whether a newer release exists and, if so, shows an Update
-button that opens the release page. It doesn't download or install anything.
+- **General:** startup with Windows, start minimized, close to system tray,
+  destructive action confirmations, quick buttons for **Hotkeys...** and
+  **Routing matrix...**, and session import/export/reset. In the tray,
+  double-click opens the mixer; right-click quits.
+- **Console & UI:** dark/light theme, compact desk, always on top, lock
+  controls, embedded **Inter / JetBrains Mono** vs **System** font family,
+  Direct2D **Smooth AA** vs **Grid-fitted** text rendering, and meter peak-hold
+  ballistics (*Off*, *Standard 1.5 s*, *Long 4 s*, *Infinite*).
+- **Audio & Recording:** live audio device summary card, auto-restart engine,
+  10-second digital-silence input warning, multitrack recording target, WAV bit
+  depth (**16-bit**, **24-bit** or **32-bit float**), custom recordings folder,
+  and replay buffer length/bus.
+- **Plugins:** VST3 scan folders, background rescan, crash-safe process probing,
+  optional out-of-process audio worker isolation, skipped-plugin retry, and
+  presets folder.
+- **Remote & MIDI:** phone / browser remote & WebSocket API (with LAN link and
+  QR code), UDP OSC listener, and MIDI controller learn mappings.
+- **Updates & About:** automatic startup/periodic GitHub release checks, manual
+  **Check for updates**, one-click in-app installer/portable updater, and quick
+  access to the log folder.
 
 ## Where things are saved
 
 | What | Where |
 |---|---|
-| Session (devices, theme, strips, plugins and their settings, buses, soundboard) | `%APPDATA%\OpenMix\session.xml`, every 10 seconds (plugin state at most once a minute) and on exit |
+| Session (devices, theme, strips, collapsed sections, plugins and their settings, buses, soundboard) | `%APPDATA%\OpenMix\session.xml`, every 10 seconds (plugin state at most once a minute) and on exit |
 | Scenes | inside the session |
-| App settings (startup, tray, OSC, phone/WebSocket, MIDI, hotkeys, recording options) | `%APPDATA%\OpenMix\settings.xml` |
+| App settings (startup, tray, UI/fonts, OSC, phone/WebSocket, MIDI, hotkeys, recording options) | `%APPDATA%\OpenMix\settings.xml` |
 | Soundboard cache | `%APPDATA%\OpenMix\SoundboardCache` |
 | Log and crash reports | `%APPDATA%\OpenMix\openmix.log`, `crash-<time>.txt` |
-| Recordings and replays | `Documents\OpenMix Recordings` |
+| Recordings and replays | `Documents\OpenMix Recordings` by default (configurable in **Settings > Audio & Recording**) |
 | Plugin presets | `Documents\OpenMix Presets` |
 
 ## Keyboard

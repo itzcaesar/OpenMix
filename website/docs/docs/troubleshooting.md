@@ -1,6 +1,6 @@
 # Troubleshooting & known limits
 
-## Known limits (v0.2.4)
+## Known limits (v0.2.5)
 
 Read these before using OpenMix live. They are honest limits, not bugs
 to work around silently.
@@ -48,7 +48,7 @@ Plugins are scanned in the background, each in its own process, so a
 plugin that crashes while being scanned is skipped instead of taking
 OpenMix down. A plugin that only takes too long to scan, or is still
 being scanned when you quit, is not skipped: it is scanned again next
-time. Try again from Settings > Retry skipped plugins. The
+time. Try again from **Settings > Plugins > Retry skipped plugins**. The
 crash-safe loading probe also skips a plugin that crashes while starting;
 retry it the same way. A plugin that is only slow to start is not
 skipped: OpenMix asks whether to load it anyway.
@@ -72,7 +72,7 @@ remove it.
 
 The next start skips plugins and keeps a copy of the session in
 `session-before-crash.xml`. Check the log and crash report in
-`%APPDATA%\OpenMix` (Settings > Open log folder).
+`%APPDATA%\OpenMix` (**Settings > Updates & About > Open log folder**).
 
 ### An app's audio strip shows "(not running)"
 
@@ -104,9 +104,11 @@ does not come back, re-pick it in the strip or bus source/output menu.
 - **Safe start:** if a plugin crashes OpenMix while a session loads, the
   next start skips plugins.
 - **Core tests** (`ctest`, no JUCE needed): clock drift and jitter,
-  resampling pitch, limiter, NaN detection, DC blocker, filter
-  stability, dynamics, denoiser latency at 44.1 and 48 kHz, the EBU
-  loudness reference, RMS metering and loudness normalisation. App tests
-  cover session loading (including old files), scenes, presets, plugin
-  slot moves, the remote and MIDI commands, the soundboard and the hotkey
-  thread. Both run in CI on every push.
+  resampling pitch, safety and true-peak limiters, stereo reverb, NaN detection,
+  DC blocker, filter stability, dynamics, denoiser latency at 44.1 and 48 kHz,
+  the EBU loudness reference, RMS metering and loudness normalisation. App tests
+  cover session loading (including old files and collapsed sections), scenes,
+  presets, built-in Pitch Correction (YIN tracking, retune, humanizer, formant
+  shift, editor lifecycle), plugin slot moves, 16/24/32-bit float WAV recording,
+  Routing Matrix rebuilds, the remote and MIDI commands, the soundboard and the
+  hotkey thread. Both run in CI on every push.

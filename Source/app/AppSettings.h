@@ -81,18 +81,76 @@ public:
     void setCompactMode (bool b)              { props->setValue ("compactMode", b); props->saveIfNeeded(); }
 
     // Recorder: 0 = every bus, 1 = every strip, 2 = buses and strips (one file each)
-    int recordWhat() const                    { return props->getIntValue ("recordWhat", 0); }
-    void setRecordWhat (int w)                { props->setValue ("recordWhat", w); props->saveIfNeeded(); }
+    int recordWhat() const                    { return juce::jlimit (0, 2, props->getIntValue ("recordWhat", 0)); }
+    void setRecordWhat (int w)                { props->setValue ("recordWhat", juce::jlimit (0, 2, w)); props->saveIfNeeded(); }
+
+    // WAV bit depth for recordings and replays: 16, 24 (default), or 32 (32-bit IEEE float).
+    int recordBitDepth() const
+    {
+        const int b = props->getIntValue ("recordBitDepth", 24);
+        return (b == 16 || b == 32) ? b : 24;
+    }
+    void setRecordBitDepth (int bits)
+    {
+        props->setValue ("recordBitDepth", (bits == 16 || bits == 32) ? bits : 24);
+        props->saveIfNeeded();
+    }
+
+    // Custom recordings directory (empty = Documents\OpenMix Recordings).
+    juce::File recordingsFolder() const
+    {
+        const auto path = props->getValue ("recordingsFolder");
+        return juce::File::isAbsolutePath (path) ? juce::File (path) : juce::File();
+    }
+    void setRecordingsFolder (const juce::File& f)
+    {
+        props->setValue ("recordingsFolder", f.getFullPathName());
+        props->saveIfNeeded();
+    }
 
     // Replay buffer: seconds kept (0 = off) and which bus it listens to
-    int replaySeconds() const                 { return props->getIntValue ("replaySeconds", 0); }
-    void setReplaySeconds (int s)             { props->setValue ("replaySeconds", s); props->saveIfNeeded(); }
+    int replaySeconds() const                 { return juce::jlimit (0, 300, props->getIntValue ("replaySeconds", 0)); }
+    void setReplaySeconds (int s)             { props->setValue ("replaySeconds", juce::jlimit (0, 300, s)); props->saveIfNeeded(); }
     int replayBus() const                     { return props->getIntValue ("replayBus", 3); }   // B1
     void setReplayBus (int b)                 { props->setValue ("replayBus", b); props->saveIfNeeded(); }
 
     // Soundboard column in the console
     bool soundboardShown() const              { return props->getBoolValue ("soundboardShown", true); }
     void setSoundboardShown (bool b)          { props->setValue ("soundboardShown", b); props->saveIfNeeded(); }
+
+    // Meter peak-hold ballistics: 0 = Off, 1 = Standard (1.5 s), 2 = Long (4.0 s), 3 = Infinite (click meter to reset).
+    int meterPeakHoldMode() const             { return juce::jlimit (0, 3, props->getIntValue ("meterPeakHoldMode", 1)); }
+    void setMeterPeakHoldMode (int m)         { props->setValue ("meterPeakHoldMode", juce::jlimit (0, 3, m)); props->saveIfNeeded(); }
+
+    // Warn when an unmuted hardware input sends digital silence for 10 seconds.
+    bool silenceAlertEnabled() const          { return props->getBoolValue ("silenceAlertEnabled", true); }
+    void setSilenceAlertEnabled (bool b)      { props->setValue ("silenceAlertEnabled", b); props->saveIfNeeded(); }
+
+    // Ask for confirmation before removing a strip or bus.
+    bool confirmDestructiveActions() const    { return props->getBoolValue ("confirmDestructiveActions", true); }
+    void setConfirmDestructiveActions (bool b) { props->setValue ("confirmDestructiveActions", b); props->saveIfNeeded(); }
+
+    // Typography: embedded Inter + JetBrains Mono (on by default) and smooth symmetric AA (on by default).
+    bool modernFont() const                   { return props->getBoolValue ("modernFont", true); }
+    void setModernFont (bool b)               { props->setValue ("modernFont", b); props->saveIfNeeded(); }
+
+    bool smoothFontAA() const                 { return props->getBoolValue ("smoothFontAA", true); }
+    void setSmoothFontAA (bool b)             { props->setValue ("smoothFontAA", b); props->saveIfNeeded(); }
+
+    // Per-strip and per-bus collapsed section bitmasks (0 = all sections expanded).
+    int stripCollapsedMask (int index) const  { return props->getIntValue ("stripCollapsed_" + juce::String (index), 0); }
+    void setStripCollapsedMask (int index, int mask)
+    {
+        props->setValue ("stripCollapsed_" + juce::String (index), mask);
+        props->saveIfNeeded();
+    }
+
+    int busCollapsedMask (int index) const    { return props->getIntValue ("busCollapsed_" + juce::String (index), 0); }
+    void setBusCollapsedMask (int index, int mask)
+    {
+        props->setValue ("busCollapsed_" + juce::String (index), mask);
+        props->saveIfNeeded();
+    }
 
     // Global hotkeys, as XML (GlobalHotkeys reads and writes it)
     juce::String hotkeysXml() const           { return props->getValue ("hotkeys"); }

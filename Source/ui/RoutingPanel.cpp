@@ -13,7 +13,22 @@ RoutingPanel::RoutingPanel (MixerEngine& e) : engine (e)
     startTimerHz (5);
 }
 
-RoutingPanel::~RoutingPanel() = default;
+RoutingPanel::~RoutingPanel()
+{
+    stopTimer();
+}
+
+juce::String RoutingPanel::buildLayoutKey() const
+{
+    juce::String key;
+    for (int s = 0; s < kNumStrips; ++s)
+        if (engine.getStrip (s).active.load())
+            key << "s" << s << ":" << engine.getStripName (s) << "|";
+    for (int b : engine.getBusDisplayOrder())
+        if (engine.getBus (b).active.load())
+            key << "b" << b << ":" << engine.getBusName (b) << "|";
+    return key;
+}
 
 std::atomic<bool>& RoutingPanel::onFlag (const Cell& c)
 {
@@ -36,9 +51,7 @@ void RoutingPanel::rebuild()
         if (engine.getStrip (s).active.load())
         {
             rows.push_back (s);
-            const auto name = engine.getStripName (s);
-            rowNames.push_back (name);
-            layoutKey << "s" << s << name;
+            rowNames.push_back (engine.getStripName (s));
         }
     for (int b : engine.getBusDisplayOrder())
         if (engine.getBus (b).active.load())
@@ -46,8 +59,9 @@ void RoutingPanel::rebuild()
             rows.push_back (kNumStrips + b);
             columns.push_back (b);
             rowNames.push_back (engine.getBusName (b));
-            layoutKey << "b" << b << engine.getBusName (b);
         }
+
+    layoutKey = buildLayoutKey();
 
     for (const int row : rows)
         for (const int bus : columns)
@@ -97,27 +111,25 @@ void RoutingPanel::rebuild()
             cells.push_back (std::move (cell));
         }
 
-    sync();
+    syncValues();
     resized();
 }
 
 void RoutingPanel::sync()
 {
     // Strips or buses added, removed or renamed while the window is open: rebuild the grid.
-    juce::String key;
-    for (int s = 0; s < kNumStrips; ++s)
-        if (engine.getStrip (s).active.load())
-            key << "s" << s << engine.getStrip (s).name;
-    for (int b = 0; b < kNumBuses; ++b)
-        if (engine.getBus (b).active.load())
-            key << "b" << b << engine.getBusName (b);
-    if (key != layoutKey)
+    if (buildLayoutKey() != layoutKey)
     {
         rebuild();
         repaint();
         return;
     }
 
+    syncValues();
+}
+
+void RoutingPanel::syncValues()
+{
     for (auto& c : cells)
     {
         const bool on = onFlag (*c).load();
