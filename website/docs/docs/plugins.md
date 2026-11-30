@@ -17,21 +17,23 @@ presets and automatic latency compensation as VST3 inserts.
   / breath gating so consonants pass untouched) paired with epoch-tracked
   Catmull-Rom normalized TD-PSOLA synthesis and 16-cent note hysteresis.
 - **Scale & note mask:** choose **Key** (`C` through `B`), **Scale**
-  (*Chromatic*, *Major*, *Natural Minor*, *Harmonic Minor*, *Major Pentatonic*,
-  *Minor Pentatonic*, or *Custom*), and toggle individual notes (`C`–`B`) in the
-  12-key mask.
+  (*Chromatic*, *Major*, *Natural Minor*, *Harmonic Minor*, *Pentatonic Major*,
+  *Pentatonic Minor*, *Blues*, *Dorian*, or *Custom*), and toggle individual
+  notes (`C`–`B`) in the 12-key mask.
 - **Controls:** **Retune Speed** (`0–400 ms`, `0 ms` = hard snap),
-  **Humanize** (`0–100%`, relaxes correction on sustained notes while catching
-  note entries), **Formant Preserve** toggle, **Formant Shift** (`-12..+12`
-  semitones), **Transpose** (`-12..+12` semitones), **Vibrato Depth** (`0–100`
-  cents) & **Rate** (`2–9 Hz`), **Robot** mode (locks pitch to the selected
-  root note), and **Mix** (`0–100%`).
+  **Amount** (`0–100%`), **Humanize** (`0–100%`, relaxes correction on
+  sustained notes while catching note entries), **Formant Preserve** toggle,
+  **Formant Shift** (`-12..+12` semitones), **Transpose** (`-12..+12`
+  semitones), **Vibrato Depth** (`0–100%`) & **Rate** (`0.5–12 Hz`),
+  **Robot** mode (locks vocals onto the selected root note), and **A4 Ref**
+  tuning (`415–465 Hz`), plus the slot's **Mix** (`0–100%`) control.
 - **Tracking range:** **Low-latency** (`~26.7 ms` at `48 kHz`, tracks down to
   `75 Hz`) for live speaking/singing, or **Full-range** (`~42.7 ms`, tracks
   down to `48 Hz`) for bass voices.
-- **Presets & meter:** 6 built-in presets (*Subtle Vocal*, *Natural Pop*,
-  *Hard Tune*, *Deep Voice*, *Chipmunk*, *Robot*) plus a live detected note,
-  target note and `-50..+50` cents tuning meter in its `540x420` editor.
+- **Presets & meter:** 6 built-in presets (*Natural Vocal*, *Hard Auto-Tune*,
+  *Subtle Polish*, *Robot Monotone*, *Deep Voice (-4 st)*, *High Voice (+5 st)*)
+  plus a live detected note, target note and `-100..+100` cents tuning meter in
+  its `540x420` editor.
 
 ## VST3 plugins
 

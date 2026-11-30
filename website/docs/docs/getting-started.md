@@ -8,14 +8,21 @@
 
 ## Install
 
-Download the release from the
-[releases page](https://github.com/itzcaesar/OpenMix/releases):
+Download the latest release straight from the
+[GitHub Releases page](https://github.com/itzcaesar/OpenMix/releases/latest)
+(or browse all versions on [Releases](https://github.com/itzcaesar/OpenMix/releases)):
 
-- `OpenMix-windows-x64.zip`: the app, README and licence, in a zip.
-- `OpenMix-<version>-setup.exe`: the Windows installer.
+- `OpenMix-0.2.5-setup.exe`: the Windows 64-bit installer (Windows 10 2004 or later).
+- `OpenMix-windows-x64.zip`: the portable app (`OpenMix.exe`, `df.dll`, `README.md`, and licences).
 
-Or, for the latest `main` build, open the latest run under **Actions** in
-the repository and download the `OpenMix-windows-x64` artifact.
+Builds are not code-signed yet, so Windows SmartScreen may say "Windows
+protected your PC"—click **More info**, then **Run anyway**. Once installed,
+future updates can also be checked and installed from **Settings > Updates &
+About**.
+
+If you want an unreleased commit build from `main`, download the
+`OpenMix-windows-x64` artifact under
+[GitHub Actions](https://github.com/itzcaesar/OpenMix/actions).
 
 ## Build it yourself
 
