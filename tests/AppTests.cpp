@@ -13,6 +13,9 @@
 #include "ui/InsertRack.h"
 #include "ui/RoutingPanel.h"
 #include "ui/SoundboardBrowser.h"
+#include "ui/ProEqVisual.h"
+#include "ui/ProProcessorsVisual.h"
+#include "ui/SimpleProcessorsVisual.h"
 #include "app/RemoteCommands.h"
 #include "app/RemoteServer.h"
 #include "app/GlobalHotkeys.h"
@@ -2326,6 +2329,298 @@ int main (int argc, char** argv)
         // Verify constructor defaults cleanly without crashing on destruction while fetch may be in flight.
         CHECK (browser.getWidth() == 820 && browser.getHeight() == 620,
                "expected SoundboardBrowser dimensions 820x620");
+    });
+
+    run ("ProEqVisual & Pro-Q 4 persistence: renders cleanly, manages bands, and round-trips presets/XML", []
+    {
+        MixerEngine engine;
+        auto& st = engine.getStrip (1);
+        st.active.store (true);
+        st.fx.eqOn.store (true);
+        st.fx.eqCharacter.store ((int) omx::EqCharacter::Warm);
+        st.fx.eqOutputGainDb.store (-1.5f);
+        st.fx.eqAutoGain.store (true);
+
+        ProEqVisual eqUi (engine, st.fx, true, nullptr);
+        eqUi.setSize (820, 442);
+        eqUi.resized();
+
+        const int bCut = eqUi.addBandAt (85.0f, 0.0f, omx::EqShape::LowCut);
+        const int bDyn = eqUi.addBandAt (3200.0f, 3.5f, omx::EqShape::Bell);
+        CHECK (bCut == 0 && bDyn == 1, "expected bands allocated sequentially, got %d and %d", bCut, bDyn);
+        st.fx.eqSlope[(size_t) bCut].store ((int) omx::EqSlope::dB24);
+        st.fx.eqPlacement[(size_t) bDyn].store ((int) omx::EqPlacement::Side);
+        st.fx.eqDynRangeDb[(size_t) bDyn].store (-5.0f);
+        st.fx.eqDynAuto[(size_t) bDyn].store (false);
+        st.fx.eqDynThresholdDb[(size_t) bDyn].store (-28.0f);
+
+        juce::Image img (juce::Image::ARGB, 820, 442, true);
+        juce::Graphics g (img);
+        eqUi.paintEntireComponent (g, true);
+        CHECK (eqUi.getSelectedBand() == bDyn, "newly added dynamic band should be selected");
+
+        // Preset & Scene round-trip preserves all Pro-Q 4 attributes
+        const omx::StripPreset savedPreset = st.savePreset();
+        CHECK (savedPreset.eqCharacter == (int) omx::EqCharacter::Warm
+               && std::abs (savedPreset.eqOutputGainDb + 1.5f) < 0.01f
+               && savedPreset.eqAutoGain
+               && savedPreset.eqUsed[(size_t) bCut]
+               && savedPreset.eqShape[(size_t) bCut] == (int) omx::EqShape::LowCut
+               && savedPreset.eqSlope[(size_t) bCut] == (int) omx::EqSlope::dB24
+               && savedPreset.eqPlacement[(size_t) bDyn] == (int) omx::EqPlacement::Side
+               && std::abs (savedPreset.eqDynRangeDb[(size_t) bDyn] + 5.0f) < 0.01f
+               && ! savedPreset.eqDynAuto[(size_t) bDyn]
+               && std::abs (savedPreset.eqDynThresholdDb[(size_t) bDyn] + 28.0f) < 0.01f,
+               "StripPreset dropped Pro-Q 4 metadata");
+
+        auto scene = Session::captureScene (engine);
+        CHECK (scene != nullptr, "captureScene failed for Pro-Q 4 test");
+        MixerEngine restored;
+        Session::applyScene (*scene, restored);
+        const auto& rfx = restored.getStrip (1).fx;
+        CHECK (rfx.eqOn.load()
+               && rfx.eqCharacter.load() == (int) omx::EqCharacter::Warm
+               && std::abs (rfx.eqOutputGainDb.load() + 1.5f) < 0.01f
+               && rfx.eqAutoGain.load()
+               && rfx.eqUsed[0].load() && rfx.eqShape[0].load() == (int) omx::EqShape::LowCut
+               && rfx.eqSlope[0].load() == (int) omx::EqSlope::dB24
+               && rfx.eqUsed[1].load() && rfx.eqPlacement[1].load() == (int) omx::EqPlacement::Side
+               && std::abs (rfx.eqDynRangeDb[1].load() + 5.0f) < 0.01f
+               && ! rfx.eqDynAuto[1].load()
+               && std::abs (rfx.eqDynThresholdDb[1].load() + 28.0f) < 0.01f,
+               "Session round-trip dropped Pro-Q 4 state");
+
+        // Legacy XML backward compatibility (no eqUsed / eqShape attributes)
+        juce::XmlDocument doc ("<OpenMixSession><Strip index=\"0\" active=\"1\"><Processing eqOn=\"1\" eq1Db=\"4.0\" eq8Db=\"-2.5\" /></Strip></OpenMixSession>");
+        auto legacyXml = doc.getDocumentElement();
+        CHECK (legacyXml != nullptr, "legacy XML parse failed");
+        MixerEngine legacyEngine;
+        Session::applyScene (*legacyXml, legacyEngine);
+        const auto& lfx = legacyEngine.getStrip (0).fx;
+        CHECK (lfx.eqUsed[0].load() && lfx.eqShape[0].load() == (int) omx::EqShape::LowShelf
+               && std::abs (lfx.eqDb[0].load() - 4.0f) < 0.01f
+               && lfx.eqUsed[7].load() && lfx.eqShape[7].load() == (int) omx::EqShape::HighShelf
+               && std::abs (lfx.eqDb[7].load() + 2.5f) < 0.01f,
+               "legacy 8-band EQ compatibility failed");
+
+        eqUi.deleteBand (bDyn);
+        CHECK (! st.fx.eqUsed[(size_t) bDyn].load() && eqUi.getSelectedBand() == bCut,
+               "deleteBand did not clean up slot and fallback selection");
+    });
+
+    run ("Pro-Suite UI & persistence: all 7 visuals paint, cleanup audition flags, and round-trip StripPreset + XML", []
+    {
+        auto enginePtr = std::make_unique<MixerEngine>();
+        auto& engine = *enginePtr;
+        auto& st = engine.getStrip (1);
+        st.active.store (true);
+        engine.getStrip (0).active.store (true);
+
+        // Configure every new Pro-Suite processor parameter with non-default values
+        st.fx.gateOn.store (true);
+        st.fx.gateThresholdDb.store (-38.0f);
+        st.fx.gateHysteresisDb.store (9.5f);
+        st.fx.gateScHpfHz.store (180.0f);
+        st.fx.gateLookaheadMs.store (4.5f);
+
+        st.fx.compOn.store (true);
+        st.fx.compThresholdDb.store (-22.0f);
+        st.fx.compRatio.store (6.0f);
+        st.fx.compKneeDb.store (12.0f);
+        st.fx.compStyle.store ((int) omx::Compressor::Style::Opto);
+        st.fx.compAutoMakeup.store (false);
+        st.fx.compMakeupDb.store (4.5f);
+        st.fx.compMix.store (0.65f);
+        st.fx.compScHpfHz.store (140.0f);
+        st.fx.compLookaheadMs.store (3.0f);
+
+        st.fx.deessOn.store (true);
+        st.fx.deessThresholdDb.store (-26.0f);
+        st.fx.deessMaxDb.store (11.0f);
+        st.fx.deessFreqHz.store (7400.0f);
+        st.fx.deessWideband.store (true);
+        st.fx.deessListen.store (true);
+
+        st.fx.duckOn.store (true);
+        st.fx.duckSource.store (0);
+        st.fx.duckDepthDb.store (-18.0f);
+        st.fx.duckHoldMs.store (145.0f);
+
+        st.fx.reverbOn.store (true);
+        st.fx.reverbRoom.store (0.72f);
+        st.fx.reverbBrightness.store (0.45f);
+        st.fx.reverbHpfHz.store (260.0f);
+
+        st.fx.limiterOn.store (true);
+        st.fx.limiterDriveDb.store (5.5f);
+        st.fx.limiterCeilingDb.store (-1.5f);
+        st.fx.limiterReleaseMs.store (140.0f);
+        st.fx.limiterStyle.store ((int) omx::TruePeakLimiter::Style::Modern);
+        st.fx.limiterAudition.store (true);
+
+        st.fx.denoiseOn.store (true);
+        st.fx.denoiseAmount.store (0.78f);
+        st.fx.denoiseModel.store (2);
+
+        auto renderOffscreen = [] (juce::Component& c, int w, int h)
+        {
+            c.setSize (w, h);
+            juce::Image img (juce::Image::ARGB, w, h, true);
+            juce::Graphics g (img);
+            c.paintEntireComponent (g, true);
+        };
+
+        {
+            ProCompVisual compUi (st.fx, [] { return 3.2f; }, [] {});
+            ProGateVisual gateUi (st.fx, [] { return 12.0f; }, [] {});
+            ProDeEssVisual deessUi (engine, st.fx, [] { return 4.5f; }, [] {});
+            ProDuckVisual duckUi (engine, st.fx, [] { return 6.0f; }, [] {});
+            ProReverbVisual revUi (st.fx, [] {});
+            ProLimiterVisual limUi (st.fx, [] { return 2.8f; }, [] {});
+            ProDenoiseVisual nrUi (st.fx, [] {});
+
+            renderOffscreen (compUi, 680, 356);
+            renderOffscreen (gateUi, 660, 344);
+            renderOffscreen (deessUi, 640, 326);
+            renderOffscreen (duckUi, 640, 324);
+            renderOffscreen (revUi, 660, 344);
+            renderOffscreen (limUi, 660, 344);
+            renderOffscreen (nrUi, 620, 320);
+
+            CHECK (compUi.getWidth() == 680 && limUi.getHeight() == 344, "Pro visual dimensions unexpected");
+        }
+
+        // Destructors of ProDeEssVisual & ProLimiterVisual must auto-clear transient audition switches
+        CHECK (! st.fx.deessListen.load(), "ProDeEssVisual dtor should reset transient deessListen");
+        CHECK (! st.fx.limiterAudition.load(), "ProLimiterVisual dtor should reset transient limiterAudition");
+
+        // StripPreset save/load round-trip
+        const omx::StripPreset preset = st.savePreset();
+        CHECK (std::abs (preset.gateHysteresisDb - 9.5f) < 0.01f
+               && std::abs (preset.gateScHpfHz - 180.0f) < 0.1f
+               && std::abs (preset.gateLookaheadMs - 4.5f) < 0.01f
+               && preset.compStyle == (int) omx::Compressor::Style::Opto
+               && ! preset.compAutoMakeup
+               && std::abs (preset.compMakeupDb - 4.5f) < 0.01f
+               && std::abs (preset.compMix - 0.65f) < 0.01f
+               && std::abs (preset.compScHpfHz - 140.0f) < 0.1f
+               && std::abs (preset.compLookaheadMs - 3.0f) < 0.01f
+               && preset.deessWideband
+               && std::abs (preset.duckHoldMs - 145.0f) < 0.1f
+               && std::abs (preset.reverbBrightness - 0.45f) < 0.01f
+               && std::abs (preset.reverbHpfHz - 260.0f) < 0.1f
+               && preset.limiterStyle == (int) omx::TruePeakLimiter::Style::Modern,
+               "StripPreset save failed to capture all Pro-Suite fields");
+
+        auto presetDstPtr = std::make_unique<MixerEngine>();
+        auto& presetDst = *presetDstPtr;
+        presetDst.getStrip (2).loadPreset (preset, presetDst.getFormatManager());
+        const auto& pfx = presetDst.getStrip (2).fx;
+        CHECK (pfx.compStyle.load() == (int) omx::Compressor::Style::Opto
+               && ! pfx.compAutoMakeup.load()
+               && std::abs (pfx.compMix.load() - 0.65f) < 0.01f
+               && std::abs (pfx.gateHysteresisDb.load() - 9.5f) < 0.01f
+               && pfx.deessWideband.load()
+               && std::abs (pfx.duckHoldMs.load() - 145.0f) < 0.1f
+               && std::abs (pfx.reverbBrightness.load() - 0.45f) < 0.01f
+               && pfx.limiterStyle.load() == (int) omx::TruePeakLimiter::Style::Modern,
+               "StripPreset load dropped Pro-Suite fields");
+
+        // Full Session captureScene / applyScene XML round-trip
+        auto scene = Session::captureScene (engine);
+        CHECK (scene != nullptr, "Session::captureScene returned null for Pro-Suite");
+        auto restoredPtr = std::make_unique<MixerEngine>();
+        auto& restored = *restoredPtr;
+        Session::applyScene (*scene, restored);
+        const auto& rfx = restored.getStrip (1).fx;
+        CHECK (std::abs (rfx.gateHysteresisDb.load() - 9.5f) < 0.01f
+               && std::abs (rfx.gateScHpfHz.load() - 180.0f) < 0.1f
+               && std::abs (rfx.gateLookaheadMs.load() - 4.5f) < 0.01f
+               && rfx.compStyle.load() == (int) omx::Compressor::Style::Opto
+               && ! rfx.compAutoMakeup.load()
+               && std::abs (rfx.compMakeupDb.load() - 4.5f) < 0.01f
+               && std::abs (rfx.compMix.load() - 0.65f) < 0.01f
+               && std::abs (rfx.compScHpfHz.load() - 140.0f) < 0.1f
+               && std::abs (rfx.compLookaheadMs.load() - 3.0f) < 0.01f
+               && rfx.deessWideband.load()
+               && std::abs (rfx.duckHoldMs.load() - 145.0f) < 0.1f
+               && std::abs (rfx.reverbBrightness.load() - 0.45f) < 0.01f
+               && std::abs (rfx.reverbHpfHz.load() - 260.0f) < 0.1f
+               && rfx.limiterStyle.load() == (int) omx::TruePeakLimiter::Style::Modern,
+               "Session XML round-trip dropped Pro-Suite fields");
+
+        // Legacy XML backward compatibility preserves safe defaults
+        juce::XmlDocument legacyDoc ("<OpenMixSession><Strip index=\"0\" active=\"1\"><Processing compOn=\"1\" compThresholdDb=\"-15.0\" /></Strip></OpenMixSession>");
+        auto legacyEl = legacyDoc.getDocumentElement();
+        CHECK (legacyEl != nullptr, "legacy Pro-Suite XML parse failed");
+        auto legacyEngPtr = std::make_unique<MixerEngine>();
+        auto& legacyEng = *legacyEngPtr;
+        Session::applyScene (*legacyEl, legacyEng);
+        const auto& lfx = legacyEng.getStrip (0).fx;
+        CHECK (lfx.compOn.load()
+               && lfx.compStyle.load() == 0
+               && lfx.compAutoMakeup.load()
+               && std::abs (lfx.compMix.load() - 1.0f) < 0.001f
+               && std::abs (lfx.gateHysteresisDb.load() - 4.0f) < 0.001f
+               && std::abs (lfx.reverbHpfHz.load() - 120.0f) < 0.01f
+               && lfx.limiterStyle.load() == 0,
+               "legacy XML defaults for Pro-Suite mismatch");
+
+        // TTM ("To The Max") UI paint + 200% Mix StripPreset & XML persistence
+        st.fx.compStyle.store ((int) omx::Compressor::Style::TTM);
+        st.fx.compMix.store (1.75f);
+        st.fx.compTtmBandDb[0].store (-5.5f);
+        st.fx.compTtmBandDb[1].store (2.0f);
+        st.fx.compTtmBandDb[2].store (7.5f);
+        {
+            ProCompVisual ttmUi (st.fx, [] { return 5.5f; }, [] {});
+            renderOffscreen (ttmUi, 700, 344);
+            CHECK (ttmUi.getWidth() == 700, "TTM ProCompVisual paint check");
+        }
+        const omx::StripPreset ttmPreset = st.savePreset();
+        CHECK (ttmPreset.compStyle == (int) omx::Compressor::Style::TTM && std::abs (ttmPreset.compMix - 1.75f) < 0.01f,
+               "StripPreset dropped TTM style or >100%% mix");
+        auto ttmRestoredPtr = std::make_unique<MixerEngine>();
+        auto& ttmRestored = *ttmRestoredPtr;
+        ttmRestored.getStrip (3).loadPreset (ttmPreset, ttmRestored.getFormatManager());
+        CHECK (ttmRestored.getStrip (3).fx.compStyle.load() == (int) omx::Compressor::Style::TTM
+               && std::abs (ttmRestored.getStrip (3).fx.compMix.load() - 1.75f) < 0.01f,
+               "loadPreset dropped TTM style or 175%% mix");
+        auto ttmScene = Session::captureScene (engine);
+        CHECK (ttmScene != nullptr, "TTM captureScene failed");
+        Session::applyScene (*ttmScene, ttmRestored);
+        CHECK (ttmRestored.getStrip (1).fx.compStyle.load() == (int) omx::Compressor::Style::TTM
+               && std::abs (ttmRestored.getStrip (1).fx.compMix.load() - 1.75f) < 0.01f,
+               "XML round-trip dropped TTM style or 175%% mix");
+
+        // Classic "Simple" UI mode: all 8 Simple visuals render cleanly and AppSettings toggle round-trips safely
+        {
+            const bool prevSimple = AppSettings::get().simpleProcessorUi();
+            AppSettings::get().setSimpleProcessorUi (true);
+            CHECK (AppSettings::get().simpleProcessorUi(), "AppSettings simpleProcessorUi failed to persist true");
+            AppSettings::get().setSimpleProcessorUi (prevSimple);
+
+            SimpleEqVisual sEq (engine, st.fx, true, [] {}, [] (int) {});
+            sEq.setSelected (2);
+            SimpleCompVisual sComp (st.fx, [] { return 4.0f; }, [] {});
+            SimpleGateVisual sGate (st.fx, [] { return 8.0f; }, [] {});
+            SimpleDeEssVisual sDeEss (engine, st.fx, [] { return 3.0f; }, [] {});
+            SimpleDuckVisual sDuck (engine, st.fx, [] { return 5.0f; }, [] {});
+            SimpleReverbVisual sRev (st.fx, [] {});
+            SimpleLimiterVisual sLim (st.fx, [] { return 2.0f; }, [] {});
+            SimpleDenoiseVisual sNr (st.fx, [] {});
+            sNr.pushSample();
+
+            renderOffscreen (sEq, 536, 220);
+            renderOffscreen (sComp, 436, 156);
+            renderOffscreen (sGate, 436, 156);
+            renderOffscreen (sDeEss, 366, 156);
+            renderOffscreen (sDuck, 366, 156);
+            renderOffscreen (sRev, 426, 152);
+            renderOffscreen (sLim, 386, 156);
+            renderOffscreen (sNr, 366, 146);
+            CHECK (sEq.getWidth() == 536 && sComp.getHeight() == 156, "Simple visual paint dimensions mismatch");
+        }
     });
 
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);

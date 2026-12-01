@@ -98,7 +98,7 @@ struct Biquad
         const double f = std::clamp (freq, 10.0, rate * 0.45);
         const double A = std::pow (10.0, gainDb / 40.0);
         const double w = 2.0 * std::numbers::pi * f / rate;
-        const double cw = std::cos (w), alpha = std::sin (w) / (2.0 * std::max (0.1, q));
+        const double cw = std::cos (w), alpha = std::sin (w) / (2.0 * std::max (0.025, q));
         set (1.0 + alpha * A, -2.0 * cw, 1.0 - alpha * A,
              1.0 + alpha / A, -2.0 * cw, 1.0 - alpha / A);
     }
@@ -112,7 +112,7 @@ struct Biquad
         const double A = std::pow (10.0, gainDb / 20.0);
         const double k = std::tan (std::numbers::pi * f / rate);
         const double k2 = k * k;
-        const double kq = k / std::max (0.1, q);
+        const double kq = k / std::max (0.025, q);
 
         const double nb0 = 1.0 + (A < 1.0 ? kq : kq * A) + k2;
         const double nb2 = 1.0 - (A < 1.0 ? kq : kq * A) + k2;
@@ -185,6 +185,90 @@ struct Biquad
         set ((1.0 - cw) / 2.0, 1.0 - cw, (1.0 - cw) / 2.0,
              1.0 + alpha, -2.0 * cw, 1.0 - alpha);
     }
+
+    // RBJ 2nd-order all-pass: flat magnitude with phase matching a Linkwitz-Riley 4th-order split at `freq`.
+    void setAllPass (double fs, double freq, double q = 0.70710678) noexcept
+    {
+        const double rate = fs > 0.0 ? fs : 48000.0;
+        const double f = std::clamp (freq, 10.0, rate * 0.45);
+        const double w = 2.0 * std::numbers::pi * f / rate;
+        const double cw = std::cos (w), alpha = std::sin (w) / (2.0 * std::max (0.1, q));
+        set (1.0 - alpha, -2.0 * cw, 1.0 + alpha,
+             1.0 + alpha, -2.0 * cw, 1.0 - alpha);
+    }
+
+    // First-order 6 dB/oct filters and notch filter (bilinear transform / RBJ).
+    void setFirstOrderHighPass (double fs, double freq) noexcept
+    {
+        const double rate = fs > 0.0 ? fs : 48000.0;
+        const double f = std::clamp (freq, 10.0, rate * 0.45);
+        const double k = std::tan (std::numbers::pi * f / rate);
+        const double inv = 1.0 / (1.0 + k);
+        b0 = (float) inv;
+        b1 = (float) (-inv);
+        b2 = 0.0f;
+        a1 = (float) ((k - 1.0) * inv);
+        a2 = 0.0f;
+    }
+
+    void setFirstOrderLowPass (double fs, double freq) noexcept
+    {
+        const double rate = fs > 0.0 ? fs : 48000.0;
+        const double f = std::clamp (freq, 10.0, rate * 0.45);
+        const double k = std::tan (std::numbers::pi * f / rate);
+        const double inv = 1.0 / (1.0 + k);
+        b0 = (float) (k * inv);
+        b1 = (float) (k * inv);
+        b2 = 0.0f;
+        a1 = (float) ((k - 1.0) * inv);
+        a2 = 0.0f;
+    }
+
+    void setFirstOrderLowShelf (double fs, double freq, double gainDb) noexcept
+    {
+        const double rate = fs > 0.0 ? fs : 48000.0;
+        const double f = std::clamp (freq, 10.0, rate * 0.45);
+        const double g = std::pow (10.0, gainDb / 20.0);
+        const double k = std::tan (std::numbers::pi * f / rate);
+        const double sqrtG = std::sqrt (g);
+        const double kNum = k / sqrtG;
+        const double kDen = k * sqrtG;
+        set (g * (1.0 + kNum), g * (kNum - 1.0), 0.0,
+             1.0 + kDen,       kDen - 1.0,       0.0);
+    }
+
+    void setFirstOrderHighShelf (double fs, double freq, double gainDb) noexcept
+    {
+        const double rate = fs > 0.0 ? fs : 48000.0;
+        const double f = std::clamp (freq, 10.0, rate * 0.45);
+        const double g = std::pow (10.0, gainDb / 20.0);
+        const double k = std::tan (std::numbers::pi * f / rate);
+        const double sqrtG = std::sqrt (g);
+        const double kNum = k * sqrtG;
+        const double kDen = k / sqrtG;
+        set (g + kNum, -(g - kNum), 0.0,
+             1.0 + kDen, -(1.0 - kDen), 0.0);
+    }
+
+    void setNotch (double fs, double freq, double q) noexcept
+    {
+        const double rate = fs > 0.0 ? fs : 48000.0;
+        const double f = std::clamp (freq, 10.0, rate * 0.45);
+        const double w = 2.0 * std::numbers::pi * f / rate;
+        const double cw = std::cos (w), alpha = std::sin (w) / (2.0 * std::max (0.025, q));
+        set (1.0, -2.0 * cw, 1.0,
+             1.0 + alpha, -2.0 * cw, 1.0 - alpha);
+    }
+
+    // Single-channel block processing on channel slot `ch` (0 or 1), keeping Left/Right or Mid/Side isolated.
+    void processBlockMono (float* x, int n, int ch = 0) noexcept
+    {
+        for (int i = 0; i < n; ++i)
+            x[i] = process (x[i], ch);
+    }
+
+    // Channel-specific sample access for detector sidechains.
+    float processMonoCh (float x, int ch) noexcept { return process (x, ch); }
 
 private:
     void set (double nb0, double nb1, double nb2, double na0, double na1, double na2) noexcept

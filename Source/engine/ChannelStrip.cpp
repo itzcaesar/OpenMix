@@ -97,18 +97,27 @@ void ChannelStrip::resetToDefaults()
     fx.denoiseOn.store (false);  fx.denoiseAmount.store (1.0f); fx.denoiseModel.store (0);
     fx.gateOn.store (false);     fx.gateThresholdDb.store (-50.0f); fx.gateRangeDb.store (-40.0f);
     fx.gateAttackMs.store (1.0f); fx.gateHoldMs.store (80.0f); fx.gateReleaseMs.store (120.0f);
+    fx.gateHysteresisDb.store (4.0f); fx.gateScHpfHz.store (20.0f); fx.gateLookaheadMs.store (0.0f);
     fx.hpfOn.store (false);      fx.hpfHz.store (80.0f);
     fx.lpfOn.store (false);      fx.lpfHz.store (18000.0f);
     fx.eqOn.store (false);       fx.resetEq();
     fx.compOn.store (false);     fx.compThresholdDb.store (-18.0f); fx.compRatio.store (3.0f);
     fx.compKneeDb.store (6.0f);
     fx.compAttackMs.store (5.0f); fx.compReleaseMs.store (120.0f);
+    fx.compStyle.store (0); fx.compAutoMakeup.store (true); fx.compMakeupDb.store (0.0f);
+    fx.compMix.store (1.0f); fx.compScHpfHz.store (20.0f); fx.compLookaheadMs.store (0.0f);
     fx.deessOn.store (false);    fx.deessThresholdDb.store (-30.0f); fx.deessMaxDb.store (10.0f);
-    fx.deessFreqHz.store (6500.0f);
+    fx.deessFreqHz.store (6500.0f); fx.deessWideband.store (false); fx.deessListen.store (false);
     fx.duckOn.store (false);     fx.duckSource.store (-1); fx.duckDepthDb.store (-12.0f); fx.duckThresholdDb.store (-40.0f);
+    fx.duckAttackMs.store (8.0f); fx.duckHoldMs.store (60.0f); fx.duckReleaseMs.store (200.0f);
     fx.reverbOn.store (false);   fx.reverbRoom.store (0.45f); fx.reverbDamp.store (0.50f);
     fx.reverbPreDelayMs.store (15.0f); fx.reverbWidth.store (1.0f); fx.reverbMix.store (0.20f);
+    fx.reverbBrightness.store (0.0f); fx.reverbHpfHz.store (120.0f);
     fx.limiterOn.store (false);  fx.limiterDriveDb.store (0.0f); fx.limiterCeilingDb.store (-1.0f); fx.limiterReleaseMs.store (100.0f);
+    fx.limiterStyle.store (0); fx.limiterAudition.store (false);
+    fx.gateInDb.store (-100.0f); fx.compInDb.store (-100.0f); fx.deessScDb.store (-100.0f); fx.duckScDb.store (-100.0f); fx.limiterOutDb.store (-100.0f);
+    for (auto& b : fx.compTtmBandDb) b.store (0.0f);
+    duckEnvGain = 1.0f; duckHoldDepth = 1.0f; duckHoldCount = 0;
     reverb.reset();
     stripLimiter.reset();
     reverbWasOn = false;
@@ -131,25 +140,45 @@ omx::StripPreset ChannelStrip::savePreset() const
     p.denoiseModel = fx.denoiseModel.load();
     p.gateOn = fx.gateOn.load();             p.gateThresholdDb = fx.gateThresholdDb.load(); p.gateRangeDb = fx.gateRangeDb.load();
     p.gateAttackMs = fx.gateAttackMs.load(); p.gateHoldMs = fx.gateHoldMs.load(); p.gateReleaseMs = fx.gateReleaseMs.load();
+    p.gateHysteresisDb = fx.gateHysteresisDb.load(); p.gateScHpfHz = fx.gateScHpfHz.load(); p.gateLookaheadMs = fx.gateLookaheadMs.load();
     p.hpfOn = fx.hpfOn.load();               p.hpfHz = fx.hpfHz.load();
     p.lpfOn = fx.lpfOn.load();               p.lpfHz = fx.lpfHz.load();
     p.eqOn = fx.eqOn.load();
     for (size_t b = 0; b < (size_t) omx::kEqBands; ++b)
     {
-        p.eqDb[b] = fx.eqDb[b].load(); p.eqHz[b] = fx.eqHz[b].load(); p.eqQ[b] = fx.eqQ[b].load();
+        p.eqDb[b]             = fx.eqDb[b].load();
+        p.eqHz[b]             = fx.eqHz[b].load();
+        p.eqQ[b]              = fx.eqQ[b].load();
+        p.eqUsed[b]           = fx.eqUsed[b].load();
+        p.eqBandOn[b]         = fx.eqBandOn[b].load();
+        p.eqShape[b]          = fx.eqShape[b].load();
+        p.eqSlope[b]          = fx.eqSlope[b].load();
+        p.eqPlacement[b]      = fx.eqPlacement[b].load();
+        p.eqDynRangeDb[b]     = fx.eqDynRangeDb[b].load();
+        p.eqDynThresholdDb[b] = fx.eqDynThresholdDb[b].load();
+        p.eqDynAuto[b]        = fx.eqDynAuto[b].load();
     }
+    p.eqCharacter    = fx.eqCharacter.load();
+    p.eqOutputGainDb = fx.eqOutputGainDb.load();
+    p.eqAutoGain     = fx.eqAutoGain.load();
     p.compOn = fx.compOn.load();             p.compThresholdDb = fx.compThresholdDb.load(); p.compRatio = fx.compRatio.load();
     p.compKneeDb = fx.compKneeDb.load();
     p.compAttackMs = fx.compAttackMs.load(); p.compReleaseMs = fx.compReleaseMs.load();
+    p.compStyle = fx.compStyle.load(); p.compAutoMakeup = fx.compAutoMakeup.load();
+    p.compMakeupDb = fx.compMakeupDb.load(); p.compMix = fx.compMix.load();
+    p.compScHpfHz = fx.compScHpfHz.load(); p.compLookaheadMs = fx.compLookaheadMs.load();
     p.deessOn = fx.deessOn.load();           p.deessThresholdDb = fx.deessThresholdDb.load(); p.deessMaxDb = fx.deessMaxDb.load();
-    p.deessFreqHz = fx.deessFreqHz.load();
+    p.deessFreqHz = fx.deessFreqHz.load();   p.deessWideband = fx.deessWideband.load();
     p.duckOn = fx.duckOn.load();             p.duckSource = fx.duckSource.load();
     p.duckDepthDb = fx.duckDepthDb.load();   p.duckThresholdDb = fx.duckThresholdDb.load();
+    p.duckAttackMs = fx.duckAttackMs.load(); p.duckHoldMs = fx.duckHoldMs.load(); p.duckReleaseMs = fx.duckReleaseMs.load();
     p.reverbOn = fx.reverbOn.load();         p.reverbRoom = fx.reverbRoom.load();
     p.reverbDamp = fx.reverbDamp.load();     p.reverbPreDelayMs = fx.reverbPreDelayMs.load();
     p.reverbWidth = fx.reverbWidth.load();   p.reverbMix = fx.reverbMix.load();
+    p.reverbBrightness = fx.reverbBrightness.load(); p.reverbHpfHz = fx.reverbHpfHz.load();
     p.limiterOn = fx.limiterOn.load();       p.limiterDriveDb = fx.limiterDriveDb.load();
     p.limiterCeilingDb = fx.limiterCeilingDb.load(); p.limiterReleaseMs = fx.limiterReleaseMs.load();
+    p.limiterStyle = fx.limiterStyle.load();
 
     for (int b = 0; b < kNumBuses; ++b)
     {
@@ -213,34 +242,65 @@ int ChannelStrip::loadPreset (const omx::StripPreset& p, juce::AudioPluginFormat
     fx.gateAttackMs.store (juce::jlimit (0.1f, 100.0f, p.gateAttackMs));
     fx.gateHoldMs.store (juce::jlimit (0.0f, 500.0f, p.gateHoldMs));
     fx.gateReleaseMs.store (juce::jlimit (10.0f, 1000.0f, p.gateReleaseMs));
+    fx.gateHysteresisDb.store (juce::jlimit (0.0f, 18.0f, p.gateHysteresisDb));
+    fx.gateScHpfHz.store (juce::jlimit (20.0f, 500.0f, p.gateScHpfHz));
+    fx.gateLookaheadMs.store (juce::jlimit (0.0f, 10.0f, p.gateLookaheadMs));
     setHpfEnabled (p.hpfOn);                setHpfCutoff (p.hpfHz);
     setLpfEnabled (p.lpfOn);                setLpfCutoff (p.lpfHz);
     fx.eqOn.store (p.eqOn);
     for (int b = 0; b < omx::kEqBands; ++b)
     {
-        fx.eqDb[(size_t) b].store (juce::jlimit (-omx::kEqMaxDb, omx::kEqMaxDb, p.eqDb[(size_t) b]));
-        fx.eqHz[(size_t) b].store (juce::jlimit (omx::eqMinHz (b), omx::eqMaxHz (b), p.eqHz[(size_t) b]));
-        fx.eqQ[(size_t) b].store (juce::jlimit (omx::kEqMinQ, omx::kEqMaxQ, p.eqQ[(size_t) b]));
+        const size_t sb = (size_t) b;
+        fx.eqDb[sb].store (juce::jlimit (-omx::kEqMaxDb, omx::kEqMaxDb, p.eqDb[sb]));
+        fx.eqHz[sb].store (juce::jlimit (omx::eqMinHz (b), omx::eqMaxHz (b), p.eqHz[sb]));
+        fx.eqQ[sb].store (juce::jlimit (omx::kEqMinQ, omx::kEqMaxQ, p.eqQ[sb]));
+        fx.eqUsed[sb].store (p.eqUsed[sb]);
+        fx.eqBandOn[sb].store (p.eqBandOn[sb]);
+        fx.eqShape[sb].store (juce::jlimit (0, (int) omx::EqShape::FlatTilt, p.eqShape[sb]));
+        fx.eqSlope[sb].store (juce::jlimit (0, (int) omx::EqSlope::dB96, p.eqSlope[sb]));
+        fx.eqPlacement[sb].store (juce::jlimit (0, (int) omx::EqPlacement::Side, p.eqPlacement[sb]));
+        fx.eqDynRangeDb[sb].store (juce::jlimit (-omx::kEqDynMaxDb, omx::kEqDynMaxDb, p.eqDynRangeDb[sb]));
+        fx.eqDynThresholdDb[sb].store (juce::jlimit (-60.0f, 0.0f, p.eqDynThresholdDb[sb]));
+        fx.eqDynAuto[sb].store (p.eqDynAuto[sb]);
+        fx.eqDynAppliedDb[sb].store (0.0f);
     }
+    fx.eqCharacter.store (juce::jlimit (0, (int) omx::EqCharacter::Warm, p.eqCharacter));
+    fx.eqOutputGainDb.store (juce::jlimit (-omx::kEqOutMaxDb, omx::kEqOutMaxDb, p.eqOutputGainDb));
+    fx.eqAutoGain.store (p.eqAutoGain);
+    fx.eqSoloBand.store (-1);
     fx.compOn.store (p.compOn);             fx.compThresholdDb.store (p.compThresholdDb); fx.compRatio.store (std::max (1.0f, p.compRatio));
     fx.compKneeDb.store (juce::jlimit (0.0f, 18.0f, p.compKneeDb));
     fx.compAttackMs.store (juce::jlimit (0.1f, 100.0f, p.compAttackMs));
     fx.compReleaseMs.store (juce::jlimit (10.0f, 1000.0f, p.compReleaseMs));
+    fx.compStyle.store (juce::jlimit (0, (int) omx::Compressor::Style::TTM, p.compStyle));
+    fx.compAutoMakeup.store (p.compAutoMakeup);
+    fx.compMakeupDb.store (juce::jlimit (-12.0f, 18.0f, p.compMakeupDb));
+    fx.compMix.store (juce::jlimit (0.0f, 2.0f, p.compMix));
+    fx.compScHpfHz.store (juce::jlimit (20.0f, 300.0f, p.compScHpfHz));
+    fx.compLookaheadMs.store (juce::jlimit (0.0f, 10.0f, p.compLookaheadMs));
     fx.deessOn.store (p.deessOn);           fx.deessThresholdDb.store (p.deessThresholdDb); fx.deessMaxDb.store (p.deessMaxDb);
     fx.deessFreqHz.store (juce::jlimit (2500.0f, 12000.0f, p.deessFreqHz));
+    fx.deessWideband.store (p.deessWideband); fx.deessListen.store (false);
     fx.duckOn.store (p.duckOn);
     fx.duckSource.store (juce::isPositiveAndBelow (p.duckSource, kNumStrips) ? p.duckSource : -1);
     fx.duckDepthDb.store (p.duckDepthDb);   fx.duckThresholdDb.store (p.duckThresholdDb);
+    fx.duckAttackMs.store (juce::jlimit (1.0f, 100.0f, p.duckAttackMs));
+    fx.duckHoldMs.store (juce::jlimit (0.0f, 500.0f, p.duckHoldMs));
+    fx.duckReleaseMs.store (juce::jlimit (20.0f, 1500.0f, p.duckReleaseMs));
     fx.reverbOn.store (p.reverbOn);
     fx.reverbRoom.store (juce::jlimit (0.0f, 1.0f, p.reverbRoom));
     fx.reverbDamp.store (juce::jlimit (0.0f, 1.0f, p.reverbDamp));
     fx.reverbPreDelayMs.store (juce::jlimit (0.0f, 100.0f, p.reverbPreDelayMs));
     fx.reverbWidth.store (juce::jlimit (0.0f, 1.0f, p.reverbWidth));
     fx.reverbMix.store (juce::jlimit (0.0f, 1.0f, p.reverbMix));
+    fx.reverbBrightness.store (juce::jlimit (-1.0f, 1.0f, p.reverbBrightness));
+    fx.reverbHpfHz.store (juce::jlimit (20.0f, 500.0f, p.reverbHpfHz));
     fx.limiterOn.store (p.limiterOn);
     fx.limiterDriveDb.store (juce::jlimit (0.0f, 24.0f, p.limiterDriveDb));
     fx.limiterCeilingDb.store (juce::jlimit (-24.0f, -0.1f, p.limiterCeilingDb));
     fx.limiterReleaseMs.store (juce::jlimit (10.0f, 500.0f, p.limiterReleaseMs));
+    fx.limiterStyle.store (juce::jlimit (0, (int) omx::TruePeakLimiter::Style::Dynamic, p.limiterStyle));
+    fx.limiterAudition.store (false);
 
     for (int b = 0; b < kNumBuses; ++b)
     {
@@ -419,6 +479,12 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
     {
         if (denoiseOn)
             latency += denoiser.getLatency (denoiseModel);
+        if (fx.gateOn.load())
+            latency += std::clamp ((int) std::lround (std::clamp (fx.gateLookaheadMs.load(), 0.0f, 10.0f) * 0.001 * sampleRate),
+                                   0, omx::Gate::kMaxLookahead - 1);
+        if (fx.compOn.load())
+            latency += std::clamp ((int) std::lround (std::clamp (fx.compLookaheadMs.load(), 0.0f, 10.0f) * 0.001 * sampleRate),
+                                   0, omx::Compressor::kMaxLookahead - 1);
         if (fx.limiterOn.load())
             latency += omx::TruePeakLimiter::latency;
         latencySamples.store (latency, std::memory_order_relaxed);
@@ -440,6 +506,7 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
         preOut.clear (0, numSamples);
         if (preMuteOut != nullptr)
             preMuteOut->clear (0, numSamples);
+        fx.pushEqPreRta (L, R, numSamples);
         fx.pushEqRta (L, R, numSamples);
 
         if (automix.load (std::memory_order_relaxed))
@@ -467,12 +534,11 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
 
     if (fx.gateOn.load())
     {
-        gate.thresholdDb = fx.gateThresholdDb.load();
-        gate.rangeDb = fx.gateRangeDb.load();
-        gate.attackMs = fx.gateAttackMs.load();
-        gate.holdMs = fx.gateHoldMs.load();
-        gate.releaseMs = fx.gateReleaseMs.load();
+        fx.syncToGate (gate);
         storeMin (fx.gateGain, gate.process (L, R, numSamples));
+        fx.gateInDb.store (gate.lastInputDb, std::memory_order_relaxed);
+        latency += std::clamp ((int) std::lround (std::clamp (gate.lookaheadMs, 0.0f, 10.0f) * 0.001 * sampleRate),
+                               0, omx::Gate::kMaxLookahead - 1);
     }
 
     // HPF/LPF, before the EQ. Skipped completely when switched off and crossfade is settled;
@@ -544,32 +610,38 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
         }
     }
 
+    fx.pushEqPreRta (L, R, numSamples);
     if (fx.eqOn.load())
     {
-        for (size_t b = 0; b < (size_t) omx::kEqBands; ++b)
-        {
-            eq.db[b] = fx.eqDb[b].load(); eq.hz[b] = fx.eqHz[b].load(); eq.q[b] = fx.eqQ[b].load();
-        }
+        fx.syncToEq (eq);
         eq.process (L, R, numSamples);
+        fx.publishEqTelemetry (eq);
+    }
+    else
+    {
+        for (size_t b = 0; b < (size_t) omx::kEqBands; ++b)
+            fx.eqDynAppliedDb[b].store (0.0f, std::memory_order_relaxed);
     }
     fx.pushEqRta (L, R, numSamples);
 
     if (fx.compOn.load())
     {
-        comp.thresholdDb = fx.compThresholdDb.load();
-        comp.ratio = fx.compRatio.load();
-        comp.kneeDb = fx.compKneeDb.load();
-        comp.attackMs = fx.compAttackMs.load();
-        comp.releaseMs = fx.compReleaseMs.load();
+        fx.syncToComp (comp);
         storeMin (fx.compGain, comp.process (L, R, numSamples));
+        fx.publishCompTelemetry (comp);
+        latency += std::clamp ((int) std::lround (std::clamp (comp.lookaheadMs, 0.0f, 10.0f) * 0.001 * sampleRate),
+                               0, omx::Compressor::kMaxLookahead - 1);
+    }
+    else
+    {
+        for (auto& b : fx.compTtmBandDb) b.store (0.0f, std::memory_order_relaxed);
     }
 
     if (fx.deessOn.load())
     {
-        deesser.thresholdDb = fx.deessThresholdDb.load();
-        deesser.maxReductionDb = fx.deessMaxDb.load();
-        deesser.detectorHz = fx.deessFreqHz.load();
+        fx.syncToDeEsser (deesser);
         storeMin (fx.deessGain, deesser.process (L, R, numSamples));
+        fx.deessScDb.store (deesser.lastSidechainDb, std::memory_order_relaxed);
     }
 
     // 3. VST3 / built-in inserts
@@ -584,11 +656,7 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
     {
         if (! reverbWasOn)
             reverb.reset();
-        reverb.roomSize = juce::jlimit (0.0f, 1.0f, fx.reverbRoom.load());
-        reverb.damping = juce::jlimit (0.0f, 1.0f, fx.reverbDamp.load());
-        reverb.preDelayMs = juce::jlimit (0.0f, 100.0f, fx.reverbPreDelayMs.load());
-        reverb.width = juce::jlimit (0.0f, 1.0f, fx.reverbWidth.load());
-        reverb.mix = juce::jlimit (0.0f, 1.0f, fx.reverbMix.load());
+        fx.syncToReverb (reverb);
         reverb.process (L, R, numSamples);
     }
     reverbWasOn = revOn;
@@ -610,9 +678,13 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
             out.applyGain (0, numSamples, driveGain);
         }
 
+        stripLimiter.style = fx.limiterStyle.load();
         stripLimiter.setReleaseSeconds (juce::jlimit (10.0f, 500.0f, fx.limiterReleaseMs.load()) * 0.001f);
         const float ceiling = juce::Decibels::decibelsToGain (juce::jlimit (-24.0f, -0.1f, fx.limiterCeilingDb.load()));
         storeMin (fx.limiterGain, stripLimiter.process (L, R, numSamples, ceiling));
+        fx.limiterOutDb.store (stripLimiter.lastOutDb, std::memory_order_relaxed);
+        if (fx.limiterAudition.load() && driveGain > 1.001f)
+            out.applyGain (0, numSamples, 1.0f / driveGain);
         latency += omx::TruePeakLimiter::latency;
     }
     else
@@ -639,16 +711,51 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
         automixLevel.store (0.5f * (rl * rl + rr * rr), std::memory_order_relaxed);
     }
 
-    // 5. Ducking (target set by the engine from the source strip's level) and the automix gain
-    duckGain.setTargetValue ((fx.duckOn.load() ? duckTarget.load() : 1.0f)
-                             * (automix.load() ? automixTarget.load (std::memory_order_relaxed) : 1.0f));
-    if (duckGain.isSmoothing() || duckGain.getTargetValue() < 1.0f)
+    // 5. Ducking (attack / hold / release envelope driven by sidechain trigger) and automix gain
     {
-        const float start = duckGain.getCurrentValue();
+        const bool dOn = fx.duckOn.load();
+        const float rawDuckTarget = dOn ? duckTarget.load() : 1.0f;
+        const float holdSamplesTotal = (float) sampleRate * 0.001f * juce::jlimit (0.0f, 500.0f, fx.duckHoldMs.load());
+
+        float effDuckTarget = 1.0f;
+        if (! dOn)
+        {
+            duckHoldCount = 0;
+            effDuckTarget = 1.0f;
+        }
+        else if (rawDuckTarget < 0.999f)
+        {
+            duckHoldCount = (int) std::lround (holdSamplesTotal);
+            duckHoldDepth = rawDuckTarget;
+            effDuckTarget = rawDuckTarget;
+        }
+        else if (duckHoldCount > 0)
+        {
+            duckHoldCount = std::max (0, duckHoldCount - numSamples);
+            effDuckTarget = duckHoldDepth;
+        }
+
+        const float atkMs = juce::jlimit (1.0f, 100.0f, fx.duckAttackMs.load());
+        const float relMs = juce::jlimit (20.0f, 1500.0f, fx.duckReleaseMs.load());
+        const float envStart = duckEnvGain;
+        const float atkCoeff = std::exp (-1.0f / (0.001f * atkMs * (float) sampleRate));
+        const float relCoeff = std::exp (-1.0f / (0.001f * relMs * (float) sampleRate));
+        const float c = effDuckTarget < duckEnvGain ? atkCoeff : relCoeff;
+        // Closed-form exponential advance over numSamples
+        const float cBlock = std::pow (c, (float) numSamples);
+        duckEnvGain = cBlock * duckEnvGain + (1.0f - cBlock) * effDuckTarget;
+
+        duckGain.setTargetValue (automix.load() ? automixTarget.load (std::memory_order_relaxed) : 1.0f);
+        const float amStart = duckGain.getCurrentValue();
         duckGain.skip (numSamples);
-        const float end = duckGain.getCurrentValue();
-        out.applyGainRamp (0, numSamples, start, end);
-        storeMin (fx.duckGain, juce::jmin (start, end));
+        const float amEnd = duckGain.getCurrentValue();
+
+        const float totalStart = envStart * amStart;
+        const float totalEnd   = duckEnvGain * amEnd;
+        if (std::abs (totalStart - 1.0f) > 1.0e-5f || std::abs (totalEnd - 1.0f) > 1.0e-5f)
+            out.applyGainRamp (0, numSamples, totalStart, totalEnd);
+        if (dOn)
+            storeMin (fx.duckGain, juce::jmin (envStart, duckEnvGain));
     }
 
     // 6. Latency alignment: delay this strip so it lines up with the slowest strip.

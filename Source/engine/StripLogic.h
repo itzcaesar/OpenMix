@@ -71,17 +71,42 @@ namespace omx
         bool denoiseOn = false;   float denoiseAmount = 1.0f; int denoiseModel = 0;
         bool gateOn = false;      float gateThresholdDb = -50.0f, gateRangeDb = -40.0f;
         float gateAttackMs = 1.0f, gateHoldMs = 80.0f, gateReleaseMs = 120.0f;
+        float gateHysteresisDb = 4.0f, gateScHpfHz = 20.0f, gateLookaheadMs = 0.0f;
         bool eqOn = false;
-        std::array<float, kEqBands> eqDb {}, eqHz = kEqDefaultHz, eqQ { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        std::array<float, kEqBands> eqDb {}, eqHz = kEqDefaultHz, eqQ { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f,
+                                                                        1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        std::array<bool,  kEqBands> eqUsed {};
+        std::array<bool,  kEqBands> eqBandOn { true, true, true, true, true, true, true, true,
+                                               true, true, true, true, true, true, true, true };
+        std::array<int,   kEqBands> eqShape {
+            (int) EqShape::LowShelf, (int) EqShape::Bell, (int) EqShape::Bell, (int) EqShape::Bell,
+            (int) EqShape::Bell,     (int) EqShape::Bell, (int) EqShape::Bell, (int) EqShape::Bell,
+            (int) EqShape::Bell,     (int) EqShape::Bell, (int) EqShape::Bell, (int) EqShape::Bell,
+            (int) EqShape::Bell,     (int) EqShape::Bell, (int) EqShape::Bell, (int) EqShape::HighShelf
+        };
+        std::array<int,   kEqBands> eqSlope { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 };
+        std::array<int,   kEqBands> eqPlacement {};
+        std::array<float, kEqBands> eqDynRangeDb {};
+        std::array<float, kEqBands> eqDynThresholdDb { -24.0f, -24.0f, -24.0f, -24.0f, -24.0f, -24.0f, -24.0f, -24.0f,
+                                                       -24.0f, -24.0f, -24.0f, -24.0f, -24.0f, -24.0f, -24.0f, -24.0f };
+        std::array<bool,  kEqBands> eqDynAuto { true, true, true, true, true, true, true, true,
+                                                true, true, true, true, true, true, true, true };
+        int eqCharacter = 0;
+        float eqOutputGainDb = 0.0f;
+        bool eqAutoGain = false;
         bool compOn = false;      float compThresholdDb = -18.0f, compRatio = 3.0f;
         float compKneeDb = 6.0f;
         float compAttackMs = 5.0f, compReleaseMs = 120.0f;
+        int compStyle = 0; bool compAutoMakeup = true; float compMakeupDb = 0.0f, compMix = 1.0f, compScHpfHz = 20.0f, compLookaheadMs = 0.0f;
         bool deessOn = false;     float deessThresholdDb = -30.0f, deessMaxDb = 10.0f;
-        float deessFreqHz = 6500.0f;
+        float deessFreqHz = 6500.0f; bool deessWideband = false;
         bool duckOn = false;      int duckSource = -1;   // strip index, -1 = none
         float duckDepthDb = -12.0f, duckThresholdDb = -40.0f;
+        float duckAttackMs = 8.0f, duckHoldMs = 60.0f, duckReleaseMs = 200.0f;
         bool reverbOn = false;    float reverbRoom = 0.45f, reverbDamp = 0.50f, reverbPreDelayMs = 15.0f, reverbWidth = 1.0f, reverbMix = 0.20f;
+        float reverbBrightness = 0.0f, reverbHpfHz = 120.0f;
         bool limiterOn = false;   float limiterDriveDb = 0.0f, limiterCeilingDb = -1.0f, limiterReleaseMs = 100.0f;
+        int limiterStyle = 0;
         bool hpfOn = false;       float hpfHz = 80.0f;    // 20..1000 Hz
         bool lpfOn = false;       float lpfHz = 18000.0f; // 1k..20k Hz
 

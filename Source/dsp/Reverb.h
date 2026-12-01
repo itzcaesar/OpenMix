@@ -1,10 +1,11 @@
 #pragma once
 
-// Stereo Schroeder/Freeverb reverb for input strips: 8 parallel lowpass-damped combs +
-// 4 series allpasses per channel, 1st-order 120 Hz input high-pass on the wet path,
-// 0..100 ms pre-delay, stereo width matrix, smoothed mix, and denormal flushing.
+// Pro-R style stereo Schroeder/Freeverb reverb for input strips: 8 parallel lowpass-damped combs +
+// 4 series allpasses per channel, adjustable wet-path HPF (default 120 Hz) + wet post-EQ Brightness
+// high-shelf shaping (-1..+1), 0..100 ms pre-delay, stereo width matrix, smoothed mix, and denormal flushing.
 // Plain C++, no JUCE: covered by CoreTests.
 
+#include "dsp/Biquad.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -23,6 +24,8 @@ namespace omx
         float preDelayMs = 15.0f;   // 0..100 ms
         float width      = 1.0f;    // 0..1
         float mix        = 0.20f;   // 0..1
+        float brightness = 0.0f;    // -1 (dark) .. +1 (airy)
+        float hpfHz      = 120.0f;  // 20..500 Hz input HPF on wet feed
 
         void prepare (double sampleRateIn)
         {
@@ -47,9 +50,9 @@ namespace omx
                         (size_t) std::max (1, (int) std::lround (allpassTunings[i] * scale) + spread), 0.0f);
             }
 
-            constexpr double twoPi = 6.28318530717958647692;
-            hpCoeff = (float) std::exp (-twoPi * 120.0 / sampleRate);
             mixAlpha = (float) (1.0 - std::exp (-1.0 / (0.020 * sampleRate)));
+            configuredBrightness = -99.0f;
+            configuredHpfHz = -1.0f;
 
             updateCoefficients();
             reset();
@@ -74,6 +77,7 @@ namespace omx
                     ap.pos = 0;
                 }
             }
+            brightShelf.reset();
             preDelayPos = 0;
             smoothedMix = std::clamp (mix, 0.0f, 1.0f);
         }
@@ -93,6 +97,7 @@ namespace omx
             const float wet1 = 0.5f * (1.0f + w);
             const float wet2 = 0.5f * (1.0f - w);
             const float targetMix = std::clamp (mix, 0.0f, 1.0f);
+            const bool useBright = std::abs (configuredBrightness) > 0.02f;
             constexpr float kWetGain = 0.035f;
 
             for (int n = 0; n < numSamples; ++n)
@@ -102,7 +107,7 @@ namespace omx
                 const float dryL = std::isfinite (left[n]) ? left[n] : 0.0f;
                 const float dryR = std::isfinite (right[n]) ? right[n] : 0.0f;
 
-                // 1st-order 120 Hz HPF on wet feed keeps low-end mud out of the reverb tail.
+                // 1st-order HPF on wet feed keeps low-end mud out of the reverb tail.
                 const float lpL = flushDenormal (hpState[0] * hpCoeff + dryL * (1.0f - hpCoeff));
                 const float lpR = flushDenormal (hpState[1] * hpCoeff + dryR * (1.0f - hpCoeff));
                 hpState[0] = lpL;
@@ -135,6 +140,9 @@ namespace omx
                     wetL = allpasses[0][(size_t) i].process (wetL);
                     wetR = allpasses[1][(size_t) i].process (wetR);
                 }
+
+                if (useBright)
+                    brightShelf.processStereo (wetL, wetR);
 
                 const float m = smoothedMix;
                 const float outL = dryL * (1.0f - m) + (wetL * wet1 + wetR * wet2) * m;
@@ -203,6 +211,21 @@ namespace omx
                     comb.damp2 = damp2;
                 }
             }
+
+            const float nextHpf = std::clamp (std::isfinite (hpfHz) ? hpfHz : 120.0f, 20.0f, 500.0f);
+            if (std::abs (nextHpf - configuredHpfHz) > 0.5f)
+            {
+                constexpr double twoPi = 6.28318530717958647692;
+                hpCoeff = (float) std::exp (-twoPi * (double) nextHpf / sampleRate);
+                configuredHpfHz = nextHpf;
+            }
+
+            const float nextBr = std::clamp (std::isfinite (brightness) ? brightness : 0.0f, -1.0f, 1.0f);
+            if (std::abs (nextBr - configuredBrightness) > 0.01f)
+            {
+                brightShelf.setHighShelf (sampleRate, 3200.0, (double) nextBr * 7.5, 0.65);
+                configuredBrightness = nextBr;
+            }
         }
 
         double sampleRate = 48000.0;
@@ -210,7 +233,10 @@ namespace omx
         float hpCoeff = 0.984f;
         float mixAlpha = 0.001f;
         float smoothedMix = 0.20f;
+        float configuredHpfHz = -1.0f;
+        float configuredBrightness = -99.0f;
         std::array<float, 2> hpState {};
+        Biquad brightShelf;
         std::array<std::vector<float>, 2> preDelayBuf;
         int preDelayPos = 0;
         std::array<std::array<Comb, kNumCombs>, 2> combs;

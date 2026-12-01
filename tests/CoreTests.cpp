@@ -1124,6 +1124,374 @@ int main()
         verifyFilter ([] (Biquad& b) { b.setLowPass (48000.0, 14000.0); },                 "LowPass");
     });
 
+    run ("Pro-Q 4 EQ: shapes, 48 dB/oct cuts, Mid/Side split, Dynamic EQ, AutoGain & Solo", [&]
+    {
+        // 1. 48 dB/oct Low Cut @ 400 Hz: deep attenuation at 100 Hz, transparent at 2 kHz
+        {
+            omx::ParametricEq eq;
+            eq.shape[0] = omx::EqShape::LowCut;
+            eq.slope[0] = omx::EqSlope::dB48;
+            eq.hz[0] = 400.0f;
+            eq.q[0] = 0.707f;
+            eq.prepare (48000.0);
+
+            auto lo = sine (0.25f, 100.0, 48000), loR = lo;
+            eq.process (lo.data(), loR.data(), (int) lo.size());
+            const float cutDb = omx::toDb (peakOf (lo, 24000) / 0.25f);
+            CHECK (cutDb < -30.0f, "48 dB/oct LowCut @ 400 Hz should crush 100 Hz (>30 dB), got %+.2f dB", cutDb);
+
+            eq.reset();
+            auto hi = sine (0.25f, 2000.0, 48000), hiR = hi;
+            eq.process (hi.data(), hiR.data(), (int) hi.size());
+            const float passDb = omx::toDb (peakOf (hi, 24000) / 0.25f);
+            CHECK (std::abs (passDb) < 0.5f, "48 dB/oct LowCut @ 400 Hz altered 2 kHz by %+.2f dB", passDb);
+        }
+
+        // 2. Surgical Notch & Tilt Shelf
+        {
+            omx::ParametricEq eq;
+            eq.shape[1] = omx::EqShape::Notch;
+            eq.slope[1] = omx::EqSlope::dB24;
+            eq.hz[1] = 1000.0f;
+            eq.q[1] = 8.0f;
+            eq.prepare (48000.0);
+            auto n1k = sine (0.25f, 1000.0, 48000), n1kR = n1k;
+            eq.process (n1k.data(), n1kR.data(), (int) n1k.size());
+            CHECK (omx::toDb (peakOf (n1k, 24000) / 0.25f) < -18.0f, "Notch did not deeply cut target frequency");
+        }
+
+        {
+            omx::ParametricEq eq;
+            eq.shape[2] = omx::EqShape::TiltShelf;
+            eq.hz[2] = 1000.0f;
+            eq.db[2] = 8.0f;
+            eq.prepare (48000.0);
+            auto lo = sine (0.2f, 100.0, 48000), loR = lo;
+            eq.process (lo.data(), loR.data(), (int) lo.size());
+            eq.reset();
+            auto hi = sine (0.2f, 10000.0, 48000), hiR = hi;
+            eq.process (hi.data(), hiR.data(), (int) hi.size());
+            const float loDb = omx::toDb (peakOf (lo, 24000) / 0.2f);
+            const float hiDb = omx::toDb (peakOf (hi, 24000) / 0.2f);
+            CHECK (loDb < -2.5f && hiDb > 2.5f, "TiltShelf +8 dB wrong: 100Hz=%+.2f dB, 10k=%+.2f dB", loDb, hiDb);
+        }
+
+        // 3. Mid/Side placement isolation
+        {
+            omx::ParametricEq eq;
+            eq.shape[3] = omx::EqShape::Bell;
+            eq.placement[3] = omx::EqPlacement::Mid;
+            eq.hz[3] = 1000.0f;
+            eq.db[3] = 10.0f;
+            eq.prepare (48000.0);
+
+            auto sL = sine (0.2f, 1000.0, 48000), sR = sL;
+            for (auto& v : sR) v = -v; // pure Side signal
+            eq.process (sL.data(), sR.data(), (int) sL.size());
+            const float sideWithMidBand = omx::toDb (peakOf (sL, 24000) / 0.2f);
+            CHECK (std::abs (sideWithMidBand) < 0.2f, "Mid band should leave pure Side signal alone, got %+.2f dB", sideWithMidBand);
+
+            eq.placement[3] = omx::EqPlacement::Side;
+            eq.prepare (48000.0);
+            auto sL2 = sine (0.2f, 1000.0, 48000), sR2 = sL2;
+            for (auto& v : sR2) v = -v;
+            eq.process (sL2.data(), sR2.data(), (int) sL2.size());
+            const float sideWithSideBand = omx::toDb (peakOf (sL2, 24000) / 0.2f);
+            CHECK (sideWithSideBand > 8.0f, "Side band should boost pure Side signal, got %+.2f dB", sideWithSideBand);
+        }
+
+        // 4. Dynamic EQ compresses loud peaks smoothly
+        {
+            omx::ParametricEq eq;
+            eq.shape[4] = omx::EqShape::Bell;
+            eq.hz[4] = 1000.0f;
+            eq.q[4] = 2.0f;
+            eq.db[4] = 0.0f;
+            eq.dynRangeDb[4] = -12.0f;
+            eq.dynAuto[4] = false;
+            eq.dynThresholdDb[4] = -30.0f;
+            eq.prepare (48000.0);
+
+            auto sig = sine (0.25f, 1000.0, 48000), sigR = sig;
+            eq.process (sig.data(), sigR.data(), (int) sig.size());
+            const float outDb = omx::toDb (peakOf (sig, 36000) / 0.25f);
+            CHECK (eq.dynAppliedDb[4] < -3.0f && outDb < -3.0f,
+                   "Dynamic EQ should attenuate above threshold: dyn=%.2f dB, out=%+.2f dB", eq.dynAppliedDb[4], outDb);
+        }
+
+        // 5. Auto-Gain + Band Solo audition
+        {
+            omx::ParametricEq eq;
+            eq.shape[0] = omx::EqShape::Bell;
+            eq.hz[0] = 1000.0f;
+            eq.q[0] = 0.7f;
+            eq.db[0] = 10.0f;
+            eq.autoGain = true;
+            eq.prepare (48000.0);
+
+            auto sig = sine (0.2f, 1000.0, 48000), sigR = sig;
+            eq.process (sig.data(), sigR.data(), (int) sig.size());
+            const float gainNoTrim = 10.0f;
+            const float gainAuto = omx::toDb (peakOf (sig, 24000) / 0.2f);
+            CHECK (gainAuto < gainNoTrim - 1.0f, "AutoGain did not pull down overall boost (%+.2f dB)", gainAuto);
+
+            eq.soloBand = 0;
+            eq.prepare (48000.0);
+            auto lo = sine (0.2f, 60.0, 48000), loR = lo;
+            eq.process (lo.data(), loR.data(), (int) lo.size());
+            CHECK (omx::toDb (peakOf (lo, 24000) / 0.2f) < -18.0f, "Band solo @ 1 kHz failed to reject 60 Hz");
+        }
+    });
+
+    run ("Pro-Suite DSP: Gate, Compressor, DeEsser, Reverb, and TruePeakLimiter upgrades", []
+    {
+        auto makeSine = [] (float amp, double hz, int n, double fs = 48000.0)
+        {
+            std::vector<float> buf ((size_t) n);
+            for (int i = 0; i < n; ++i)
+                buf[(size_t) i] = amp * (float) std::sin (2.0 * std::numbers::pi * hz * i / fs);
+            return buf;
+        };
+        auto peakRange = [] (const std::vector<float>& b, int from, int to)
+        {
+            float p = 0.0f;
+            const int end = std::min (to, (int) b.size());
+            for (int i = std::max (0, from); i < end; ++i)
+                p = std::max (p, std::abs (b[(size_t) i]));
+            return p;
+        };
+
+        // 1. Gate: hysteresis holds open in gap, scHpf ignores 60 Hz rumble, lookahead pre-opens
+        {
+            omx::Gate gate;
+            gate.thresholdDb  = -20.0f;
+            gate.hysteresisDb = 8.0f;   // closes only below -28 dBFS
+            gate.rangeDb      = -40.0f;
+            gate.attackMs     = 0.5f;
+            gate.holdMs       = 0.0f;
+            gate.releaseMs    = 20.0f;
+            gate.prepare (48000.0);
+
+            auto loud = makeSine (omx::toGain (-14.0f), 1000.0, 12000), loudR = loud;
+            gate.process (loud.data(), loudR.data(), (int) loud.size());
+            CHECK (gate.lastInputDb > -15.5f && gate.lastInputDb < -12.5f,
+                   "Gate lastInputDb telemetry inaccurate: %.2f dB", gate.lastInputDb);
+
+            // Drop to -24 dBFS (inside -28..-20 dB hysteresis window): should remain open (~0 dB gain)
+            auto mid = makeSine (omx::toGain (-24.0f), 1000.0, 12000), midR = mid;
+            const float midMinGain = gate.process (mid.data(), midR.data(), (int) mid.size());
+            CHECK (midMinGain > 0.9f, "Gate closed prematurely inside hysteresis window (minGain=%.3f)", midMinGain);
+
+            // Drop to -34 dBFS (below -28 dB close threshold): should clamp down near rangeDb
+            auto quiet = makeSine (omx::toGain (-34.0f), 1000.0, 24000), quietR = quiet;
+            const float quietMinGain = gate.process (quiet.data(), quietR.data(), (int) quiet.size());
+            CHECK (omx::toDb (quietMinGain) < -20.0f, "Gate failed to close below hysteresis (minGain=%.2f dB)", omx::toDb (quietMinGain));
+
+            // Sidechain HPF @ 250 Hz rejects 60 Hz rumble below threshold while opening on 500 Hz
+            gate.scHpfHz = 250.0f;
+            gate.hysteresisDb = 2.0f;
+            gate.prepare (48000.0);
+            auto rumble = makeSine (omx::toGain (-12.0f), 60.0, 24000), rumbleR = rumble;
+            const float rumbleMinGain = gate.process (rumble.data(), rumbleR.data(), (int) rumble.size());
+            CHECK (omx::toDb (rumbleMinGain) < -20.0f, "Gate scHpf @ 250 Hz should keep gate closed on 60 Hz (%.2f dB)", omx::toDb (rumbleMinGain));
+
+            // Lookahead preserves leading edge of a transient after silence
+            gate.scHpfHz = 20.0f;
+            gate.lookaheadMs = 5.0f;
+            gate.prepare (48000.0);
+            std::vector<float> sil (12000, 0.0f), silR (12000, 0.0f);
+            gate.process (sil.data(), silR.data(), (int) sil.size());
+            std::vector<float> stepL (4800, 0.5f), stepR (4800, 0.5f);
+            gate.process (stepL.data(), stepR.data(), (int) stepL.size());
+            const int laSamp = (int) std::lround (0.005 * 48000.0);
+            CHECK (stepL[(size_t) (laSamp + 24)] > 0.35f,
+                   "Gate 5 ms lookahead should catch step transient cleanly (got %.3f)", stepL[(size_t) (laSamp + 24)]);
+        }
+
+        // 2. Compressor: Styles, manual makeup, parallel mix, and sidechain HPF
+        {
+            const float dryAmp = omx::toGain (-8.0f);
+            for (int st = (int) omx::Compressor::Style::Clean; st <= (int) omx::Compressor::Style::Punch; ++st)
+            {
+                omx::Compressor c;
+                c.thresholdDb = -24.0f;
+                c.ratio = 4.0f;
+                c.style = st;
+                c.autoMakeup = false;
+                c.manualMakeupDb = 0.0f;
+                c.prepare (48000.0);
+                auto sig = makeSine (dryAmp, 1000.0, 24000), sigR = sig;
+                const float minGain = c.process (sig.data(), sigR.data(), (int) sig.size());
+                CHECK (minGain < 0.7f && c.lastInputDb > -9.5f,
+                       "Comp style %d did not compress or report input dB (minGain=%.3f, in=%.2f)", st, minGain, c.lastInputDb);
+            }
+
+            omx::Compressor manual;
+            manual.thresholdDb = -10.0f;
+            manual.autoMakeup = false;
+            manual.manualMakeupDb = 6.0f;
+            manual.mix = 1.0f;
+            manual.prepare (48000.0);
+            auto quiet = makeSine (0.1f, 1000.0, 12000), quietR = quiet;
+            manual.process (quiet.data(), quietR.data(), (int) quiet.size());
+            const float gainDb = omx::toDb (peakRange (quiet, 6000, 12000) / 0.1f);
+            CHECK (std::abs (gainDb - 6.0f) < 0.5f, "Manual +6 dB makeup wrong: %+.2f dB", gainDb);
+
+            // Mix = 0% leaves signal completely dry despite heavy threshold
+            manual.thresholdDb = -40.0f;
+            manual.manualMakeupDb = -6.0f;
+            manual.mix = 0.0f;
+            manual.prepare (48000.0);
+            auto dryCheck = makeSine (0.4f, 1000.0, 12000), dryCheckR = dryCheck;
+            manual.process (dryCheck.data(), dryCheckR.data(), (int) dryCheck.size());
+            const float dryRatio = peakRange (dryCheck, 6000, 12000) / 0.4f;
+            CHECK (std::abs (dryRatio - 1.0f) < 0.02f, "Compressor mix=0%% altered dry level (ratio=%.3f)", dryRatio);
+
+            // Sidechain HPF @ 250 Hz avoids pumping on 50 Hz sub-bass (compare against bypassed SC HPF)
+            manual.thresholdDb = -18.0f;
+            manual.mix = 1.0f;
+            manual.manualMakeupDb = 0.0f;
+            manual.scHpfHz = 20.0f;
+            manual.prepare (48000.0);
+            auto subBypassed = makeSine (0.5f, 50.0, 24000), subBypassedR = subBypassed;
+            const float subNoHpfGain = manual.process (subBypassed.data(), subBypassedR.data(), (int) subBypassed.size());
+            manual.scHpfHz = 250.0f;
+            manual.prepare (48000.0);
+            auto sub = makeSine (0.5f, 50.0, 24000), subR = sub;
+            const float subGain = manual.process (sub.data(), subR.data(), (int) sub.size());
+            CHECK (subNoHpfGain < 0.75f && subGain > 0.9f,
+                   "Comp scHpf @ 250 Hz failed to ignore 50 Hz sub-bass (noHpf=%.3f, withHpf=%.3f)", subNoHpfGain, subGain);
+        }
+
+        // 3. DeEsser: wideband mode & listen solo audition
+        {
+            omx::DeEsser ds;
+            ds.thresholdDb = -30.0f;
+            ds.maxReductionDb = 12.0f;
+            ds.detectorHz = 6500.0f;
+            ds.wideband = true;
+            ds.prepare (48000.0);
+            auto sib = makeSine (0.25f, 6500.0, 16000), sibR = sib;
+            const float minGain = ds.process (sib.data(), sibR.data(), (int) sib.size());
+            CHECK (minGain < 0.5f && ds.lastSidechainDb > -20.0f,
+                   "DeEsser wideband failed to attenuate 6.5 kHz sibilance (minGain=%.3f, sc=%.2f)", minGain, ds.lastSidechainDb);
+
+            ds.listen = true;
+            ds.prepare (48000.0);
+            auto low = makeSine (0.25f, 200.0, 16000), lowR = low;
+            ds.process (low.data(), lowR.data(), (int) low.size());
+            const float lowRejDb = omx::toDb (peakRange (low, 8000, 16000) / 0.25f);
+            CHECK (lowRejDb < -18.0f, "DeEsser Listen mode failed to isolate sibilance from 200 Hz (%+.2f dB)", lowRejDb);
+        }
+
+        // 4. Reverb: Brightness high-shelf & wet HPF cutoff
+        {
+            auto impulseRms = [] (float bright, float hpf, double testHz)
+            {
+                omx::Reverb rv;
+                rv.roomSize = 0.65f;
+                rv.damping = 0.25f;
+                rv.preDelayMs = 0.0f;
+                rv.mix = 1.0f;
+                rv.brightness = bright;
+                rv.hpfHz = hpf;
+                rv.prepare (48000.0);
+
+                const int N = 24000;
+                std::vector<float> l (N, 0.0f), r (N, 0.0f);
+                const int burst = 1200;
+                for (int i = 0; i < burst; ++i)
+                    l[(size_t) i] = r[(size_t) i] = 0.4f * (float) std::sin (2.0 * std::numbers::pi * testHz * i / 48000.0);
+                rv.process (l.data(), r.data(), N);
+                double e = 0.0;
+                for (int i = 3000; i < N; ++i)
+                    e += (double) l[(size_t) i] * l[(size_t) i];
+                return std::sqrt (e / (N - 3000));
+            };
+            const double brightHi = impulseRms (+1.0f, 80.0f, 8000.0);
+            const double darkHi   = impulseRms (-1.0f, 80.0f, 8000.0);
+            CHECK (brightHi > darkHi * 1.5, "Reverb brightness +1 should exceed -1 tail at 8 kHz (%.5f vs %.5f)", brightHi, darkHi);
+
+            const double subOpen = impulseRms (0.0f, 20.0f, 60.0);
+            const double subCut  = impulseRms (0.0f, 400.0f, 60.0);
+            CHECK (subCut < subOpen * 0.4, "Reverb HPF @ 400 Hz should reject 60 Hz wet energy (%.5f vs %.5f)", subCut, subOpen);
+        }
+
+        // 5. TruePeakLimiter: all 4 Style modes enforce ceiling & report lastOutDb
+        {
+            const float ceilingDb = -6.0f;
+            const float ceilingLin = omx::toGain (ceilingDb);
+            for (int st = (int) omx::TruePeakLimiter::Style::Transparent; st <= (int) omx::TruePeakLimiter::Style::Dynamic; ++st)
+            {
+                omx::TruePeakLimiter lim;
+                lim.style = st;
+                lim.prepare (48000.0, 0.08f);
+                auto hot = makeSine (1.5f, 997.0, 24000), hotR = hot;
+                const float minGain = lim.process (hot.data(), hotR.data(), (int) hot.size(), ceilingLin);
+                const float outPeak = peakRange (hot, 200, 24000);
+                CHECK (minGain < 0.5f && outPeak <= ceilingLin + 1.0e-4f
+                       && lim.lastOutDb <= ceilingDb + 0.5f && lim.lastOutDb > ceilingDb - 6.0f,
+                       "Limiter style %d breached ceiling or telemetry (peak=%.4f vs %.4f, lastOut=%.2f)",
+                       st, outPeak, ceilingLin, lim.lastOutDb);
+            }
+        }
+
+        // 6. Compressor TTM ("To The Max") 3-band upward + downward & 0..200% Mix
+        {
+            omx::Compressor ttm;
+            ttm.style = (int) omx::Compressor::Style::TTM;
+            ttm.thresholdDb = -18.0f;
+            ttm.ratio = 4.0f;
+            ttm.attackMs = 2.0f;
+            ttm.releaseMs = 80.0f;
+            ttm.autoMakeup = false;
+            ttm.manualMakeupDb = 0.0f;
+            ttm.mix = 1.0f;
+            ttm.prepare (48000.0);
+
+            // Loud 50 Hz low end (-6 dBFS) + quiet 6 kHz top end (-44 dBFS) processed together:
+            // Low band should compress downward (< -4 dB) while High band lifts upward (> +2 dB).
+            const int N = 24000;
+            std::vector<float> dualL (N), dualR (N);
+            const float lowAmp = omx::toGain (-6.0f), hiAmp = omx::toGain (-44.0f);
+            for (int i = 0; i < N; ++i)
+            {
+                const float s = lowAmp * (float) std::sin (2.0 * std::numbers::pi * 50.0 * i / 48000.0)
+                              + hiAmp  * (float) std::sin (2.0 * std::numbers::pi * 6000.0 * i / 48000.0);
+                dualL[(size_t) i] = dualR[(size_t) i] = s;
+            }
+            const float minDownGain = ttm.process (dualL.data(), dualR.data(), N);
+            CHECK (minDownGain < 0.7f
+                   && ttm.ttmBandDb[0] < -4.0f
+                   && ttm.ttmBandDb[2] > 2.0f,
+                   "TTM should crush loud 50 Hz downward (%.2f dB) and lift quiet 6 kHz upward (%+.2f dB)",
+                   ttm.ttmBandDb[0], ttm.ttmBandDb[2]);
+
+            // Noise floor guard: -72 dBFS should not trigger massive upward gain blast
+            ttm.prepare (48000.0);
+            auto floorSig = makeSine (omx::toGain (-72.0f), 1000.0, N), floorSigR = floorSig;
+            ttm.process (floorSig.data(), floorSigR.data(), N);
+            CHECK (ttm.ttmBandDb[1] < 0.5f, "TTM boosted -72 dBFS noise floor unexpectedly (%+.2f dB)", ttm.ttmBandDb[1]);
+
+            // Extreme parallel Mix = 200% amplifies compression delta vs Mix = 100%
+            auto runMix = [&] (float mixVal)
+            {
+                omx::Compressor c;
+                c.style = (int) omx::Compressor::Style::TTM;
+                c.thresholdDb = -18.0f;
+                c.ratio = 4.0f;
+                c.autoMakeup = false;
+                c.mix = mixVal;
+                c.prepare (48000.0);
+                auto sig = makeSine (omx::toGain (-42.0f), 1000.0, 24000), sigR = sig;
+                c.process (sig.data(), sigR.data(), (int) sig.size());
+                return peakRange (sig, 18000, 24000);
+            };
+            const float p100 = runMix (1.0f), p200 = runMix (2.0f);
+            CHECK (p200 > p100 * 1.25f, "TTM Mix=200%% should exceed Mix=100%% upward delta (%.4f vs %.4f)", p200, p100);
+        }
+    });
+
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);
     return failures == 0 ? 0 : 1;
 }

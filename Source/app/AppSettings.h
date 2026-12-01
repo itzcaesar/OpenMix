@@ -28,6 +28,9 @@ public:
 
     // Locks the desk against mouse changes (menus, scenes and hotkeys still work).
     bool lockControls() const                 { return props->getBoolValue ("lockControls", false); }
+    // Classic compact knob UI ("Simple") vs Pro-series interactive UI ("Advanced") for processor popups.
+    bool simpleProcessorUi() const            { return props->getBoolValue ("simpleProcessorUi", false); }
+    void setSimpleProcessorUi (bool b)        { props->setValue ("simpleProcessorUi", b); props->saveIfNeeded(); }
     // Scene fade time in ms (0 = scenes switch at once).
     int sceneFadeMs() const                   { return juce::jlimit (0, 10000, props->getIntValue ("sceneFadeMs", 0)); }
     void setSceneFadeMs (int ms)              { props->setValue ("sceneFadeMs", ms); props->saveIfNeeded(); }
