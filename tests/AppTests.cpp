@@ -1616,6 +1616,147 @@ int main (int argc, char** argv)
                "DriverBridge virtual bus slot mapping mismatch");
     });
 
+    run ("Phase 6 complete: Binaural 5.1/7.1 HRTF surround mode & GlobalHotkeys S1-S4 recall", []
+    {
+        // 1. Binaural 3D 7.1 DSP: home stays transparent; Left/Right ITD+ILD & Front/Rear pinna cues work
+        {
+            VoicePadParams binParams;
+            VoicePadProcessor binPad (binParams);
+            binPad.prepare (48000.0, 512);
+
+            // Home (0, -1) must remain completely transparent
+            juce::AudioBuffer<float> dry (2, 512), proc (2, 512);
+            for (int i = 0; i < 512; ++i)
+            {
+                const float s = 0.4f * std::sin (2.0f * juce::MathConstants<float>::pi * 1000.0f * (float) i / 48000.0f);
+                dry.setSample (0, i, s);
+                dry.setSample (1, i, s);
+                proc.setSample (0, i, s);
+                proc.setSample (1, i, s);
+            }
+            binPad.process (proc, 512);
+            float homeDiff = 0.0f;
+            for (int i = 0; i < 512; ++i)
+                homeDiff = std::max (homeDiff, std::abs (proc.getSample (0, i) - dry.getSample (0, i)));
+            CHECK (homeDiff < 1.0e-6f, "Binaural mode at home (0, -1) must be bit-transparent, diff=%g", homeDiff);
+
+            auto measureRmsAt = [] (float px, float py, float freqHz) -> std::pair<double, double>
+            {
+                VoicePadParams p;
+                p.setModeAndSync (VoicePadParams::Binaural);
+                p.setPosition (px, py);
+                VoicePadProcessor procPad (p);
+                procPad.prepare (48000.0, 512);
+
+                juce::AudioBuffer<float> b (2, 512);
+                double sumL = 0.0, sumR = 0.0;
+                for (int blk = 0; blk < 6; ++blk)
+                {
+                    for (int i = 0; i < 512; ++i)
+                    {
+                        const double t = (double) (blk * 512 + i) / 48000.0;
+                        const float s = 0.4f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * (double) freqHz * t);
+                        b.setSample (0, i, s);
+                        b.setSample (1, i, s);
+                    }
+                    procPad.process (b, 512);
+                    if (blk >= 3)
+                    {
+                        for (int i = 0; i < 512; ++i)
+                        {
+                            sumL += (double) b.getSample (0, i) * b.getSample (0, i);
+                            sumR += (double) b.getSample (1, i) * b.getSample (1, i);
+                        }
+                    }
+                }
+                return { std::sqrt (sumL / (3.0 * 512.0)), std::sqrt (sumR / (3.0 * 512.0)) };
+            };
+
+            // Side Left (-1, 0) vs Side Right (+1, 0) at 3 kHz (head-shadow + ILD)
+            const auto [slL, slR] = measureRmsAt (-1.0f, 0.0f, 3000.0f);
+            const auto [srL, srR] = measureRmsAt ( 1.0f, 0.0f, 3000.0f);
+            CHECK (slL > slR * 1.8 && srR > srL * 1.8,
+                   "Binaural SL/SR lateralization too weak: SL=(%.4f, %.4f) SR=(%.4f, %.4f)", slL, slR, srL, srR);
+            CHECK (std::abs (slL - srR) < 0.02 && std::abs (slR - srL) < 0.02,
+                   "Binaural left/right symmetry broken");
+
+            // Front (0.25, -0.95) vs Rear (0.25, +0.95) at 7.2 kHz (pinna concha notch behind listener)
+            const auto [frL, frR] = measureRmsAt (0.25f, -0.95f, 7200.0f);
+            const auto [rrL, rrR] = measureRmsAt (0.25f,  0.95f, 7200.0f);
+            CHECK ((frL + frR) > (rrL + rrR) * 1.6,
+                   "Binaural Rear 7.2 kHz pinna notch should attenuate vs Front: front=%.4f rear=%.4f",
+                   frL + frR, rrL + rrR);
+        }
+
+        // 2. RemoteCommands + Session round-trip for mode 4 (Binaural)
+        {
+            MixerEngine engine;
+            CHECK (applyRemoteCommand (engine, "/openmix/strip/1/pad/mode", (float) VoicePadParams::Binaural),
+                   "RemoteCommands rejected Binaural mode 4");
+            CHECK (applyRemoteCommand (engine, "/openmix/strip/1/pad/x", -0.65f)
+                   && applyRemoteCommand (engine, "/openmix/strip/1/pad/y", 0.75f),
+                   "RemoteCommands failed setting Binaural X/Y");
+            CHECK (engine.getStrip (0).pad.mode.load() == VoicePadParams::Binaural
+                   && engine.getStrip (0).pad.isModeActive (VoicePadParams::Binaural),
+                   "Binaural mode should be active on strip 0");
+
+            const auto json = remoteStateJson (engine, false);
+            juce::var parsed;
+            CHECK (juce::JSON::parse (json, parsed).wasOk()
+                   && (int) parsed["strips"][0]["pad"]["mode"] == (int) VoicePadParams::Binaural
+                   && parsed["strips"][0]["pad"]["activeModes"].size() == 5,
+                   "remoteStateJson should expose 5 activeModes and Binaural mode=4");
+        }
+
+        // 3. GlobalHotkeys RecallPadSnapshot encoding, description, and XML persistence
+        {
+            const int stripEnc = GlobalHotkeys::encodeStripPadSnapshot (2, 3);   // Strip 2, S4
+            const int busEnc   = GlobalHotkeys::encodeBusPadSnapshot   (4, 1);   // Bus 4 (B2), S2
+            bool isBus = true;
+            int idx = -1, snap = -1;
+            GlobalHotkeys::decodePadSnapshot (stripEnc, isBus, idx, snap);
+            CHECK (! isBus && idx == 2 && snap == 3, "strip snapshot decode mismatch");
+            GlobalHotkeys::decodePadSnapshot (busEnc, isBus, idx, snap);
+            CHECK (isBus && idx == 4 && snap == 1, "bus snapshot decode mismatch");
+
+            const juce::StringArray strips { "Mic", "Music", "Discord" };
+            const juce::StringArray scenes { "Main" };
+            const juce::StringArray buses  { "Phones", "Speakers", "A3", "Stream", "VoiceChat", "B3", "A4", "B4" };
+            const auto dStrip = GlobalHotkeys::describeAction (GlobalHotkeys::Action::RecallPadSnapshot, stripEnc, strips, scenes, buses);
+            const auto dBus   = GlobalHotkeys::describeAction (GlobalHotkeys::Action::RecallPadSnapshot, busEnc,   strips, scenes, buses);
+            CHECK (dStrip == "Recall Voice Pad S4 on Discord", "unexpected strip hotkey text: %s", dStrip.toRawUTF8());
+            CHECK (dBus   == "Recall Voice Pad S2 on VoiceChat", "unexpected bus hotkey text: %s", dBus.toRawUTF8());
+
+            const auto prevXml = AppSettings::get().hotkeysXml();
+            {
+                GlobalHotkeys hkSave;
+                GlobalHotkeys::Binding b1, b2;
+                b1.keys = { '1', true, false, true, false };
+                b1.action = GlobalHotkeys::Action::RecallPadSnapshot;
+                b1.index = stripEnc;
+                b2.keys = { '2', true, false, true, false };
+                b2.action = GlobalHotkeys::Action::RecallPadSnapshot;
+                b2.index = busEnc;
+                hkSave.setBindings ({ b1, b2 });
+                hkSave.save();
+                hkSave.setBindings ({});   // stop hook thread cleanly before loading into second instance
+            }
+            {
+                GlobalHotkeys hkLoad;
+                hkLoad.load();
+                const auto loaded = hkLoad.getBindings();
+                CHECK (loaded.size() == 2
+                       && loaded[0].action == GlobalHotkeys::Action::RecallPadSnapshot
+                       && loaded[0].index == stripEnc
+                       && loaded[1].action == GlobalHotkeys::Action::RecallPadSnapshot
+                       && loaded[1].index == busEnc,
+                       "RecallPadSnapshot bindings failed XML save/load round-trip");
+                hkLoad.setBindings ({});
+            }
+            AppSettings::get().setHotkeysXml (prevXml);
+        }
+    });
+
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);
     return failures == 0 ? 0 : 1;
 }

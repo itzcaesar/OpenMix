@@ -2,7 +2,7 @@
 
 The full roadmap lives in the repository at
 [`ROADMAP.md`](https://github.com/itzcaesar/OpenMix/blob/main/ROADMAP.md).
-This page is a summary of where OpenMix stands (as of 0.2.6) and what is still open.
+This page is a summary of where OpenMix stands (as of 0.2.7) and what is still open.
 
 **Goal:** a VoiceMeeter-class virtual mixer for Windows: low-latency
 ASIO/WASAPI I/O, VST3 plugin hosting per strip, an XY voice/pan pad,
@@ -10,7 +10,7 @@ several physical and virtual devices at once, and eventually its own
 virtual audio driver so other apps see OpenMix as a speaker and a
 microphone.
 
-## Done (through 0.2.6)
+## Done (through 0.2.7)
 
 - Strips and buses added/removed at runtime (up to 8 regular strips + pinned
   Virtual Cable strip, and up to 8 buses, A1–A4 / B1–B4); per-app routing;
@@ -18,16 +18,17 @@ microphone.
   strip and bus-wave processing.
 - Built-in processing: RNNoise and DeepFilterNet 3 denoise, gate, 8-band EQ,
   compressor, de-esser, ducking, stereo room reverb, 4x-oversampled strip
-  true-peak limiter, HPF/LPF, and stacked Voice/Color/Space/Pan XY pad modules
-  on strips and buses.
+  true-peak limiter, HPF/LPF, and stacked Voice/Color/Space/Pan/3D 7.1 Binaural
+  XY pad modules on strips and buses.
 - Built-in **Pitch Correction** (`openmix://pitch-correction`: FFT-YIN +
   TD-PSOLA with `Mix`, humanizer, formant preserve/shift, octave-jump damping,
   and 6 presets) and **Voice Changer** (`openmix://voice-changer`: AM Radio,
   Megaphone, Walkie-Talkie, Telephone, Intercom, Lo-Fi Bitcrush) on every strip
   and bus.
-- **VoicePad snapshots & smooth glide automation:** 4 snapshot slots
-  (`S1`–`S4`) per strip/bus pad saving all four persistent modes with
-  configurable glide timing (`Instant`–`4.0 s`), plus full strip-preset insert
+- **VoicePad snapshots, glide automation & global hotkeys:** 4 snapshot slots
+  (`S1`–`S4`) per strip/bus pad saving all five persistent modes (including
+  `3D 7.1` binaural HRTF convolution) with configurable glide timing
+  (`Instant`–`4.0 s`), system-wide global hotkeys, and full strip-preset insert
   state serialization.
 - Mix-minus for callers, automix across mics, talkback, monitor dim / mono /
   alt speakers, link groups, per-strip sync delay, and scene fade time.
@@ -45,17 +46,17 @@ microphone.
   VoicePad snapshot glide triggers (legacy OSC/MIDI remote removed).
 - Phase 7 shared-memory virtual audio ABI (`OpenMixDriverABI.h`), engine
   `DriverBridge` (`B1–B4` virtual buses), and user-mode `OpenMixASIO.dll` COM
-  driver built and packaged for DAWs.
+  driver built, packaged, and optionally auto-registered by the installer for
+  DAWs.
 - Light/dark themes, compact mode, collapsible strip and bus sections, 6-tab
   Settings window, embedded Inter + JetBrains Mono typography with Direct2D
   Smooth AA toggle, Hardware / Virtual bus groups, custom bus names, status bar
   with engine CPU% and audio capsule.
-- Installer (Inno Setup, built by CI for tags), opt-in update check,
-  AGPLv3 licensing.
+- Installer (Inno Setup, built by CI for tags, with optional `OpenMixASIO.dll`
+  COM registration), opt-in update check, AGPLv3 licensing.
 
 ## Still open
 
-- **Surround / binaural HRTF positioning & global/hotkey VoicePad triggers:** Phase 6, open.
 - **Kernel WaveRT / ACX `.sys` virtual audio driver (Phase 7):** requires Windows Driver Kit (WDK), VM + Driver Verifier testing, and EV / Microsoft Partner Center attestation signing so Discord, OBS and games can pick native Windows `OpenMix B1–B4` microphones without VB-Cable. (`OpenMixDriverABI.h`, `DriverBridge`, and user-mode `OpenMixASIO.dll` for DAWs are complete.)
 - **Release checklist (Phase 9):** troubleshooting guide and beta testing
   on different hardware (Realtek, USB headsets, Focusrite/Behringer ASIO).

@@ -132,11 +132,11 @@ One row per active bus: a key with the bus's name and a level knob.
 
 **Voice pad** opens the strip's `324x420` XY pad popover with live X/Y
 parameter readouts, **Reset** (resets the current mode), **Reset all**
-(resets all four modes), and four **Snapshot (`S1`–`S4`) + Glide** slots.
+(resets all five modes), and four **Snapshot (`S1`–`S4`) + Glide** slots.
 Double-click or Home on the surface also resets the active puck. *Voice*,
-*Color*, *Space* and *Pan* keep independent DSP state and run persistently in
-series across mode switches (lit dots on the mode buttons show which modules
-are active; strip reset resets all four).
+*Color*, *Space*, *Pan* and *3D 7.1* keep independent DSP state and run
+persistently in series across mode switches (lit dots on the mode buttons show
+which modules are active; strip reset resets all five).
 
 - *Voice*: X = 3-band constant-Q EQ tone tilt from Lo (full) to Hi (bright).
   Y = the lower half boosts high-end brightness/presence (`10 kHz`), and the
@@ -144,11 +144,18 @@ are active; strip reset resets all four).
 - *Pan*: X = constant-power pan, Y = stereo width (100 to 200%).
 - *Color*: corners Warm, Bright, Radio and Close; the puck blends them.
 - *Space*: X = pan, Y = distance (quieter, darker, with early reflections).
-- *Snapshots & Glide automation:* Click any empty `S1`–`S4` button to save all
-  four pad modes at once (`Shift+click` or right-click to overwrite or clear).
-  Click a saved snapshot to recall it—picking **Instant**, `0.25 s`, `0.5 s`,
-  `1.0 s`, `2.0 s`, or `4.0 s` in the Glide selector eases every active pad axis
-  smoothly on the audio thread.
+- *3D 7.1 (Binaural)*: places the source anywhere on a virtual 5.1/7.1 surround
+  stage (`Front L/C/R` at the bottom, `Side L/R` in the middle, `Rear L/180°/R`
+  at the top) rendered over headphones with Woodworth spherical-head ITD,
+  head-shadow ILD, front/rear pinna concha filtering, and HRTF early-stage
+  convolution (`juce::dsp::Convolution`).
+- *Snapshots, Glide & Global Hotkeys:* Click any empty `S1`–`S4` button to save
+  all five pad modes at once (`Shift+click` or right-click to overwrite or
+  clear). Click a saved snapshot—or bind a system-wide key in **Settings >
+  General > Hotkeys** (*Recall Voice Pad snapshot*)—to recall it from any game
+  or app; picking **Instant**, `0.25 s`, `0.5 s`, `1.0 s`, `2.0 s`, or `4.0 s`
+  in the Glide selector eases every active pad axis smoothly on the audio
+  thread.
 
 ## 6. Fader bay
 
@@ -177,7 +184,7 @@ insert chains.
 Save the strip's sound under a name and recall it from the three-dot menu,
 on this strip or any other. A preset carries gain, fader, filters,
 processing, inserts (including plugin settings blobs for built-in and VST3
-inserts), sends, and the voice pad (all four modes plus saved `S1`–`S4`
+inserts), sends, and the voice pad (all five modes plus saved `S1`–`S4`
 snapshots and glide time), never the name, source, mute or solo state. If a
 preset's plugins are missing on recall (or are on the crash skip list), those
 slots are skipped and you are told how many. Plugin windows open on the strip

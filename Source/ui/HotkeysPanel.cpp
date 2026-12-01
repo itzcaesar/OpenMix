@@ -43,8 +43,10 @@ public:
 
 //==============================================================================
 
-HotkeysPanel::HotkeysPanel (GlobalHotkeys& h, juce::StringArray strips, juce::Array<int> active, juce::StringArray scenes)
-    : hotkeys (h), stripNames (std::move (strips)), sceneNames (std::move (scenes)), activeStrips (std::move (active))
+HotkeysPanel::HotkeysPanel (GlobalHotkeys& h, juce::StringArray strips, juce::Array<int> active,
+                            juce::StringArray scenes, juce::StringArray buses, juce::Array<int> actBuses)
+    : hotkeys (h), stripNames (std::move (strips)), sceneNames (std::move (scenes)),
+      busNames (std::move (buses)), activeStrips (std::move (active)), activeBuses (std::move (actBuses))
 {
     setFocusContainerType (FocusContainerType::keyboardFocusContainer);
 
@@ -70,7 +72,7 @@ HotkeysPanel::~HotkeysPanel()
 
 juce::String HotkeysPanel::actionText (const GlobalHotkeys::Binding& b) const
 {
-    return GlobalHotkeys::describeAction (b.action, b.index, stripNames, sceneNames);
+    return GlobalHotkeys::describeAction (b.action, b.index, stripNames, sceneNames, busNames);
 }
 
 void HotkeysPanel::rebuild()
@@ -120,14 +122,39 @@ void HotkeysPanel::showAddMenu()
     using A = GlobalHotkeys::Action;
     auto add = [this] (A action, int index) { capture ({ {}, action, index }, -1); };
 
-    juce::PopupMenu menu, mute, ptt, pads, scenes;
+    juce::PopupMenu menu, mute, ptt, padSnaps, pads, scenes;
     for (int s : activeStrips)
     {
         mute.addItem (stripNames[s], [add, s] { add (A::ToggleMute, s); });
         ptt.addItem (stripNames[s], [add, s] { add (A::PushToTalk, s); });
+
+        juce::PopupMenu sMenu;
+        for (int sn = 0; sn < 4; ++sn)
+        {
+            const int enc = GlobalHotkeys::encodeStripPadSnapshot (s, sn);
+            sMenu.addItem ("Snapshot S" + juce::String (sn + 1), [add, enc] { add (A::RecallPadSnapshot, enc); });
+        }
+        padSnaps.addSubMenu (stripNames[s], sMenu);
+    }
+    if (! activeBuses.isEmpty())
+    {
+        if (! activeStrips.isEmpty())
+            padSnaps.addSeparator();
+        for (int b : activeBuses)
+        {
+            const juce::String bLabel = juce::isPositiveAndBelow (b, busNames.size()) ? busNames[b] : ("Bus " + juce::String (b + 1));
+            juce::PopupMenu bMenu;
+            for (int sn = 0; sn < 4; ++sn)
+            {
+                const int enc = GlobalHotkeys::encodeBusPadSnapshot (b, sn);
+                bMenu.addItem ("Snapshot S" + juce::String (sn + 1), [add, enc] { add (A::RecallPadSnapshot, enc); });
+            }
+            padSnaps.addSubMenu ("Bus " + bLabel, bMenu);
+        }
     }
     menu.addSubMenu ("Mute or unmute", mute);
     menu.addSubMenu ("Push to talk (muted when you let go)", ptt);
+    menu.addSubMenu ("Recall Voice Pad snapshot (S1-S4)", padSnaps);
     menu.addSeparator();
     for (int p = 0; p < Soundboard::numPads; ++p)
     {
@@ -224,7 +251,7 @@ void HotkeysPanel::paint (juce::Graphics& g)
     if (rows.empty())
     {
         g.setColour (t.textDim);
-        g.drawFittedText ("No hotkeys yet. Add one for mute, push to talk, the soundboard, recording or a scene.",
+        g.drawFittedText ("No hotkeys yet. Add one for mute, push to talk, Voice Pad snapshots, the soundboard, recording or a scene.",
                           emptyArea, juce::Justification::centred, 2);
     }
 

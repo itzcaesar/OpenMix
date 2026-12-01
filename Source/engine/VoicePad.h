@@ -6,8 +6,8 @@
 // Shared state between the pad UI (message thread) and the DSP (audio thread).
 struct VoicePadParams
 {
-    enum Mode { Voice = 0, Pan = 1, Color = 2, Space = 3 };
-    static constexpr int numModes = 4;
+    enum Mode { Voice = 0, Pan = 1, Color = 2, Space = 3, Binaural = 4 };
+    static constexpr int numModes = 5;
     static constexpr int numSnapshots = 4;
 
     struct Snapshot
@@ -247,14 +247,17 @@ struct VoicePadParams
     }
 };
 
-// All four modules run persistently in series (Voice -> Color -> Space -> Pan) using each
+// All five modules run persistently in series (Voice -> Color -> Space -> Pan -> Binaural) using each
 // module's saved (modeX, modeY); switching tabs only changes which pad the UI edits.
-// Voice mode: X = tone tilt (Lo <-> Hi: 80 Hz +/-18 dB, 1 kHz -/+12 dB).
-//             Y lower half = brightness (10 kHz 0..+12 dB); upper half = low-passed echo (20..40 ms, up to 0.45 mix).
-// Pan mode:   X = constant-power pan,     Y = stereo width (100% .. 200%).
-// Color mode: the four corners are voice characters (warm, bright, radio, close mic);
-//             the puck blends between them (transparent at home).
-// Space mode: X = pan, Y = distance (quieter, darker, more short room reflections; transparent at home).
+// Voice mode:    X = tone tilt (Lo <-> Hi: 80 Hz +/-18 dB, 1 kHz -/+12 dB).
+//                Y lower half = brightness (10 kHz 0..+12 dB); upper half = low-passed echo (20..40 ms, up to 0.45 mix).
+// Pan mode:      X = constant-power pan, Y = stereo width (100% .. 200%).
+// Color mode:    the four corners are voice characters (warm, bright, radio, close mic);
+//                the puck blends between them (transparent at home).
+// Space mode:    X = pan, Y = distance (quieter, darker, more short room reflections; transparent at home).
+// Binaural mode: 5.1/7.1 virtual surround stage (Front LCR at bottom, Side Ls/Rs at middle, Rear Lrs/Rrs at top)
+//                with spherical-head ITD, head-shadow ILD, front/rear pinna concha cues, and HRTF room convolution
+//                via juce::dsp::Convolution (transparent at home).
 class VoicePadProcessor
 {
 public:
@@ -268,6 +271,7 @@ private:
     void updateVoiceFilters (float x, float y01) noexcept;
     void updateColorFilters (float x, float y01) noexcept;
     void updateSpaceFilter (float y01) noexcept;
+    void updateBinauralFilters (float lat, float fbk) noexcept;
 
     VoicePadParams& params;
     double fs = 48000.0;
@@ -296,6 +300,16 @@ private:
 
     // Pan module state
     juce::SmoothedValue<float> smPanX, smPanY;
+
+    // Binaural 5.1/7.1 surround + HRTF convolution state
+    juce::SmoothedValue<float> smBinX, smBinY, smBinMix;
+    float lastBinLat = 99.0f, lastBinFbk = 99.0f;
+    Biquad binShadowL, binShadowR, binPinnaNotch, binPinnaRim;
+    std::vector<float> binDelayBuf;
+    int binWritePos = 0;
+    std::shared_ptr<juce::dsp::ConvolutionMessageQueue> binConvQueue;
+    std::unique_ptr<juce::dsp::Convolution> binConv;
+    juce::AudioBuffer<float> binConvBuf;
 };
 
 class VoicePadComponent : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
@@ -338,11 +352,14 @@ private:
 
     VoicePadParams& params;
     juce::String ownerTitle;
-    juce::TextButton voiceButton { "Voice" }, panButton { "Pan" }, colorButton { "Color" }, spaceButton { "Space" };
+    juce::TextButton voiceButton { "Voice" }, panButton { "Pan" }, colorButton { "Color" },
+                     spaceButton { "Space" }, binauralButton { "3D 7.1" };
     juce::TextButton resetModeButton { "Reset" }, resetAllButton { "Reset all" };
     std::array<juce::TextButton, VoicePadParams::numSnapshots> snapButtons;
     juce::ComboBox glideBox;
     juce::Rectangle<int> titleRowArea, padBoundsArea, readoutRowArea, snapshotRowArea;
     bool dragging = false;
     bool wasGliding = false;
+    float lastTimerX = 0.0f, lastTimerY = -1.0f;
+    int lastTimerMode = 0, lastTimerSnap = -1;
 };

@@ -1,6 +1,6 @@
 # Troubleshooting & known limits
 
-## Known limits (v0.2.6)
+## Known limits (v0.2.7)
 
 Read these before using OpenMix live. They are honest limits, not bugs
 to work around silently.

@@ -18,7 +18,8 @@ them up, and send a separate mix to your headphones, the stream and the call.
   app's audio, or everything an output device plays.
 - **Voice processing on every strip & bus:** RNNoise and DeepFilterNet 3 noise removal, gate,
   filters, 8-band EQ, compressor, de-esser, ducking, stereo room reverb, true-peak strip limiter,
-  and a 4-mode voice pad on strips; EQ, compressor, voice pad, inserts and limiter on buses.
+  and a 5-mode voice pad (`Voice`, `Pan`, `Color`, `Space`, `3D 7.1` Binaural) on strips; EQ,
+  compressor, voice pad, inserts and limiter on buses.
 - **Built-in Pitch Correction, Voice Changer & VST3 plugins** on every strip and bus: studio-grade
   built-in **Pitch Correction** (`openmix://pitch-correction`, FFT-YIN + TD-PSOLA with retune
   speed, humanizer, formant preserve/shift, phase-aligned `Mix`, vibrato, robot mode and presets)
@@ -102,7 +103,7 @@ to `OpenMix.exe` and press F5.
 | `installer/` | Inno Setup installer and the signing script |
 | `docs/`, `website/` | Design notes, [code signing](docs/SIGNING.md), the [virtual driver plan](docs/VIRTUAL_DRIVER_PLAN.md), and the user guide source |
 
-**Releases:** push a version tag (`git tag v0.2.6`, `git push origin v0.2.6`). CI builds and
+**Releases:** push a version tag (`git tag v0.2.7`, `git push origin v0.2.7`). CI builds and
 tests the app and attaches the zip and installer to a GitHub release.
 
 ## License

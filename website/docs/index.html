@@ -14,7 +14,7 @@
     - Dark by default: OpenMix is a dark audio console, and the screenshot is dark.
     - Amber is the one accent, used where the app uses it: things that are "on" (here: the main action).
     - The coloured name plates are the app's channel colours; they appear only as plates (the motif).
-    - Inter and JetBrains Mono (with Segoe UI / Cascadia Mono fallbacks) match OpenMix 0.2.6 typography.
+    - Inter and JetBrains Mono (with Segoe UI / Cascadia Mono fallbacks) match OpenMix 0.2.7 typography.
   */
   :root {
     --window: #1d1d21;
@@ -81,7 +81,7 @@
   h2 { font: 700 clamp(24px, 3vw, 32px)/1.15 var(--display); letter-spacing: -0.015em; margin: 0 0 12px; }
   .intro { color: var(--ink-2); max-width: 66ch; margin: 0; }
 
-  /* One strip: drawn as a narrow console column, matching OpenMix 0.2.6 order, with notes beside it. */
+  /* One strip: drawn as a narrow console column, matching OpenMix 0.2.7 order, with notes beside it. */
   .chain { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; margin-top: 28px; }
   @media (min-width: 820px) { .chain { grid-template-columns: 224px minmax(0, 1fr); gap: 48px; align-items: start; } }
   .strip { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; display: grid; gap: 5px; }
@@ -183,9 +183,9 @@
   <div class="wrap hero">
     <h1>A mixing desk for your mic, music and calls.</h1>
     <p class="lede">OpenMix is a free, open-source audio mixer for Windows. Every source gets its own strip with noise removal, gate, EQ, compression, reverb, pitch correction and limiting, and every bus is its own mix: one for your headphones, one for the stream, one for the call.</p>
-    <p class="facts">Version 0.2.6 &middot; Windows 10 &amp; 11 (x64) &middot; GNU AGPLv3 &middot; C++20 &amp; JUCE 9</p>
+    <p class="facts">Version 0.2.7 &middot; Windows 10 &amp; 11 (x64) &middot; GNU AGPLv3 &middot; C++20 &amp; JUCE 9</p>
     <div class="actions">
-      <a class="btn primary" href="https://github.com/itzcaesar/OpenMix/releases/latest">Download OpenMix 0.2.6</a>
+      <a class="btn primary" href="https://github.com/itzcaesar/OpenMix/releases/latest">Download OpenMix 0.2.7</a>
       <a class="btn" href="docs/getting-started/">Read the setup guide</a>
       <a class="btn" href="https://github.com/itzcaesar/OpenMix/releases">All releases</a>
     </div>
@@ -239,7 +239,7 @@
         </div>
         <ul class="notes">
           <li><b>Any source + Virtual Cable &amp; Per-App Isolation</b><p>Assign an ASIO or Windows Audio channel pair, another USB mic (drift-corrected automatically), an individual app such as Spotify or a game (with <b>App&rsquo;s own output</b> isolation), any device loopback, or the pinned <b>Virtual Cable</b> strip. Unplugged devices and restarted apps reconnect automatically.</p></li>
-          <li><b>8-processor strip chain + 4-mode VoicePad</b><p>RNNoise or DeepFilterNet 3 noise removal, Gate with hold, HPF/LPF, 8-band parametric EQ, Compressor, De-esser, sidechain Ducking, stereo Room Reverb, and a 4x-oversampled True-Peak Strip Limiter—followed by the stacked <code>Voice</code>, <code>Color</code>, <code>Space</code> and <code>Pan</code> XY pad.</p></li>
+          <li><b>8-processor strip chain + 5-mode VoicePad</b><p>RNNoise or DeepFilterNet 3 noise removal, Gate with hold, HPF/LPF, 8-band parametric EQ, Compressor, De-esser, sidechain Ducking, stereo Room Reverb, and a 4x-oversampled True-Peak Strip Limiter—followed by the stacked <code>Voice</code>, <code>Color</code>, <code>Space</code>, <code>Pan</code> and <code>3D 7.1</code> Binaural XY pad.</p></li>
           <li><b>Built-in Pitch Correction, Voice Changer &amp; 6 VST3 slots</b><p>All six insert slots stay visible without scrolling and save full plugin states in strip presets, with zero-IPC parallel in-process rendering, NaN/exception auto-bypass, wet/dry mix, A/B compare, and automatic latency alignment across strips.</p></li>
           <li><b>Sends, PFL/AFL Solo &amp; Automix</b><p>A key and level knob per bus control exactly where each strip goes and how loud. Right-click any send for pre-fader routing, switch on <b>Automix</b> across multiple mics to prevent bleed buildup, or link strips into balanced fader groups (1&ndash;4).</p></li>
         </ul>
@@ -274,7 +274,7 @@
   <section aria-labelledby="dsp-h">
     <div class="wrap">
       <h2 id="dsp-h">Built-in Pitch Correction &amp; Studio DSP</h2>
-      <p class="intro">New in 0.2.6: dedicated Radio/Megaphone Voice Changer, VoicePad snapshot glide automation, strip-preset plugin state recall, and the user-mode <code>OpenMixASIO.dll</code> bridge.</p>
+      <p class="intro">New in 0.2.7: <code>3D 7.1</code> Binaural HRTF surround mode on VoicePad, system-wide global hotkeys for <code>S1&ndash;S4</code> pad snapshots, Radio/Megaphone Voice Changer, and optional installer auto-registration for <code>OpenMixASIO.dll</code>.</p>
       <div class="dsp-grid">
         <div class="card">
           <h3>Pitch Correction &amp; Voice Changer <span class="tag">Built-in Inserts</span></h3>
@@ -287,9 +287,9 @@
           <p>Rev: Room, Damping, Pre-delay 0&ndash;100 ms, Width, Mix &middot; Lim: Drive 0&ndash;24 dB, Ceiling -24..-0.1 dBTP, GR meter &middot; Clickable -1 dBTP bus badge</p>
         </div>
         <div class="card">
-          <h3>VoicePad Snapshots &amp; Smooth Glide <span class="tag">Strips &amp; Buses</span></h3>
-          <p>Every strip and bus opens a <code>324&times;420</code> XY popover whose <code>Voice</code>, <code>Color</code>, <code>Space</code> and <code>Pan</code> processors stack in series, with 4 snapshot slots (<code>S1&ndash;S4</code>) and audio-thread smooth glide automation.</p>
-          <p>Snap S1&ndash;S4 save/recall &middot; Glide Instant / 0.25s / 0.5s / 1s / 2s / 4s &middot; Voice / Pan / Color / Space persistent state &middot; Reset &amp; Reset all</p>
+          <h3>3D 7.1 VoicePad, Snapshots &amp; Glide <span class="tag">Strips &amp; Buses</span></h3>
+          <p>Every strip and bus opens a <code>324&times;420</code> XY popover whose <code>Voice</code>, <code>Color</code>, <code>Space</code>, <code>Pan</code> and <code>3D 7.1</code> Binaural HRTF processors stack in series, with 4 snapshot slots (<code>S1&ndash;S4</code>), global hotkeys, and smooth glide automation.</p>
+          <p>Snap S1&ndash;S4 + Global Hotkeys &middot; Glide Instant..4s &middot; Voice / Pan / Color / Space / 3D 7.1 persistent state &middot; Reset &amp; Reset all</p>
         </div>
         <div class="card">
           <h3>Collapsible Desk, ASIO Bridge &amp; 6-Tab Settings <span class="tag">UI &amp; Phase 7</span></h3>
@@ -302,7 +302,7 @@
 
   <section aria-labelledby="more-h">
     <div class="wrap">
-      <h2 id="more-h">Everything else inside 0.2.6</h2>
+      <h2 id="more-h">Everything else inside 0.2.7</h2>
       <dl class="more">
         <div><dt>Bus Mastering &amp; Analyser</dt><dd>EQ, compressor, Voice pad and 6 inserts on every bus, plus a click-to-open analyser with live FFT spectrum, momentary/short-term/integrated LUFS, highest true peak (<code>dBTP</code>), phase correlation meter, optional loudness normalisation (<code>-14</code>, <code>-16</code> or <code>-23 LUFS</code>), and <code>-0.3 dBFS</code> safety limiting.</dd></div>
         <div><dt>Multitrack Recorder &amp; Replay Buffer</dt><dd>Record every bus, every strip, or both into isolated <b>16-bit</b>, <b>24-bit</b>, or <b>32-bit IEEE float WAV</b> files inside a custom recordings folder, plus a 30/60/120-second RAM replay buffer on <code>Ctrl+Shift+S</code>.</dd></div>
@@ -327,7 +327,7 @@
         <a class="guide-link" href="docs/remote/"><b>Phone remote</b><span>Phone/browser remote with QR code, strip FX pills, VoicePad snapshot glide control and HTTP/WebSocket JSON API.</span></a>
         <a class="guide-link" href="docs/interface/"><b>Interface &amp; themes</b><span>Collapsible column sections, compact mode, light/dark themes, typography, status bar chips and accessibility.</span></a>
         <a class="guide-link" href="docs/troubleshooting/"><b>Troubleshooting &amp; known limits</b><span>Fixing clock drift crackling, skipped/faulty plugins, crash recovery logs and automated test coverage.</span></a>
-        <a class="guide-link" href="docs/changelog/"><b>Changelog &amp; roadmap</b><span>Full <code>0.2.6</code> release history, comparison across builds, and progress toward the native Windows driver in Phase 7.</span></a>
+        <a class="guide-link" href="docs/changelog/"><b>Changelog &amp; roadmap</b><span>Full <code>0.2.7</code> release history, comparison across builds, and progress toward the native Windows driver in Phase 7.</span></a>
       </div>
     </div>
   </section>
@@ -345,18 +345,18 @@
 
   <section id="download" aria-labelledby="dl-h">
     <div class="wrap">
-      <h2 id="dl-h">Download OpenMix 0.2.6</h2>
-      <p class="intro">Official installers and portable zips are published on the <a href="https://github.com/itzcaesar/OpenMix/releases/latest">GitHub Releases page</a> (current release: <code>v0.2.6</code>, Windows 10 2004 or later, 64-bit).</p>
+      <h2 id="dl-h">Download OpenMix 0.2.7</h2>
+      <p class="intro">Official installers and portable zips are published on the <a href="https://github.com/itzcaesar/OpenMix/releases/latest">GitHub Releases page</a> (current release: <code>v0.2.7</code>, Windows 10 2004 or later, 64-bit).</p>
       <div class="get">
         <div class="box">
           <h3>Official Windows release</h3>
           <ul>
-            <li><a href="https://github.com/itzcaesar/OpenMix/releases/download/v0.2.6/OpenMix-0.2.6-setup.exe"><code>OpenMix-0.2.6-setup.exe</code></a> &mdash; Inno Setup installer (desktop/startup shortcut options).</li>
-            <li><a href="https://github.com/itzcaesar/OpenMix/releases/download/v0.2.6/OpenMix-windows-x64.zip"><code>OpenMix-windows-x64.zip</code></a> &mdash; Portable bundle (unzip and run <code>OpenMix.exe</code>).</li>
+            <li><a href="https://github.com/itzcaesar/OpenMix/releases/download/v0.2.7/OpenMix-0.2.7-setup.exe"><code>OpenMix-0.2.7-setup.exe</code></a> &mdash; Inno Setup installer (desktop/startup shortcut &amp; optional ASIO driver registration).</li>
+            <li><a href="https://github.com/itzcaesar/OpenMix/releases/download/v0.2.7/OpenMix-windows-x64.zip"><code>OpenMix-windows-x64.zip</code></a> &mdash; Portable bundle (unzip and run <code>OpenMix.exe</code>).</li>
             <li>Not code-signed yet: if Windows SmartScreen prompts, click <b>More info</b> &rarr; <b>Run anyway</b>.</li>
           </ul>
           <div class="btn-row">
-            <a class="btn primary" href="https://github.com/itzcaesar/OpenMix/releases/latest">Open Latest Release (v0.2.6)</a>
+            <a class="btn primary" href="https://github.com/itzcaesar/OpenMix/releases/latest">Open Latest Release (v0.2.7)</a>
             <a class="btn" href="https://github.com/itzcaesar/OpenMix/releases">All Releases</a>
           </div>
         </div>
@@ -378,7 +378,7 @@
     <p>OpenMix by Muhammad Caesar Rifqi. Free software under GNU AGPLv3, built on JUCE 9, RNNoise, DeepFilterNet, Inter and JetBrains Mono.</p>
     <nav aria-label="Footer">
       <a href="docs/">Wiki</a>
-      <a href="https://github.com/itzcaesar/OpenMix/releases/latest">Download (v0.2.6)</a>
+      <a href="https://github.com/itzcaesar/OpenMix/releases/latest">Download (v0.2.7)</a>
       <a href="https://github.com/itzcaesar/OpenMix/releases">Releases</a>
       <a href="https://github.com/itzcaesar/OpenMix">Source code</a>
     </nav>

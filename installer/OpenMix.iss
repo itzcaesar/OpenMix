@@ -34,6 +34,8 @@ CloseApplications=yes
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 Name: "startup"; Description: "Start OpenMix when Windows starts (in the tray)"; Flags: unchecked
+Name: "registerasio"; Description: "Register OpenMix ASIO virtual driver for DAWs (Reaper, Ableton, FL Studio)"; Check: IsAdminInstallMode
+Name: "registerasio_user"; Description: "Register OpenMix ASIO virtual driver for DAWs (prompts for Administrator)"; Check: not IsAdminInstallMode; Flags: unchecked
 
 [Files]
 Source: "{#SourceDir}\OpenMix.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -57,7 +59,12 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
   ValueData: """{app}\OpenMix.exe"" --minimized"; Tasks: startup; Flags: uninsdeletevalue
 
 [Run]
+Filename: "{sys}\regsvr32.exe"; Parameters: "/s ""{app}\OpenMixASIO.dll"""; Tasks: registerasio; Check: IsAdminInstallMode; Flags: runhidden waituntilterminated
+Filename: "{sys}\regsvr32.exe"; Parameters: "/s ""{app}\OpenMixASIO.dll"""; Verb: "runas"; Tasks: registerasio_user; Check: not IsAdminInstallMode; Flags: shellexec waituntilterminated skipifsilent
 Filename: "{app}\OpenMix.exe"; Description: "Open OpenMix now"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "{sys}\regsvr32.exe"; Parameters: "/u /s ""{app}\OpenMixASIO.dll"""; Check: IsAdminInstallMode; RunOnceId: "UnregOpenMixASIO"; Flags: runhidden waituntilterminated
 
 ; App rerouting is undone by OpenMix itself (when a strip's source changes and when OpenMix
 ; quits), so it never clears per-app settings the user made in Windows.

@@ -1026,6 +1026,28 @@ int main()
         CHECK (stalledGot == 0 && maxMag == 0.0f, "stalled engine must emit pure silence");
     });
 
+    run ("StripPreset: 5-mode VoicePad and snapshot arrays preserve Binaural slot", []
+    {
+        CHECK (omx::kPresetNumPadModes == 5 && omx::kPresetNumPadSnaps == 4,
+               "expected 5 VoicePad modes and 4 snapshots in StripPreset");
+        omx::StripPreset p;
+        for (int m = 0; m < omx::kPresetNumPadModes; ++m)
+            CHECK (p.padModeX[(size_t) m] == 0.0f && p.padModeY[(size_t) m] == -1.0f,
+                   "mode %d default should be neutral (0, -1)", m);
+        p.padMode = 4;   // Binaural 3D 7.1
+        p.padModeX[4] = -0.75f;
+        p.padModeY[4] = 0.65f;
+        p.padSnapSaved[2] = true;
+        p.padSnapMode[2] = 4;
+        p.padSnapX[2][4] = 0.9f;
+        p.padSnapY[2][4] = 0.8f;
+
+        const omx::StripPreset copy = p;
+        CHECK (copy.padMode == 4 && copy.padModeX[4] == -0.75f && copy.padModeY[4] == 0.65f
+               && copy.padSnapSaved[2] && copy.padSnapX[2][4] == 0.9f && copy.padSnapY[2][4] == 0.8f,
+               "Binaural 5th mode coordinates lost in StripPreset copy");
+    });
+
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);
     return failures == 0 ? 0 : 1;
 }

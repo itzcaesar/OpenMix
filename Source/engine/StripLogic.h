@@ -21,8 +21,10 @@
 
 namespace omx
 {
-    constexpr int kPresetNumBuses = 8;   // must match kNumBuses (ChannelStrip.h)
-    constexpr int kPresetNumSlots = 6;   // must match kNumSlots (PluginChain.h)
+    constexpr int kPresetNumBuses = 8;      // must match kNumBuses (ChannelStrip.h)
+    constexpr int kPresetNumSlots = 6;      // must match kNumSlots (PluginChain.h)
+    constexpr int kPresetNumPadModes = 5;   // must match VoicePadParams::numModes (VoicePad.h)
+    constexpr int kPresetNumPadSnaps = 4;   // must match VoicePadParams::numSnapshots (VoicePad.h)
 
     // Bus groups are slot-based, never name-based (see isVirtualBusSlot):
     // slots 0-2 and 6 (A4) are the Hardware (A) group, slots 3-5 and 7 (B4) the Virtual (B) group.
@@ -91,14 +93,24 @@ namespace omx
         // VoicePad (x = pan/tone, y, mode + per-mode saved coordinates + 4 snapshot slots + glide).
         float padX = 0.0f, padY = -1.0f;
         int padMode = 0;   // VoicePadParams::Mode
-        std::array<float, 4> padModeX { 0.0f, 0.0f, 0.0f, 0.0f };
-        std::array<float, 4> padModeY { -1.0f, -1.0f, -1.0f, -1.0f };
+        std::array<float, kPresetNumPadModes> padModeX { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+        std::array<float, kPresetNumPadModes> padModeY { -1.0f, -1.0f, -1.0f, -1.0f, -1.0f };
         float padGlideSec = 0.5f;
         int padActiveSnap = -1;
-        std::array<bool, 4> padSnapSaved { false, false, false, false };
-        std::array<int, 4> padSnapMode { 0, 0, 0, 0 };
-        std::array<std::array<float, 4>, 4> padSnapX { { { 0,0,0,0 }, { 0,0,0,0 }, { 0,0,0,0 }, { 0,0,0,0 } } };
-        std::array<std::array<float, 4>, 4> padSnapY { { { -1,-1,-1,-1 }, { -1,-1,-1,-1 }, { -1,-1,-1,-1 }, { -1,-1,-1,-1 } } };
+        std::array<bool, kPresetNumPadSnaps> padSnapSaved { false, false, false, false };
+        std::array<int, kPresetNumPadSnaps> padSnapMode { 0, 0, 0, 0 };
+        std::array<std::array<float, kPresetNumPadModes>, kPresetNumPadSnaps> padSnapX { {
+            { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
+            { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
+            { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
+            { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f }
+        } };
+        std::array<std::array<float, kPresetNumPadModes>, kPresetNumPadSnaps> padSnapY { {
+            { -1.0f, -1.0f, -1.0f, -1.0f, -1.0f },
+            { -1.0f, -1.0f, -1.0f, -1.0f, -1.0f },
+            { -1.0f, -1.0f, -1.0f, -1.0f, -1.0f },
+            { -1.0f, -1.0f, -1.0f, -1.0f, -1.0f }
+        } };
 
         // Insert slots, packed (numSlots entries of `slots` are used).
         std::array<StripPluginSlot, kPresetNumSlots> slots {};

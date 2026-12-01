@@ -8,7 +8,8 @@
 class HotkeysPanel : public juce::Component
 {
 public:
-    HotkeysPanel (GlobalHotkeys&, juce::StringArray stripNames, juce::Array<int> activeStrips, juce::StringArray sceneNames);
+    HotkeysPanel (GlobalHotkeys&, juce::StringArray stripNames, juce::Array<int> activeStrips,
+                  juce::StringArray sceneNames, juce::StringArray busNames = {}, juce::Array<int> activeBuses = {});
     ~HotkeysPanel() override;
 
     void paint (juce::Graphics&) override;
@@ -23,8 +24,8 @@ private:
     juce::String actionText (const GlobalHotkeys::Binding&) const;
 
     GlobalHotkeys& hotkeys;
-    juce::StringArray stripNames, sceneNames;
-    juce::Array<int> activeStrips;
+    juce::StringArray stripNames, sceneNames, busNames;
+    juce::Array<int> activeStrips, activeBuses;
 
     juce::Viewport view;
     juce::Component list;

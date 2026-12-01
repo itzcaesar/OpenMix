@@ -5,6 +5,15 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.7 (2026-12-01)
+
+`3D 7.1` Binaural surround mode on `VoicePad` (virtual 5.1/7.1 stage with
+Woodworth spherical-head ITD, head-shadow ILD, `7.2 kHz` rear pinna concha
+filtering, and `juce::dsp::Convolution` early HRIR externalization across desktop
+and Phone Remote), system-wide global hotkeys for recalling `S1–S4` VoicePad
+snapshots on any strip or bus, optional `OpenMixASIO.dll` COM auto-registration
+in the Inno Setup installer, and status-bar audio device capsule layout polish.
+
 ## 0.2.6 (2026-12-01)
 
 Built-in `Voice Changer` insert plugin (`openmix://voice-changer`: AM Radio,

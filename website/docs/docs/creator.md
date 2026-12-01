@@ -32,7 +32,8 @@ app, so pick combinations it doesn't use (for example with Ctrl+Alt).
   cancels). Click a hotkey's keys to change them; **Remove** deletes it.
   A combination can only be used once.
 - Actions: mute or unmute a strip, **push to talk** on a strip (open while
-  you hold the keys, muted when you let go), play a soundboard pad, stop
+  you hold the keys, muted when you let go), recall a Voice Pad snapshot
+  (`S1`–`S4`) on any strip or bus, play a soundboard pad, stop
   all sounds, start or stop recording, save the replay, switch to a scene,
   **talkback** (while you hold the keys) and **dim** the monitor bus.
 - Keys sent by other software (macro tools, remote desktop) are ignored
