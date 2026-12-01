@@ -2,7 +2,7 @@
 
 The full roadmap lives in the repository at
 [`ROADMAP.md`](https://github.com/itzcaesar/OpenMix/blob/main/ROADMAP.md).
-This page is a summary of where OpenMix stands (as of 0.2.8) and what is still open.
+This page is a summary of where OpenMix stands (as of 0.2.9) and what is still open.
 
 **Goal:** a VoiceMeeter-class virtual mixer for Windows: low-latency
 ASIO/WASAPI I/O, VST3 plugin hosting per strip, an XY voice/pan pad,
@@ -10,16 +10,20 @@ several physical and virtual devices at once, and eventually its own
 virtual audio driver so other apps see OpenMix as a speaker and a
 microphone.
 
-## Done (through 0.2.8)
+## Done (through 0.2.9)
 
 - Strips and buses added/removed at runtime (up to 8 regular strips + pinned
   Virtual Cable strip, and up to 8 buses, A1–A4 / B1–B4); per-app routing;
   loopback capture; multi-device I/O with drift correction; parallel multi-core
   strip and bus-wave processing.
-- Built-in processing: RNNoise and DeepFilterNet 3 denoise, gate, 8-band EQ,
-  compressor, de-esser, ducking, stereo room reverb, 4x-oversampled strip
-  true-peak limiter, HPF/LPF, and stacked Voice/Color/Space/Pan/3D 7.1 Binaural
-  XY pad modules on strips and buses.
+- Built-in processing: RNNoise and DeepFilterNet 3 denoise, Pro-Suite **Gate**
+  (hysteresis, SC HPF, lookahead), **Pro-Q 4 16-band dynamic/Mid-Side EQ**
+  (slopes up to 96 dB/oct, Auto Gain, Band Solo), **6-style Compressor**
+  (including **`TTM`** 3-band upward/downward mode & `0–200%` Mix), wideband &
+  listen **De-esser**, **Ducker** (Attack/Hold/Release), **Reverb** (Brightness
+  & wet HPF), **4-style True-Peak Strip Limiter** (with 1:1 Audition), HPF/LPF,
+  header **`Simple`** toggle for classic knob layouts, and stacked
+  Voice/Color/Space/Pan/3D 7.1 Binaural XY pad modules on strips and buses.
 - Built-in **Pitch Correction** (`openmix://pitch-correction`: FFT-YIN +
   TD-PSOLA with `Mix`, humanizer, formant preserve/shift, octave-jump damping,
   and 6 presets) and **Voice Changer** (`openmix://voice-changer`: AM Radio,
@@ -66,10 +70,7 @@ microphone.
 ## Still open
 
 - **Kernel WaveRT / ACX `.sys` virtual audio driver (Phase 7):** requires Windows Driver Kit (WDK), VM + Driver Verifier testing, and EV / Microsoft Partner Center attestation signing so Discord, OBS and games can pick native Windows `OpenMix B1–B4` microphones without VB-Cable. (`OpenMixDriverABI.h`, `DriverBridge`, and user-mode `OpenMixASIO.dll` for DAWs are complete.)
-- **Release checklist (Phase 9):** troubleshooting guide and beta testing
-  on different hardware (Realtek, USB headsets, Focusrite/Behringer ASIO).
-  The troubleshooting guide is now partly covered by this site's
-  [Troubleshooting](troubleshooting.md) page.
+- **Windows Authenticode signing:** CI publishes unsigned installers until a signing certificate is configured. (Real-hardware WASAPI/ASIO beta QA and interactive UI/documentation milestones are complete.)
 
 ## Architecture target (after Phase 7)
 

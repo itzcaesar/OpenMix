@@ -16,8 +16,11 @@ them up, and send a separate mix to your headphones, the stream and the call.
 - **Inputs:** up to 8 regular strips plus a dedicated **Virtual Cable** strip. Each strip takes a
   channel of your audio interface (ASIO, WASAPI or DirectSound), any other Windows input, one
   app's audio, or everything an output device plays.
-- **Voice processing on every strip & bus:** RNNoise and DeepFilterNet 3 noise removal, gate,
-  filters, 8-band EQ, compressor, de-esser, ducking, stereo room reverb, true-peak strip limiter,
+- **Voice processing on every strip & bus:** RNNoise and DeepFilterNet 3 noise removal,
+  Pro-Suite gate, filters, 16-band Pro-Q 4 dynamic/M-S parametric EQ (with slopes up to
+  96 dB/oct), 6-style compressor (including Pro-C 3 style `TTM` 3-band upward/downward
+  compression and 0–200% Mix), wideband/listen de-esser, ducking with Hold, bright/HPF stereo
+  room reverb, true-peak strip limiter, a header **`Simple`** UI toggle for classic knob view,
   and a 5-mode voice pad (`Voice`, `Pan`, `Color`, `Space`, `3D 7.1` Binaural) on strips; EQ,
   compressor, voice pad, inserts and limiter on buses.
 - **Built-in Pitch Correction, Voice Changer & VST3 plugins** on every strip and bus: studio-grade
@@ -107,7 +110,7 @@ to `OpenMix.exe` and press F5.
 | `installer/` | Inno Setup installer and the signing script |
 | `docs/`, `website/` | Design notes, [code signing](docs/SIGNING.md), the [virtual driver plan](docs/VIRTUAL_DRIVER_PLAN.md), and the user guide source |
 
-**Releases:** push a version tag (`git tag v0.2.8`, `git push origin v0.2.8`). CI builds and
+**Releases:** push a version tag (`git tag v0.2.9`, `git push origin v0.2.9`). CI builds and
 tests the app and attaches the zip and installer to a GitHub release.
 
 ## License

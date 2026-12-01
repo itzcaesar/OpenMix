@@ -62,8 +62,10 @@ same controls.
 ## 2. Processing
 
 Eight keys in two columns (`NR`, `Gate`, `EQ`, `Comp`, `DS`, `Duck`, `Rev`,
-`Lim`), amber while on. Click a key for its settings; Space switches it on or
-off without opening the panel.
+`Lim`), amber while on. Click a key for its **Pro-Suite** panel (with presets,
+A/B compare, Undo/Redo and clickable/wheelable/type-editable parameter pills),
+or use the **`Simple`** toggle in the panel header to switch live to the classic
+compact rotary-knob view. Space switches a key on or off without opening it.
 
 - **NR** noise removal offers two choices. **RNNoise** is lightweight and
   adds about 20 ms at 48 kHz; other sample rates add about 1 ms for
@@ -73,47 +75,52 @@ off without opening the panel.
   not bundled: use **Download** in the NR panel for the verified official
   model, or **Install...** to import a local archive. OpenMix stores it in
   `%APPDATA%\OpenMix\Models`.
-- **Gate** turns the strip down while it's quiet. Set Attack (0.1–100 ms),
-  Hold (0–500 ms), and Release (10–1000 ms) to control how it opens and
-  closes around speech. **Comp** evens out loud
-  and quiet parts; its panel lets you set Threshold, Ratio, Knee, Attack
-  and Release. Knee ranges from 0 to 18 dB, Attack from 0.1 to 100 ms,
-  and Release from 10 to 1000 ms. **DS** softens harsh S sounds. **Duck**
-  lowers this strip while another strip has signal (music under your voice).
+- **Gate** turns the strip down while it's quiet, with Attack (`0.1–100 ms`),
+  Hold (`0–500 ms`), Release (`10–1000 ms`), **Hysteresis** (`0–18 dB`),
+  sidechain **HPF** (`20–500 Hz`), and lookahead (`0–10 ms`).
+- **Comp** evens out loud and quiet parts across six selectable styles
+  (**Clean**, **Classic**, **Vocal**, **Opto**, **Punch**, and Pro-C 3 style
+  **TTM / "To The Max"** 3-band upward+downward compression at `90 Hz` and
+  `2.5 kHz`), with Threshold, Ratio (`1–20:1`), Knee (`0–18 dB`), Attack, Release,
+  Auto or Manual Make-up, sidechain **HPF** (`20–300 Hz`), Lookahead (`0–10 ms`),
+  and **0–200% Mix** (extreme parallel delta above 100%).
+- **DS** softens harsh S sounds (detector `2.5–12 kHz`), with **Split**
+  high-shelf or **Wideband** attenuation plus a transient **Listen** button to
+  audition isolated sibilance.
+- **Duck** lowers this strip while another strip has signal (music under your
+  voice), with Attack (`0.1–100 ms`), **Hold** (`0–500 ms`), and Release
+  (`10–1000 ms`).
 - **Rev** adds a stereo Freeverb-derived room reverb after inserts and the
-  voice pad (so pitch correction and dynamics track your dry voice cleanly).
-  Controls: **Room** (`0–100%`), **Damping** (`0–100%`), **Pre-delay**
-  (`0–100 ms`), **Width** (`0–100%`) and **Mix** (`0–100%`).
+  voice pad (so pitch correction and dynamics track your dry voice cleanly),
+  with **Room**, **Damping**, **Pre-delay** (`0–100 ms`), **Width**, **Mix**,
+  post-tail **Brightness** (`-1..+1`), and adjustable wet **HPF** (`20–500 Hz`).
 - **Lim** is a per-strip 4x-oversampled lookahead true-peak limiter (`48`
   samples / `1 ms` @ `48 kHz` latency, compensated across strips) with
-  **Drive** (`0..24 dB`), **Ceiling** (`-24..-0.1 dBTP`) and **Release**
-  (`10..500 ms`).
-- In the **DS** panel, set the detector between 2.5 and 12 kHz to suit the
-  voice; its high-shelf cut follows just below that frequency.
-- Gate, compressor, de-esser, ducking and strip limiter show a gain-reduction
-  meter in their panel.
+  **Transparent**, **Punchy**, **Modern**, and **Dynamic** styles, **Drive**
+  (`0–24 dB`), **Ceiling** (`-24..-0.1 dBTP`), **Release** (`10–500 ms`), and a
+  1:1 gain-matched **Audition** switch.
 
 ### The EQ
 
-Eight bands, on every strip and bus: a low shelf (**LS**), six bells
-(**2** to **7**) and a high shelf (**HS**), each up to +/-15 dB.
+**Pro-Q 4 mode (default)** provides up to **16 bands** on every strip and bus
+with nine shapes (`Bell`, `Low Shelf`, `High Shelf`, `Low Cut`, `High Cut`,
+`Notch`, `Band Pass`, `Tilt Shelf`, `Flat Tilt`), cascaded slopes up to
+`96 dB/oct` Brickwall, per-band stereo placement (`Stereo`, `Left`, `Right`,
+`Mid`, `Side`), per-band **Dynamic EQ** (Auto or Manual threshold), `Clean /
+Subtle / Warm` Character modes, **Auto Gain**, Output trim, Band **Solo**, A/B
+compare, and local Undo/Redo. Click **`Simple`** in the header to switch back
+to the classic 8-band knob view at any time.
 
-- Pick a band with its key under the graph, or click its point on the
-  curve. **GAIN**, **FREQ** and **Q** then edit that band. Q is the width
-  of a bell (higher is narrower); shelves have a fixed slope, so Q is off
-  for them.
-- Drag a point on the curve to set its frequency and gain; scroll over it
-  to change its width. Double-click a point to reset that band.
-- Bands at 0 dB do nothing and cost nothing. The faint line shows what
-  the selected band alone does; the solid line is the whole EQ. While the EQ
-  popover is open on an active strip or bus, a live 2048-point post-EQ **RTA
+- Double-click the plot to add a band; drag a point to adjust frequency and gain
+  (`+/-30 dB`), scroll over a band for Q (`0.025–40`), `Ctrl+drag` vertically
+  for Dynamic Range, or `Alt+drag` to solo a band.
+- Unused bands cost zero CPU. While open, a live 2048-point pre/post-EQ **RTA
   spectrum** overlay renders behind the curve at zero cost when closed.
-- Stereo biquads run vectorized with SSE2 SIMD, and strips whose input stays
-  completely silent automatically enter a quiescent fast-path while keeping
-  their reported plugin/NR latency constant.
-- On strips the panel also holds the HPF and LPF.
-- Sessions and presets from the 3-band EQ open in bands LS, 4 and HS and
-  sound the same.
+- Stereo biquads run vectorized with SSE2 SIMD, and silent strips enter a
+  quiescent fast-path while keeping their reported plugin/NR latency constant.
+- On strips the panel also manages the pre-EQ HPF and LPF.
+- Legacy 8-band and 3-band sessions load into slots 1–8 cleanly with full
+  backward compatibility.
 
 ## 3. Insert
 
