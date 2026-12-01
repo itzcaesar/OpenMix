@@ -23,15 +23,15 @@ stands:
 | **Per-app routing**: Spotify, a game or Discord on its own strip without changing the Windows default device | 3 | Done |
 | Capture what any output device plays, no virtual cable | 3 | Done |
 | Auto-ducking (music dips when you talk), with any strip as the sidechain | 4 | Done |
-| Soundboard with hotkeys | 4 | Done (global hotkeys) |
-| Multitrack recording plus a **replay buffer** ("save the last 60 s") | 4 | Done |
-| Scenes: snapshot the whole mixer and switch with a hotkey | 6 | Done |
+| Soundboard with hotkeys | 4 | Done (global hotkeys, waveform trim/fade/pitch editor, Myinstants browser) |
+| Multitrack recording plus a **replay buffer** ("save the last 60 s") | 4 | Done (WAV + lossless FLAC, 3.8 GB WAV rollover, disk guard, wait-free replay) |
+| Scenes: snapshot the whole mixer and switch with a hotkey | 6 | Done (crossfade + per-game/app foreground auto-switching + `.openmix` Rig Bundles) |
 | Routing matrix with bus-to-bus feeds, and undo / redo of mix changes | 6 | Done |
 | Per-send levels and pre-fader sends instead of on/off bus buttons | 4 | Done |
-| Spectrum analyser and LUFS loudness per bus | 4 | Done (RMS meters and loudness normalization done) |
+| Spectrum analyser and LUFS loudness per bus | 4 | Done (live post-EQ RTA overlay, RMS meters and loudness normalization done) |
 | Latency compensation for plugin chains | 5 | Done |
 | OSC remote control | 8 | Removed (replaced by Phone / WebSocket Remote) |
-| Phone/browser remote, WebSocket API | 8 | Done (`http://<PC>:8080/`, QR, strip FX, VoicePad glide/snapshots) |
+| Phone/browser remote, WebSocket API | 8 | Done (Phone Remote 2.0, QR PIN auth, 10-slot FX drawers, 5-mode 7.1 VoicePad, Hold pads) |
 | Resizable UI with light and dark themes, channel colours and names | 8 | Done |
 
 ---

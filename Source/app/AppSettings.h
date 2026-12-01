@@ -50,6 +50,39 @@ public:
     void setWsEnabled (bool b)                { props->setValue ("wsEnabled", b); props->saveIfNeeded(); }
     int wsPort() const                        { return props->getIntValue ("wsPort", 8080); }
     void setWsPort (int p)                    { props->setValue ("wsPort", p); props->saveIfNeeded(); }
+    bool wsRequirePin() const                 { return props->getBoolValue ("wsRequirePin", false); }
+    void setWsRequirePin (bool b)             { props->setValue ("wsRequirePin", b); props->saveIfNeeded(); }
+    juce::String wsPin() const
+    {
+        auto p = props->getValue ("wsPin").retainCharacters ("0123456789");
+        if (p.length() < 4)
+        {
+            p = juce::String (juce::Random::getSystemRandom().nextInt ({ 100000, 999999 }));
+            props->setValue ("wsPin", p);
+            props->saveIfNeeded();
+        }
+        return p.substring (0, 8);
+    }
+    void setWsPin (const juce::String& pin)
+    {
+        const auto clean = pin.retainCharacters ("0123456789").substring (0, 8);
+        if (clean.length() >= 4)
+        {
+            props->setValue ("wsPin", clean);
+            props->saveIfNeeded();
+        }
+    }
+    juce::String regenerateWsPin()
+    {
+        const auto p = juce::String (juce::Random::getSystemRandom().nextInt ({ 100000, 999999 }));
+        props->setValue ("wsPin", p);
+        props->saveIfNeeded();
+        return p;
+    }
+
+    // Foreground app scene auto-switching (scenes with autoAppExe set recall when that .exe is focused).
+    bool autoSceneSwitchEnabled() const       { return props->getBoolValue ("autoSceneSwitch", true); }
+    void setAutoSceneSwitchEnabled (bool b)   { props->setValue ("autoSceneSwitch", b); props->saveIfNeeded(); }
 
     // Crash-safe plugin loading: load a plugin in a child process first, and
     // only load it in the mixer if the child survived. On by default.
@@ -62,6 +95,23 @@ public:
     bool pluginSandboxEnabled() const         { return props->getBoolValue ("pluginSandboxEnabled", false); }
     void setPluginSandboxEnabled (bool b)     { props->setValue ("pluginSandboxEnabled", b); props->saveIfNeeded(); }
 
+    // Custom plugin scan folders (semicolon-delimited FileSearchPath string).
+    // While pluginScanPathsSet is false, PluginScanner uses the OS/format defaults.
+    bool hasCustomPluginScanPaths() const     { return props->getBoolValue ("pluginScanPathsSet", false); }
+    juce::String pluginScanPathsRaw() const   { return props->getValue ("pluginScanPaths"); }
+    void setPluginScanPathsRaw (const juce::String& raw)
+    {
+        props->setValue ("pluginScanPathsSet", true);
+        props->setValue ("pluginScanPaths", raw);
+        props->saveIfNeeded();
+    }
+    void clearCustomPluginScanPaths()
+    {
+        props->removeValue ("pluginScanPathsSet");
+        props->removeValue ("pluginScanPaths");
+        props->saveIfNeeded();
+    }
+
     // Compact mode: narrower strips and buses, tighter gaps, shorter plugin rows.
     bool compactMode() const                  { return props->getBoolValue ("compactMode", false); }
     void setCompactMode (bool b)              { props->setValue ("compactMode", b); props->saveIfNeeded(); }
@@ -70,7 +120,11 @@ public:
     int recordWhat() const                    { return juce::jlimit (0, 2, props->getIntValue ("recordWhat", 0)); }
     void setRecordWhat (int w)                { props->setValue ("recordWhat", juce::jlimit (0, 2, w)); props->saveIfNeeded(); }
 
-    // WAV bit depth for recordings and replays: 16, 24 (default), or 32 (32-bit IEEE float).
+    // Recording container format: 0 = WAV (16/24-bit PCM or 32-bit float), 1 = FLAC (16/24-bit lossless).
+    int recordFormat() const                  { return juce::jlimit (0, 1, props->getIntValue ("recordFormat", 0)); }
+    void setRecordFormat (int fmt)            { props->setValue ("recordFormat", juce::jlimit (0, 1, fmt)); props->saveIfNeeded(); }
+
+    // Bit depth for recordings and replays: 16, 24 (default), or 32 (32-bit IEEE float, WAV only).
     int recordBitDepth() const
     {
         const int b = props->getIntValue ("recordBitDepth", 24);

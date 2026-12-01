@@ -4,36 +4,48 @@ OpenMix's **Phone / browser remote & WebSocket API** lets you mix from any phone
 or tablet on your local network (off by default).
 
 !!! warning
-    While enabled, anyone on your network can control the mixer, so only turn it
-    on at home or on a network you trust. **There is no password: the LAN is
-    the trust boundary.** Cross-origin browser requests from other websites are
+    Enable **Require pairing PIN** in **Settings > Phone Remote** on shared Wi-Fi
+    networks: OpenMix embeds `?pin=<6-digit PIN>` into the QR code so your phone
+    pairs in one scan while unauthorized HTTP/WebSocket clients receive `401
+    Unauthorized` (and rotating the PIN disconnects existing WebSocket sessions
+    immediately). Cross-origin browser requests from other websites are always
     refused, so an open tab cannot reach the mixer through `localhost`.
 
 ## Phone / browser UI and WebSocket API
 
 Open **Settings > Phone Remote** (`TCP port 8080` unless you change it).
-Settings displays your PC's live LAN link (`http://<LAN IP>:8080/`) with
-**Copy link** and **QR / Open...** buttons, and clicking **Web** in the bottom
-status bar opens the scannable QR code and URL switcher anytime.
+Settings displays your PC's live LAN link (`http://<LAN IP>:8080/`, including
+`?pin=...` when PIN auth is enabled) with **Copy link**, **QR / Open...**, and
+**Regenerate PIN** buttons, and clicking **Web** in the bottom status bar opens
+the scannable QR code and URL switcher anytime.
 
-The phone UI gives you tabs for:
+Phone Remote 2.0 adapts automatically to 1-column phones and 2-column tablets/landscape:
 
-- **Mixer:** live peak meters, tabular dB readouts, faders, input gain, mute,
-  solo, per-strip processing FX toggles (`NR`, `Gate`, `EQ`, `Comp`, `DS`,
-  `Duck`, `Rev`, `Lim`), and bus `Norm` / `Limit` toggles.
-- **Sends & Pad:** per-bus send switches and levels, interactive 5-mode XY
-  VoicePad (`Voice`, `Pan`, `Color`, `Space`, `3D 7.1`) for any strip or bus,
-  and **Snapshots (`S1`–`S4`)** with selectable **Glide** automation (`Instant`,
-  `0.25 s`, `0.5 s`, `1.0 s`, `2.0 s`, `4.0 s`).
-- **Soundboard:** pages `A–D`, volume, and `Stop all`.
-- **Scenes:** one-tap scene recall, plus a persistent bar for **Talk**, **Dim**,
-  **Mono**, **Record**, and **Save Replay** over WebSocket (with HTTP polling
-  fallback).
+- **Header & Transport:** live connection indicator, active **Scene** pill,
+  engine **CPU%** readout, PIN lock modal, and one-tap **Talk** (momentary hold),
+  **Dim**, **Mono**, **Record**, and **Replay** keys.
+- **Mixer:** channel tape color bars, dual RMS + Peak + Clip meters, tabular dB
+  readouts (tap readout to reset to `0.0 dB`), `-0.5 / +0.5 dB` fine nudge
+  buttons, faders, input gain, mute, solo, collapsible 10-slot strip FX drawer
+  (`HPF`, `LPF`, `NR`, `Gate`, `EQ`, `Comp`, `DS`, `Duck`, `Rev`, `Lim`), and
+  bus `EQ`, `Comp`, `Norm`, and `-1 dBTP` keys.
+- **Sends & Pad:** per-bus send switches and dB sliders, interactive 5-mode XY
+  VoicePad (`Voice`, `Pan`, `Color`, `Space`, `3D 7.1` with virtual 7.1 speaker
+  ring, corner labels and live coordinate readout) for any strip or bus, plus
+  **Snapshots (`S1`–`S4`)** with **Save** / **Clear** arming and **Glide**
+  timing (`Instant`–`4.0 s`).
+- **Soundboard:** pages `A–D`, mode badges (`1x`, `Restart`, `Loop`, `Hold` with
+  real press-and-hold touch release), live playback progress bars, volume, and
+  `Stop all`.
+- **Scenes:** active-highlighted scene cards for instant one-tap recall.
 
-The same port exposes the HTTP/WebSocket API:
+The same port exposes the HTTP/WebSocket API (pass header `X-OpenMix-Pin: <PIN>`
+or query `?pin=<PIN>` when PIN auth is enabled):
 
-- `GET /api/state`: the mixer's state as JSON (strips + `fx` flags, buses,
-  `VoicePad` state & `savedSnapshots`, soundboard, scenes, recording).
+- `GET /api/state`: the mixer's state as JSON (strips + `colour`, `rmsDb`, `fx`
+  flags, buses + `isVirtual`, `eqOn`, `compOn`, `VoicePad` state &
+  `savedSnapshots`, soundboard modes/progress, `currentScene`, `cpuPercent`,
+  recording).
 - `POST /api/command` with `{"path": "/openmix/strip/1/fader", "value": -6}`:
   execute one command.
 - `ws://<this PC>:8080/ws`: send `{"path": ..., "value": ...}`, receive
@@ -46,14 +58,14 @@ The same port exposes the HTTP/WebSocket API:
 |---|---|
 | `/openmix/strip/<n>/fader`, `/gain` | dB |
 | `/openmix/strip/<n>/mute`, `/solo`, `/mono`, `/invert` | `0` or `1` |
-| `/openmix/strip/<n>/fx/<nr\|gate\|eq\|comp\|deess\|duck\|rev\|lim>` | `0` or `1` |
+| `/openmix/strip/<n>/fx/<hpf\|lpf\|nr\|gate\|eq\|comp\|deess\|duck\|rev\|lim>` | `0` or `1` |
 | `/openmix/strip/<n>/send/<bus>` | `0` or `1` (bus name, e.g. `B1`) |
 | `/openmix/strip/<n>/sendlevel/<bus>` | dB |
 | `/openmix/strip/<n>/pad/mode`, `/x`, `/y`, `/reset` | mode `0..4`, `-1..1`, or `1` |
-| `/openmix/strip/<n>/pad/save`, `/snapshot`, `/glide` | slot `1..4`, or seconds (`0..10`) |
-| `/openmix/bus/<bus>/fader`, `/mute`, `/norm`, `/truepeak` | dB, or `0`/`1` |
-| `/openmix/bus/<bus>/pad/<mode\|x\|y\|reset\|save\|snapshot\|glide>` | same as strip pad |
+| `/openmix/strip/<n>/pad/save`, `/clear`, `/snapshot`, `/glide` | slot `1..4`, or seconds (`0..10`) |
+| `/openmix/bus/<bus>/fader`, `/mute`, `/eq`, `/comp`, `/norm`, `/truepeak` | dB, or `0`/`1` |
+| `/openmix/bus/<bus>/pad/<mode\|x\|y\|reset\|save\|clear\|snapshot\|glide>` | same as strip pad |
 | `/openmix/monitor/dim`, `/mono`, `/alt` | `0` or `1` |
 | `/openmix/talkback` | `1` talks, `0` stops |
-| `/openmix/soundboard/<n>/play`, `/soundboard/stop`, `/soundboard/volume` | `1`, or dB |
+| `/openmix/soundboard/<n>/play`, `/release`, `/soundboard/stop`, `/soundboard/volume` | `1`, or dB |
 | `/openmix/record`, `/replay/save`, `/scene/<n>` | `1`/`0`, or none |

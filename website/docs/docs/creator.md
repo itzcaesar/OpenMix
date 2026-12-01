@@ -21,6 +21,17 @@ the session. On the phone remote, `/openmix/scene/<n>` switches to scene n
 send levels glide from where they are to the scene's levels, like moving
 faders. Mutes, routing and processing still switch at once.
 
+**Auto-switch scene for active app/game** in the Scene menu lets you bind a
+scene to any running `.exe` (for example `cs2.exe` or `Spotify.exe`). While
+auto-switching is enabled, bringing that game or app into the foreground
+automatically recalls its bound scene.
+
+**Portable Rig Bundles (`.openmix`)** under **Mixer > Export / Import rig
+bundle (.openmix)...** (and **Settings > General**) package `session.xml`,
+scenes (including `autoAppExe` bindings), strip presets, global hotkeys and
+optional soundboard pad audio files into one ZIP archive; importing on another
+PC automatically extracts missing pad clips into `%APPDATA%\OpenMix\ImportedPads`.
+
 ## Global hotkeys
 
 **Settings > General > Hotkeys...** (or **Setup > Hotkeys...**, or **Hotkeys...**
@@ -48,19 +59,22 @@ app, so pick combinations it doesn't use (for example with Ctrl+Alt).
 ## Recording and replay
 
 - **Record** (Ctrl+Shift+R) writes every bus, every strip, or both, to
-  one **16-bit**, **24-bit** (default) or **32-bit IEEE float** WAV file each in
+  one **16-bit**, **24-bit** (default) or **32-bit IEEE float** WAV file—or
+  lossless **16/24-bit FLAC**—each in
   `Documents\OpenMix Recordings\<date and time>` (or a custom folder set in
   **Settings > Audio & Recording**; a second take in the same second gets its
-  own folder).
+  own folder). Long WAV recordings automatically roll over to `_part2.wav`,
+  `_part3.wav`, etc. at `~3.8 GB` before the 4 GB RIFF boundary, and OpenMix
+  warns below `1 GB` free disk space and stops cleanly below `128 MB`.
   While recording, the button shows the elapsed time. Changing the sample
   rate in Audio settings stops the recording, so the files never play back
   at the wrong speed.
 - The dots next to Record (and **Settings > Audio & Recording**) choose what to
-  record, pick the WAV bit depth, set the **replay buffer**, and choose or open
-  the recordings folder.
-- **Replay buffer:** keeps the last 30, 60 or 120 seconds of one bus in
-  memory. **Replay** (Ctrl+Shift+S) saves them as a WAV file; saving
-  twice never overwrites the first.
+  record, pick **WAV** or **FLAC** and the bit depth, set the **replay buffer**,
+  and choose or open the recordings folder.
+- **Replay buffer:** keeps the last 30, 60 or 120 seconds of one bus in a
+  wait-free ring buffer in memory. **Replay** (Ctrl+Shift+S) saves them as a
+  WAV or FLAC file without blocking audio; saving twice never overwrites the first.
 - **Best practices:** Record **both** strips and buses in **24-bit** or
   **32-bit float** WAV when you want isolated stems (processed mic, game,
   music) alongside the live bus mixes, and lock all Windows/OpenMix devices to
@@ -79,17 +93,25 @@ shows or hides it).
 - Click **Browse...** on the soundboard bar (or **View > Soundboard browser...**,
   or right-click a pad > **Browse Myinstants...**) to open the **Soundboard
   Browser**:
-    - Browse Myinstants feeds (*Trending (US)*, *Best of All Time*, *Recent*
-      and categories), search by keyword, paste a direct Myinstants/audio URL,
-      or pick the local cache feed (`%APPDATA%\OpenMix\SoundboardCache`).
-    - Preview sounds before loading them into a pad (preview plays only to
-      your hardware monitor bus—or the first active, unmuted hardware bus
+    - Use quick category pills (**Trending**, **Best**, **Memes**, **Games**,
+      **SFX**, **Anime**, **Local**) or the category dropdown, search by
+      keyword, filter the local cache live as you type, paste a direct
+      Myinstants/audio URL, or load an audio file straight from disk via
+      **Local file...**.
+    - See all 8 slots on Pages **A**–**D** at a glance in the **Target Pad &
+      Page** dock: click any tile to target/replace it (or keep **Auto next
+      empty** lit), double-click a tile to audition it, or click **Fill N empty**
+      with live progress and **Cancel** support.
+    - Preview sounds before loading them into a pad (`Space` or double-click a
+      result row previews; `Enter` loads onto the target pad; previews play only
+      to your hardware monitor bus—or the first active, unmuted hardware bus
       `A1`–`A4`—never into virtual `B` buses).
-    - Assign a sound to a chosen pad or click **Fill empty** to populate free
-      pads on the selected page.
 - Drop audio files on a pad to load it (several files fill the following
   pads), or anywhere on the bar to fill the page's empty pads.
-- Right-click a pad (or M) to load, rename, clear, or set its:
+- Right-click a pad (or M) to load, rename, clear, open **Edit trim, fade &
+  pitch...** (interactive waveform view with draggable `IN`/`OUT` trim handles,
+  `0–2000 ms` fade-in/out ramps, `-12..+12` semitone pitch/speed shift and live
+  playhead), or set its:
     - **Volume** (before the soundboard volume);
     - **Mode:** *Play once* (press again to stop, with a short fade),
       *Restart* (press again to start over), *Loop* (until pressed again)

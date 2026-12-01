@@ -32,6 +32,8 @@ public:
         std::function<void()> openRouting;
         std::function<void()> importSession;
         std::function<void()> exportSession;
+        std::function<void()> importRigBundle;
+        std::function<void()> exportRigBundle;
         std::function<void()> resetSession;
         std::function<void()> checkUpdatesNow;
         std::function<void()> openUpdater;
@@ -87,11 +89,15 @@ private:
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void updateScanText();
+    void updateScanPathsUi();
+    void confirmAndAddScanPaths (const juce::StringArray& paths);
     void updatePhoneLinkUi();
     void updateAudioSummary();
     void updateStartupSessionUi();
     void updateRecordingsFolderUi();
     void refreshReplayBuses();
+    void updateAsioDriverUi();
+    void runAsioRegsvr (bool unregister);
 
     MixerEngine& engine;
     Callbacks cb;
@@ -112,7 +118,8 @@ private:
     juce::ToggleButton confirmDestructive { "Ask for confirmation before removing a strip or bus" };
     juce::TextEditor startupSessionBox;
     juce::TextButton chooseStartupBtn { "Browse..." }, clearStartupBtn { "Use last mix" };
-    juce::TextButton importSessionBtn { "Import session..." }, exportSessionBtn { "Export session..." }, resetSessionBtn { "Reset desk..." };
+    juce::TextButton importSessionBtn { "Import XML..." }, exportSessionBtn { "Export XML..." }, resetSessionBtn { "Reset desk..." };
+    juce::TextButton importRigBtn { "Import Rig (.openmix)..." }, exportRigBtn { "Export Rig (.openmix)..." };
     std::unique_ptr<juce::FileChooser> fileChooser;
 
     // --- Tab 1: Console & UI ---
@@ -131,7 +138,11 @@ private:
     // --- Tab 2: Audio & Recording ---
     juce::TextButton audioSettingsBtn { "Audio Device Settings..." }, restartEngineBtn { "Restart Audio Engine" };
     juce::ComboBox autoRestartBox;
-    juce::ComboBox recordWhatBox, recordBitDepthBox;
+    juce::TextButton registerAsioBtn { "Register ASIO Driver" }, unregisterAsioBtn { "Unregister" };
+    juce::String asioStatusTitle, asioStatusDetail;
+    bool asioRegistered = false;
+    juce::Rectangle<int> asioStatusBox;
+    juce::ComboBox recordWhatBox, recordFormatBox, recordBitDepthBox;
     juce::TextEditor recordingsFolderBox;
     juce::TextButton browseRecFolderBtn { "Browse..." }, resetRecFolderBtn { "Default" }, openRecFolderBtn { "Open" };
     juce::ComboBox replaySecondsBox, replayBusBox;
@@ -140,17 +151,24 @@ private:
     juce::Rectangle<int> audioStatusBox;
 
     // --- Tab 3: Plugins ---
+    class ScanPathsList;
+    std::unique_ptr<ScanPathsList> scanPathsList;
+    juce::TextEditor scanPathInput;
+    juce::TextButton addScanPathBtn { "Add" }, browseScanPathBtn { "Add folder..." };
+    juce::TextButton removeScanPathBtn { "Remove" }, openScanFolderBtn { "Open folder" }, resetScanPathsBtn { "Reset defaults" };
     juce::TextButton scanButton { "Scan for new plugins" }, retryButton { "Retry skipped plugins" };
-    juce::TextButton pluginsFolderBtn { "Open VST3 folder" }, presetsFolderBtn { "Open presets folder" };
+    juce::TextButton presetsFolderBtn { "Open presets folder" };
     juce::ToggleButton pluginProbe   { "Probe plugins in a separate process before loading" };
     juce::ToggleButton pluginSandbox { "Isolate live plugin audio in worker processes (+latency)" };
     juce::Rectangle<int> scanStatusBox;
 
     // --- Tab 4: Phone Remote ---
     juce::ToggleButton wsEnabled { "Enable Phone / Browser Remote & WebSocket API" };
-    juce::TextEditor wsPort, wsUrlBox;
+    juce::ToggleButton wsRequirePin { "Require 6-digit Pairing PIN (auto-embedded in QR link)" };
+    juce::TextEditor wsPort, wsPinBox, wsUrlBox;
+    juce::TextButton regenPinButton { "New PIN" };
     juce::TextButton copyPhoneUrlButton { "Copy link" }, qrPhoneButton { "QR / Open..." };
-    juce::Rectangle<int> wsPortLabelArea;
+    juce::Rectangle<int> wsPortLabelArea, wsPinLabelArea;
 
     // --- Tab 5: Updates & About ---
     juce::ToggleButton checkUpdates { "Automatically check GitHub Releases for new versions" };

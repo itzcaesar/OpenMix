@@ -54,6 +54,7 @@ private:
         std::unique_ptr<juce::StreamingSocket> socket;
         std::mutex sendLock;
         bool isWebSocket = false;
+        juce::String authPin;
     };
 
     // Connection threads still running. Shared with the threads themselves, so the last

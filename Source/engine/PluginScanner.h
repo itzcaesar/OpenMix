@@ -24,11 +24,20 @@ public:
     int getNumToScan() const noexcept              { return numToScan.load(); }
     juce::String getCurrentPluginName() const;
 
-    // Message thread
+    // Message thread: plugin inventory & user-configurable scan directories
     juce::Array<juce::PluginDescription> getPlugins() const;   // sorted by maker, then name
     juce::StringArray getSkippedFiles() const;
     bool isBlacklisted (const juce::String& file) const;
     void blacklistFile (const juce::String& file);   // skip this file until "Retry skipped plugins"
+
+    juce::FileSearchPath getDefaultSearchPaths() const;
+    juce::FileSearchPath getSearchPaths() const;
+    bool hasCustomSearchPaths() const noexcept;
+    void setSearchPaths (const juce::FileSearchPath& paths);
+    bool addSearchPath (const juce::File& directory);
+    bool removeSearchPath (int index);
+    void resetSearchPaths();
+    static bool isPotentiallyUnsuitableScanPath (const juce::File& dir);
 
     // Crash-safe loading probe (see below): runs the plugin's own start-up in
     // a child process and returns true only if it survived. A plugin that
@@ -69,6 +78,9 @@ private:
     std::atomic<bool> retry { false };
     std::atomic<int> numDone { 0 }, numToScan { 0 };
     mutable juce::CriticalSection nameLock;
+    mutable juce::CriticalSection pathLock;
+    juce::FileSearchPath customSearchPaths;
+    bool usingCustomSearchPaths = false;
     juce::CriticalSection cacheLock;   // saveCache() from two threads
     juce::String currentName;
 };

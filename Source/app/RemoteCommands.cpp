@@ -41,6 +41,8 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
             else if (k == "duck")  strip.fx.duckOn.store (on);
             else if (k == "rev")   strip.fx.reverbOn.store (on);
             else if (k == "lim")   strip.fx.limiterOn.store (on);
+            else if (k == "hpf")   strip.setHpfEnabled (on);
+            else if (k == "lpf")   strip.setLpfEnabled (on);
             else changed = false;
         }
         else if (p[2] == "send" && p.size() >= 4)
@@ -75,6 +77,14 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
                 else
                     changed = false;
             }
+            else if (p[3] == "clear")
+            {
+                const int idx = (int) std::lround (v) - 1;
+                if (juce::isPositiveAndBelow (idx, VoicePadParams::numSnapshots))
+                    strip.pad.clearSnapshot (idx);
+                else
+                    changed = false;
+            }
             else
                 changed = false;
         }
@@ -91,6 +101,12 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
         else if (p[2] == "mute")     bus.mute.store (v > 0.5f);
         else if (p[2] == "norm")     bus.normOn.store (v > 0.5f);
         else if (p[2] == "truepeak") bus.tpLimitOn.store (v > 0.5f);
+        else if (p[2] == "fx" && p.size() >= 4)
+        {
+            if      (p[3] == "eq")   bus.fx.eqOn.store (v > 0.5f);
+            else if (p[3] == "comp") bus.fx.compOn.store (v > 0.5f);
+            else changed = false;
+        }
         else if (p[2] == "pad" && p.size() >= 4)
         {
             if (p[3] == "mode")
@@ -110,6 +126,14 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
                 const int idx = (int) std::lround (v) - 1;
                 if (juce::isPositiveAndBelow (idx, VoicePadParams::numSnapshots))
                     bus.pad.saveSnapshot (idx);
+                else
+                    changed = false;
+            }
+            else if (p[3] == "clear")
+            {
+                const int idx = (int) std::lround (v) - 1;
+                if (juce::isPositiveAndBelow (idx, VoicePadParams::numSnapshots))
+                    bus.pad.clearSnapshot (idx);
                 else
                     changed = false;
             }
@@ -139,11 +163,14 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
         {
             engine.getSoundboard().volumeDb.store (juce::jlimit (-60.0f, 12.0f, v));
         }
-        else if (p.size() >= 3 && p[2] == "play")
+        else if (p.size() >= 3 && (p[2] == "play" || p[2] == "release"))
         {
             const int pad = p[1].getIntValue() - 1;
             if (juce::isPositiveAndBelow (pad, Soundboard::numPads))
-                engine.getSoundboard().trigger (pad);
+            {
+                if (p[2] == "play") engine.getSoundboard().trigger (pad);
+                else                engine.getSoundboard().release (pad);
+            }
             else
                 changed = false;
         }
@@ -206,6 +233,7 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters)
         juce::DynamicObject::Ptr o = new juce::DynamicObject();
         o->setProperty ("index", s + 1);
         o->setProperty ("name", engine.getStripName (s));
+        o->setProperty ("colour", strip.colour);
         o->setProperty ("faderDb", (double) strip.faderDb.load());
         o->setProperty ("gainDb", (double) strip.gainDb.load());
         o->setProperty ("mute", strip.mute.load());
@@ -214,6 +242,8 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters)
         o->setProperty ("invert", strip.invertPolarity.load());
         {
             juce::DynamicObject::Ptr fx = new juce::DynamicObject();
+            fx->setProperty ("hpf",   strip.fx.hpfOn.load());
+            fx->setProperty ("lpf",   strip.fx.lpfOn.load());
             fx->setProperty ("nr",    strip.fx.denoiseOn.load());
             fx->setProperty ("gate",  strip.fx.gateOn.load());
             fx->setProperty ("eq",    strip.fx.eqOn.load());
@@ -225,7 +255,10 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters)
             o->setProperty ("fx", juce::var (fx.get()));
         }
         if (includeMeters)
+        {
             o->setProperty ("peakDb", (double) juce::Decibels::gainToDecibels (juce::jmax (strip.peakL.load(), strip.peakR.load()), -100.0f));
+            o->setProperty ("rmsDb",  (double) juce::Decibels::gainToDecibels (juce::jmax (strip.rmsL.load(),  strip.rmsR.load()),  -100.0f));
+        }
         juce::Array<juce::var> sends;
         for (int b = 0; b < kNumBuses; ++b)
         {
@@ -253,10 +286,16 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters)
         juce::DynamicObject::Ptr o = new juce::DynamicObject();
         o->setProperty ("name", juce::String (kBusNames[b]));
         o->setProperty ("displayName", engine.getBusName (b));
+        o->setProperty ("isVirtual", engine.isVirtualBus (b));
         o->setProperty ("faderDb", (double) bus.faderDb.load());
         o->setProperty ("mute", bus.mute.load());
+        o->setProperty ("eqOn", bus.fx.eqOn.load());
+        o->setProperty ("compOn", bus.fx.compOn.load());
         if (includeMeters)
+        {
             o->setProperty ("peakDb", (double) juce::Decibels::gainToDecibels (juce::jmax (bus.peakL.load(), bus.peakR.load()), -100.0f));
+            o->setProperty ("rmsDb",  (double) juce::Decibels::gainToDecibels (juce::jmax (bus.rmsL.load(),  bus.rmsR.load()),  -100.0f));
+        }
         o->setProperty ("normOn", bus.normOn.load());
         o->setProperty ("normTargetLufs", (double) bus.normTargetLufs.load());
         o->setProperty ("truePeakLimit", bus.tpLimitOn.load());
@@ -268,24 +307,34 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters)
 
     juce::Array<juce::var> pads;
     juce::Array<juce::var> padNames;
+    juce::Array<juce::var> padModes;
+    juce::Array<juce::var> padProgress;
     for (int p = 0; p < Soundboard::numPads; ++p)
     {
+        const auto info = engine.getSoundboard().getPadInfo (p);
         pads.add (engine.getSoundboard().isPlaying (p));
-        padNames.add (engine.getSoundboard().getPadInfo (p).name);
+        padNames.add (info.name);
+        padModes.add (info.mode);
+        padProgress.add ((double) engine.getSoundboard().getProgress (p));
     }
     root->setProperty ("soundboardPlaying", pads);
     root->setProperty ("soundboardNames", padNames);
+    root->setProperty ("soundboardModes", padModes);
+    root->setProperty ("soundboardProgress", padProgress);
     root->setProperty ("soundboardVolumeDb", (double) engine.getSoundboard().volumeDb.load());
 
     juce::Array<juce::var> scenes;
     for (auto& scene : engine.scenes)
         scenes.add (scene.name);
     root->setProperty ("scenes", scenes);
+    root->setProperty ("currentScene", engine.currentScene);
     root->setProperty ("recording", engine.getRecorder().isRecording());
     root->setProperty ("monitorDim", engine.monitorDim.load());
     root->setProperty ("monitorMono", engine.monitorMono.load());
     root->setProperty ("monitorAlt", engine.monitorAlt.load());
     root->setProperty ("talkback", engine.talkbackOn.load());
+    if (includeMeters)
+        root->setProperty ("cpuPercent", juce::roundToInt (engine.getCpuUsagePercent()));
 
     return juce::JSON::toString (juce::var (root.get()));
 }

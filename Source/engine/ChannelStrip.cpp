@@ -51,6 +51,7 @@ void ChannelStrip::prepare (double newSampleRate, int maxBlockSize)
     duckGain.setCurrentAndTargetValue (1.0f);
     padProcessor.prepare (sampleRate, maxBlockSize);
     inserts.prepare (sampleRate, maxBlockSize);
+    silentInputSamples = 0;
 }
 
 void ChannelStrip::release()
@@ -344,6 +345,7 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
     const bool monoSource = inL != nullptr && (inR == nullptr || inR == inL);
 
     // 1. Input gain, polarity, mono
+    float rawBlockPeak = 0.0f;
     inGain.setTargetValue (dbToGain (gainDb.load()));
     if (inL != nullptr)
     {
@@ -356,6 +358,7 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
         const auto rangeL = juce::FloatVectorOperations::findMinAndMax (inL, numSamples);
         const auto rangeR = inR == inL ? rangeL : juce::FloatVectorOperations::findMinAndMax (inR, numSamples);
         const float inPeak = juce::jmax (-rangeL.getStart(), rangeL.getEnd(), -rangeR.getStart(), rangeR.getEnd());
+        rawBlockPeak = inPeak;
         if (inPeak > inputPeak.load (std::memory_order_relaxed))
             inputPeak.store (inPeak, std::memory_order_relaxed);
 
@@ -395,7 +398,13 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
         out.clear (0, numSamples);
     }
 
-    // 2. Built-in processing
+    // 2. Built-in processing (with silent-strip quiescent fast-path after tails decay)
+    const int silentHoldSamples = juce::jmax (4096, (int) (sampleRate * 2.5));
+    if (rawBlockPeak <= 1.0e-7f)
+        silentInputSamples = juce::jmin (silentHoldSamples + 1, silentInputSamples + numSamples);
+    else
+        silentInputSamples = 0;
+
     int latency = 0;
 
     const auto denoiseModel = (omx::Denoiser::Model) juce::jlimit (0, 1, fx.denoiseModel.load());
@@ -403,6 +412,43 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
     fx.denoiseUnavailable.store (! denoiseAvailable);
     fx.denoiseLatencyMs.store ((int) std::lround (1000.0 * denoiser.getLatency (denoiseModel) / sampleRate));
     const bool denoiseOn = fx.denoiseOn.load() && denoiseAvailable;
+
+    if (silentInputSamples > silentHoldSamples
+        && inserts.getNumPlugins() == 0
+        && ! pad.gliding.load (std::memory_order_relaxed))
+    {
+        if (denoiseOn)
+            latency += denoiser.getLatency (denoiseModel);
+        if (fx.limiterOn.load())
+            latency += omx::TruePeakLimiter::latency;
+        latencySamples.store (latency, std::memory_order_relaxed);
+        fx.denoiseLoading.store (false);
+
+        hpfMix.setTargetValue (fx.hpfOn.load() ? 1.0f : 0.0f);
+        lpfMix.setTargetValue (fx.lpfOn.load() ? 1.0f : 0.0f);
+        hpfMix.skip (numSamples);
+        lpfMix.skip (numSamples);
+        duckGain.setTargetValue ((fx.duckOn.load() ? duckTarget.load() : 1.0f)
+                                 * (automix.load() ? automixTarget.load (std::memory_order_relaxed) : 1.0f));
+        duckGain.skip (numSamples);
+        muteGain.setTargetValue (mute.load() ? 0.0f : 1.0f);
+        muteGain.skip (numSamples);
+        faderGain.setTargetValue (dbToGain (faderDb.load()));
+        faderGain.skip (numSamples);
+
+        out.clear (0, numSamples);
+        preOut.clear (0, numSamples);
+        if (preMuteOut != nullptr)
+            preMuteOut->clear (0, numSamples);
+        fx.pushEqRta (L, R, numSamples);
+
+        if (automix.load (std::memory_order_relaxed))
+            automixLevel.store (0.0f, std::memory_order_relaxed);
+        sidechainLevel.store (0.0f, std::memory_order_relaxed);
+        rmsL.store (rmsMeterL.push (L, numSamples));
+        rmsR.store (rmsMeterR.push (R, numSamples));
+        return;
+    }
     if (denoiseOn != denoiseWasOn || denoiseModel != denoiseWasModel)
     {
         denoiser.reset();
@@ -451,11 +497,7 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
             if (hpfHz != lastHpfHz) { hpf.setHighPass (sampleRate, hpfHz); lastHpfHz = hpfHz; }
             if (! hpfMix.isSmoothing())
             {
-                for (int i = 0; i < numSamples; ++i)
-                {
-                    L[i] = hpf.process (L[i], 0);
-                    R[i] = hpf.process (R[i], 1);
-                }
+                hpf.processBlockStereo (L, R, numSamples);
             }
             else
             {
@@ -463,8 +505,10 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
                 {
                     const float hm = hpfMix.getNextValue();
                     const float lDry = L[i], rDry = R[i];
-                    L[i] = lDry + hm * (hpf.process (lDry, 0) - lDry);
-                    R[i] = rDry + hm * (hpf.process (rDry, 1) - rDry);
+                    float lWet = lDry, rWet = rDry;
+                    hpf.processStereo (lWet, rWet);
+                    L[i] = lDry + hm * (lWet - lDry);
+                    R[i] = rDry + hm * (rWet - rDry);
                 }
             }
         }
@@ -479,11 +523,7 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
             if (lpfHz != lastLpfHz) { lpf.setLowPass (sampleRate, lpfHz); lastLpfHz = lpfHz; }
             if (! lpfMix.isSmoothing())
             {
-                for (int i = 0; i < numSamples; ++i)
-                {
-                    L[i] = lpf.process (L[i], 0);
-                    R[i] = lpf.process (R[i], 1);
-                }
+                lpf.processBlockStereo (L, R, numSamples);
             }
             else
             {
@@ -491,8 +531,10 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
                 {
                     const float lm = lpfMix.getNextValue();
                     const float lDry = L[i], rDry = R[i];
-                    L[i] = lDry + lm * (lpf.process (lDry, 0) - lDry);
-                    R[i] = rDry + lm * (lpf.process (rDry, 1) - rDry);
+                    float lWet = lDry, rWet = rDry;
+                    lpf.processStereo (lWet, rWet);
+                    L[i] = lDry + lm * (lWet - lDry);
+                    R[i] = rDry + lm * (rWet - rDry);
                 }
             }
         }
@@ -510,6 +552,7 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
         }
         eq.process (L, R, numSamples);
     }
+    fx.pushEqRta (L, R, numSamples);
 
     if (fx.compOn.load())
     {

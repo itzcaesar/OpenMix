@@ -324,7 +324,7 @@ namespace
     //==========================================================================
     // Interactive EQ visual (RBJ biquads + draggable band nodes + overview)
 
-    class EqVisual final : public juce::Component, public juce::SettableTooltipClient
+    class EqVisual final : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
     {
     public:
         // onSelect: a band's handle was clicked or dragged (the panel's knobs follow it).
@@ -332,9 +332,18 @@ namespace
                   std::function<void (int)> onSelectBand)
             : engine (e), fx (p), showFilters (hasFilters), notifyEdit (std::move (onEdit)), onSelect (std::move (onSelectBand))
         {
+            rtaDb.fill (kRtaFloorDb);
+            fx.eqRtaActive.fetch_add (1, std::memory_order_relaxed);
             makeClickable (*this);
-            setTooltip ("Drag a band's handle to set its frequency and gain; scroll over it to change the width (Q). "
-                        "Double-click a handle to reset that band.");
+            setTooltip ("Live post-EQ RTA spectrum behind 8 draggable bands. Drag a handle for frequency and gain, "
+                        "scroll to adjust bell Q, or double-click a handle to reset.");
+            startTimerHz (25);
+        }
+
+        ~EqVisual() override
+        {
+            stopTimer();
+            fx.eqRtaActive.fetch_sub (1, std::memory_order_relaxed);
         }
 
         void setSelected (int band) { selected = band; repaint(); }
@@ -462,6 +471,38 @@ namespace
             g.saveState();
             g.reduceClipRegion (plot.toNearestInt());
 
+            // Live post-EQ RTA spectrum backdrop (-78 .. 0 dBFS mapped across the plot)
+            if (hasRtaSignal)
+            {
+                juce::Path rtaFill, rtaStroke;
+                for (int i = 0; i < kRtaPoints; ++i)
+                {
+                    const float frac = (float) i / (float) (kRtaPoints - 1);
+                    const float rx = plot.getX() + frac * plot.getWidth();
+                    const float norm = juce::jlimit (0.0f, 1.0f, (rtaDb[(size_t) i] - kRtaFloorDb) / (0.0f - kRtaFloorDb));
+                    const float ry = plot.getBottom() - norm * plot.getHeight();
+                    if (i == 0)
+                    {
+                        rtaFill.startNewSubPath (rx, plot.getBottom());
+                        rtaFill.lineTo (rx, ry);
+                        rtaStroke.startNewSubPath (rx, ry);
+                    }
+                    else
+                    {
+                        rtaFill.lineTo (rx, ry);
+                        rtaStroke.lineTo (rx, ry);
+                    }
+                }
+                rtaFill.lineTo (plot.getRight(), plot.getBottom());
+                rtaFill.closeSubPath();
+
+                const auto rtaCol = t.meterLow.interpolatedWith (t.accent, 0.28f);
+                g.setColour (rtaCol.withAlpha (t.dark ? 0.14f : 0.11f));
+                g.fillPath (rtaFill);
+                g.setColour (rtaCol.withAlpha (t.dark ? 0.44f : 0.36f));
+                g.strokePath (rtaStroke, juce::PathStrokeType (1.15f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+
             const auto curveCol = (active || hpfOn || lpfOn) ? t.accent : t.textFaint;
             g.setColour (curveCol.withAlpha (active ? 0.16f : 0.08f));
             g.fillPath (fillArea);
@@ -562,7 +603,70 @@ namespace
 
     private:
         static constexpr int kNone = -1, kHpf = 100, kLpf = 101;
+        static constexpr int kFftOrder = 11, kFftSize = 1 << kFftOrder, kRtaPoints = 96;
         static constexpr float kFMin = 20.0f, kFMax = 20000.0f, kDbMin = -16.0f, kDbMax = 16.0f;
+        static constexpr float kRtaFloorDb = -78.0f;
+
+        void timerCallback() override
+        {
+            if (fx.eqRtaRing == nullptr)
+                return;
+            const auto& ring = *fx.eqRtaRing;
+            const double sr = engine.getSampleRate() > 0.0 ? engine.getSampleRate() : 48000.0;
+            const int wp = fx.eqRtaWritePos.load (std::memory_order_acquire) & (ProcessingParams::kRtaRingSize - 1);
+            fftData.fill (0.0f);
+            float peak = 0.0f;
+            for (int i = 0; i < kFftSize; ++i)
+            {
+                const int idx = (wp - kFftSize + i + ProcessingParams::kRtaRingSize) & (ProcessingParams::kRtaRingSize - 1);
+                const float s = ring[(size_t) idx];
+                fftData[(size_t) i] = s;
+                peak = std::max (peak, std::abs (s));
+            }
+
+            if (peak < 1.0e-6f)
+            {
+                bool anyAbove = false;
+                for (auto& d : rtaDb)
+                {
+                    d = std::max (kRtaFloorDb, d - 2.6f);
+                    if (d > kRtaFloorDb + 0.2f)
+                        anyAbove = true;
+                }
+                if (hasRtaSignal || anyAbove)
+                {
+                    hasRtaSignal = anyAbove;
+                    repaint();
+                }
+                return;
+            }
+
+            rtaWindow.multiplyWithWindowingTable (fftData.data(), kFftSize);
+            rtaFft.performFrequencyOnlyForwardTransform (fftData.data());
+
+            const int numBins = kFftSize / 2;
+            const float normScale = 2.0f / (float) kFftSize;
+            for (int p = 0; p < kRtaPoints; ++p)
+            {
+                const float f0 = kFMin * std::pow (kFMax / kFMin, (float) p / (float) kRtaPoints);
+                const float f1 = kFMin * std::pow (kFMax / kFMin, (float) (p + 1) / (float) kRtaPoints);
+                const int b0 = std::clamp ((int) std::floor (f0 * (float) kFftSize / (float) sr), 1, numBins - 1);
+                const int b1 = std::clamp ((int) std::ceil  (f1 * (float) kFftSize / (float) sr), b0, numBins - 1);
+                float mag = 0.0f;
+                for (int b = b0; b <= b1; ++b)
+                    mag = std::max (mag, fftData[(size_t) b] * normScale);
+
+                // +3 dB/octave pink tilt so voice/music spectrum reads naturally across 20 Hz..20 kHz
+                const float fc = std::sqrt (f0 * f1);
+                const float tiltDb = 3.0f * std::log2 (std::max (fc, 20.0f) / 1000.0f);
+                const float target = std::clamp (juce::Decibels::gainToDecibels (mag, kRtaFloorDb) + tiltDb, kRtaFloorDb, 0.0f);
+                const float cur = rtaDb[(size_t) p];
+                rtaDb[(size_t) p] = target > cur ? (cur + 0.58f * (target - cur))
+                                                 : std::max (kRtaFloorDb, cur - 1.9f);
+            }
+            hasRtaSignal = true;
+            repaint();
+        }
 
         void select (int band)
         {
@@ -631,6 +735,11 @@ namespace
         std::function<void (int)> onSelect;
         juce::Rectangle<float> plot;
         int hovered = kNone, dragging = kNone, selected = omx::kEqLegacyMid;
+        juce::dsp::FFT rtaFft { kFftOrder };
+        juce::dsp::WindowingFunction<float> rtaWindow { (size_t) kFftSize, juce::dsp::WindowingFunction<float>::hann };
+        std::array<float, kFftSize * 2> fftData {};
+        std::array<float, kRtaPoints> rtaDb {};
+        bool hasRtaSignal = false;
     };
 
     //==========================================================================

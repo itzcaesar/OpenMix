@@ -2,7 +2,7 @@
 
 The full roadmap lives in the repository at
 [`ROADMAP.md`](https://github.com/itzcaesar/OpenMix/blob/main/ROADMAP.md).
-This page is a summary of where OpenMix stands (as of 0.2.7) and what is still open.
+This page is a summary of where OpenMix stands (as of 0.2.8) and what is still open.
 
 **Goal:** a VoiceMeeter-class virtual mixer for Windows: low-latency
 ASIO/WASAPI I/O, VST3 plugin hosting per strip, an XY voice/pan pad,
@@ -10,7 +10,7 @@ several physical and virtual devices at once, and eventually its own
 virtual audio driver so other apps see OpenMix as a speaker and a
 microphone.
 
-## Done (through 0.2.7)
+## Done (through 0.2.8)
 
 - Strips and buses added/removed at runtime (up to 8 regular strips + pinned
   Virtual Cable strip, and up to 8 buses, A1–A4 / B1–B4); per-app routing;
@@ -38,16 +38,24 @@ microphone.
   opt-in only, latency compensation, per-strip presets with plugin state.
 - RMS meters, configurable peak-hold ballistics, clickable `-1 dBTP` / `SAFE`
   limiter badges on buses, true peak & correlation analyser, loudness
-  normalisation, spectrum and LUFS per bus.
-- Multitrack 16/24/32-bit float WAV recorder with custom folder, replay buffer,
-  32-pad soundboard with Myinstants browser and local cache, scenes, global
+  normalisation, live 2048-point post-EQ RTA spectrum overlay, spectrum and LUFS per bus.
+- Real-time engine optimizations: SSE2 SIMD stereo biquads, hybrid `_mm_pause()`
+  worker spin-wait for ultra-low-latency ASIO blocks, silent-strip quiescent
+  fast-path, and 100% wait-free `Soundboard` & `ReplayBuffer` rings.
+- Multitrack 16/24/32-bit float WAV and lossless 16/24-bit FLAC recorder (with
+  custom folder, `~3.8 GB` WAV segment rollover, and `1 GB`/`128 MB` low-disk
+  guard), wait-free replay buffer, 32-pad soundboard with interactive waveform
+  trim/fade/pitch editor, Myinstants browser and local cache, per-game/app
+  foreground auto-scene switching, `.openmix` portable Rig Bundles, global
   hotkeys, in-app update downloader/installer.
-- Tabbed phone / WebSocket remote with LAN link & QR code, strip FX toggles, and
-  VoicePad snapshot glide triggers (legacy OSC/MIDI remote removed).
+- Phone Remote 2.0 & WebSocket API with QR Pairing PIN auth, responsive
+  phone/tablet dark console UI, dual RMS+peak meters, 10-slot FX drawers, 5-mode
+  7.1 VoicePad with snapshot save/clear/glide, and Hold-mode soundboard pads
+  (legacy OSC/MIDI remote removed).
 - Phase 7 shared-memory virtual audio ABI (`OpenMixDriverABI.h`), engine
   `DriverBridge` (`B1–B4` virtual buses), and user-mode `OpenMixASIO.dll` COM
-  driver built, packaged, and optionally auto-registered by the installer for
-  DAWs.
+  driver built, packaged, and registerable in one click from **Settings > Audio
+  & Recording** (or during install) for DAWs.
 - Light/dark themes, compact mode, collapsible strip and bus sections, 6-tab
   Settings window, embedded Inter + JetBrains Mono typography with Direct2D
   Smooth AA toggle, Hardware / Virtual bus groups, custom bus names, status bar

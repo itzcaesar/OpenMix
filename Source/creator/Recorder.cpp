@@ -1,22 +1,44 @@
 #include "creator/Recorder.h"
 #include "app/AppSettings.h"
 
-static std::unique_ptr<juce::AudioFormatWriter> openWav (const juce::File& file, double sampleRate)
+namespace
 {
-    file.deleteFile();
-    std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (file);
-    if (static_cast<juce::FileOutputStream*> (stream.get())->failedToOpen())
-        return {};
+    std::unique_ptr<juce::AudioFormatWriter> openAudioFile (const juce::File& file,
+                                                            double sampleRate,
+                                                            Recorder::Format fmt,
+                                                            int requestedBits)
+    {
+        file.deleteFile();
+        std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (file);
+        if (static_cast<juce::FileOutputStream*> (stream.get())->failedToOpen())
+            return {};
 
-    const int bits = AppSettings::get().recordBitDepth();
-    auto opts = juce::AudioFormatWriterOptions{}
-                    .withSampleRate (sampleRate)
-                    .withNumChannels (2)
-                    .withBitsPerSample (bits);
-    if (bits == 32)
-        opts = opts.withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
+        if (fmt == Recorder::Format::Flac)
+        {
+            const int flacBits = (requestedBits == 16) ? 16 : 24;
+            auto opts = juce::AudioFormatWriterOptions{}
+                            .withSampleRate (sampleRate)
+                            .withNumChannels (2)
+                            .withBitsPerSample (flacBits)
+                            .withQualityOptionIndex (5);
+            return juce::FlacAudioFormat().createWriterFor (stream, opts);
+        }
 
-    return juce::WavAudioFormat().createWriterFor (stream, opts);
+        const int wavBits = (requestedBits == 16 || requestedBits == 32) ? requestedBits : 24;
+        auto opts = juce::AudioFormatWriterOptions{}
+                        .withSampleRate (sampleRate)
+                        .withNumChannels (2)
+                        .withBitsPerSample (wavBits);
+        if (wavBits == 32)
+            opts = opts.withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
+
+        return juce::WavAudioFormat().createWriterFor (stream, opts);
+    }
+
+    const char* extForFormat (Recorder::Format fmt) noexcept
+    {
+        return fmt == Recorder::Format::Flac ? ".flac" : ".wav";
+    }
 }
 
 //==============================================================================
@@ -41,26 +63,20 @@ juce::File Recorder::getRecordingsFolder()
     return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("OpenMix Recordings");
 }
 
-bool Recorder::start (const std::vector<Target>& targets, double sampleRate, juce::String& error)
+bool Recorder::openPartWriters (int partNumber, juce::String& error)
 {
-    stop();
-
-    // A new folder every time: a second start in the same second must not reuse (and wipe) the last one.
-    const auto folder = getRecordingsFolder().getNonexistentChildFile (juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S"), {}, true);
-    if (! folder.createDirectory())
-    {
-        error = "Couldn't create " + folder.getFullPathName();
-        return false;
-    }
+    const juce::String suffix = partNumber > 1 ? ("_part" + juce::String (partNumber)) : juce::String();
+    const juce::String ext = extForFormat (activeFormat);
 
     std::vector<Slot> opened;
-    for (const auto& t : targets)
+    for (const auto& t : activeTargets)
     {
         if ((int) opened.size() >= maxTargets)
             break;
 
-        const auto file = folder.getChildFile (juce::File::createLegalFileName (t.name) + ".wav");
-        auto writer = openWav (file, sampleRate);
+        const auto cleanName = juce::File::createLegalFileName (t.name);
+        const auto file = lastFolder.getChildFile (cleanName + suffix + ext);
+        auto writer = openAudioFile (file, startedAtRate, activeFormat, activeBits);
         if (writer == nullptr)
         {
             error = "Couldn't write " + file.getFullPathName();
@@ -68,10 +84,12 @@ bool Recorder::start (const std::vector<Target>& targets, double sampleRate, juc
         }
 
         Slot s;
+        s.cleanStemName = cleanName;
         s.isBus = t.isBus;
         s.index = t.index;
-        // ~3 s of FIFO: plenty for a slow disk.
-        s.writer = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (writer.release(), diskThread, (int) (sampleRate * 3));
+        s.framesInPart.store (0, std::memory_order_relaxed);
+        s.writer = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (
+            writer.release(), diskThread, juce::jmax (4096, (int) (startedAtRate * 3.0)));
         opened.push_back (std::move (s));
     }
 
@@ -82,26 +100,117 @@ bool Recorder::start (const std::vector<Target>& targets, double sampleRate, juc
         return false;
     }
 
+    std::vector<Slot> previous;
     {
         const juce::ScopedLock sl (lock);
+        previous = std::move (slots);
         slots = std::move (opened);
+        currentPart = partNumber;
     }
+    previous.clear();   // flush and close previous segment outside the audio-contended lock
+    return true;
+}
+
+bool Recorder::start (const std::vector<Target>& targets, double sampleRate, juce::String& error)
+{
+    stop();
+
+    const auto rootDir = getRecordingsFolder();
+    rootDir.createDirectory();
+    const int64_t freeBytes = rootDir.getBytesFreeOnVolume();
+    if (freeBytes > 0 && freeBytes < kStopFreeBytes)
+    {
+        error = "Less than 128 MB of free disk space on " + rootDir.getFullPathName() + ".";
+        return false;
+    }
+
+    const auto folder = rootDir.getNonexistentChildFile (juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S"), {}, true);
+    if (! folder.createDirectory())
+    {
+        error = "Couldn't create " + folder.getFullPathName();
+        return false;
+    }
+
+    activeTargets = targets;
     lastFolder = folder;
+    startedAtRate = sampleRate > 0.0 ? sampleRate : 48000.0;
+    activeFormat = AppSettings::get().recordFormat() == 1 ? Format::Flac : Format::Wav;
+    activeBits = AppSettings::get().recordBitDepth();
+    warnedLowDisk = false;
+
+    if (! openPartWriters (1, error))
+        return false;
+
     startedAtMs = juce::Time::getMillisecondCounter();
-    startedAtRate = sampleRate;
-    recording = true;
+    recording.store (true, std::memory_order_release);
     return true;
 }
 
 void Recorder::stop()
 {
+    recording.store (false, std::memory_order_release);
     std::vector<Slot> old;
     {
         const juce::ScopedLock sl (lock);
         std::swap (old, slots);
     }
-    recording = false;
     old.clear();   // deleting a ThreadedWriter flushes and closes its file
+}
+
+bool Recorder::checkMaintenance (juce::String& message, bool& stoppedOut)
+{
+    message.clear();
+    stoppedOut = false;
+    if (! recording.load (std::memory_order_acquire))
+        return false;
+
+    const int64_t freeBytes = lastFolder.getBytesFreeOnVolume();
+    if (freeBytes > 0 && freeBytes < kStopFreeBytes)
+    {
+        stop();
+        stoppedOut = true;
+        message = "Recording stopped safely: less than 128 MB free on disk.";
+        return true;
+    }
+
+    bool emitted = false;
+    if (! warnedLowDisk && freeBytes > 0 && freeBytes < kWarnFreeBytes)
+    {
+        warnedLowDisk = true;
+        message = "Low disk space: under 1 GB remaining on recordings drive.";
+        emitted = true;
+    }
+
+    // Seamless WAV segment split before hitting the 32-bit RIFF ~4 GB boundary
+    if (activeFormat == Format::Wav)
+    {
+        const uint64_t maxBytes = maxWavBytesOverride > 0 ? maxWavBytesOverride : kDefaultMaxWavBytes;
+        const uint64_t bytesPerFrame = (uint64_t) (2 * (activeBits / 8));
+        uint64_t maxFramesSeen = 0;
+        {
+            const juce::ScopedLock sl (lock);
+            for (const auto& s : slots)
+                maxFramesSeen = std::max (maxFramesSeen, s.framesInPart.load (std::memory_order_relaxed));
+        }
+        if (bytesPerFrame > 0 && maxFramesSeen * bytesPerFrame >= maxBytes)
+        {
+            juce::String splitErr;
+            const int nextPart = currentPart + 1;
+            if (openPartWriters (nextPart, splitErr))
+            {
+                message = "Recording continued in part " + juce::String (nextPart) + " (4 GB WAV split).";
+                emitted = true;
+            }
+            else
+            {
+                stop();
+                stoppedOut = true;
+                message = "Recording stopped during file split: " + splitErr;
+                return true;
+            }
+        }
+    }
+    return emitted;
 }
 
 double Recorder::getElapsedSeconds() const
@@ -111,7 +220,7 @@ double Recorder::getElapsedSeconds() const
 
 void Recorder::write (bool isBus, int index, const float* left, const float* right, int numSamples) noexcept
 {
-    if (! recording.load (std::memory_order_relaxed))
+    if (! recording.load (std::memory_order_relaxed) || numSamples <= 0)
         return;
 
     const juce::ScopedTryLock sl (lock);
@@ -123,6 +232,7 @@ void Recorder::write (bool isBus, int index, const float* left, const float* rig
         {
             const float* chans[2] { left, right };
             s.writer->write (chans, numSamples);
+            s.framesInPart.fetch_add ((uint64_t) numSamples, std::memory_order_relaxed);
         }
 }
 
@@ -130,85 +240,112 @@ void Recorder::writeBus (int bus, const float* l, const float* r, int n) noexcep
 void Recorder::writeStrip (int strip, const float* l, const float* r, int n) noexcept { write (false, strip, l, r, n); }
 
 //==============================================================================
-// ReplayBuffer
+// ReplayBuffer (wait-free audio push)
 
 void ReplayBuffer::configure (double sampleRate, double newSeconds)
 {
-    const juce::ScopedLock sl (lock);
-    rate = sampleRate;
-    seconds = newSeconds;
-    writePos = filled = 0;
+    const juce::ScopedLock sl (configLock);
+    configuredSeconds = newSeconds;
 
-    if (seconds <= 0.0)
+    if (newSeconds <= 0.0 || sampleRate <= 0.0)
     {
-        enabled = false;
-        ring.setSize (2, 0);
+        enabled.store (false, std::memory_order_release);
+        activeSlot.store (-1, std::memory_order_release);
         return;
     }
 
-    ring.setSize (2, juce::jmax (1, (int) (sampleRate * seconds)));
-    ring.clear();
-    enabled = true;
+    const int cur = activeSlot.load (std::memory_order_relaxed);
+    const int next = (cur == 0) ? 1 : 0;
+    auto& slot = slots[(size_t) next];
+
+    slot.keepSamples = juce::jmax (1, (int) std::llround (sampleRate * newSeconds));
+    const int totalCap = slot.keepSamples + kGuardSamples;
+    slot.ring.setSize (2, totalCap);
+    slot.ring.clear();
+    slot.rate = sampleRate;
+    slot.totalWritten.store (0, std::memory_order_relaxed);
+
+    activeSlot.store (next, std::memory_order_release);
+    enabled.store (true, std::memory_order_release);
 }
 
 void ReplayBuffer::push (const float* left, const float* right, int numSamples) noexcept
 {
-    if (! enabled.load (std::memory_order_relaxed))
+    if (! enabled.load (std::memory_order_relaxed) || numSamples <= 0)
         return;
 
-    const juce::ScopedTryLock sl (lock);
-    if (! sl.isLocked() || ring.getNumSamples() == 0)
+    const int idx = activeSlot.load (std::memory_order_acquire);
+    if (idx < 0 || idx >= 2)
         return;
 
-    const int size = ring.getNumSamples();
+    auto& slot = slots[(size_t) idx];
+    const int cap = slot.ring.getNumSamples();
+    if (cap <= 0)
+        return;
+
+    const uint64_t wrStart = slot.totalWritten.load (std::memory_order_relaxed);
+    int writePos = (int) (wrStart % (uint64_t) cap);
     int done = 0;
     while (done < numSamples)
     {
-        const int chunk = juce::jmin (numSamples - done, size - writePos);
-        ring.copyFrom (0, writePos, left + done, chunk);
-        ring.copyFrom (1, writePos, right + done, chunk);
-        writePos = (writePos + chunk) % size;
+        const int chunk = juce::jmin (numSamples - done, cap - writePos);
+        slot.ring.copyFrom (0, writePos, left + done, chunk);
+        slot.ring.copyFrom (1, writePos, right + done, chunk);
+        writePos = (writePos + chunk) % cap;
         done += chunk;
     }
-    filled = juce::jmin (size, filled + numSamples);
+    slot.totalWritten.store (wrStart + (uint64_t) numSamples, std::memory_order_release);
 }
 
 void ReplayBuffer::save (std::function<void (juce::File, juce::String)> onDone)
 {
-    // Copy the ring in time order (a quick memcpy under the lock), write it on another thread.
     auto copy = std::make_shared<juce::AudioBuffer<float>>();
     double sr = 48000.0;
     {
-        const juce::ScopedLock sl (lock);
-        if (! enabled.load() || filled == 0)
+        const juce::ScopedLock sl (configLock);
+        const int idx = activeSlot.load (std::memory_order_acquire);
+        if (! enabled.load (std::memory_order_acquire) || idx < 0 || idx >= 2)
         {
             juce::MessageManager::callAsync ([onDone] { onDone ({}, "The replay buffer is empty or switched off."); });
             return;
         }
 
-        const int size = ring.getNumSamples();
+        const auto& slot = slots[(size_t) idx];
+        const int cap = slot.ring.getNumSamples();
+        const uint64_t wr = slot.totalWritten.load (std::memory_order_acquire);
+        const int filled = (int) std::min<uint64_t> (wr, (uint64_t) slot.keepSamples);
+        if (cap <= 0 || filled <= 0)
+        {
+            juce::MessageManager::callAsync ([onDone] { onDone ({}, "The replay buffer is empty or switched off."); });
+            return;
+        }
+
         copy->setSize (2, filled);
-        const int start = (writePos - filled + size) % size;
-        const int first = juce::jmin (filled, size - start);
+        const int endPos = (int) (wr % (uint64_t) cap);
+        const int start = (endPos - filled + cap) % cap;
+        const int first = juce::jmin (filled, cap - start);
         for (int c = 0; c < 2; ++c)
         {
-            copy->copyFrom (c, 0, ring, c, start, first);
+            copy->copyFrom (c, 0, slot.ring, c, start, first);
             if (first < filled)
-                copy->copyFrom (c, first, ring, c, 0, filled - first);
+                copy->copyFrom (c, first, slot.ring, c, 0, filled - first);
         }
-        sr = rate;
+        sr = slot.rate;
     }
 
+    const auto fmt = AppSettings::get().recordFormat() == 1 ? Recorder::Format::Flac : Recorder::Format::Wav;
+    const int bits = AppSettings::get().recordBitDepth();
     const auto folder = Recorder::getRecordingsFolder();
     folder.createDirectory();
-    const auto file = folder.getNonexistentChildFile ("Replay " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S"), ".wav", true);
-    file.create();   // claim the name now: a second save in the same second picks the next one
+    const auto file = folder.getNonexistentChildFile ("Replay " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S"),
+                                                      extForFormat (fmt), true);
+    file.create();
 
-    juce::Thread::launch ([copy, sr, file, onDone]
+    juce::Thread::launch ([copy, sr, fmt, bits, file, onDone]
     {
         file.getParentDirectory().createDirectory();
         juce::String error;
-        if (auto writer = openWav (file, sr))
+        if (auto writer = openAudioFile (file, sr, fmt, bits))
         {
             if (! writer->writeFromAudioSampleBuffer (*copy, 0, copy->getNumSamples()))
                 error = "Couldn't write " + file.getFullPathName();

@@ -14,7 +14,7 @@
     - Dark by default: OpenMix is a dark audio console, and the screenshot is dark.
     - Amber is the one accent, used where the app uses it: things that are "on" (here: the main action).
     - The coloured name plates are the app's channel colours; they appear only as plates (the motif).
-    - Inter and JetBrains Mono (with Segoe UI / Cascadia Mono fallbacks) match OpenMix 0.2.7 typography.
+    - Inter and JetBrains Mono (with Segoe UI / Cascadia Mono fallbacks) match OpenMix 0.2.8 typography.
   */
   :root {
     --window: #1d1d21;
@@ -183,9 +183,9 @@
   <div class="wrap hero">
     <h1>A mixing desk for your mic, music and calls.</h1>
     <p class="lede">OpenMix is a free, open-source audio mixer for Windows. Every source gets its own strip with noise removal, gate, EQ, compression, reverb, pitch correction and limiting, and every bus is its own mix: one for your headphones, one for the stream, one for the call.</p>
-    <p class="facts">Version 0.2.7 &middot; Windows 10 &amp; 11 (x64) &middot; GNU AGPLv3 &middot; C++20 &amp; JUCE 9</p>
+    <p class="facts">Version 0.2.8 &middot; Windows 10 &amp; 11 (x64) &middot; GNU AGPLv3 &middot; C++20 &amp; JUCE 9</p>
     <div class="actions">
-      <a class="btn primary" href="https://github.com/itzcaesar/OpenMix/releases/latest">Download OpenMix 0.2.7</a>
+      <a class="btn primary" href="https://github.com/itzcaesar/OpenMix/releases/latest">Download OpenMix 0.2.8</a>
       <a class="btn" href="docs/getting-started/">Read the setup guide</a>
       <a class="btn" href="https://github.com/itzcaesar/OpenMix/releases">All releases</a>
     </div>
@@ -274,7 +274,7 @@
   <section aria-labelledby="dsp-h">
     <div class="wrap">
       <h2 id="dsp-h">Built-in Pitch Correction &amp; Studio DSP</h2>
-      <p class="intro">New in 0.2.7: <code>3D 7.1</code> Binaural HRTF surround mode on VoicePad, system-wide global hotkeys for <code>S1&ndash;S4</code> pad snapshots, Radio/Megaphone Voice Changer, and optional installer auto-registration for <code>OpenMixASIO.dll</code>.</p>
+      <p class="intro">New in 0.2.8: FLAC multitrack recording, live post-EQ RTA spectrum, Soundboard trim/fade/pitch editor &amp; Browser 2.0, custom plugin scan folders, auto-scene app switching, <code>.openmix</code> Rig Bundles, and Phone Remote 2.0 with QR PIN auth.</p>
       <div class="dsp-grid">
         <div class="card">
           <h3>Pitch Correction &amp; Voice Changer <span class="tag">Built-in Inserts</span></h3>
@@ -302,13 +302,13 @@
 
   <section aria-labelledby="more-h">
     <div class="wrap">
-      <h2 id="more-h">Everything else inside 0.2.7</h2>
+      <h2 id="more-h">Everything else inside 0.2.8</h2>
       <dl class="more">
         <div><dt>Bus Mastering &amp; Analyser</dt><dd>EQ, compressor, Voice pad and 6 inserts on every bus, plus a click-to-open analyser with live FFT spectrum, momentary/short-term/integrated LUFS, highest true peak (<code>dBTP</code>), phase correlation meter, optional loudness normalisation (<code>-14</code>, <code>-16</code> or <code>-23 LUFS</code>), and <code>-0.3 dBFS</code> safety limiting.</dd></div>
-        <div><dt>Multitrack Recorder &amp; Replay Buffer</dt><dd>Record every bus, every strip, or both into isolated <b>16-bit</b>, <b>24-bit</b>, or <b>32-bit IEEE float WAV</b> files inside a custom recordings folder, plus a 30/60/120-second RAM replay buffer on <code>Ctrl+Shift+S</code>.</dd></div>
-        <div><dt>Soundboard &amp; Myinstants Browser</dt><dd>32 pads across 4 pages (<code>A&ndash;D</code>, keys <code>1&ndash;8</code>) supporting WAV, MP3, FLAC, Ogg, AIFF and M4A/AAC clips, per-pad volume, colour and play modes (Play once, Restart, Loop, Hold), plus a built-in Myinstants search/trending browser with local caching and hardware-only preview.</dd></div>
-        <div><dt>Scenes, Global Hotkeys &amp; 100-Step Undo</dt><dd>Snapshot mix levels, mutes, sends, processing and bus feeds as scenes with configurable fade glides (up to 5 s). Always-on low-overhead global hotkeys trigger mute, push-to-talk, talkback, dim, soundboard pads, record, replay and scene switches even while gaming fullscreen.</dd></div>
-        <div><dt>Phone Remote &amp; WebSocket API</dt><dd>Tabbed phone/browser remote over Wi-Fi with live LAN URL and scannable QR code (Mixer with strip FX toggles, Sends &amp; VoicePad snapshots/glide, Soundboard, Scenes) plus JSON + WebSocket API on port <code>8080</code>.</dd></div>
+        <div><dt>Multitrack Recorder &amp; Replay Buffer</dt><dd>Record every bus, every strip, or both into isolated <b>16/24/32-bit float WAV</b> (auto-split at <code>~3.8 GB</code>) or lossless <b>16/24-bit FLAC</b> files with low-disk protection, plus a wait-free 30/60/120-second RAM replay buffer on <code>Ctrl+Shift+S</code>.</dd></div>
+        <div><dt>Soundboard, Trim Editor &amp; Myinstants</dt><dd>32 wait-free pads across 4 pages (<code>A&ndash;D</code>, keys <code>1&ndash;8</code>) with an interactive waveform trim, fade-in/out and <code>&plusmn;12 st</code> pitch/speed editor, per-pad volume/colour/modes (Play once, Restart, Loop, Hold), and a built-in Myinstants browser.</dd></div>
+        <div><dt>Auto-Scenes, Rig Bundles &amp; Hotkeys</dt><dd>Snapshot mix levels, sends and processing as scenes with crossfades and per-game/app foreground auto-switching, pack your whole setup + pad audio into a portable <code>.openmix</code> Rig Bundle, and trigger global hotkeys fullscreen.</dd></div>
+        <div><dt>Phone Remote 2.0 &amp; QR PIN Auth</dt><dd>Responsive phone/tablet dark console over Wi-Fi with scannable QR Pairing PIN auth, dual RMS+peak meters, 10-slot FX drawers, 5-mode 7.1 VoicePad with snapshot save/clear/glide, Hold-mode pads, and WebSocket JSON API on port <code>8080</code>.</dd></div>
         <div><dt>Reliability, Tray &amp; In-App Updates</dt><dd>Background <code>session.xml</code> autosave, crash-safe plugin probing, optional separate audio worker isolation, configurable 10-second silence warning, 1000 ms per-strip camera sync delay, tray mode, safe startup, and one-click GitHub release updates.</dd></div>
       </dl>
     </div>
@@ -327,7 +327,7 @@
         <a class="guide-link" href="docs/remote/"><b>Phone remote</b><span>Phone/browser remote with QR code, strip FX pills, VoicePad snapshot glide control and HTTP/WebSocket JSON API.</span></a>
         <a class="guide-link" href="docs/interface/"><b>Interface &amp; themes</b><span>Collapsible column sections, compact mode, light/dark themes, typography, status bar chips and accessibility.</span></a>
         <a class="guide-link" href="docs/troubleshooting/"><b>Troubleshooting &amp; known limits</b><span>Fixing clock drift crackling, skipped/faulty plugins, crash recovery logs and automated test coverage.</span></a>
-        <a class="guide-link" href="docs/changelog/"><b>Changelog &amp; roadmap</b><span>Full <code>0.2.7</code> release history, comparison across builds, and progress toward the native Windows driver in Phase 7.</span></a>
+        <a class="guide-link" href="docs/changelog/"><b>Changelog &amp; roadmap</b><span>Full <code>0.2.8</code> release history, comparison across builds, and progress toward the native Windows driver in Phase 7.</span></a>
       </div>
     </div>
   </section>
@@ -338,25 +338,25 @@
       <ul class="limits">
         <li><b>No virtual driver of its own yet.</b> To feed Discord or OBS from a virtual <code>B</code> bus, point that bus at a virtual cable such as VB-Audio Virtual Cable (native multi-endpoint ACX driver is planned in Phase 7).</li>
         <li><b>Plugin editors stay in the mixer process.</b> Optional worker isolation in Settings protects audio processing (at two device callback blocks of latency and extra memory for the render copy); by default plugins run zero-latency in-process with NaN/exception auto-bypass.</li>
-        <li><b>The phone remote has no password.</b> Anyone on the same LAN can control the mixer while it is turned on, so enable it only on a trusted network (cross-origin browser requests are blocked).</li>
+        <li><b>Phone remote uses unencrypted LAN HTTP.</b> Enable the optional 6-digit <b>Pairing PIN</b> in <b>Settings &gt; Phone Remote</b> (auto-embedded in the QR code) on shared Wi-Fi, and only run the remote on networks you trust (cross-origin browser requests are always blocked).</li>
       </ul>
     </div>
   </section>
 
   <section id="download" aria-labelledby="dl-h">
     <div class="wrap">
-      <h2 id="dl-h">Download OpenMix 0.2.7</h2>
-      <p class="intro">Official installers and portable zips are published on the <a href="https://github.com/itzcaesar/OpenMix/releases/latest">GitHub Releases page</a> (current release: <code>v0.2.7</code>, Windows 10 2004 or later, 64-bit).</p>
+      <h2 id="dl-h">Download OpenMix 0.2.8</h2>
+      <p class="intro">Official installers and portable zips are published on the <a href="https://github.com/itzcaesar/OpenMix/releases/latest">GitHub Releases page</a> (current release: <code>v0.2.8</code>, Windows 10 2004 or later, 64-bit).</p>
       <div class="get">
         <div class="box">
           <h3>Official Windows release</h3>
           <ul>
-            <li><a href="https://github.com/itzcaesar/OpenMix/releases/download/v0.2.7/OpenMix-0.2.7-setup.exe"><code>OpenMix-0.2.7-setup.exe</code></a> &mdash; Inno Setup installer (desktop/startup shortcut &amp; optional ASIO driver registration).</li>
-            <li><a href="https://github.com/itzcaesar/OpenMix/releases/download/v0.2.7/OpenMix-windows-x64.zip"><code>OpenMix-windows-x64.zip</code></a> &mdash; Portable bundle (unzip and run <code>OpenMix.exe</code>).</li>
+            <li><a href="https://github.com/itzcaesar/OpenMix/releases/download/v0.2.8/OpenMix-0.2.8-setup.exe"><code>OpenMix-0.2.8-setup.exe</code></a> &mdash; Inno Setup installer (desktop/startup shortcut &amp; optional ASIO driver registration).</li>
+            <li><a href="https://github.com/itzcaesar/OpenMix/releases/download/v0.2.8/OpenMix-windows-x64.zip"><code>OpenMix-windows-x64.zip</code></a> &mdash; Portable bundle (unzip and run <code>OpenMix.exe</code>).</li>
             <li>Not code-signed yet: if Windows SmartScreen prompts, click <b>More info</b> &rarr; <b>Run anyway</b>.</li>
           </ul>
           <div class="btn-row">
-            <a class="btn primary" href="https://github.com/itzcaesar/OpenMix/releases/latest">Open Latest Release (v0.2.7)</a>
+            <a class="btn primary" href="https://github.com/itzcaesar/OpenMix/releases/latest">Open Latest Release (v0.2.8)</a>
             <a class="btn" href="https://github.com/itzcaesar/OpenMix/releases">All Releases</a>
           </div>
         </div>
@@ -378,7 +378,7 @@
     <p>OpenMix by Muhammad Caesar Rifqi. Free software under GNU AGPLv3, built on JUCE 9, RNNoise, DeepFilterNet, Inter and JetBrains Mono.</p>
     <nav aria-label="Footer">
       <a href="docs/">Wiki</a>
-      <a href="https://github.com/itzcaesar/OpenMix/releases/latest">Download (v0.2.7)</a>
+      <a href="https://github.com/itzcaesar/OpenMix/releases/latest">Download (v0.2.8)</a>
       <a href="https://github.com/itzcaesar/OpenMix/releases">Releases</a>
       <a href="https://github.com/itzcaesar/OpenMix">Source code</a>
     </nav>

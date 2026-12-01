@@ -102,6 +102,7 @@ public:
     {
         juce::String name;
         std::unique_ptr<juce::XmlElement> state;
+        juce::String autoAppExe;   // optional foreground .exe (e.g. "VALORANT-Win64-Shipping.exe") that auto-recalls this scene
     };
     std::vector<Scene> scenes;
     int currentScene = -1;
@@ -242,6 +243,8 @@ public:
 
     // Message thread diagnostics: dropouts on extra devices / app captures since start.
     int getLinkDropouts() const;
+    juce::String getDropoutBreakdown() const;
+    void resetDropoutCounters();
 
     // True when the main device takes input and output from two different Windows devices.
     // JUCE doesn't correct clock drift between those, which causes periodic crackles.

@@ -31,13 +31,17 @@ them up, and send a separate mix to your headphones, the stream and the call.
   `OpenMixASIO.dll` virtual bridge, each with EQ, compressor, 4-snapshot/glide voice pad, plugins
   and clickable `-1 dBTP` / `-0.3 dBFS` limiters. A routing matrix shows every send in one grid,
   plus mix-minus, automix, talkback and monitor controls.
-- **Creator tools:** multitrack 16/24/32-bit float WAV recorder, replay buffer, 32-pad soundboard
-  with built-in Myinstants browser and local cache, spectrum, true peak, correlation and LUFS on every bus.
-- **Collapsible desk, scenes & global hotkeys:** collapsible strip and bus sections that keep all
-  6 insert slots visible without scrolling, instant scene recall with crossfades, and global hotkeys
-  that work while a game has focus.
-- **Phone remote & updates:** a tabbed phone/browser remote with LAN link, QR code, strip FX pills
-  and VoicePad snapshot glides over WebSocket, plus in-app release updates.
+- **Creator tools:** multitrack 16/24/32-bit float WAV and lossless 16/24-bit FLAC recorder
+  (with automatic ~3.8 GB WAV segment rollover and low-disk protection), wait-free replay buffer,
+  32-pad soundboard with waveform trim/fade/pitch editor, built-in Myinstants browser and local
+  cache, live post-EQ RTA spectrum overlay, true peak, correlation and LUFS on every bus.
+- **Collapsible desk, scenes, rig bundles & global hotkeys:** collapsible strip and bus sections
+  that keep all 6 insert slots visible without scrolling, instant scene recall with crossfades and
+  per-game/app foreground auto-switching, portable single-file `.openmix` Rig Bundles, one-click
+  `OpenMixASIO.dll` registration in Settings, and global hotkeys that work while a game has focus.
+- **Phone remote 2.0 & updates:** responsive dark-console phone/tablet remote with QR PIN pairing,
+  dual RMS+peak meters, fine dB nudge, collapsible 10-slot FX drawers, 5-mode XY VoicePad with 7.1
+  ring and snapshot glides, Hold-mode soundboard pads, and in-app release updates.
 
 ## Install
 
@@ -103,7 +107,7 @@ to `OpenMix.exe` and press F5.
 | `installer/` | Inno Setup installer and the signing script |
 | `docs/`, `website/` | Design notes, [code signing](docs/SIGNING.md), the [virtual driver plan](docs/VIRTUAL_DRIVER_PLAN.md), and the user guide source |
 
-**Releases:** push a version tag (`git tag v0.2.7`, `git push origin v0.2.7`). CI builds and
+**Releases:** push a version tag (`git tag v0.2.8`, `git push origin v0.2.8`). CI builds and
 tests the app and attaches the zip and installer to a GitHub release.
 
 ## License

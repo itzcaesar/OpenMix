@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(OpenMix VERSION 0.2.7 LANGUAGES C CXX)
+project(OpenMix VERSION 0.2.8 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -191,6 +191,7 @@ add_library(OpenMixShared STATIC
     Source/app/GlobalHotkeys.cpp
     Source/app/Session.cpp
     Source/app/RemoteCommands.cpp
+    Source/app/RemoteServer.cpp
     Source/app/UpdateChecker.cpp
     Source/engine/MixerEngine.cpp
     Source/engine/ChannelStrip.cpp
@@ -209,6 +210,7 @@ add_library(OpenMixShared STATIC
     Source/dsp/PitchCorrection.cpp
     Source/ui/Fonts.cpp
     Source/ui/RoutingPanel.cpp
+    Source/ui/SoundboardBrowser.cpp
     Source/ui/Widgets.cpp
     Source/ui/OpenMixLookAndFeel.cpp)
 target_include_directories(OpenMixShared PRIVATE Source "${OPENMIX_SHARED_HEADER_DIR}")
@@ -275,7 +277,6 @@ target_sources(OpenMix PRIVATE
     # app shell
     Source/app/Main.cpp
     Source/app/MainComponent.cpp
-    Source/app/RemoteServer.cpp
 
     # plugin host (built separately in OpenMixAppTests with sandbox test macros)
     Source/engine/PluginChain.cpp
@@ -291,7 +292,6 @@ target_sources(OpenMix PRIVATE
     Source/ui/TrayIcon.cpp
     Source/ui/AnalyserPanel.cpp
     Source/ui/SoundboardPanel.cpp
-    Source/ui/SoundboardBrowser.cpp
     Source/ui/HotkeysPanel.cpp)
 
 target_include_directories(OpenMix PRIVATE Source)

@@ -105,7 +105,12 @@ Eight bands, on every strip and bus: a low shelf (**LS**), six bells
 - Drag a point on the curve to set its frequency and gain; scroll over it
   to change its width. Double-click a point to reset that band.
 - Bands at 0 dB do nothing and cost nothing. The faint line shows what
-  the selected band alone does; the solid line is the whole EQ.
+  the selected band alone does; the solid line is the whole EQ. While the EQ
+  popover is open on an active strip or bus, a live 2048-point post-EQ **RTA
+  spectrum** overlay renders behind the curve at zero cost when closed.
+- Stereo biquads run vectorized with SSE2 SIMD, and strips whose input stays
+  completely silent automatically enter a quiescent fast-path while keeping
+  their reported plugin/NR latency constant.
 - On strips the panel also holds the HPF and LPF.
 - Sessions and presets from the 3-band EQ open in bands LS, 4 and HS and
   sound the same.
