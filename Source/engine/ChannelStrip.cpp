@@ -1,5 +1,8 @@
 #include "engine/ChannelStrip.h"
 
+static_assert (VoicePadParams::numModes == omx::kPresetNumPadModes, "StripPreset pad mode count must match VoicePadParams::numModes");
+static_assert (VoicePadParams::numSnapshots == omx::kPresetNumPadSnaps, "StripPreset snapshot count must match VoicePadParams::numSnapshots");
+
 ChannelStrip::ChannelStrip()
 {
     busOn[0].store (true);   // new strips go to A1

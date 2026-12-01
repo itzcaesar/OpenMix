@@ -1,16 +1,87 @@
 #include "engine/VoicePad.h"
 #include "ui/Theme.h"
 #include "ui/Widgets.h"
+#include <cmath>
+#include <mutex>
 
 //==============================================================================
 // DSP
+
+namespace
+{
+    std::shared_ptr<juce::dsp::ConvolutionMessageQueue> sharedBinauralQueue()
+    {
+        static std::mutex mutex;
+        static std::weak_ptr<juce::dsp::ConvolutionMessageQueue> weak;
+        const std::lock_guard<std::mutex> lock (mutex);
+        auto q = weak.lock();
+        if (! q)
+        {
+            q = std::make_shared<juce::dsp::ConvolutionMessageQueue> (64);
+            weak = q;
+        }
+        return q;
+    }
+
+    // Synthesizes a compact stereo pinna + 7.1 virtual control-room early-reflection HRIR
+    // (~24 ms) for juce::dsp::Convolution so positioned sources externalize outside the head.
+    juce::AudioBuffer<float> makeBinauralStageImpulse (double sampleRate)
+    {
+        const int len = juce::jmax (64, (int) std::round (sampleRate * 0.024));
+        juce::AudioBuffer<float> ir (2, len);
+        ir.clear();
+
+        auto* irL = ir.getWritePointer (0);
+        auto* irR = ir.getWritePointer (1);
+
+        struct Tap { double ms; float gainL; float gainR; };
+        static constexpr Tap taps[] {
+            // Asymmetric pinna cavum conchae & tragus micro-diffraction
+            { 0.36,  0.34f,  0.31f },
+            { 0.71, -0.22f, -0.19f },
+            { 1.18,  0.16f,  0.18f },
+            { 1.67,  0.09f, -0.08f },
+            // Virtual 7.1 control-room early lateral/floor reflections (decorrelated L/R)
+            { 5.80,  0.14f,  0.06f },
+            { 6.45,  0.05f,  0.14f },
+            { 10.90, -0.09f, 0.04f },
+            { 11.75, 0.04f, -0.09f },
+            { 16.40, 0.06f, -0.03f },
+            { 17.60, -0.03f, 0.06f },
+            { 21.80, 0.035f, 0.025f }
+        };
+
+        for (const auto& tap : taps)
+        {
+            const int idx = (int) std::round (tap.ms * 0.001 * sampleRate);
+            if (juce::isPositiveAndBelow (idx, len))
+            {
+                irL[idx] += tap.gainL;
+                irR[idx] += tap.gainR;
+            }
+        }
+
+        // Gentle 1-pole air/surfaceHF absorption across the early room tail (~5.5 kHz)
+        const float coeff = (float) std::exp (-2.0 * juce::MathConstants<double>::pi * 5500.0 / std::max (8000.0, sampleRate));
+        float lpL = 0.0f, lpR = 0.0f;
+        const int roomStart = juce::jmin (len, (int) std::round (0.003 * sampleRate));
+        for (int i = roomStart; i < len; ++i)
+        {
+            lpL = (1.0f - coeff) * irL[i] + coeff * lpL;
+            lpR = (1.0f - coeff) * irR[i] + coeff * lpR;
+            irL[i] = lpL;
+            irR[i] = lpR;
+        }
+        return ir;
+    }
+}
 
 static float toUnitY (float y) noexcept
 {
     return juce::jlimit (0.0f, 1.0f, (y + 1.0f) * 0.5f);
 }
 
-void VoicePadProcessor::prepare (double sampleRate, int)
+void VoicePadProcessor::prepare (double sampleRate, int maxBlockSize)
 {
     fs = sampleRate;
 
@@ -62,6 +133,39 @@ void VoicePadProcessor::prepare (double sampleRate, int)
     smPanY.reset (sampleRate, 0.05);
     smPanX.setCurrentAndTargetValue (params.modeX[VoicePadParams::Pan].load());
     smPanY.setCurrentAndTargetValue (toUnitY (params.modeY[VoicePadParams::Pan].load()));
+
+    const float bx = params.modeX[VoicePadParams::Binaural].load();
+    const float by = params.modeY[VoicePadParams::Binaural].load();
+    smBinX.reset (sampleRate, 0.04);
+    smBinY.reset (sampleRate, 0.04);
+    smBinMix.reset (sampleRate, 0.04);
+    smBinX.setCurrentAndTargetValue (bx);
+    smBinY.setCurrentAndTargetValue (by);
+    smBinMix.setCurrentAndTargetValue (params.isModeActive (VoicePadParams::Binaural) ? 1.0f : 0.0f);
+    binShadowL.reset(); binShadowR.reset(); binPinnaNotch.reset(); binPinnaRim.reset();
+    lastBinLat = lastBinFbk = 99.0f;
+
+    const auto binMaxDelay = (size_t) std::max (16.0, sampleRate * 0.005);   // up to 5 ms fractional ITD line
+    binDelayBuf.assign (binMaxDelay, 0.0f);
+    binWritePos = 0;
+
+    const int convBlock = juce::jmax (64, maxBlockSize);
+    binConvBuf.setSize (4, convBlock, false, true, false);
+    if (! binConvQueue)
+        binConvQueue = sharedBinauralQueue();
+    if (! binConv)
+        binConv = std::make_unique<juce::dsp::Convolution> (*binConvQueue);
+
+    juce::dsp::ProcessSpec spec {};
+    spec.sampleRate = std::max (8000.0, sampleRate);
+    spec.maximumBlockSize = (juce::uint32) convBlock;
+    spec.numChannels = 2;
+    binConv->prepare (spec);
+    binConv->loadImpulseResponse (makeBinauralStageImpulse (spec.sampleRate),
+                                  spec.sampleRate,
+                                  juce::dsp::Convolution::Stereo::yes,
+                                  juce::dsp::Convolution::Trim::no,
+                                  juce::dsp::Convolution::Normalise::no);
 }
 
 void VoicePadProcessor::reset() noexcept
@@ -78,6 +182,12 @@ void VoicePadProcessor::reset() noexcept
     std::fill (spaceDelayL.begin(), spaceDelayL.end(), 0.0f);
     std::fill (spaceDelayR.begin(), spaceDelayR.end(), 0.0f);
     spaceWritePos = 0;
+
+    binShadowL.reset(); binShadowR.reset(); binPinnaNotch.reset(); binPinnaRim.reset();
+    std::fill (binDelayBuf.begin(), binDelayBuf.end(), 0.0f);
+    binWritePos = 0;
+    if (binConv)
+        binConv->reset();
 }
 
 void VoicePadProcessor::updateVoiceFilters (float x, float y01) noexcept
@@ -132,6 +242,29 @@ void VoicePadProcessor::updateSpaceFilter (float y01) noexcept
         return;
     lastSpaceY = y01;
     spaceDark.setHighShelf (fs, 4000.0, -8.0 * y01);
+}
+
+// Binaural 5.1/7.1: Brown-Duda spherical head shadow + front/rear pinna spectral cues.
+// lat in [-1, +1] (Left <-> Right), fbk in [-1, +1] (Rear -1 <-> Front +1).
+void VoicePadProcessor::updateBinauralFilters (float lat, float fbk) noexcept
+{
+    if (std::abs (lat - lastBinLat) < 1.0e-3f && std::abs (fbk - lastBinFbk) < 1.0e-3f)
+        return;
+    lastBinLat = lat;
+    lastBinFbk = fbk;
+
+    // Contralateral acoustic head shadow above ~1.8 kHz; slight proximal pinna lift on ipsilateral ear.
+    const double dbL = lat >= 0.0f ? -9.5 * (double) lat :  2.2 * (double) (-lat);
+    const double dbR = lat <= 0.0f ? -9.5 * (double) (-lat) : 2.2 * (double) lat;
+    binShadowL.setHighShelf (fs, 1800.0, dbL);
+    binShadowR.setHighShelf (fs, 1800.0, dbR);
+
+    // Pinna front vs rear cues (resolves front/back cone of confusion for 5.1/7.1 rear speakers):
+    // Rear hemisphere introduces the ~7.2 kHz pinna concha notch and helix rim shadow above 4.2 kHz.
+    const double rearAmt  = juce::jlimit (0.0, 1.0, (double) -fbk);
+    const double frontAmt = juce::jlimit (0.0, 1.0, (double)  fbk);
+    binPinnaNotch.setPeak      (fs, 7200.0, 2.2, -7.0 * rearAmt + 1.4 * frontAmt);
+    binPinnaRim.setHighShelf   (fs, 4200.0,      -4.5 * rearAmt + 1.6 * frontAmt);
 }
 
 void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSamples) noexcept
@@ -312,6 +445,126 @@ void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSample
         smPanX.skip (numSamples);
         smPanY.skip (numSamples);
     }
+
+    // 5. Binaural 5.1/7.1 surround positioning (Woodworth spherical-head ITD + head-shadow ILD
+    //    + front/rear pinna notch + juce::dsp::Convolution HRIR stage; transparent at home).
+    smBinX.setTargetValue (params.modeX[VoicePadParams::Binaural].load());
+    smBinY.setTargetValue (params.modeY[VoicePadParams::Binaural].load());
+    smBinMix.setTargetValue (params.isModeActive (VoicePadParams::Binaural) ? 1.0f : 0.0f);
+    if ((smBinMix.getCurrentValue() > 1.0e-5f || smBinMix.isSmoothing()) && ! binDelayBuf.empty() && numSamples > 0)
+    {
+        const int delayCap = (int) binDelayBuf.size();
+        const int maxConvSamples = binConvBuf.getNumSamples();
+
+        int offset = 0;
+        while (offset < numSamples)
+        {
+            const int chunk = maxConvSamples > 0 ? juce::jmin (numSamples - offset, maxConvSamples) : (numSamples - offset);
+            const bool canConv = (maxConvSamples >= chunk && binConvBuf.getNumChannels() >= 4);
+            float* convL   = canConv ? binConvBuf.getWritePointer (0) : nullptr;
+            float* convR   = canConv ? binConvBuf.getWritePointer (1) : nullptr;
+            float* dirEarL = canConv ? binConvBuf.getWritePointer (2) : nullptr;
+            float* dirEarR = canConv ? binConvBuf.getWritePointer (3) : nullptr;
+            float avgRadial = 0.0f;
+
+            for (int k = 0; k < chunk; ++k)
+            {
+                const int i = offset + k;
+                const float x = smBinX.getNextValue();
+                const float y = smBinY.getNextValue();
+                const float front = -y;   // y = -1 -> Front (+1), y = 0 -> Side (0), y = +1 -> Rear (-1)
+
+                const float mag = std::sqrt (x * x + front * front);
+                const float radial = juce::jmin (1.0f, mag);
+                const float invMag = mag > 1.0f ? (1.0f / mag) : 1.0f;
+                const float lat = x * invMag;
+                const float fbk = front * invMag;
+                avgRadial += radial;
+
+                if ((k & 31) == 0)
+                    updateBinauralFilters (lat, fbk);
+
+                // Mono virtual source shaped by front/rear pinna cues before splitting to ears
+                const float srcMono = 0.5f * (L[i] + R[i]);
+                const float pinnaShaped = binPinnaRim.process (binPinnaNotch.process (srcMono, 0), 0);
+                binDelayBuf[(size_t) binWritePos] = pinnaShaped;
+
+                // Woodworth-Schlosberg spherical-head ITD: tau = (a / c) * (theta + sin(theta)), a = 8.75 cm
+                const float absSin = juce::jlimit (0.0f, 1.0f, std::abs (lat));
+                const float theta = std::asin (absSin);
+                const float itdSamples = 0.0002551f * (theta + absSin) * (float) fs;
+                const float maxFrac = (float) (delayCap - 3);
+                const float dL = juce::jlimit (1.0f, maxFrac, 1.5f + (lat > 0.0f ? itdSamples : 0.0f));
+                const float dR = juce::jlimit (1.0f, maxFrac, 1.5f + (lat < 0.0f ? itdSamples : 0.0f));
+
+                auto readFrac = [&] (float delaySamp) noexcept -> float
+                {
+                    const int dInt = (int) delaySamp;
+                    const float frac = delaySamp - (float) dInt;
+                    int p0 = binWritePos - dInt;     while (p0 < 0) p0 += delayCap;
+                    int p1 = p0 - 1;                 if (p1 < 0)    p1 += delayCap;
+                    return binDelayBuf[(size_t) p0] * (1.0f - frac) + binDelayBuf[(size_t) p1] * frac;
+                };
+
+                const float rawEarL = readFrac (dL);
+                const float rawEarR = readFrac (dR);
+                if (++binWritePos >= delayCap)
+                    binWritePos = 0;
+
+                // Broadband ILD + frequency-dependent spherical head shadow + subtle stereo side retention near front
+                const float ildL = juce::Decibels::decibelsToGain (lat > 0.0f ? -4.5f * lat : 1.2f * (-lat));
+                const float ildR = juce::Decibels::decibelsToGain (lat < 0.0f ? -4.5f * (-lat) : 1.2f * lat);
+                const float sideKeep = 0.25f * (L[i] - R[i]) * (1.0f - 0.65f * absSin);
+
+                const float earL = binShadowL.process (rawEarL, 0) * ildL + sideKeep;
+                const float earR = binShadowR.process (rawEarR, 1) * ildR - sideKeep;
+
+                if (canConv)
+                {
+                    convL[k]   = earL;
+                    convR[k]   = earR;
+                    dirEarL[k] = earL;
+                    dirEarR[k] = earR;
+                }
+                else
+                {
+                    const float mix = smBinMix.getNextValue();
+                    L[i] += mix * (earL - L[i]);
+                    R[i] += mix * (earR - R[i]);
+                }
+            }
+
+            if (canConv)
+            {
+                float wetStage = 0.0f;
+                if (binConv)
+                {
+                    wetStage = 0.20f * (avgRadial / (float) chunk);
+                    juce::dsp::AudioBlock<float> fullBlock (binConvBuf);
+                    auto stereoSub = fullBlock.getSubsetChannelBlock (0, 2).getSubBlock (0, (size_t) chunk);
+                    juce::dsp::ProcessContextReplacing<float> ctx (stereoSub);
+                    binConv->process (ctx);
+                }
+
+                for (int k = 0; k < chunk; ++k)
+                {
+                    const int i = offset + k;
+                    const float outL = dirEarL[k] + wetStage * convL[k];
+                    const float outR = dirEarR[k] + wetStage * convR[k];
+                    const float mix = smBinMix.getNextValue();
+                    L[i] += mix * (outL - L[i]);
+                    R[i] += mix * (outR - R[i]);
+                }
+            }
+            offset += chunk;
+        }
+    }
+    else
+    {
+        smBinX.skip (numSamples);
+        smBinY.skip (numSamples);
+        smBinMix.skip (numSamples);
+    }
 }
 
 //==============================================================================
@@ -320,23 +573,27 @@ void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSample
 VoicePadComponent::VoicePadComponent (VoicePadParams& p, const juce::String& ownerName)
     : params (p), ownerTitle (ownerName)
 {
-    // Connected 4-tab mode selector; selected tab lights up cleanly.
-    voiceButton.setConnectedEdges (juce::Button::ConnectedOnRight);
-    panButton.setConnectedEdges   (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
-    colorButton.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
-    spaceButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
-    for (auto* b : { &voiceButton, &panButton, &colorButton, &spaceButton })
+    // Connected 5-tab mode selector; selected tab lights up cleanly.
+    voiceButton.setConnectedEdges    (juce::Button::ConnectedOnRight);
+    panButton.setConnectedEdges      (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+    colorButton.setConnectedEdges    (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+    spaceButton.setConnectedEdges    (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+    binauralButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    for (auto* b : { &voiceButton, &panButton, &colorButton, &spaceButton, &binauralButton })
     {
         makeLamp (*b, "key");
         addAndMakeVisible (b);
     }
 
-    colorButton.setTitle (ownerName + " pad mode: color");
-    spaceButton.setTitle (ownerName + " pad mode: space");
-    colorButton.setTooltip ("Color: blend between four voice characters. Warm and bright at the bottom, radio and close mic at the top.");
-    spaceButton.setTooltip ("Space: left/right places the voice, up moves it further away into a small room.");
-    colorButton.onClick = [this] { setMode (VoicePadParams::Color); };
-    spaceButton.onClick = [this] { setMode (VoicePadParams::Space); };
+    colorButton.setTitle    (ownerName + " pad mode: color");
+    spaceButton.setTitle    (ownerName + " pad mode: space");
+    binauralButton.setTitle (ownerName + " pad mode: 3D 7.1 binaural");
+    colorButton.setTooltip    ("Color: blend between four voice characters. Warm and bright at the bottom, radio and close mic at the top.");
+    spaceButton.setTooltip    ("Space: left/right places the voice, up moves it further away into a small room.");
+    binauralButton.setTooltip ("3D 7.1 (Binaural): position the sound around a 5.1/7.1 surround stage (Front, Side, Rear) using HRTF convolution, head shadow, and interaural delay.");
+    colorButton.onClick    = [this] { setMode (VoicePadParams::Color); };
+    spaceButton.onClick    = [this] { setMode (VoicePadParams::Space); };
+    binauralButton.onClick = [this] { setMode (VoicePadParams::Binaural); };
 
     voiceButton.setTitle (ownerName + " pad mode: voice");
     panButton.setTitle   (ownerName + " pad mode: pan");
@@ -357,7 +614,7 @@ VoicePadComponent::VoicePadComponent (VoicePadParams& p, const juce::String& own
 
     makeButtonVariant (resetAllButton, "subtle");
     resetAllButton.setTitle ("Reset all Voice Pad modes");
-    resetAllButton.setTooltip ("Reset Voice, Pan, Color and Space back to flat/bypass.");
+    resetAllButton.setTooltip ("Reset Voice, Pan, Color, Space and 3D 7.1 back to flat/bypass.");
     resetAllButton.onClick = [this]
     {
         const int cur = params.mode.load();
@@ -420,7 +677,16 @@ VoicePadComponent::~VoicePadComponent()
 void VoicePadComponent::timerCallback()
 {
     const bool nowGliding = params.gliding.load (std::memory_order_acquire);
-    if (nowGliding || wasGliding)
+    const float curX = params.x.load (std::memory_order_relaxed);
+    const float curY = params.y.load (std::memory_order_relaxed);
+    const int curMode = params.mode.load (std::memory_order_relaxed);
+    const int curSnap = params.activeSnapshot.load (std::memory_order_relaxed);
+    const bool extChanged = std::abs (curX - lastTimerX) > 1.0e-4f
+                         || std::abs (curY - lastTimerY) > 1.0e-4f
+                         || curMode != lastTimerMode
+                         || curSnap != lastTimerSnap;
+
+    if (nowGliding || wasGliding || extChanged)
     {
         wasGliding = nowGliding;
         refreshFromParams();
@@ -471,10 +737,16 @@ void VoicePadComponent::showSnapshotMenu (int idx)
 void VoicePadComponent::refreshFromParams()
 {
     const int m = params.mode.load();
-    voiceButton.setToggleState (m == VoicePadParams::Voice, juce::dontSendNotification);
-    panButton.setToggleState   (m == VoicePadParams::Pan,   juce::dontSendNotification);
-    colorButton.setToggleState (m == VoicePadParams::Color, juce::dontSendNotification);
-    spaceButton.setToggleState (m == VoicePadParams::Space, juce::dontSendNotification);
+    lastTimerX = params.x.load();
+    lastTimerY = params.y.load();
+    lastTimerMode = m;
+    lastTimerSnap = params.activeSnapshot.load();
+
+    voiceButton.setToggleState    (m == VoicePadParams::Voice,    juce::dontSendNotification);
+    panButton.setToggleState      (m == VoicePadParams::Pan,      juce::dontSendNotification);
+    colorButton.setToggleState    (m == VoicePadParams::Color,    juce::dontSendNotification);
+    spaceButton.setToggleState    (m == VoicePadParams::Space,    juce::dontSendNotification);
+    binauralButton.setToggleState (m == VoicePadParams::Binaural, juce::dontSendNotification);
 
     bool anyActive = false;
     for (int i = 0; i < VoicePadParams::numModes; ++i)
@@ -522,11 +794,12 @@ void VoicePadComponent::resized()
 
     auto tabs = r.removeFromTop (28);
     {
-        const int w = tabs.getWidth() / 4;
-        voiceButton.setBounds (tabs.removeFromLeft (w));
-        panButton.setBounds   (tabs.removeFromLeft (w));
-        colorButton.setBounds (tabs.removeFromLeft (w));
-        spaceButton.setBounds (tabs);
+        const int w = tabs.getWidth() / VoicePadParams::numModes;
+        voiceButton.setBounds    (tabs.removeFromLeft (w));
+        panButton.setBounds      (tabs.removeFromLeft (w));
+        colorButton.setBounds    (tabs.removeFromLeft (w));
+        spaceButton.setBounds    (tabs.removeFromLeft (w));
+        binauralButton.setBounds (tabs);
     }
     r.removeFromTop (10);
 
@@ -557,7 +830,7 @@ void VoicePadComponent::paintOverChildren (juce::Graphics& g)
     const auto& t = Theme::p();
     const int activeMode = params.mode.load();
     juce::TextButton* buttons[VoicePadParams::numModes] {
-        &voiceButton, &panButton, &colorButton, &spaceButton
+        &voiceButton, &panButton, &colorButton, &spaceButton, &binauralButton
     };
     for (int m = 0; m < VoicePadParams::numModes; ++m)
     {
@@ -600,16 +873,18 @@ std::pair<juce::String, juce::String> VoicePadComponent::readoutLabels() const
             const float y01 = (params.y.load() + 1.0f) * 0.5f;
             return { "TONE TILT", y01 <= 0.5f ? "BRIGHTNESS" : "SLAPBACK ECHO" };
         }
-        case VoicePadParams::Color: return { "PRIMARY",   "SECONDARY" };
-        case VoicePadParams::Space: return { "PLACEMENT", "ROOM DISTANCE" };
-        default:                    return { "PAN",       "STEREO WIDTH" };
+        case VoicePadParams::Color:    return { "PRIMARY",   "SECONDARY" };
+        case VoicePadParams::Space:    return { "PLACEMENT", "ROOM DISTANCE" };
+        case VoicePadParams::Binaural: return { "AZIMUTH",   "SURROUND STAGE" };
+        default:                       return { "PAN",       "STEREO WIDTH" };
     }
 }
 
 std::pair<juce::String, juce::String> VoicePadComponent::readoutValues() const
 {
     const float x = params.x.load();
-    const float y01 = (params.y.load() + 1.0f) * 0.5f;
+    const float y = params.y.load();
+    const float y01 = (y + 1.0f) * 0.5f;
     const int m = params.mode.load();
 
     if (m == VoicePadParams::Voice)
@@ -620,6 +895,31 @@ std::pair<juce::String, juce::String> VoicePadComponent::readoutValues() const
         const juce::String fx = y01 <= 0.5f ? juce::String (juce::roundToInt (y01 * 200.0f)) + "%"
                                             : juce::String (juce::roundToInt ((y01 - 0.5f) * 200.0f)) + "%";
         return { tone, fx };
+    }
+
+    if (m == VoicePadParams::Binaural)
+    {
+        const float front = -y;
+        const float mag = std::hypot (x, front);
+        if (mag < 0.08f)
+            return { "In-head", "Center (0%)" };
+
+        const float deg = std::atan2 (x, front) * (180.0f / juce::MathConstants<float>::pi);
+        const int iDeg = juce::roundToInt (deg);
+        const int absDeg = std::abs (iDeg);
+        const juce::String azText = absDeg <= 4 ? juce::String ("Center (0\xc2\xb0)")
+                                  : absDeg >= 176 ? juce::String ("Rear (180\xc2\xb0)")
+                                  : (iDeg < 0 ? "L " : "R ") + juce::String (absDeg) + "\xc2\xb0";
+
+        juce::String spk;
+        if      (absDeg <= 18)  spk = "C";
+        else if (absDeg <= 62)  spk = iDeg < 0 ? "FL" : "FR";
+        else if (absDeg <= 118) spk = iDeg < 0 ? "SL" : "SR";
+        else if (absDeg <= 165) spk = iDeg < 0 ? "RL" : "RR";
+        else                    spk = "RC";
+
+        const juce::String hemi = front > 0.25f ? "Front" : (front < -0.25f ? "Rear" : "Side");
+        return { azText, spk + " \xc2\xb7 " + hemi };
     }
 
     const int pan = juce::roundToInt (x * 100.0f);
@@ -721,6 +1021,32 @@ void VoicePadComponent::paint (juce::Graphics& g)
         g.drawText ("CLOSE MIC", marginBox, juce::Justification::topRight);
         g.drawText ("WARM",      marginBox, juce::Justification::bottomLeft);
         g.drawText ("BRIGHT",    marginBox, juce::Justification::bottomRight);
+    }
+    else if (padMode == VoicePadParams::Binaural)
+    {
+        // Subtle 7.1 surround ring + virtual speaker nodes inside the travel box
+        const float ringR = juce::jmin (inner.getWidth(), inner.getHeight()) * 0.46f;
+        const float cx = inner.getCentreX(), cy = inner.getCentreY();
+        g.setColour (t.line.withAlpha (0.42f));
+        g.drawEllipse (cx - ringR, cy - ringR, ringR * 2.0f, ringR * 2.0f, 1.0f);
+        g.drawEllipse (cx - 4.0f, cy - 4.0f, 8.0f, 8.0f, 1.0f);   // listener head origin
+
+        static constexpr float kAnglesDeg[7] { 0.0f, -30.0f, 30.0f, -90.0f, 90.0f, -145.0f, 145.0f };
+        g.setColour (t.controlEdge.withAlpha (0.65f));
+        for (float deg : kAnglesDeg)
+        {
+            const float rad = deg * (juce::MathConstants<float>::pi / 180.0f);
+            const float sx = cx + std::sin (rad) * ringR;
+            const float sy = cy + std::cos (rad) * ringR;   // 0 deg = Front (bottom)
+            g.fillEllipse (sx - 2.3f, sy - 2.3f, 4.6f, 4.6f);
+        }
+
+        g.setColour (t.textFaint);
+        g.drawText ("REAR L",   marginBox, juce::Justification::topLeft);
+        g.drawText ("REAR 180\xc2\xb0", marginBox, juce::Justification::centredTop);
+        g.drawText ("REAR R",   marginBox, juce::Justification::topRight);
+        g.drawText ("FRONT L",  marginBox, juce::Justification::bottomLeft);
+        g.drawText ("FRONT R",  marginBox, juce::Justification::bottomRight);
     }
     else
     {

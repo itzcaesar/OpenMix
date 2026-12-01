@@ -737,6 +737,7 @@ select{background:#252933;color:var(--text);border:1px solid #394050;border-radi
         <button id="m1" onclick="setPadMode(1)">Pan</button>
         <button id="m2" onclick="setPadMode(2)">Color</button>
         <button id="m3" onclick="setPadMode(3)">Space</button>
+        <button id="m4" onclick="setPadMode(4)">3D 7.1</button>
       </div>
       <div id="xyPad" class="xy"><div id="xyPuck" class="puck" style="left:50%;top:100%"></div></div>
       <div class="srow" style="margin-top:10px;justify-content:space-between">
@@ -951,8 +952,9 @@ function renderPadView(){
   }else{sb.style.display='none';}
   if(cur&&cur.obj.pad){
     const p=cur.obj.pad;
-    for(let m=0;m<4;m++){
+    for(let m=0;m<5;m++){
       const mb=document.getElementById('m'+m);
+      if(!mb)continue;
       mb.classList.toggle('on',p.mode===m);
       mb.classList.toggle('has',!!(p.activeModes&&p.activeModes[m]));
     }

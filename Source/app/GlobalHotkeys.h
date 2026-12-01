@@ -17,16 +17,38 @@ class GlobalHotkeys
 public:
     enum class Action : int
     {
-        ToggleMute = 0,   // index = strip
-        PushToTalk,       // index = strip: unmuted while held, muted when released
-        PlayPad,          // index = soundboard pad
+        ToggleMute = 0,     // index = strip
+        PushToTalk,         // index = strip: unmuted while held, muted when released
+        PlayPad,            // index = soundboard pad
         StopSounds,
         ToggleRecord,
         SaveReplay,
-        RecallScene,      // index = scene
-        Talkback,         // talkback on while held
-        ToggleDim         // dim the monitor bus on/off
+        RecallScene,        // index = scene
+        Talkback,           // talkback on while held
+        ToggleDim,          // dim the monitor bus on/off
+        RecallPadSnapshot   // index = encodeStripPadSnapshot / encodeBusPadSnapshot (S1..S4)
     };
+
+    static constexpr int kPadSnapBusOffset = 1000;
+    static constexpr int encodeStripPadSnapshot (int strip, int snap) noexcept { return strip * 4 + snap; }
+    static constexpr int encodeBusPadSnapshot   (int bus,   int snap) noexcept { return kPadSnapBusOffset + bus * 4 + snap; }
+    static constexpr void decodePadSnapshot (int encoded, bool& isBus, int& targetIndex, int& snap) noexcept
+    {
+        if (encoded >= kPadSnapBusOffset)
+        {
+            isBus = true;
+            const int v = encoded - kPadSnapBusOffset;
+            targetIndex = v / 4;
+            snap = v % 4;
+        }
+        else
+        {
+            isBus = false;
+            const int v = encoded < 0 ? 0 : encoded;
+            targetIndex = v / 4;
+            snap = v % 4;
+        }
+    }
 
     struct Keys
     {
@@ -65,7 +87,8 @@ public:
 
     static juce::String describe (const Keys&);
     static juce::String describeAction (Action, int index, const juce::StringArray& stripNames,
-                                        const juce::StringArray& sceneNames);
+                                        const juce::StringArray& sceneNames,
+                                        const juce::StringArray& busNames = {});
 
     // Hook entry point (internal, hook thread).
     bool handleKey (int vk, bool down);

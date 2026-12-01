@@ -21,9 +21,10 @@ The phone UI gives you tabs for:
 - **Mixer:** live peak meters, tabular dB readouts, faders, input gain, mute,
   solo, per-strip processing FX toggles (`NR`, `Gate`, `EQ`, `Comp`, `DS`,
   `Duck`, `Rev`, `Lim`), and bus `Norm` / `Limit` toggles.
-- **Sends & Pad:** per-bus send switches and levels, interactive XY VoicePad
-  for any strip or bus, and **Snapshots (`S1`–`S4`)** with selectable **Glide**
-  automation (`Instant`, `0.25 s`, `0.5 s`, `1.0 s`, `2.0 s`, `4.0 s`).
+- **Sends & Pad:** per-bus send switches and levels, interactive 5-mode XY
+  VoicePad (`Voice`, `Pan`, `Color`, `Space`, `3D 7.1`) for any strip or bus,
+  and **Snapshots (`S1`–`S4`)** with selectable **Glide** automation (`Instant`,
+  `0.25 s`, `0.5 s`, `1.0 s`, `2.0 s`, `4.0 s`).
 - **Soundboard:** pages `A–D`, volume, and `Stop all`.
 - **Scenes:** one-tap scene recall, plus a persistent bar for **Talk**, **Dim**,
   **Mono**, **Record**, and **Save Replay** over WebSocket (with HTTP polling
@@ -48,7 +49,7 @@ The same port exposes the HTTP/WebSocket API:
 | `/openmix/strip/<n>/fx/<nr\|gate\|eq\|comp\|deess\|duck\|rev\|lim>` | `0` or `1` |
 | `/openmix/strip/<n>/send/<bus>` | `0` or `1` (bus name, e.g. `B1`) |
 | `/openmix/strip/<n>/sendlevel/<bus>` | dB |
-| `/openmix/strip/<n>/pad/mode`, `/x`, `/y`, `/reset` | mode `0..3`, `-1..1`, or `1` |
+| `/openmix/strip/<n>/pad/mode`, `/x`, `/y`, `/reset` | mode `0..4`, `-1..1`, or `1` |
 | `/openmix/strip/<n>/pad/save`, `/snapshot`, `/glide` | slot `1..4`, or seconds (`0..10`) |
 | `/openmix/bus/<bus>/fader`, `/mute`, `/norm`, `/truepeak` | dB, or `0`/`1` |
 | `/openmix/bus/<bus>/pad/<mode\|x\|y\|reset\|save\|snapshot\|glide>` | same as strip pad |

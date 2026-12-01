@@ -390,7 +390,8 @@ int StatusDisplay::idealWidth (int maxWidth) const
 
     if (! audio.active)
     {
-        const int w = 34 + textWidthPx (nameFont, juce::String::fromUTF8 ("No audio device \xc2\xb7 Setup..."));
+        const auto label = juce::String::fromUTF8 ("No audio device \xc2\xb7 Setup");
+        const int w = 42 + textWidthPx (nameFont, label);
         return juce::jmin (maxWidth, juce::jmax (170, w));
     }
 
@@ -398,7 +399,7 @@ int StatusDisplay::idealWidth (int maxWidth) const
     if (audio.driverBadge.isNotEmpty())
         w += textWidthPx (badgeFont, audio.driverBadge) + 14 + 8;
 
-    const int devW = juce::jmin (250, textWidthPx (nameFont, audio.deviceName));
+    const int devW = juce::jmin (340, textWidthPx (nameFont, audio.deviceName) + 6);
     w += devW;
 
     if (audio.rateAndBuf.isNotEmpty())
@@ -441,12 +442,14 @@ void StatusDisplay::paintButton (juce::Graphics& g, bool highlighted, bool down)
 
     if (! audio.active)
     {
+        const auto label = juce::String::fromUTF8 ("No audio device \xc2\xb7 Setup");
+        const int naturalW = textWidthPx (nameFont, label);
         g.setColour (t.meterMid);
         g.fillEllipse (area.removeFromLeft (9).withSizeKeepingCentre (6, 6).toFloat());
         area.removeFromLeft (7);
         g.setFont (nameFont);
         g.setColour (t.text);
-        g.drawText (juce::String::fromUTF8 ("No audio device \xc2\xb7 Setup..."), area, juce::Justification::centredLeft, true);
+        g.drawText (label, area, juce::Justification::centredLeft, area.getWidth() < naturalW);
         return;
     }
 
@@ -2759,6 +2762,27 @@ void MainComponent::handleHotkey (const GlobalHotkeys::Binding& b, bool down)
             if (! down) return;
             engine.monitorDim.store (! engine.monitorDim.load());
             break;
+
+        case A::RecallPadSnapshot:
+        {
+            if (! down) return;
+            bool isBus = false;
+            int idx = 0, snap = 0;
+            GlobalHotkeys::decodePadSnapshot (b.index, isBus, idx, snap);
+            if (! juce::isPositiveAndBelow (snap, VoicePadParams::numSnapshots))
+                return;
+            if (isBus)
+            {
+                if (juce::isPositiveAndBelow (idx, kNumBuses) && engine.getBus (idx).active.load())
+                    engine.getBus (idx).pad.triggerSnapshot (snap);
+            }
+            else
+            {
+                if (juce::isPositiveAndBelow (idx, kNumStrips) && engine.getStrip (idx).active.load())
+                    engine.getStrip (idx).pad.triggerSnapshot (snap);
+            }
+            break;
+        }
     }
 
     engine.externalChanges.fetch_add (1);   // mute changes show on the strip
@@ -3225,7 +3249,17 @@ void MainComponent::showHotkeys()
     for (int s = 0; s < kNumStrips; ++s)
         if (engine.getStrip (s).active.load())
             active.add (s);
-    auto* panel = new HotkeysPanel (hotkeys, stripNames(), active, sceneNames());
+
+    juce::StringArray bNames;
+    for (int b = 0; b < kNumBuses; ++b)
+        bNames.add (engine.getBusName (b));
+
+    juce::Array<int> activeBuses;
+    for (int b : engine.getBusDisplayOrder())
+        if (engine.getBus (b).active.load())
+            activeBuses.add (b);
+
+    auto* panel = new HotkeysPanel (hotkeys, stripNames(), active, sceneNames(), bNames, activeBuses);
 
     juce::DialogWindow::LaunchOptions o;
     o.content.setOwned (panel);

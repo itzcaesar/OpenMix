@@ -275,7 +275,7 @@ void BusView::updateKeys()
         padActive = bus.pad.isModeActive (m);
     padButton.setToggleState (padActive, juce::dontSendNotification);
     padButton.setTitle ("Bus " + name + " voice pad" + (padActive ? ", active" : ""));
-    padButton.setTooltip ("Voice pad on " + name + ": tone and echo, pan, colour and space on one XY pad.");
+    padButton.setTooltip ("Voice pad on " + name + ": tone and echo, pan, colour, space and 3D 7.1 binaural on one XY pad.");
 }
 
 void BusView::openVoicePad()

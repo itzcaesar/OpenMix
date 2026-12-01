@@ -134,8 +134,8 @@ Built-in so the basics work without third-party plugins:
 
 - [x] **Color mode**: X/Y blend between 4 corner EQ presets (Warm, Bright, Radio, Close)
 - [x] **Space mode** (stereo): pan + distance with early reflections
-- [ ] Surround 5.1/7.1 positioning, binaural (HRTF convolution with `juce::dsp::Convolution`)
-- [x] **Snapshots (`S1–S4`) + Pad automation**: store and recall all 4 XY modes with smooth audio-thread glide (`Instant`–`4.0 s`); phone/WebSocket triggers included (global hotkey / surround triggers remain open)
+- [x] **Binaural 5.1/7.1 surround positioning (`3D 7.1` mode)**: virtual 7.1 speaker stage with Woodworth spherical-head ITD, head-shadow ILD, front/rear pinna concha filtering, and HRTF early-stage convolution (`juce::dsp::Convolution`)
+- [x] **Snapshots (`S1–S4`) + Pad automation**: store and recall all 5 XY modes with smooth audio-thread glide (`Instant`–`4.0 s`), global desktop hotkeys (`RecallPadSnapshot`), and phone/WebSocket triggers
 
 ## Phase 7 - Own virtual audio driver  *(~1-2 months, kernel work)*
 
@@ -190,7 +190,7 @@ drivers per bus. Full architecture and engineering checklist:
 - [x] Desk UI: narrow identical columns with collapsible labelled sections on strips (Input / Processing / Insert / Sends) and buses (Output / Processing / Insert / Analyser / Limiter / Loudness); gain, HPF, LPF and send-level knobs, Ø/MONO keys, dynamic per-column fader bay fitting all 6 insert slots with an aligned coloured name plate
 - [x] Bus groups: Hardware (A1-A4) and Virtual (B1-B4) with group labels and a divider; custom bus names (group stays slot-based); "+ Bus" asks for the group, then an optional name
 - [x] Limiter gain-reduction meter per bus; MON key for the monitor bus
-- [x] Bottom status bar: LIVE/OFFLINE pill, engine CPU%, scan/recording/locked badges, clickable OSC/Web/MIDI service chips, right-aligned audio device capsule
+- [x] Bottom status bar: LIVE/OFFLINE pill, engine CPU%, scan/recording/locked badges, clickable Web Remote service chip, right-aligned audio device capsule
 - [x] Crash handler + log file; "safe mode" start that skips plugins
 - [x] Installer (Inno Setup, built by CI for tags); app and installer signed by CI once a certificate is added (docs/SIGNING.md). Driver signing still open
 - [x] Update check (opt-in, GitHub releases)

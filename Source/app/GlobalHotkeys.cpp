@@ -243,7 +243,8 @@ juce::String GlobalHotkeys::describe (const Keys& k)
 }
 
 juce::String GlobalHotkeys::describeAction (Action a, int index, const juce::StringArray& stripNames,
-                                            const juce::StringArray& sceneNames)
+                                            const juce::StringArray& sceneNames,
+                                            const juce::StringArray& busNames)
 {
     auto strip = [&] { return juce::isPositiveAndBelow (index, stripNames.size()) ? stripNames[index] : "Input " + juce::String (index + 1); };
     switch (a)
@@ -259,6 +260,26 @@ juce::String GlobalHotkeys::describeAction (Action a, int index, const juce::Str
                                                                        : juce::String ("Recall scene (deleted)");
         case Action::Talkback:     return "Talkback (while held)";
         case Action::ToggleDim:    return "Dim the monitor bus";
+        case Action::RecallPadSnapshot:
+        {
+            static constexpr const char* kFallbackBus[8] { "A1", "A2", "A3", "B1", "B2", "B3", "A4", "B4" };
+            bool isBus = false;
+            int target = 0, snap = 0;
+            decodePadSnapshot (index, isBus, target, snap);
+            const juce::String sLabel = "S" + juce::String (juce::jlimit (0, 3, snap) + 1);
+            if (isBus)
+            {
+                const juce::String bName = juce::isPositiveAndBelow (target, busNames.size())
+                                         ? busNames[target]
+                                         : (juce::isPositiveAndBelow (target, 8) ? juce::String (kFallbackBus[target])
+                                                                                 : "Bus " + juce::String (target + 1));
+                return "Recall Voice Pad " + sLabel + " on " + bName;
+            }
+            const juce::String stName = juce::isPositiveAndBelow (target, stripNames.size())
+                                      ? stripNames[target]
+                                      : "Input " + juce::String (target + 1);
+            return "Recall Voice Pad " + sLabel + " on " + stName;
+        }
     }
     return {};
 }
@@ -278,7 +299,7 @@ void GlobalHotkeys::load()
             b.keys.shift = e->getBoolAttribute ("shift");
             b.keys.alt = e->getBoolAttribute ("alt");
             b.keys.win = e->getBoolAttribute ("win");
-            b.action = (Action) juce::jlimit (0, (int) Action::ToggleDim, e->getIntAttribute ("action"));
+            b.action = (Action) juce::jlimit (0, (int) Action::RecallPadSnapshot, e->getIntAttribute ("action"));
             b.index = e->getIntAttribute ("index");
             if (b.keys.isValid())
                 loaded.push_back (b);

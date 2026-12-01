@@ -4,6 +4,34 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.7] - 2026-12-01
+
+### Added
+
+- **`3D 7.1` Binaural surround mode on `VoicePad` (`VoicePadParams::Binaural`):**
+  fifth persistent module in the `324x420` XY pad on every strip and bus (and on
+  Phone / WebSocket Remote). Places sources continuously around a 5.1/7.1 virtual
+  surround stage (`Front L/C/R`, `Side L/R`, `Rear L/180°/R`) using Woodworth
+  fractional spherical-head ITD, Brown-Duda head-shadow ILD, front/rear pinna
+  concha filtering (`7.2 kHz` rear notch + helix rim shelf), and early-stage
+  binaural HRTF convolution via `juce::dsp::Convolution`, remaining completely
+  transparent at home `(0, -1)`.
+- **Global hotkeys for `VoicePad` snapshots (`S1–S4`):** added
+  `GlobalHotkeys::Action::RecallPadSnapshot` and **Settings > General > Hotkeys >
+  Recall Voice Pad snapshot (S1-S4)** so any strip or bus snapshot can be
+  recalled with smooth glide while a game or full-screen app has focus.
+- **Installer `OpenMixASIO.dll` COM auto-registration:** `installer/OpenMix.iss`
+  now offers an optional task to register `OpenMixASIO.dll` with `regsvr32` on
+  install (and clean up on uninstall) so DAWs discover `OpenMix ASIO` without
+  manual command-line steps.
+
+### Fixed
+
+- **Bottom-right audio device status capsule truncation:** removed the literal
+  trailing ellipsis from `No audio device · Setup`, expanded horizontal capsule
+  padding so text never clips, and raised the active device-name width cap to
+  `340 px`.
+
 ## [0.2.6] - 2026-12-01
 
 ### Added
