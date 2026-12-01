@@ -76,29 +76,34 @@ namespace omx
         float maxPeak = 0.0f;
     };
 
-    // Stereo-linked true-peak limiter with a short lookahead (TruePeakDetector::delay + 1
-    // samples, about 0.15 ms at 48 kHz). Each output sample's gain covers the true peaks on
-    // both sides of it, so the rebuilt waveform stays at or under the ceiling.
+    // Pro-L 2 style stereo-linked true-peak limiter with 4x oversampled lookahead,
+    // selectable limiting Style (Transparent / Punchy / Modern / Dynamic), and peak telemetry.
     class TruePeakLimiter
     {
     public:
+        enum class Style : int { Transparent = 0, Punchy = 1, Modern = 2, Dynamic = 3 };
+
         static constexpr int latency = TruePeakDetector::delay + 1;
+
+        int   style     = (int) Style::Transparent;
+        float lastOutDb = -100.0f;
 
         void prepare (double sampleRate, float releaseSeconds = 0.15f) noexcept
         {
             sr = (sampleRate > 0.0 && std::isfinite (sampleRate)) ? sampleRate : 48000.0;
             currentReleaseSec = std::clamp (releaseSeconds, 0.005f, 2.0f);
-            release = (float) std::exp (-1.0 / (currentReleaseSec * sr));
+            configuredStyle = -1;
+            updateReleaseCoeff();
             reset();
         }
 
         void setReleaseSeconds (float releaseSeconds) noexcept
         {
             const float clamped = std::clamp (releaseSeconds, 0.005f, 2.0f);
-            if (std::abs (clamped - currentReleaseSec) > 1.0e-4f && sr > 0.0)
+            if ((std::abs (clamped - currentReleaseSec) > 1.0e-4f || style != configuredStyle) && sr > 0.0)
             {
                 currentReleaseSec = clamped;
-                release = (float) std::exp (-1.0 / (currentReleaseSec * sr));
+                updateReleaseCoeff();
             }
         }
 
@@ -109,44 +114,82 @@ namespace omx
             targets.fill (1.0f);
             pos = 0;
             gain = 1.0f;
+            slowGain = 1.0f;
+            lastOutDb = -100.0f;
         }
 
         // In place. Returns the smallest gain used in this block (1 = no limiting).
         float process (float* left, float* right, int numSamples, float ceiling) noexcept
         {
+            if (style != configuredStyle && sr > 0.0)
+                updateReleaseCoeff();
+
+            const Style st = (Style) std::clamp (style, 0, (int) Style::Dynamic);
             float minGain = 1.0f;
+            float maxOut = 0.0f;
+
             for (int i = 0; i < numSamples; ++i)
             {
                 const float l = std::isfinite (left[i]) ? left[i] : 0.0f;
                 const float r = std::isfinite (right[i]) ? right[i] : 0.0f;
                 const float peak = std::max (dl.push (l), dr.push (r));
 
-                // Targets of the last 3 interpolation windows: the one after the output
-                // sample, the one before it, and one more for the gain step itself.
                 targets[(size_t) (pos % 3)] = peak > ceiling ? ceiling / peak : 1.0f;
                 const float target = std::min ({ targets[0], targets[1], targets[2] });
-                gain = target < gain ? target : target + (gain - target) * release;
+
+                // Style-adaptive dual/fast release envelope while never exceeding ceiling.
+                if (st == Style::Modern || st == Style::Dynamic)
+                {
+                    const float gSlow = target < slowGain ? target : target + (slowGain - target) * slowRelease;
+                    slowGain = gSlow;
+                    const float effRel = (st == Style::Modern) ? release : fastRelease;
+                    const float gFast = target < gain ? target : target + (gain - target) * effRel;
+                    gain = std::min (gFast, std::max (gSlow, target));
+                }
+                else
+                {
+                    gain = target < gain ? target : target + (gain - target) * release;
+                }
 
                 const int slot = pos % latency;
                 const float outL = delayed[0][(size_t) slot], outR = delayed[1][(size_t) slot];
                 delayed[0][(size_t) slot] = l;
                 delayed[1][(size_t) slot] = r;
-                left[i]  = std::clamp (outL * gain, -ceiling, ceiling);
-                right[i] = std::clamp (outR * gain, -ceiling, ceiling);
+                const float fl = std::clamp (outL * gain, -ceiling, ceiling);
+                const float fr = std::clamp (outR * gain, -ceiling, ceiling);
+                left[i]  = fl;
+                right[i] = fr;
+                maxOut = std::max ({ maxOut, std::abs (fl), std::abs (fr) });
                 minGain = std::min (minGain, gain);
-                pos = (pos + 1) % (3 * latency);   // a multiple of both 3 and latency
+                pos = (pos + 1) % (3 * latency);
             }
+            lastOutDb = maxOut > 1.0e-5f ? (20.0f * std::log10 (maxOut)) : -100.0f;
             return minGain;
         }
 
     private:
+        void updateReleaseCoeff() noexcept
+        {
+            double mult = 1.0;
+            const int st = std::clamp (style, 0, (int) Style::Dynamic);
+            if (st == (int) Style::Punchy)  mult = 1.45;
+            else if (st == (int) Style::Modern) mult = 0.65;
+            else if (st == (int) Style::Dynamic) mult = 0.45;
+
+            release     = (float) std::exp (-1.0 / (std::max (0.005, (double) currentReleaseSec * mult) * sr));
+            fastRelease = (float) std::exp (-1.0 / (0.018 * sr));
+            slowRelease = (float) std::exp (-1.0 / (std::max (0.08, (double) currentReleaseSec * 2.5) * sr));
+            configuredStyle = st;
+        }
+
         TruePeakDetector dl, dr;
         std::array<std::array<float, latency>, 2> delayed {};
         std::array<float, 3> targets { 1.0f, 1.0f, 1.0f };
         int pos = 0;
         double sr = 48000.0;
         float currentReleaseSec = 0.15f;
-        float release = 0.9998f, gain = 1.0f;
+        int configuredStyle = -1;
+        float release = 0.9998f, fastRelease = 0.998f, slowRelease = 0.9999f, gain = 1.0f, slowGain = 1.0f;
     };
 
     // Phase correlation of a stereo signal, smoothed over ~300 ms: +1 = mono (in phase),

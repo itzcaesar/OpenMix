@@ -1983,6 +1983,43 @@ uint64_t fastMixHash (const MixerEngine& engine) noexcept
     hashCombine (h, (uint64_t) engine.monitorAlt.load());
 
     auto& nonConstEngine = const_cast<MixerEngine&> (engine);
+    auto hashEq = [&] (const ProcessingParams& fx)
+    {
+        hashCombine (h, (uint64_t) fx.eqOn.load());
+        hashCombine (h, (uint64_t) fx.eqCharacter.load());
+        hashFloat   (h, fx.eqOutputGainDb.load());
+        hashCombine (h, (uint64_t) fx.eqAutoGain.load());
+        for (int k = 0; k < omx::kEqBands; ++k)
+        {
+            const size_t sk = (size_t) k;
+            hashFloat   (h, fx.eqDb[sk].load());
+            hashFloat   (h, fx.eqHz[sk].load());
+            hashFloat   (h, fx.eqQ[sk].load());
+            hashCombine (h, (uint64_t) fx.eqUsed[sk].load());
+            hashCombine (h, (uint64_t) fx.eqBandOn[sk].load());
+            hashCombine (h, (uint64_t) fx.eqShape[sk].load());
+            hashCombine (h, (uint64_t) fx.eqSlope[sk].load());
+            hashCombine (h, (uint64_t) fx.eqPlacement[sk].load());
+            hashFloat   (h, fx.eqDynRangeDb[sk].load());
+            hashFloat   (h, fx.eqDynThresholdDb[sk].load());
+            hashCombine (h, (uint64_t) fx.eqDynAuto[sk].load());
+        }
+    };
+    auto hashComp = [&] (const ProcessingParams& fx)
+    {
+        hashCombine (h, (uint64_t) fx.compOn.load());
+        hashFloat   (h, fx.compThresholdDb.load());
+        hashFloat   (h, fx.compRatio.load());
+        hashFloat   (h, fx.compKneeDb.load());
+        hashFloat   (h, fx.compAttackMs.load());
+        hashFloat   (h, fx.compReleaseMs.load());
+        hashCombine (h, (uint64_t) fx.compStyle.load());
+        hashCombine (h, (uint64_t) fx.compAutoMakeup.load());
+        hashFloat   (h, fx.compMakeupDb.load());
+        hashFloat   (h, fx.compMix.load());
+        hashFloat   (h, fx.compScHpfHz.load());
+        hashFloat   (h, fx.compLookaheadMs.load());
+    };
     for (int s = 0; s < kNumStrips; ++s)
     {
         const auto& st = nonConstEngine.getStrip (s);
@@ -2020,41 +2057,40 @@ uint64_t fastMixHash (const MixerEngine& engine) noexcept
         hashFloat (h, st.fx.gateAttackMs.load());
         hashFloat (h, st.fx.gateHoldMs.load());
         hashFloat (h, st.fx.gateReleaseMs.load());
+        hashFloat (h, st.fx.gateHysteresisDb.load());
+        hashFloat (h, st.fx.gateScHpfHz.load());
+        hashFloat (h, st.fx.gateLookaheadMs.load());
         hashCombine (h, (uint64_t) st.fx.hpfOn.load());
         hashFloat (h, st.fx.hpfHz.load());
         hashCombine (h, (uint64_t) st.fx.lpfOn.load());
         hashFloat (h, st.fx.lpfHz.load());
-        hashCombine (h, (uint64_t) st.fx.eqOn.load());
-        for (int k = 0; k < omx::kEqBands; ++k)
-        {
-            hashFloat (h, st.fx.eqDb[(size_t) k].load());
-            hashFloat (h, st.fx.eqHz[(size_t) k].load());
-            hashFloat (h, st.fx.eqQ[(size_t) k].load());
-        }
-        hashCombine (h, (uint64_t) st.fx.compOn.load());
-        hashFloat (h, st.fx.compThresholdDb.load());
-        hashFloat (h, st.fx.compRatio.load());
-        hashFloat (h, st.fx.compKneeDb.load());
-        hashFloat (h, st.fx.compAttackMs.load());
-        hashFloat (h, st.fx.compReleaseMs.load());
+        hashEq (st.fx);
+        hashComp (st.fx);
         hashCombine (h, (uint64_t) st.fx.deessOn.load());
         hashFloat (h, st.fx.deessThresholdDb.load());
         hashFloat (h, st.fx.deessMaxDb.load());
         hashFloat (h, st.fx.deessFreqHz.load());
+        hashCombine (h, (uint64_t) st.fx.deessWideband.load());
         hashCombine (h, (uint64_t) st.fx.duckOn.load());
         hashCombine (h, (uint64_t) st.fx.duckSource.load());
         hashFloat (h, st.fx.duckDepthDb.load());
         hashFloat (h, st.fx.duckThresholdDb.load());
+        hashFloat (h, st.fx.duckAttackMs.load());
+        hashFloat (h, st.fx.duckHoldMs.load());
+        hashFloat (h, st.fx.duckReleaseMs.load());
         hashCombine (h, (uint64_t) st.fx.reverbOn.load());
         hashFloat (h, st.fx.reverbRoom.load());
         hashFloat (h, st.fx.reverbDamp.load());
         hashFloat (h, st.fx.reverbPreDelayMs.load());
         hashFloat (h, st.fx.reverbWidth.load());
         hashFloat (h, st.fx.reverbMix.load());
+        hashFloat (h, st.fx.reverbBrightness.load());
+        hashFloat (h, st.fx.reverbHpfHz.load());
         hashCombine (h, (uint64_t) st.fx.limiterOn.load());
         hashFloat (h, st.fx.limiterDriveDb.load());
         hashFloat (h, st.fx.limiterCeilingDb.load());
         hashFloat (h, st.fx.limiterReleaseMs.load());
+        hashCombine (h, (uint64_t) st.fx.limiterStyle.load());
     }
 
     for (int b = 0; b < kNumBuses; ++b)
@@ -2076,19 +2112,8 @@ uint64_t fastMixHash (const MixerEngine& engine) noexcept
             hashCombine (h, (uint64_t) bus.feedOn[(size_t) d].load());
             hashFloat (h, bus.feedDb[(size_t) d].load());
         }
-        hashCombine (h, (uint64_t) bus.fx.eqOn.load());
-        for (int k = 0; k < omx::kEqBands; ++k)
-        {
-            hashFloat (h, bus.fx.eqDb[(size_t) k].load());
-            hashFloat (h, bus.fx.eqHz[(size_t) k].load());
-            hashFloat (h, bus.fx.eqQ[(size_t) k].load());
-        }
-        hashCombine (h, (uint64_t) bus.fx.compOn.load());
-        hashFloat (h, bus.fx.compThresholdDb.load());
-        hashFloat (h, bus.fx.compRatio.load());
-        hashFloat (h, bus.fx.compKneeDb.load());
-        hashFloat (h, bus.fx.compAttackMs.load());
-        hashFloat (h, bus.fx.compReleaseMs.load());
+        hashEq (bus.fx);
+        hashComp (bus.fx);
         hashFloat (h, bus.pad.x.load());
         hashFloat (h, bus.pad.y.load());
         hashCombine (h, (uint64_t) bus.pad.mode.load());

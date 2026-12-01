@@ -4,6 +4,16 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.9] - 2026-12-01
+
+### Added
+
+- **Pro-Q 4 Parametric EQ (`ProEqVisual` & 16-band DSP):** upgraded `omx::ParametricEq` (`EqBands.h` / `Dynamics.h`) and strip/bus EQ popups to 16 dynamic bands with 9 filter shapes (`Bell`, `Low/High Shelf`, `Low/High Cut`, `Notch`, `Band Pass`, `Tilt Shelf`, `Flat Tilt`), cascaded slopes up to `96 dB/oct` Brickwall, per-band `Stereo / Left / Right / Mid / Side` placement, dynamic EQ with Auto-Threshold or Manual Threshold, `Clean / Subtle / Warm` character modes, Auto Gain, Output Trim, Band Solo, A/B compare, and local Undo/Redo.
+- **Pro-Suite Built-In Processors (`Comp`, `Gate`, `DeEss`, `Duck`, `Reverb`, `Limiter`, `Denoise`):** upgraded all remaining strip and bus processors with Pro-series DSP features and unified dark-glass interactive panels (`ProProcessorsVisual`):
+  - **Compressor (`ProCompVisual`):** 6 selectable styles (`Clean`, `Classic`, `Vocal`, `Opto`, `Punch`, and Pro-C 3 style **`TTM` "To The Max"** 3-band Linkwitz-Riley `90 Hz / 2.5 kHz` simultaneous downward + upward compression), auto or manual make-up gain, `0–200%` parallel Mix scaling, 20–300 Hz sidechain HPF, 0–10 ms lookahead, factory presets, A/B compare, and live scrolling telemetry + 3-band `L/M/H` meters.
+  - **Gate, De-Esser, Ducker, Reverb & True-Peak Limiter:** Gate close hysteresis, SC HPF, and lookahead; De-Esser wideband mode and transient `Listen` sibilance audition; sample-accurate Ducker Hold envelope; Reverb wet post-tail `Brightness` shelf and adjustable `HPF`; True-Peak Limiter `Transparent / Punchy / Modern / Dynamic` styles and 1:1 gain-matched `Audition`.
+- **`Simple` / Advanced UI Toggle:** added persistent `Simple` mode toggle (`AppSettings::simpleProcessorUi`) in every `ProcessorPanel` header to switch live in place between the classic v0.2.8 rotary-knob layouts (`SimpleProcessorsVisual`) and the Pro-series advanced views.
+
 ## [0.2.8] - 2026-12-01
 
 ### Added

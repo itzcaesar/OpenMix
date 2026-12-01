@@ -1250,16 +1250,18 @@ void MixerEngine::processBusTask (int b, int n) noexcept
     };
 
     auto& eq = busEq[(size_t) b];
+    bus.fx.pushEqPreRta (L, R, n);
     if (bus.fx.eqOn.load() && busEqMix[(size_t) b].getCurrentValue() == 0.0f)
         eq.reset();   // starting from off: no stale filter state
     runFaded (busEqMix[(size_t) b], bus.fx.eqOn.load(), [&]
     {
-        for (size_t k = 0; k < (size_t) omx::kEqBands; ++k)
-        {
-            eq.db[k] = bus.fx.eqDb[k].load(); eq.hz[k] = bus.fx.eqHz[k].load(); eq.q[k] = bus.fx.eqQ[k].load();
-        }
+        bus.fx.syncToEq (eq);
         eq.process (L, R, n);
+        bus.fx.publishEqTelemetry (eq);
     });
+    if (! bus.fx.eqOn.load())
+        for (size_t k = 0; k < (size_t) omx::kEqBands; ++k)
+            bus.fx.eqDynAppliedDb[k].store (0.0f, std::memory_order_relaxed);
     bus.fx.pushEqRta (L, R, n);
 
     auto& comp = busComp[(size_t) b];
@@ -1267,12 +1269,9 @@ void MixerEngine::processBusTask (int b, int n) noexcept
         comp.reset();
     runFaded (busCompMix[(size_t) b], bus.fx.compOn.load(), [&]
     {
-        comp.thresholdDb = bus.fx.compThresholdDb.load();
-        comp.ratio = bus.fx.compRatio.load();
-        comp.kneeDb = bus.fx.compKneeDb.load();
-        comp.attackMs = bus.fx.compAttackMs.load();
-        comp.releaseMs = bus.fx.compReleaseMs.load();
+        bus.fx.syncToComp (comp);
         const float gr = comp.process (L, R, n);
+        bus.fx.publishCompTelemetry (comp);
         if (gr < bus.fx.compGain.load (std::memory_order_relaxed))
             bus.fx.compGain.store (gr, std::memory_order_relaxed);
     });
@@ -1436,12 +1435,15 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
     {
         const int src = st->fx.duckSource.load();
         float target = 1.0f;
-        if (st->fx.duckOn.load() && juce::isPositiveAndBelow (src, kNumStrips) && strips[(size_t) src]->active.load())
+        float scDb = -100.0f;
+        if (juce::isPositiveAndBelow (src, kNumStrips) && strips[(size_t) src]->active.load())
         {
             const float level = strips[(size_t) src]->sidechainLevel.load (std::memory_order_relaxed);
-            if (juce::Decibels::gainToDecibels (level, -100.0f) > st->fx.duckThresholdDb.load())
+            scDb = juce::Decibels::gainToDecibels (level, -100.0f);
+            if (st->fx.duckOn.load() && scDb > st->fx.duckThresholdDb.load())
                 target = juce::Decibels::decibelsToGain (st->fx.duckDepthDb.load());
         }
+        st->fx.duckScDb.store (scDb, std::memory_order_relaxed);
         st->duckTarget.store (target, std::memory_order_relaxed);
     }
 

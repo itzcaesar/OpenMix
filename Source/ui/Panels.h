@@ -39,6 +39,9 @@ protected:
     void setHelp (const juce::String& text) { help = text; repaint(); }
     void setMeter (std::atomic<float>* gainMeter, const juce::String& meterLabel);
     void setVisual (std::unique_ptr<juce::Component> v, int height);
+    void clearContent();
+    void enableModeToggle (bool initialSimple, std::function<void (bool simple)> onToggle);
+    void setModeToggleState (bool simple);
     juce::Component* getVisual() const noexcept { return visual.get(); }
     void repaintVisual();
     void syncKnobsFromTargets();
@@ -51,6 +54,7 @@ protected:
     void resized() override;
 
     juce::TextButton onButton { "On" };
+    juce::TextButton modeButton { "Simple" };
     juce::String help;
 
 private:
@@ -66,6 +70,8 @@ private:
 
     juce::String title;
     std::atomic<bool>* onFlag;
+    bool hasModeToggle = false;
+    std::function<void (bool)> modeToggleFn;
     std::unique_ptr<juce::Component> visual;
     int visualHeight = 0;
     std::vector<Knob> knobs;
@@ -82,7 +88,15 @@ public:
     ProcessorPanel (MixerEngine&, ProcessingParams&, Processor, int stripIndex = -1);
     ~ProcessorPanel() override;
 
+    bool isSimpleMode() const noexcept { return simpleUi; }
+    void setSimpleMode (bool simple, bool persistSetting = true);
+
 private:
+    void rebuildUi (bool simple);
+    void initSimpleEqControls (bool hasStripFilters);
+    void syncSimpleEqWidgets (bool hasStripFilters);
+    void selectEqBand (int band);
+    void syncEqKnobs();
     void layoutExtra (juce::Rectangle<int>&) override;
     void tick() override;
     void syncFromVisual();
@@ -96,6 +110,15 @@ private:
     ProcessingParams& fx;
     Processor kind;
     int stripIndex;
+    bool simpleUi = false;
+    bool simpleEqReady = false;
+    int eqBand = omx::kEqLegacyMid;
+    std::array<juce::TextButton, omx::kEqLegacyBands> eqBandKeys;
+    DbSlider eqGainKnob, eqFreqKnob, eqQKnob;
+    juce::Label eqGainLabel, eqFreqLabel, eqQLabel;
+    juce::TextButton hpfToggle { "HPF" }, lpfToggle { "LPF" };
+    DbSlider hpfCutoffSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight },
+             lpfCutoffSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::ComboBox duckSource;
     juce::Label duckLabel;
     juce::ComboBox denoiseModel;
@@ -110,19 +133,6 @@ private:
     bool deepFilterDownloadActive = false, ownsDeepFilterDownloadSlot = false;
     int deepFilterLastProgressPercent = -1;
 
-    // EQ: one key per band selects it; three knobs edit the selected band.
-    void selectEqBand (int band);
-    void syncEqKnobs();
-    int eqBand = omx::kEqLegacyMid;
-    std::array<StripKey, omx::kEqBands> eqBandKeys;
-    DbSlider eqGainKnob, eqFreqKnob, eqQKnob;
-    juce::Label eqGainLabel, eqFreqLabel, eqQLabel;
-
-    // High-pass / low-pass filters, shown in the EQ panel on strips only
-    // (there is deliberately no FILTER section on the strip itself).
-    juce::TextButton hpfToggle { "HPF" }, lpfToggle { "LPF" };
-    DbSlider hpfCutoffSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
-    DbSlider lpfCutoffSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
 };
 
 class SlotMixPanel : public PanelBase

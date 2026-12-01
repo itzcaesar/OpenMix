@@ -62,20 +62,82 @@ struct ProcessingParams
     std::atomic<float> gateAttackMs { 1.0f };
     std::atomic<float> gateHoldMs { 80.0f };
     std::atomic<float> gateReleaseMs { 120.0f };
+    std::atomic<float> gateHysteresisDb { 4.0f };
+    std::atomic<float> gateScHpfHz { 20.0f };
+    std::atomic<float> gateLookaheadMs { 0.0f };
+
+    ProcessingParams() noexcept { resetEq(); }
 
     std::atomic<bool>  eqOn { false };
-    // 8 bands (dsp/EqBands.h): band 0 low shelf, 1..6 bells, 7 high shelf.
+    // 16 Pro-Q 4 bands (dsp/EqBands.h). Default init sets slots 0..15 safely via resetEq().
     std::array<std::atomic<float>, omx::kEqBands> eqDb {};
-    std::array<std::atomic<float>, omx::kEqBands> eqHz { 120.0f, 200.0f, 400.0f, 1000.0f, 2000.0f, 3500.0f, 6000.0f, 8000.0f };
-    std::array<std::atomic<float>, omx::kEqBands> eqQ { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+    std::array<std::atomic<float>, omx::kEqBands> eqHz {};
+    std::array<std::atomic<float>, omx::kEqBands> eqQ {};
+    std::array<std::atomic<bool>,  omx::kEqBands> eqUsed {};
+    std::array<std::atomic<bool>,  omx::kEqBands> eqBandOn {};
+    std::array<std::atomic<int>,   omx::kEqBands> eqShape {};
+    std::array<std::atomic<int>,   omx::kEqBands> eqSlope {};
+    std::array<std::atomic<int>,   omx::kEqBands> eqPlacement {};
+    std::array<std::atomic<float>, omx::kEqBands> eqDynRangeDb {};
+    std::array<std::atomic<float>, omx::kEqBands> eqDynThresholdDb {};
+    std::array<std::atomic<bool>,  omx::kEqBands> eqDynAuto {};
+    std::array<std::atomic<float>, omx::kEqBands> eqDynAppliedDb {};
+
+    std::atomic<int>   eqCharacter { 0 };
+    std::atomic<float> eqOutputGainDb { 0.0f };
+    std::atomic<bool>  eqAutoGain { false };
+    std::atomic<int>   eqSoloBand { -1 };
+
     void resetEq() noexcept
     {
         for (int b = 0; b < omx::kEqBands; ++b)
         {
-            eqDb[(size_t) b].store (0.0f);
-            eqHz[(size_t) b].store (omx::kEqDefaultHz[(size_t) b]);
-            eqQ[(size_t) b].store (omx::kEqDefaultQ);
+            const auto sb = (size_t) b;
+            eqDb[sb].store (0.0f);
+            eqHz[sb].store (omx::kEqDefaultHz[sb]);
+            eqQ[sb].store (omx::kEqDefaultQ);
+            eqUsed[sb].store (false);
+            eqBandOn[sb].store (true);
+            eqShape[sb].store ((int) omx::eqDefaultShape (b));
+            eqSlope[sb].store ((int) omx::EqSlope::dB12);
+            eqPlacement[sb].store ((int) omx::EqPlacement::Stereo);
+            eqDynRangeDb[sb].store (0.0f);
+            eqDynThresholdDb[sb].store (-24.0f);
+            eqDynAuto[sb].store (true);
+            eqDynAppliedDb[sb].store (0.0f);
         }
+        eqCharacter.store (0);
+        eqOutputGainDb.store (0.0f);
+        eqAutoGain.store (false);
+        eqSoloBand.store (-1);
+    }
+
+    // Audio-thread helper shared by ChannelStrip and MixerEngine bus EQ.
+    void syncToEq (omx::ParametricEq& eq) const noexcept
+    {
+        for (size_t b = 0; b < (size_t) omx::kEqBands; ++b)
+        {
+            eq.db[b]             = eqDb[b].load (std::memory_order_relaxed);
+            eq.hz[b]             = eqHz[b].load (std::memory_order_relaxed);
+            eq.q[b]              = eqQ[b].load (std::memory_order_relaxed);
+            eq.bandOn[b]         = eqBandOn[b].load (std::memory_order_relaxed);
+            eq.shape[b]          = (omx::EqShape) std::clamp (eqShape[b].load (std::memory_order_relaxed), 0, (int) omx::EqShape::FlatTilt);
+            eq.slope[b]          = (omx::EqSlope) std::clamp (eqSlope[b].load (std::memory_order_relaxed), 0, (int) omx::EqSlope::dB96);
+            eq.placement[b]      = (omx::EqPlacement) std::clamp (eqPlacement[b].load (std::memory_order_relaxed), 0, (int) omx::EqPlacement::Side);
+            eq.dynRangeDb[b]     = eqDynRangeDb[b].load (std::memory_order_relaxed);
+            eq.dynThresholdDb[b] = eqDynThresholdDb[b].load (std::memory_order_relaxed);
+            eq.dynAuto[b]        = eqDynAuto[b].load (std::memory_order_relaxed);
+        }
+        eq.character    = (omx::EqCharacter) std::clamp (eqCharacter.load (std::memory_order_relaxed), 0, (int) omx::EqCharacter::Warm);
+        eq.outputGainDb = eqOutputGainDb.load (std::memory_order_relaxed);
+        eq.autoGain     = eqAutoGain.load (std::memory_order_relaxed);
+        eq.soloBand     = eqSoloBand.load (std::memory_order_relaxed);
+    }
+
+    void publishEqTelemetry (const omx::ParametricEq& eq) noexcept
+    {
+        for (size_t b = 0; b < (size_t) omx::kEqBands; ++b)
+            eqDynAppliedDb[b].store (eq.dynAppliedDb[b], std::memory_order_relaxed);
     }
 
     std::atomic<bool>  compOn { false };
@@ -84,13 +146,21 @@ struct ProcessingParams
     std::atomic<float> compKneeDb { 6.0f };
     std::atomic<float> compAttackMs { 5.0f };
     std::atomic<float> compReleaseMs { 120.0f };
+    std::atomic<int>   compStyle { 0 };
+    std::atomic<bool>  compAutoMakeup { true };
+    std::atomic<float> compMakeupDb { 0.0f };
+    std::atomic<float> compMix { 1.0f };
+    std::atomic<float> compScHpfHz { 20.0f };
+    std::atomic<float> compLookaheadMs { 0.0f };
 
     std::atomic<bool>  deessOn { false };
     std::atomic<float> deessThresholdDb { -30.0f };
     std::atomic<float> deessMaxDb { 10.0f };
     std::atomic<float> deessFreqHz { 6500.0f };
+    std::atomic<bool>  deessWideband { false };
+    std::atomic<bool>  deessListen { false };
 
-    // HPF/LPF, before the 3-band EQ (see ChannelStrip::process). Cutoffs are clamped
+    // HPF/LPF, before the EQ (see ChannelStrip::process). Cutoffs are clamped
     // by the setters to their useful ranges; the DSP clamps them again to Nyquist.
     std::atomic<bool>  hpfOn { false };
     std::atomic<float> hpfHz { 80.0f };       // 20..1000 Hz
@@ -102,6 +172,9 @@ struct ProcessingParams
     std::atomic<int>   duckSource { -1 };           // strip index
     std::atomic<float> duckDepthDb { -12.0f };
     std::atomic<float> duckThresholdDb { -40.0f };
+    std::atomic<float> duckAttackMs { 8.0f };
+    std::atomic<float> duckHoldMs { 60.0f };
+    std::atomic<float> duckReleaseMs { 200.0f };
 
     // Built-in stereo reverb (post-inserts, pre-limiter).
     std::atomic<bool>  reverbOn { false };
@@ -110,26 +183,102 @@ struct ProcessingParams
     std::atomic<float> reverbPreDelayMs { 15.0f };  // 0..100 ms
     std::atomic<float> reverbWidth { 1.0f };        // 0..1
     std::atomic<float> reverbMix { 0.20f };         // 0..1
+    std::atomic<float> reverbBrightness { 0.0f };   // -1..+1
+    std::atomic<float> reverbHpfHz { 120.0f };      // 20..500 Hz
 
     // Built-in 4x-oversampled true-peak limiter (post-reverb, pre-ducking).
     std::atomic<bool>  limiterOn { false };
     std::atomic<float> limiterDriveDb { 0.0f };     // 0..24 dB
     std::atomic<float> limiterCeilingDb { -1.0f };  // -24..-0.1 dB
     std::atomic<float> limiterReleaseMs { 100.0f }; // 10..500 ms
+    std::atomic<int>   limiterStyle { 0 };          // omx::TruePeakLimiter::Style
+    std::atomic<bool>  limiterAudition { false };   // 1:1 gain-matched distortion audition
 
-    // Meters for the UI: lowest gain since the UI last read it (1 = nothing happening).
+    // Meters for the UI: lowest gain since the UI last read it (1 = nothing happening), plus input/output levels.
     std::atomic<float> gateGain { 1.0f }, compGain { 1.0f }, deessGain { 1.0f }, duckGain { 1.0f }, limiterGain { 1.0f };
+    std::atomic<float> gateInDb { -100.0f }, compInDb { -100.0f }, deessScDb { -100.0f }, duckScDb { -100.0f }, limiterOutDb { -100.0f };
+    std::array<std::atomic<float>, 3> compTtmBandDb {};
     std::atomic<float> voiceProbability { 0.0f };
+
+    void syncToGate (omx::Gate& g) const noexcept
+    {
+        g.thresholdDb  = gateThresholdDb.load (std::memory_order_relaxed);
+        g.rangeDb      = gateRangeDb.load (std::memory_order_relaxed);
+        g.attackMs     = gateAttackMs.load (std::memory_order_relaxed);
+        g.holdMs       = gateHoldMs.load (std::memory_order_relaxed);
+        g.releaseMs    = gateReleaseMs.load (std::memory_order_relaxed);
+        g.hysteresisDb = gateHysteresisDb.load (std::memory_order_relaxed);
+        g.scHpfHz      = gateScHpfHz.load (std::memory_order_relaxed);
+        g.lookaheadMs  = gateLookaheadMs.load (std::memory_order_relaxed);
+    }
+
+    void syncToComp (omx::Compressor& c) const noexcept
+    {
+        c.thresholdDb    = compThresholdDb.load (std::memory_order_relaxed);
+        c.ratio          = compRatio.load (std::memory_order_relaxed);
+        c.kneeDb         = compKneeDb.load (std::memory_order_relaxed);
+        c.attackMs       = compAttackMs.load (std::memory_order_relaxed);
+        c.releaseMs      = compReleaseMs.load (std::memory_order_relaxed);
+        c.style          = compStyle.load (std::memory_order_relaxed);
+        c.autoMakeup     = compAutoMakeup.load (std::memory_order_relaxed);
+        c.manualMakeupDb = compMakeupDb.load (std::memory_order_relaxed);
+        c.mix            = compMix.load (std::memory_order_relaxed);
+        c.scHpfHz        = compScHpfHz.load (std::memory_order_relaxed);
+        c.lookaheadMs    = compLookaheadMs.load (std::memory_order_relaxed);
+    }
+
+    void publishCompTelemetry (const omx::Compressor& c) noexcept
+    {
+        compInDb.store (c.lastInputDb, std::memory_order_relaxed);
+        for (size_t b = 0; b < 3; ++b)
+            compTtmBandDb[b].store (c.ttmBandDb[b], std::memory_order_relaxed);
+    }
+
+    void syncToDeEsser (omx::DeEsser& d) const noexcept
+    {
+        d.thresholdDb    = deessThresholdDb.load (std::memory_order_relaxed);
+        d.maxReductionDb = deessMaxDb.load (std::memory_order_relaxed);
+        d.detectorHz     = deessFreqHz.load (std::memory_order_relaxed);
+        d.wideband       = deessWideband.load (std::memory_order_relaxed);
+        d.listen         = deessListen.load (std::memory_order_relaxed);
+    }
+
+    void syncToReverb (omx::Reverb& rev) const noexcept
+    {
+        rev.roomSize   = std::clamp (reverbRoom.load (std::memory_order_relaxed), 0.0f, 1.0f);
+        rev.damping    = std::clamp (reverbDamp.load (std::memory_order_relaxed), 0.0f, 1.0f);
+        rev.preDelayMs = std::clamp (reverbPreDelayMs.load (std::memory_order_relaxed), 0.0f, 100.0f);
+        rev.width      = std::clamp (reverbWidth.load (std::memory_order_relaxed), 0.0f, 1.0f);
+        rev.mix        = std::clamp (reverbMix.load (std::memory_order_relaxed), 0.0f, 1.0f);
+        rev.brightness = std::clamp (reverbBrightness.load (std::memory_order_relaxed), -1.0f, 1.0f);
+        rev.hpfHz      = std::clamp (reverbHpfHz.load (std::memory_order_relaxed), 20.0f, 500.0f);
+    }
     std::atomic<bool>  denoiseUnavailable { false }; // selected denoiser or model isn't available
     std::atomic<bool>  denoiseLoading { false };
     std::atomic<int>   denoiseLatencyMs { 20 };      // for the panel text
 
-    // Lock-free post-EQ RTA ring (heap-allocated once at construction so MixerEngine stays small;
+    // Lock-free pre/post-EQ RTA rings (heap-allocated once at construction so MixerEngine stays small;
     // zero cost on the audio thread when eqRtaActive == 0).
     static constexpr int kRtaRingSize = 4096;
     std::atomic<int> eqRtaActive { 0 };
+    std::atomic<int> eqPreRtaWritePos { 0 };
     std::atomic<int> eqRtaWritePos { 0 };
+    std::unique_ptr<std::array<float, kRtaRingSize>> eqPreRtaRing = std::make_unique<std::array<float, kRtaRingSize>>();
     std::unique_ptr<std::array<float, kRtaRingSize>> eqRtaRing = std::make_unique<std::array<float, kRtaRingSize>>();
+
+    void pushEqPreRta (const float* l, const float* r, int n) noexcept
+    {
+        if (eqRtaActive.load (std::memory_order_relaxed) <= 0 || n <= 0 || eqPreRtaRing == nullptr)
+            return;
+        auto& ring = *eqPreRtaRing;
+        int wp = eqPreRtaWritePos.load (std::memory_order_relaxed) & (kRtaRingSize - 1);
+        for (int i = 0; i < n; ++i)
+        {
+            ring[(size_t) wp] = 0.5f * (l[i] + r[i]);
+            wp = (wp + 1) & (kRtaRingSize - 1);
+        }
+        eqPreRtaWritePos.store (wp, std::memory_order_release);
+    }
 
     void pushEqRta (const float* l, const float* r, int n) noexcept
     {
@@ -297,6 +446,8 @@ private:
 
     DelayLine alignLine;                            // strip-level latency alignment
     juce::SmoothedValue<float> inGain, muteGain, faderGain, duckGain;
+    float duckEnvGain = 1.0f, duckHoldDepth = 1.0f;
+    int duckHoldCount = 0;
 
     double sampleRate = 48000.0;
     int silentInputSamples = 0;

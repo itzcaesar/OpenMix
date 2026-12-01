@@ -124,6 +124,54 @@ static void readPadXml (const juce::XmlElement& e, VoicePadParams& pad)
     pad.setPosition (legacyX, legacyY);
 }
 
+static void writeEqXml (juce::XmlElement& e, const omx::StripPreset& p)
+{
+    e.setAttribute ("eqOn", p.eqOn);
+    e.setAttribute ("eqCharacter", p.eqCharacter);
+    e.setAttribute ("eqOutDb", p.eqOutputGainDb);
+    e.setAttribute ("eqAutoGain", p.eqAutoGain);
+    for (int b = 0; b < omx::kEqBands; ++b)
+    {
+        const size_t sb = (size_t) b;
+        const juce::String n (b + 1);
+        e.setAttribute ("eq" + n + "Db", p.eqDb[sb]);
+        e.setAttribute ("eq" + n + "Hz", p.eqHz[sb]);
+        e.setAttribute ("eq" + n + "Q", p.eqQ[sb]);
+        e.setAttribute ("eq" + n + "Used", p.eqUsed[sb]);
+        e.setAttribute ("eq" + n + "BandOn", p.eqBandOn[sb]);
+        e.setAttribute ("eq" + n + "Shape", p.eqShape[sb]);
+        e.setAttribute ("eq" + n + "Slope", p.eqSlope[sb]);
+        e.setAttribute ("eq" + n + "Stereo", p.eqPlacement[sb]);
+        e.setAttribute ("eq" + n + "Dyn", p.eqDynRangeDb[sb]);
+        e.setAttribute ("eq" + n + "DynThr", p.eqDynThresholdDb[sb]);
+        e.setAttribute ("eq" + n + "DynAuto", p.eqDynAuto[sb]);
+    }
+}
+
+static void writeEqXml (juce::XmlElement& e, const ProcessingParams& fx)
+{
+    e.setAttribute ("eqOn", fx.eqOn.load());
+    e.setAttribute ("eqCharacter", fx.eqCharacter.load());
+    e.setAttribute ("eqOutDb", fx.eqOutputGainDb.load());
+    e.setAttribute ("eqAutoGain", fx.eqAutoGain.load());
+    for (int b = 0; b < omx::kEqBands; ++b)
+    {
+        const size_t sb = (size_t) b;
+        const juce::String n (b + 1);
+        e.setAttribute ("eq" + n + "Db", fx.eqDb[sb].load());
+        e.setAttribute ("eq" + n + "Hz", fx.eqHz[sb].load());
+        e.setAttribute ("eq" + n + "Q", fx.eqQ[sb].load());
+        e.setAttribute ("eq" + n + "Used", fx.eqUsed[sb].load());
+        e.setAttribute ("eq" + n + "BandOn", fx.eqBandOn[sb].load());
+        e.setAttribute ("eq" + n + "Shape", fx.eqShape[sb].load());
+        e.setAttribute ("eq" + n + "Slope", fx.eqSlope[sb].load());
+        e.setAttribute ("eq" + n + "Stereo", fx.eqPlacement[sb].load());
+        e.setAttribute ("eq" + n + "Dyn", fx.eqDynRangeDb[sb].load());
+        e.setAttribute ("eq" + n + "DynThr", fx.eqDynThresholdDb[sb].load());
+        e.setAttribute ("eq" + n + "DynAuto", fx.eqDynAuto[sb].load());
+    }
+}
+
 static void saveProcessing (juce::XmlElement& x, const ProcessingParams& fx)
 {
     auto* e = x.createNewChildElement ("Processing");
@@ -136,48 +184,74 @@ static void saveProcessing (juce::XmlElement& x, const ProcessingParams& fx)
     e->setAttribute ("gateAttack", fx.gateAttackMs.load());
     e->setAttribute ("gateHold", fx.gateHoldMs.load());
     e->setAttribute ("gateRelease", fx.gateReleaseMs.load());
+    e->setAttribute ("gateHysteresis", fx.gateHysteresisDb.load());
+    e->setAttribute ("gateScHpf", fx.gateScHpfHz.load());
+    e->setAttribute ("gateLookahead", fx.gateLookaheadMs.load());
     e->setAttribute ("hpfOn", fx.hpfOn.load());
     e->setAttribute ("hpfHz", fx.hpfHz.load());
     e->setAttribute ("lpfOn", fx.lpfOn.load());
     e->setAttribute ("lpfHz", fx.lpfHz.load());
-    e->setAttribute ("eqOn", fx.eqOn.load());
-    for (int b = 0; b < omx::kEqBands; ++b)
-    {
-        const juce::String n (b + 1);
-        e->setAttribute ("eq" + n + "Db", fx.eqDb[(size_t) b].load());
-        e->setAttribute ("eq" + n + "Hz", fx.eqHz[(size_t) b].load());
-        e->setAttribute ("eq" + n + "Q", fx.eqQ[(size_t) b].load());
-    }
+    writeEqXml (*e, fx);
     e->setAttribute ("compOn", fx.compOn.load());
     e->setAttribute ("compThreshold", fx.compThresholdDb.load());
     e->setAttribute ("compRatio", fx.compRatio.load());
     e->setAttribute ("compKnee", fx.compKneeDb.load());
     e->setAttribute ("compAttack", fx.compAttackMs.load());
     e->setAttribute ("compRelease", fx.compReleaseMs.load());
+    e->setAttribute ("compStyle", fx.compStyle.load());
+    e->setAttribute ("compAutoMakeup", fx.compAutoMakeup.load());
+    e->setAttribute ("compMakeup", fx.compMakeupDb.load());
+    e->setAttribute ("compMix", fx.compMix.load());
+    e->setAttribute ("compScHpf", fx.compScHpfHz.load());
+    e->setAttribute ("compLookahead", fx.compLookaheadMs.load());
     e->setAttribute ("deessOn", fx.deessOn.load());
     e->setAttribute ("deessThreshold", fx.deessThresholdDb.load());
     e->setAttribute ("deessMax", fx.deessMaxDb.load());
     e->setAttribute ("deessFreq", fx.deessFreqHz.load());
+    e->setAttribute ("deessWideband", fx.deessWideband.load());
     e->setAttribute ("duckOn", fx.duckOn.load());
     e->setAttribute ("duckSource", fx.duckSource.load());
     e->setAttribute ("duckDepth", fx.duckDepthDb.load());
     e->setAttribute ("duckThreshold", fx.duckThresholdDb.load());
+    e->setAttribute ("duckAttack", fx.duckAttackMs.load());
+    e->setAttribute ("duckHold", fx.duckHoldMs.load());
+    e->setAttribute ("duckRelease", fx.duckReleaseMs.load());
     e->setAttribute ("reverbOn", fx.reverbOn.load());
     e->setAttribute ("reverbRoom", fx.reverbRoom.load());
     e->setAttribute ("reverbDamp", fx.reverbDamp.load());
     e->setAttribute ("reverbPreDelay", fx.reverbPreDelayMs.load());
     e->setAttribute ("reverbWidth", fx.reverbWidth.load());
     e->setAttribute ("reverbMix", fx.reverbMix.load());
+    e->setAttribute ("reverbBrightness", fx.reverbBrightness.load());
+    e->setAttribute ("reverbHpf", fx.reverbHpfHz.load());
     e->setAttribute ("limiterOn", fx.limiterOn.load());
     e->setAttribute ("limiterDrive", fx.limiterDriveDb.load());
     e->setAttribute ("limiterCeiling", fx.limiterCeilingDb.load());
     e->setAttribute ("limiterRelease", fx.limiterReleaseMs.load());
+    e->setAttribute ("limiterStyle", fx.limiterStyle.load());
 }
 
 // EQ bands from a <Processing> element, clamped to each band's range. Files from the
-// 3-band EQ (eqLow / eqMid / eqMidHz / eqHigh) land in the bands that sound the same.
-static void readEqXml (const juce::XmlElement& e, float* db, float* hz, float* q)
+// legacy 3-band or 8-band EQ land in the bands and shapes that sound the same.
+struct EqXmlState
 {
+    float db[omx::kEqBands] {}, hz[omx::kEqBands] {}, q[omx::kEqBands] {};
+    bool  used[omx::kEqBands] {}, bandOn[omx::kEqBands] {};
+    int   shape[omx::kEqBands] {}, slope[omx::kEqBands] {}, placement[omx::kEqBands] {};
+    float dynRange[omx::kEqBands] {}, dynThresh[omx::kEqBands] {};
+    bool  dynAuto[omx::kEqBands] {};
+    int   character = 0;
+    float outputGainDb = 0.0f;
+    bool  autoGain = false;
+};
+
+static EqXmlState readEqXml (const juce::XmlElement& e)
+{
+    EqXmlState s;
+    s.character = juce::jlimit (0, (int) omx::EqCharacter::Warm, e.getIntAttribute ("eqCharacter", 0));
+    s.outputGainDb = juce::jlimit (-omx::kEqOutMaxDb, omx::kEqOutMaxDb, (float) e.getDoubleAttribute ("eqOutDb", 0.0));
+    s.autoGain = e.getBoolAttribute ("eqAutoGain", false);
+
     for (int b = 0; b < omx::kEqBands; ++b)
     {
         const juce::String n (b + 1);
@@ -186,10 +260,25 @@ static void readEqXml (const juce::XmlElement& e, float* db, float* hz, float* q
         if (b == omx::kEqLegacyMid)  { legacyDb = (float) e.getDoubleAttribute ("eqMid", 0.0); legacyHz = (float) e.getDoubleAttribute ("eqMidHz", legacyHz); }
         if (b == omx::kEqLegacyHigh) legacyDb = (float) e.getDoubleAttribute ("eqHigh", 0.0);
 
-        db[b] = juce::jlimit (-omx::kEqMaxDb, omx::kEqMaxDb, (float) e.getDoubleAttribute ("eq" + n + "Db", legacyDb));
-        hz[b] = juce::jlimit (omx::eqMinHz (b), omx::eqMaxHz (b), (float) e.getDoubleAttribute ("eq" + n + "Hz", legacyHz));
-        q[b]  = juce::jlimit (omx::kEqMinQ, omx::kEqMaxQ, (float) e.getDoubleAttribute ("eq" + n + "Q", omx::kEqDefaultQ));
+        s.db[b] = juce::jlimit (-omx::kEqMaxDb, omx::kEqMaxDb, (float) e.getDoubleAttribute ("eq" + n + "Db", legacyDb));
+        s.hz[b] = juce::jlimit (omx::eqMinHz (b), omx::eqMaxHz (b), (float) e.getDoubleAttribute ("eq" + n + "Hz", legacyHz));
+        s.q[b]  = juce::jlimit (omx::kEqMinQ, omx::kEqMaxQ, (float) e.getDoubleAttribute ("eq" + n + "Q", omx::kEqDefaultQ));
+
+        const bool hasUsed = e.hasAttribute ("eq" + n + "Used");
+        const bool inferredUsed = std::abs (s.db[b]) >= 0.01f
+                               || std::abs (s.hz[b] - omx::kEqDefaultHz[(size_t) b]) >= 0.5f
+                               || std::abs (s.q[b] - omx::kEqDefaultQ) >= 0.01f;
+        s.used[b]      = hasUsed ? e.getBoolAttribute ("eq" + n + "Used", false) : inferredUsed;
+        s.bandOn[b]    = e.getBoolAttribute ("eq" + n + "BandOn", true);
+        s.shape[b]     = juce::jlimit (0, (int) omx::EqShape::FlatTilt,
+                                       e.getIntAttribute ("eq" + n + "Shape", (int) omx::eqLegacyShape (b)));
+        s.slope[b]     = juce::jlimit (0, (int) omx::EqSlope::dB96, e.getIntAttribute ("eq" + n + "Slope", (int) omx::EqSlope::dB12));
+        s.placement[b] = juce::jlimit (0, (int) omx::EqPlacement::Side, e.getIntAttribute ("eq" + n + "Stereo", 0));
+        s.dynRange[b]  = juce::jlimit (-omx::kEqDynMaxDb, omx::kEqDynMaxDb, (float) e.getDoubleAttribute ("eq" + n + "Dyn", 0.0));
+        s.dynThresh[b] = juce::jlimit (-60.0f, 0.0f, (float) e.getDoubleAttribute ("eq" + n + "DynThr", -24.0));
+        s.dynAuto[b]   = e.getBoolAttribute ("eq" + n + "DynAuto", true);
     }
+    return s;
 }
 
 static void loadProcessing (const juce::XmlElement* e, ProcessingParams& fx)
@@ -207,17 +296,34 @@ static void loadProcessing (const juce::XmlElement* e, ProcessingParams& fx)
     fx.gateAttackMs.store (juce::jlimit (0.1f, 100.0f, f ("gateAttack", 1.0f)));
     fx.gateHoldMs.store (juce::jlimit (0.0f, 500.0f, f ("gateHold", 80.0f)));
     fx.gateReleaseMs.store (juce::jlimit (10.0f, 1000.0f, f ("gateRelease", 120.0f)));
+    fx.gateHysteresisDb.store (juce::jlimit (0.0f, 18.0f, f ("gateHysteresis", 4.0f)));
+    fx.gateScHpfHz.store (juce::jlimit (20.0f, 500.0f, f ("gateScHpf", 20.0f)));
+    fx.gateLookaheadMs.store (juce::jlimit (0.0f, 10.0f, f ("gateLookahead", 0.0f)));
     fx.hpfOn.store (e->getBoolAttribute ("hpfOn"));
     fx.hpfHz.store (f ("hpfHz", 80.0));
     fx.lpfOn.store (e->getBoolAttribute ("lpfOn"));
     fx.lpfHz.store (f ("lpfHz", 18000.0));
     fx.eqOn.store (e->getBoolAttribute ("eqOn"));
     {
-        float db[omx::kEqBands], hz[omx::kEqBands], q[omx::kEqBands];
-        readEqXml (*e, db, hz, q);
+        const auto s = readEqXml (*e);
+        fx.eqCharacter.store (s.character);
+        fx.eqOutputGainDb.store (s.outputGainDb);
+        fx.eqAutoGain.store (s.autoGain);
+        fx.eqSoloBand.store (-1);
         for (size_t b = 0; b < (size_t) omx::kEqBands; ++b)
         {
-            fx.eqDb[b].store (db[b]); fx.eqHz[b].store (hz[b]); fx.eqQ[b].store (q[b]);
+            fx.eqDb[b].store (s.db[b]);
+            fx.eqHz[b].store (s.hz[b]);
+            fx.eqQ[b].store (s.q[b]);
+            fx.eqUsed[b].store (s.used[b]);
+            fx.eqBandOn[b].store (s.bandOn[b]);
+            fx.eqShape[b].store (s.shape[b]);
+            fx.eqSlope[b].store (s.slope[b]);
+            fx.eqPlacement[b].store (s.placement[b]);
+            fx.eqDynRangeDb[b].store (s.dynRange[b]);
+            fx.eqDynThresholdDb[b].store (s.dynThresh[b]);
+            fx.eqDynAuto[b].store (s.dynAuto[b]);
+            fx.eqDynAppliedDb[b].store (0.0f);
         }
     }
     fx.compOn.store (e->getBoolAttribute ("compOn"));
@@ -226,24 +332,39 @@ static void loadProcessing (const juce::XmlElement* e, ProcessingParams& fx)
     fx.compKneeDb.store (juce::jlimit (0.0f, 18.0f, f ("compKnee", 6.0f)));
     fx.compAttackMs.store (juce::jlimit (0.1f, 100.0f, f ("compAttack", 5.0f)));
     fx.compReleaseMs.store (juce::jlimit (10.0f, 1000.0f, f ("compRelease", 120.0f)));
+    fx.compStyle.store (juce::jlimit (0, (int) omx::Compressor::Style::TTM, e->getIntAttribute ("compStyle", 0)));
+    fx.compAutoMakeup.store (e->getBoolAttribute ("compAutoMakeup", true));
+    fx.compMakeupDb.store (juce::jlimit (-12.0f, 18.0f, f ("compMakeup", 0.0f)));
+    fx.compMix.store (juce::jlimit (0.0f, 2.0f, f ("compMix", 1.0f)));
+    fx.compScHpfHz.store (juce::jlimit (20.0f, 300.0f, f ("compScHpf", 20.0f)));
+    fx.compLookaheadMs.store (juce::jlimit (0.0f, 10.0f, f ("compLookahead", 0.0f)));
     fx.deessOn.store (e->getBoolAttribute ("deessOn"));
     fx.deessThresholdDb.store (f ("deessThreshold", -30.0));
     fx.deessMaxDb.store (f ("deessMax", 10.0));
     fx.deessFreqHz.store (juce::jlimit (2500.0f, 12000.0f, f ("deessFreq", 6500.0f)));
+    fx.deessWideband.store (e->getBoolAttribute ("deessWideband", false));
+    fx.deessListen.store (false);
     fx.duckOn.store (e->getBoolAttribute ("duckOn"));
     fx.duckSource.store (e->getIntAttribute ("duckSource", -1));
     fx.duckDepthDb.store (f ("duckDepth", -12.0));
     fx.duckThresholdDb.store (f ("duckThreshold", -40.0));
+    fx.duckAttackMs.store (juce::jlimit (1.0f, 100.0f, f ("duckAttack", 8.0f)));
+    fx.duckHoldMs.store (juce::jlimit (0.0f, 500.0f, f ("duckHold", 60.0f)));
+    fx.duckReleaseMs.store (juce::jlimit (20.0f, 1500.0f, f ("duckRelease", 200.0f)));
     fx.reverbOn.store (e->getBoolAttribute ("reverbOn"));
     fx.reverbRoom.store (juce::jlimit (0.0f, 1.0f, f ("reverbRoom", 0.45)));
     fx.reverbDamp.store (juce::jlimit (0.0f, 1.0f, f ("reverbDamp", 0.50)));
     fx.reverbPreDelayMs.store (juce::jlimit (0.0f, 100.0f, f ("reverbPreDelay", 15.0)));
     fx.reverbWidth.store (juce::jlimit (0.0f, 1.0f, f ("reverbWidth", 1.0)));
     fx.reverbMix.store (juce::jlimit (0.0f, 1.0f, f ("reverbMix", 0.20)));
+    fx.reverbBrightness.store (juce::jlimit (-1.0f, 1.0f, f ("reverbBrightness", 0.0)));
+    fx.reverbHpfHz.store (juce::jlimit (20.0f, 500.0f, f ("reverbHpf", 120.0)));
     fx.limiterOn.store (e->getBoolAttribute ("limiterOn"));
     fx.limiterDriveDb.store (juce::jlimit (0.0f, 24.0f, f ("limiterDrive", 0.0)));
     fx.limiterCeilingDb.store (juce::jlimit (-24.0f, -0.1f, f ("limiterCeiling", -1.0)));
     fx.limiterReleaseMs.store (juce::jlimit (10.0f, 500.0f, f ("limiterRelease", 100.0)));
+    fx.limiterStyle.store (juce::jlimit (0, (int) omx::TruePeakLimiter::Style::Dynamic, e->getIntAttribute ("limiterStyle", 0)));
+    fx.limiterAudition.store (false);
 }
 
 // Plugin state copies for Session::save (message thread only).
@@ -395,42 +516,51 @@ static void saveStripPresetXml (juce::XmlElement& parent, const juce::String& na
     fx->setAttribute ("gateAttack", p.gateAttackMs);
     fx->setAttribute ("gateHold", p.gateHoldMs);
     fx->setAttribute ("gateRelease", p.gateReleaseMs);
+    fx->setAttribute ("gateHysteresis", p.gateHysteresisDb);
+    fx->setAttribute ("gateScHpf", p.gateScHpfHz);
+    fx->setAttribute ("gateLookahead", p.gateLookaheadMs);
     fx->setAttribute ("hpfOn", p.hpfOn);
     fx->setAttribute ("hpfHz", p.hpfHz);
     fx->setAttribute ("lpfOn", p.lpfOn);
     fx->setAttribute ("lpfHz", p.lpfHz);
-    fx->setAttribute ("eqOn", p.eqOn);
-    for (int b = 0; b < omx::kEqBands; ++b)
-    {
-        const juce::String n (b + 1);
-        fx->setAttribute ("eq" + n + "Db", p.eqDb[(size_t) b]);
-        fx->setAttribute ("eq" + n + "Hz", p.eqHz[(size_t) b]);
-        fx->setAttribute ("eq" + n + "Q", p.eqQ[(size_t) b]);
-    }
+    writeEqXml (*fx, p);
     fx->setAttribute ("compOn", p.compOn);
     fx->setAttribute ("compThreshold", p.compThresholdDb);
     fx->setAttribute ("compRatio", p.compRatio);
     fx->setAttribute ("compKnee", p.compKneeDb);
     fx->setAttribute ("compAttack", p.compAttackMs);
     fx->setAttribute ("compRelease", p.compReleaseMs);
+    fx->setAttribute ("compStyle", p.compStyle);
+    fx->setAttribute ("compAutoMakeup", p.compAutoMakeup);
+    fx->setAttribute ("compMakeup", p.compMakeupDb);
+    fx->setAttribute ("compMix", p.compMix);
+    fx->setAttribute ("compScHpf", p.compScHpfHz);
+    fx->setAttribute ("compLookahead", p.compLookaheadMs);
     fx->setAttribute ("deessOn", p.deessOn);
     fx->setAttribute ("deessThreshold", p.deessThresholdDb);
     fx->setAttribute ("deessMax", p.deessMaxDb);
     fx->setAttribute ("deessFreq", p.deessFreqHz);
+    fx->setAttribute ("deessWideband", p.deessWideband);
     fx->setAttribute ("duckOn", p.duckOn);
     fx->setAttribute ("duckSource", p.duckSource);
     fx->setAttribute ("duckDepth", p.duckDepthDb);
     fx->setAttribute ("duckThreshold", p.duckThresholdDb);
+    fx->setAttribute ("duckAttack", p.duckAttackMs);
+    fx->setAttribute ("duckHold", p.duckHoldMs);
+    fx->setAttribute ("duckRelease", p.duckReleaseMs);
     fx->setAttribute ("reverbOn", p.reverbOn);
     fx->setAttribute ("reverbRoom", p.reverbRoom);
     fx->setAttribute ("reverbDamp", p.reverbDamp);
     fx->setAttribute ("reverbPreDelay", p.reverbPreDelayMs);
     fx->setAttribute ("reverbWidth", p.reverbWidth);
     fx->setAttribute ("reverbMix", p.reverbMix);
+    fx->setAttribute ("reverbBrightness", p.reverbBrightness);
+    fx->setAttribute ("reverbHpf", p.reverbHpfHz);
     fx->setAttribute ("limiterOn", p.limiterOn);
     fx->setAttribute ("limiterDrive", p.limiterDriveDb);
     fx->setAttribute ("limiterCeiling", p.limiterCeilingDb);
     fx->setAttribute ("limiterRelease", p.limiterReleaseMs);
+    fx->setAttribute ("limiterStyle", p.limiterStyle);
 
     for (int s = 0; s < p.numSlots; ++s)
     {
@@ -502,36 +632,71 @@ static bool loadStripPresetXml (const juce::XmlElement& e, juce::String& name, o
         p.gateAttackMs = juce::jlimit (0.1f, 100.0f, (float) fx->getDoubleAttribute ("gateAttack", 1.0));
         p.gateHoldMs = juce::jlimit (0.0f, 500.0f, (float) fx->getDoubleAttribute ("gateHold", 80.0));
         p.gateReleaseMs = juce::jlimit (10.0f, 1000.0f, (float) fx->getDoubleAttribute ("gateRelease", 120.0));
+        p.gateHysteresisDb = juce::jlimit (0.0f, 18.0f, (float) fx->getDoubleAttribute ("gateHysteresis", 4.0));
+        p.gateScHpfHz = juce::jlimit (20.0f, 500.0f, (float) fx->getDoubleAttribute ("gateScHpf", 20.0));
+        p.gateLookaheadMs = juce::jlimit (0.0f, 10.0f, (float) fx->getDoubleAttribute ("gateLookahead", 0.0));
         p.hpfOn = fx->getBoolAttribute ("hpfOn");
         p.hpfHz = (float) fx->getDoubleAttribute ("hpfHz", 80.0);
         p.lpfOn = fx->getBoolAttribute ("lpfOn");
         p.lpfHz = (float) fx->getDoubleAttribute ("lpfHz", 18000.0);
         p.eqOn = fx->getBoolAttribute ("eqOn");
-        readEqXml (*fx, p.eqDb.data(), p.eqHz.data(), p.eqQ.data());
+        {
+            const auto s = readEqXml (*fx);
+            p.eqCharacter = s.character;
+            p.eqOutputGainDb = s.outputGainDb;
+            p.eqAutoGain = s.autoGain;
+            for (size_t b = 0; b < (size_t) omx::kEqBands; ++b)
+            {
+                p.eqDb[b]             = s.db[b];
+                p.eqHz[b]             = s.hz[b];
+                p.eqQ[b]              = s.q[b];
+                p.eqUsed[b]           = s.used[b];
+                p.eqBandOn[b]         = s.bandOn[b];
+                p.eqShape[b]          = s.shape[b];
+                p.eqSlope[b]          = s.slope[b];
+                p.eqPlacement[b]      = s.placement[b];
+                p.eqDynRangeDb[b]     = s.dynRange[b];
+                p.eqDynThresholdDb[b] = s.dynThresh[b];
+                p.eqDynAuto[b]        = s.dynAuto[b];
+            }
+        }
         p.compOn = fx->getBoolAttribute ("compOn");
         p.compThresholdDb = (float) fx->getDoubleAttribute ("compThreshold", -18.0);
         p.compRatio = (float) fx->getDoubleAttribute ("compRatio", 3.0);
         p.compKneeDb = juce::jlimit (0.0f, 18.0f, (float) fx->getDoubleAttribute ("compKnee", 6.0));
         p.compAttackMs = juce::jlimit (0.1f, 100.0f, (float) fx->getDoubleAttribute ("compAttack", 5.0));
         p.compReleaseMs = juce::jlimit (10.0f, 1000.0f, (float) fx->getDoubleAttribute ("compRelease", 120.0));
+        p.compStyle = juce::jlimit (0, (int) omx::Compressor::Style::TTM, fx->getIntAttribute ("compStyle", 0));
+        p.compAutoMakeup = fx->getBoolAttribute ("compAutoMakeup", true);
+        p.compMakeupDb = juce::jlimit (-12.0f, 18.0f, (float) fx->getDoubleAttribute ("compMakeup", 0.0));
+        p.compMix = juce::jlimit (0.0f, 2.0f, (float) fx->getDoubleAttribute ("compMix", 1.0));
+        p.compScHpfHz = juce::jlimit (20.0f, 300.0f, (float) fx->getDoubleAttribute ("compScHpf", 20.0));
+        p.compLookaheadMs = juce::jlimit (0.0f, 10.0f, (float) fx->getDoubleAttribute ("compLookahead", 0.0));
         p.deessOn = fx->getBoolAttribute ("deessOn");
         p.deessThresholdDb = (float) fx->getDoubleAttribute ("deessThreshold", -30.0);
         p.deessMaxDb = (float) fx->getDoubleAttribute ("deessMax", 10.0);
         p.deessFreqHz = juce::jlimit (2500.0f, 12000.0f, (float) fx->getDoubleAttribute ("deessFreq", 6500.0));
+        p.deessWideband = fx->getBoolAttribute ("deessWideband", false);
         p.duckOn = fx->getBoolAttribute ("duckOn");
         p.duckSource = fx->getIntAttribute ("duckSource", -1);
         p.duckDepthDb = (float) fx->getDoubleAttribute ("duckDepth", -12.0);
         p.duckThresholdDb = (float) fx->getDoubleAttribute ("duckThreshold", -40.0);
+        p.duckAttackMs = juce::jlimit (1.0f, 100.0f, (float) fx->getDoubleAttribute ("duckAttack", 8.0));
+        p.duckHoldMs = juce::jlimit (0.0f, 500.0f, (float) fx->getDoubleAttribute ("duckHold", 60.0));
+        p.duckReleaseMs = juce::jlimit (20.0f, 1500.0f, (float) fx->getDoubleAttribute ("duckRelease", 200.0));
         p.reverbOn = fx->getBoolAttribute ("reverbOn");
         p.reverbRoom = juce::jlimit (0.0f, 1.0f, (float) fx->getDoubleAttribute ("reverbRoom", 0.45));
         p.reverbDamp = juce::jlimit (0.0f, 1.0f, (float) fx->getDoubleAttribute ("reverbDamp", 0.50));
         p.reverbPreDelayMs = juce::jlimit (0.0f, 100.0f, (float) fx->getDoubleAttribute ("reverbPreDelay", 15.0));
         p.reverbWidth = juce::jlimit (0.0f, 1.0f, (float) fx->getDoubleAttribute ("reverbWidth", 1.0));
         p.reverbMix = juce::jlimit (0.0f, 1.0f, (float) fx->getDoubleAttribute ("reverbMix", 0.20));
+        p.reverbBrightness = juce::jlimit (-1.0f, 1.0f, (float) fx->getDoubleAttribute ("reverbBrightness", 0.0));
+        p.reverbHpfHz = juce::jlimit (20.0f, 500.0f, (float) fx->getDoubleAttribute ("reverbHpf", 120.0));
         p.limiterOn = fx->getBoolAttribute ("limiterOn");
         p.limiterDriveDb = juce::jlimit (0.0f, 24.0f, (float) fx->getDoubleAttribute ("limiterDrive", 0.0));
         p.limiterCeilingDb = juce::jlimit (-24.0f, -0.1f, (float) fx->getDoubleAttribute ("limiterCeiling", -1.0));
         p.limiterReleaseMs = juce::jlimit (10.0f, 500.0f, (float) fx->getDoubleAttribute ("limiterRelease", 100.0));
+        p.limiterStyle = juce::jlimit (0, (int) omx::TruePeakLimiter::Style::Dynamic, fx->getIntAttribute ("limiterStyle", 0));
     }
 
     p.numSlots = 0;
