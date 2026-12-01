@@ -51,14 +51,23 @@ editor.
 
 ## VST3 plugins
 
-"+ Add plugin" also lists the VST3 plugins in
-`C:\Program Files\Common Files\VST3` (plus any custom folders configured in
-**Settings > Plugins**), grouped by maker when there are
-many. They are scanned in the background, each in its own process, so a
-plugin that crashes while being scanned is skipped instead of taking
-OpenMix down (**Settings > Plugins > Retry skipped plugins** tries them again). A plugin
-that only takes too long, or is still being scanned when you quit, is
-scanned again next time instead.
+"+ Add plugin" lists the VST3 plugins found across all configured scan
+locations (**Settings > Plugins**, or **Setup > Plugin scan folders...**). By
+default OpenMix scans the standard Windows VST3 locations
+(`C:\Program Files\Common Files\VST3`, `%LOCALAPPDATA%\Programs\Common\VST3`,
+and `VST3_PATH`), and you can add custom folders at any time by:
+
+- clicking **Add folder...**, typing/pasting a folder path, or dragging and
+  dropping folders directly onto the **Plugin Scanner & Search Locations** list
+  in **Settings > Plugins**; or
+- choosing **Add & scan custom folder...** right from any strip or bus's
+  `+ Add plugin` menu.
+
+Plugins are grouped by maker when there are many and scanned in the background,
+each in its own process, so a plugin that crashes while being scanned is skipped
+instead of taking OpenMix down (**Settings > Plugins > Retry skipped plugins**
+tries them again). A plugin that only takes too long, or is still being scanned
+when you quit, is scanned again next time instead.
 
 - Click a plugin to open its window; its lamp bypasses it (with a short
   crossfade, and its latency kept so timing doesn't jump).

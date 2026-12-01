@@ -30,7 +30,12 @@ public:
         double seconds = 0.0;
         float volumeDb = 0.0f;
         int mode = OneShot;
-        int colour = -1;   // index into the panel's palette; -1 = by position
+        int colour = -1;            // index into the panel's palette; -1 = by position
+        double trimStartSec = 0.0;  // 0 .. seconds
+        double trimEndSec = 0.0;    // <= 0 or >= seconds means play to end
+        float fadeInMs = 0.0f;      // 0 .. 2000 ms
+        float fadeOutMs = 0.0f;     // 0 .. 2000 ms
+        float pitchSemitones = 0.0f;// -12 .. +12 semitones
     };
 
     Soundboard();
@@ -43,6 +48,10 @@ public:
     void setPadVolume (int pad, float db);
     void setPadMode (int pad, int mode);
     void setPadColour (int pad, int colour);
+    void setPadTrim (int pad, double startSec, double endSec);
+    void setPadFades (int pad, float fadeInMs, float fadeOutMs);
+    void setPadPitch (int pad, float semitones);
+    bool getWaveformPeaks (int pad, std::vector<float>& minPeaks, std::vector<float>& maxPeaks, int numPoints) const;
     void trigger (int pad);                     // a press: what it does depends on the pad's mode
     void release (int pad);                     // the press ended (stops a Hold pad)
     void stopAll();
@@ -68,32 +77,50 @@ public:
     std::atomic<float> rmsL { 0.0f }, rmsR { 0.0f };
 
 private:
+    static constexpr int kClipSlots = 4;
+
     struct Pad
     {
         PadInfo info;
-        juce::AudioBuffer<float> original;      // as decoded
+        juce::AudioBuffer<float> original;      // as decoded (message/device threads only)
         double originalRate = 0.0;
-        juce::AudioBuffer<float> playable;      // at the device rate
+
+        // Wait-free 4-slot clip ring published from message/device thread to audio thread.
+        std::array<juce::AudioBuffer<float>, kClipSlots> clipSlots;
+        int nextWriteSlot = 0;
+        std::atomic<int> activeSlot { -1 };
+        std::atomic<uint32_t> clipEpoch { 0 };
+
         std::atomic<int> command { 0 };         // 1 = start, 2 = stop (message -> audio)
         std::atomic<bool> playingFlag { false };// audio -> UI
         std::atomic<float> progress { 0.0f };   // audio -> UI
         std::atomic<float> gainLin { 1.0f };    // message -> audio (from info.volumeDb)
         std::atomic<int> mode { OneShot };      // message -> audio
-        int pos = 0;                            // audio thread
-        bool playing = false;                   // audio thread
-        int fadeOut = 0;                        // audio thread: samples left of a stop fade
+        std::atomic<float> trimStartNorm { 0.0f };
+        std::atomic<float> trimEndNorm   { 1.0f };
+        std::atomic<float> fadeInMs      { 0.0f };
+        std::atomic<float> fadeOutMs     { 0.0f };
+        std::atomic<float> pitchRatio    { 1.0f };
+
+        // Audio-thread-only playback state (never mutated from message thread)
+        uint32_t audioSeenEpoch = 0;
+        double playPos = 0.0;
+        bool playing = false;
+        int fadeOut = 0;                        // samples left of a manual stop fade
     };
 
+    void syncPadAtomics (Pad&) noexcept;
     void makePlayable (Pad&, double targetRate);
     bool decodeToPad (Pad&, const juce::File&, juce::String& error);
     bool renderPad (Pad&, float* left, float* right, int numSamples) noexcept;
 
     std::array<Pad, numPads> pads;
     Pad previewPad;
-    mutable juce::CriticalSection lock;         // guards `playable` swaps vs. the audio thread
+    mutable juce::CriticalSection metaLock;     // message vs device thread only; NEVER acquired on audio thread
     juce::AudioFormatManager formats;
     juce::SmoothedValue<float> gain;
     juce::SmoothedValue<float> previewGain;
     omx::RmsMeter rmsMeterL, rmsMeterR;
+    std::atomic<double> atomicRate { 48000.0 };
     double rate = 48000.0;
 };

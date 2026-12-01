@@ -260,18 +260,8 @@ namespace omx
                 on[numOn++] = b;
             }
 
-            for (int i = 0; i < n; ++i)
-            {
-                float x = l[i], y = r[i];
-                for (int k = 0; k < numOn; ++k)
-                {
-                    auto& f = bands[(size_t) on[k]];
-                    x = f.process (x, 0);
-                    y = f.process (y, 1);
-                }
-                l[i] = x;
-                r[i] = y;
-            }
+            for (int k = 0; k < numOn; ++k)
+                bands[(size_t) on[k]].processBlockStereo (l, r, n);
         }
 
         // Coefficients for one band (also used by the UI to draw the curve).
@@ -362,8 +352,7 @@ namespace omx
                     appliedShelfHz = shelfHz;
                 }
 
-                l[i] = shelf.process (l[i], 0);
-                r[i] = shelf.process (r[i], 1);
+                shelf.processStereo (l[i], r[i]);
                 maxRed = std::max (maxRed, appliedDb);
             }
             return fastToGain (-maxRed);

@@ -17,7 +17,7 @@ namespace
         auto q = weak.lock();
         if (! q)
         {
-            q = std::make_shared<juce::dsp::ConvolutionMessageQueue> (64);
+            q = std::make_shared<juce::dsp::ConvolutionMessageQueue> (256);
             weak = q;
         }
         return q;
@@ -293,8 +293,10 @@ void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSample
             if ((i & 31) == 0)
                 updateVoiceFilters (x, y01);
 
-            const float eqL = voiceHigh.process (voiceMid.process (voiceLow.process (L[i], 0), 0), 0);
-            const float eqR = voiceHigh.process (voiceMid.process (voiceLow.process (R[i], 1), 1), 1);
+            float eqL = L[i], eqR = R[i];
+            voiceLow.processStereo (eqL, eqR);
+            voiceMid.processStereo (eqL, eqR);
+            voiceHigh.processStereo (eqL, eqR);
 
             const bool echoOn = (y01 > 0.5f);
             const float wet = echoOn ? (y01 - 0.5f) * 0.9f : 0.0f;
@@ -340,8 +342,11 @@ void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSample
             if ((i & 31) == 0)
                 updateColorFilters (x, y01);
 
-            const float eqL = colorHigh.process (colorPres.process (colorMid.process (colorLow.process (L[i], 0), 0), 0), 0);
-            const float eqR = colorHigh.process (colorPres.process (colorMid.process (colorLow.process (R[i], 1), 1), 1), 1);
+            float eqL = L[i], eqR = R[i];
+            colorLow.processStereo (eqL, eqR);
+            colorMid.processStereo (eqL, eqR);
+            colorPres.processStereo (eqL, eqR);
+            colorHigh.processStereo (eqL, eqR);
             L[i] += mix * (eqL - L[i]);
             R[i] += mix * (eqR - R[i]);
         }
@@ -907,9 +912,9 @@ std::pair<juce::String, juce::String> VoicePadComponent::readoutValues() const
         const float deg = std::atan2 (x, front) * (180.0f / juce::MathConstants<float>::pi);
         const int iDeg = juce::roundToInt (deg);
         const int absDeg = std::abs (iDeg);
-        const juce::String azText = absDeg <= 4 ? juce::String ("Center (0\xc2\xb0)")
-                                  : absDeg >= 176 ? juce::String ("Rear (180\xc2\xb0)")
-                                  : (iDeg < 0 ? "L " : "R ") + juce::String (absDeg) + "\xc2\xb0";
+        const juce::String azText = absDeg <= 4 ? juce::String::fromUTF8 ("Center (0\xc2\xb0)")
+                                  : absDeg >= 176 ? juce::String::fromUTF8 ("Rear (180\xc2\xb0)")
+                                  : (iDeg < 0 ? "L " : "R ") + juce::String (absDeg) + juce::String::fromUTF8 ("\xc2\xb0");
 
         juce::String spk;
         if      (absDeg <= 18)  spk = "C";
@@ -919,7 +924,7 @@ std::pair<juce::String, juce::String> VoicePadComponent::readoutValues() const
         else                    spk = "RC";
 
         const juce::String hemi = front > 0.25f ? "Front" : (front < -0.25f ? "Rear" : "Side");
-        return { azText, spk + " \xc2\xb7 " + hemi };
+        return { azText, spk + juce::String::fromUTF8 (" \xc2\xb7 ") + hemi };
     }
 
     const int pan = juce::roundToInt (x * 100.0f);
@@ -1043,7 +1048,7 @@ void VoicePadComponent::paint (juce::Graphics& g)
 
         g.setColour (t.textFaint);
         g.drawText ("REAR L",   marginBox, juce::Justification::topLeft);
-        g.drawText ("REAR 180\xc2\xb0", marginBox, juce::Justification::centredTop);
+        g.drawText (juce::String::fromUTF8 ("REAR 180\xc2\xb0"), marginBox, juce::Justification::centredTop);
         g.drawText ("REAR R",   marginBox, juce::Justification::topRight);
         g.drawText ("FRONT L",  marginBox, juce::Justification::bottomLeft);
         g.drawText ("FRONT R",  marginBox, juce::Justification::bottomRight);

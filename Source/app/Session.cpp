@@ -911,7 +911,7 @@ void Session::flush()
     SessionWriter::instance().flush();
 }
 
-void Session::save (MixerEngine& engine, bool reusePluginState)
+std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine, bool reusePluginState)
 {
     reuseStateThisSave = reusePluginState;
     stateSeen.clear();
@@ -994,6 +994,11 @@ void Session::save (MixerEngine& engine, bool reusePluginState)
             xp->setAttribute ("volume", info.volumeDb);
             xp->setAttribute ("mode", info.mode);
             xp->setAttribute ("colour", info.colour);
+            if (info.trimStartSec > 0.0)          xp->setAttribute ("trimStart", info.trimStartSec);
+            if (info.trimEndSec > 0.0)            xp->setAttribute ("trimEnd",   info.trimEndSec);
+            if (info.fadeInMs > 0.0f)             xp->setAttribute ("fadeInMs",  info.fadeInMs);
+            if (info.fadeOutMs > 0.0f)            xp->setAttribute ("fadeOutMs", info.fadeOutMs);
+            if (std::abs (info.pitchSemitones) > 1.0e-3f) xp->setAttribute ("pitchSt", info.pitchSemitones);
         }
     }
 
@@ -1005,6 +1010,8 @@ void Session::save (MixerEngine& engine, bool reusePluginState)
         {
             auto* e = xs->createNewChildElement ("Scene");
             e->setAttribute ("name", scene.name);
+            if (scene.autoAppExe.isNotEmpty())
+                e->setAttribute ("autoAppExe", scene.autoAppExe);
             e->addChildElement (new juce::XmlElement (*scene.state));
         }
     }
@@ -1020,7 +1027,12 @@ void Session::save (MixerEngine& engine, bool reusePluginState)
     for (auto it = stateCache.begin(); it != stateCache.end();)
         it = stateSeen.count (it->first) != 0 ? std::next (it) : stateCache.erase (it);
 
-    SessionWriter::instance().enqueue (getFile(), std::move (root));
+    return root;
+}
+
+void Session::save (MixerEngine& engine, bool reusePluginState)
+{
+    SessionWriter::instance().enqueue (getFile(), createSessionXml (engine, reusePluginState));
 }
 
 static int busIndexFor (const juce::XmlElement& xb, int version)
@@ -1136,7 +1148,9 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
     {
         for (auto* e : xs->getChildWithTagNameIterator ("Scene"))
             if (auto* state = e->getChildByName ("Mix"))
-                engine.scenes.push_back ({ e->getStringAttribute ("name", "Scene"), std::make_unique<juce::XmlElement> (*state) });
+                engine.scenes.push_back ({ e->getStringAttribute ("name", "Scene"),
+                                           std::make_unique<juce::XmlElement> (*state),
+                                           e->getStringAttribute ("autoAppExe") });
         engine.currentScene = juce::jlimit (-1, (int) engine.scenes.size() - 1, xs->getIntAttribute ("current", -1));
     }
 
@@ -1171,9 +1185,136 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
                 board.setPadVolume (p, (float) xp->getDoubleAttribute ("volume", 0.0));
                 board.setPadMode (p, xp->getIntAttribute ("mode", Soundboard::OneShot));
                 board.setPadColour (p, xp->getIntAttribute ("colour", -1));
+                board.setPadTrim (p, xp->getDoubleAttribute ("trimStart", 0.0), xp->getDoubleAttribute ("trimEnd", 0.0));
+                board.setPadFades (p, (float) xp->getDoubleAttribute ("fadeInMs", 0.0), (float) xp->getDoubleAttribute ("fadeOutMs", 0.0));
+                board.setPadPitch (p, (float) xp->getDoubleAttribute ("pitchSt", 0.0));
             }
             else
                 juce::Logger::writeToLog ("Soundboard pad " + juce::String (p + 1) + ": " + error);
         }
     }
+}
+
+bool Session::exportRigBundle (MixerEngine& engine, const juce::File& targetBundle, bool includeAudioFiles, juce::String& error)
+{
+    error.clear();
+    auto sessionXml = createSessionXml (engine, false);
+    if (sessionXml == nullptr)
+    {
+        error = "Couldn't serialize current mixer session.";
+        return false;
+    }
+
+    juce::ZipFile::Builder builder;
+    if (includeAudioFiles)
+    {
+        if (auto* xsb = sessionXml->getChildByName ("Soundboard"))
+        {
+            for (auto* xp : xsb->getChildWithTagNameIterator ("Pad"))
+            {
+                const int p = xp->getIntAttribute ("index", -1);
+                const juce::File padFile (xp->getStringAttribute ("file"));
+                if (juce::isPositiveAndBelow (p, Soundboard::numPads)
+                    && padFile.existsAsFile()
+                    && padFile.getSize() <= 64ll * 1024 * 1024)
+                {
+                    const juce::String relPath = "pads/pad_" + juce::String (p) + "_" + juce::File::createLegalFileName (padFile.getFileName());
+                    builder.addFile (padFile, 0, relPath);
+                    xp->setAttribute ("bundleEntry", relPath);
+                }
+            }
+        }
+    }
+
+    const juce::String sessionStr = sessionXml->toString();
+    {
+        const auto* utf8 = sessionStr.toRawUTF8();
+        builder.addEntry (std::make_unique<juce::MemoryInputStream> (utf8, std::strlen (utf8), true),
+                          6, "session.xml", juce::Time::getCurrentTime());
+    }
+
+    const juce::String hkStr = AppSettings::get().hotkeysXml();
+    if (hkStr.isNotEmpty())
+    {
+        const auto* utf8 = hkStr.toRawUTF8();
+        builder.addEntry (std::make_unique<juce::MemoryInputStream> (utf8, std::strlen (utf8), true),
+                          6, "hotkeys.xml", juce::Time::getCurrentTime());
+    }
+
+    targetBundle.getParentDirectory().createDirectory();
+    targetBundle.deleteFile();
+    juce::FileOutputStream out (targetBundle);
+    if (out.failedToOpen() || ! builder.writeToStream (out, nullptr))
+    {
+        error = "Couldn't write rig bundle to " + targetBundle.getFullPathName();
+        return false;
+    }
+    out.flush();
+    return true;
+}
+
+bool Session::importRigBundle (const juce::File& sourceBundle, MixerEngine& engine, juce::String& error)
+{
+    error.clear();
+    if (! sourceBundle.existsAsFile())
+    {
+        error = sourceBundle.getFullPathName() + " does not exist.";
+        return false;
+    }
+
+    juce::ZipFile zip (sourceBundle);
+    const int sessionIdx = zip.getIndexOfFileName ("session.xml");
+    if (sessionIdx < 0)
+    {
+        error = sourceBundle.getFileName() + " is not a valid OpenMix rig bundle (.openmix).";
+        return false;
+    }
+
+    std::unique_ptr<juce::InputStream> sIn (zip.createStreamForEntry (sessionIdx));
+    const auto sessionXml = sIn != nullptr ? juce::parseXML (sIn->readEntireStreamAsString()) : nullptr;
+    if (sessionXml == nullptr || ! sessionXml->hasTagName ("OpenMixSession"))
+    {
+        error = "Corrupted session.xml inside " + sourceBundle.getFileName();
+        return false;
+    }
+
+    const auto importedPadsDir = AppSettings::getLogFolder()
+                                     .getChildFile ("ImportedPads")
+                                     .getChildFile (juce::File::createLegalFileName (sourceBundle.getFileNameWithoutExtension()));
+
+    if (auto* xsb = sessionXml->getChildByName ("Soundboard"))
+    {
+        for (auto* xp : xsb->getChildWithTagNameIterator ("Pad"))
+        {
+            const juce::File origFile (xp->getStringAttribute ("file"));
+            const juce::String bundleEntry = xp->getStringAttribute ("bundleEntry");
+            if (bundleEntry.isNotEmpty())
+            {
+                const int entryIdx = zip.getIndexOfFileName (bundleEntry);
+                if (entryIdx >= 0 && (! origFile.existsAsFile()))
+                {
+                    importedPadsDir.createDirectory();
+                    if (zip.uncompressEntry (entryIdx, importedPadsDir, true).wasOk())
+                    {
+                        const auto extracted = importedPadsDir.getChildFile (bundleEntry);
+                        if (extracted.existsAsFile())
+                            xp->setAttribute ("file", extracted.getFullPathName());
+                    }
+                }
+                xp->removeAttribute ("bundleEntry");
+            }
+        }
+    }
+
+    const int hkIdx = zip.getIndexOfFileName ("hotkeys.xml");
+    if (hkIdx >= 0)
+    {
+        if (std::unique_ptr<juce::InputStream> hkIn { zip.createStreamForEntry (hkIdx) })
+            AppSettings::get().setHotkeysXml (hkIn->readEntireStreamAsString());
+    }
+
+    apply (*sessionXml, engine, true);
+    save (engine, false);
+    flush();
+    return true;
 }

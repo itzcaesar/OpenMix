@@ -8,8 +8,6 @@ namespace
 {
     constexpr int kFeedIdBase = 1;
     constexpr int kLocalCacheFeedId = 100;
-    constexpr int kTargetNextEmptyId = 1;
-    constexpr int kTargetPadIdBase = 100;
 
     // Matches the 8 pad accent colours in SoundboardPanel.cpp.
     constexpr juce::uint32 kPadAccents[] {
@@ -18,6 +16,24 @@ namespace
     };
 
     const char* const kPageNames[] { "A", "B", "C", "D" };
+
+    struct QuickFeedSpec
+    {
+        const char* label;
+        bool isLocal;
+        int feedIndex;
+    };
+
+    // Indices correspond to MyinstantsClient::getFeeds().
+    constexpr QuickFeedSpec kQuickFeeds[] {
+        { "Trending",  false, 0 },
+        { "Best",      false, 1 },
+        { "Memes",     false, 3 },
+        { "Games",     false, 4 },
+        { "SFX",       false, 5 },
+        { "Anime",     false, 6 },
+        { "Local",     true,  -1 }
+    };
 
     int nearestPadColourIndex (juce::uint32 argb)
     {
@@ -53,6 +69,13 @@ namespace
                 return p;
         }
         return -1;
+    }
+
+    juce::String formatShortPadName (int pad)
+    {
+        const int pg = pad / Soundboard::padsPerPage;
+        const int slot = pad % Soundboard::padsPerPage + 1;
+        return juce::String (kPageNames[pg]) + juce::String (slot);
     }
 }
 
@@ -152,6 +175,8 @@ private:
                     if (safe == nullptr || gen != safe->jobGeneration.load (std::memory_order_acquire))
                         return;
                     safe->busy = false;
+                    safe->batchProgress = -1.0f;
+                    safe->activeDownloadRow = -1;
                     const bool isInstantHeroUrl = url.containsIgnoreCase ("/en/instant/");
                     if (! ok)
                     {
@@ -169,7 +194,7 @@ private:
                         safe->currentPage = 1;
                         safe->hasNextPage = false;
                         if (httpStatus == 404 && fromSearchInput && url.containsIgnoreCase ("/en/search/"))
-                            safe->setStatus ("No sounds found for " + desc + ".");
+                            safe->setStatus ("No sounds found for \"" + desc + "\".");
                         else
                             safe->setStatus (error, true);
                         safe->updatePaginationControls();
@@ -191,8 +216,9 @@ private:
                     safe->list.updateContent();
                     safe->list.scrollToEnsureRowIsOnscreen (0);
                     safe->setStatus (safe->sounds.empty()
-                        ? "No sounds found for " + desc + "."
-                        : juce::String ((int) safe->sounds.size()) + juce::String::fromUTF8 (" sounds \xc2\xb7 ") + desc + juce::String::fromUTF8 (" \xc2\xb7 Page ") + juce::String (safe->currentPage),
+                        ? ("No sounds found for \"" + desc + "\".")
+                        : juce::String ((int) safe->sounds.size()) + juce::String::fromUTF8 (" sounds \xc2\xb7 ") + desc
+                          + juce::String::fromUTF8 (" \xc2\xb7 Page ") + juce::String (safe->currentPage),
                         safe->sounds.empty());
                     safe->updatePaginationControls();
                 });
@@ -214,10 +240,14 @@ private:
                     if (safe == nullptr || gen != safe->jobGeneration.load (std::memory_order_acquire))
                         return;
                     safe->busy = false;
+                    safe->batchProgress = -1.0f;
+                    safe->activeDownloadRow = -1;
+                    safe->updatePaginationControls();
+
                     if (! ok)
                     {
                         safe->setStatus (error, true);
-                        safe->list.repaint();
+                        safe->list.updateContent();
                         return;
                     }
 
@@ -235,11 +265,11 @@ private:
                             safe->setStatus (playErr, true);
                         }
                         safe->stopPreviewButton.setEnabled (safe->board.isPreviewPlaying());
-                        safe->list.repaint();
+                        safe->list.updateContent();
                     }
                     else
                     {
-                        safe->applyLoadedFileToPad (pad, file, sound);
+                        safe->applyLoadedFileToPad (pad, file, sound.title, sound.hasColour, sound.colourArgb);
                     }
                 });
             }
@@ -261,6 +291,7 @@ private:
                     {
                         if (safe == nullptr || gen != safe->jobGeneration.load (std::memory_order_acquire))
                             return;
+                        safe->batchProgress = (float) i / (float) std::max (1, count);
                         safe->setStatus ("Downloading " + juce::String (i + 1) + "/" + juce::String (count) + ": " + sound.title + "...");
                     });
 
@@ -279,7 +310,7 @@ private:
                     {
                         if (safe == nullptr || gen != safe->jobGeneration.load (std::memory_order_acquire))
                             return;
-                        safe->applyLoadedFileToPad (pad, file, sound);
+                        safe->applyLoadedFileToPad (pad, file, sound.title, sound.hasColour, sound.colourArgb);
                     });
                 }
 
@@ -291,6 +322,9 @@ private:
                     if (safe == nullptr || gen != safe->jobGeneration.load (std::memory_order_acquire))
                         return;
                     safe->busy = false;
+                    safe->batchProgress = -1.0f;
+                    safe->activeDownloadRow = -1;
+                    safe->updatePaginationControls();
                     if (loadedCount == 0 && lastError.isNotEmpty())
                         safe->setStatus (lastError, true);
                     else
@@ -312,13 +346,131 @@ private:
 };
 
 //==============================================================================
+// Interactive target tile in the 8-pad dock (click to target, double-click to trigger, right-click menu).
+class SoundboardBrowser::PadTargetSlot : public juce::Component,
+                                         public juce::SettableTooltipClient
+{
+public:
+    PadTargetSlot (SoundboardBrowser& o, int s) : owner (o), slotIndex (s)
+    {
+        makeClickable (*this);
+    }
+
+    void refresh()
+    {
+        const int globalPad = owner.selectedPageIndex() * Soundboard::padsPerPage + slotIndex;
+        const auto info = owner.board.getPadInfo (globalPad);
+        const bool isEmpty = info.file.isEmpty();
+
+        const auto slotName = formatShortPadName (globalPad);
+        juce::String tip = "Pad " + juce::String (globalPad + 1) + " (" + slotName + "): ";
+        tip << (isEmpty ? "Empty — click to target this slot" : (info.name + " — click to target/replace, double-click to play"));
+        setTooltip (tip);
+        repaint();
+    }
+
+    void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+    void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        const int globalPad = owner.selectedPageIndex() * Soundboard::padsPerPage + slotIndex;
+        if (e.mods.isPopupMenu())
+        {
+            owner.showPadSlotMenu (globalPad, this);
+            return;
+        }
+        owner.selectExplicitTargetPad (globalPad);
+    }
+
+    void mouseDoubleClick (const juce::MouseEvent&) override
+    {
+        const int globalPad = owner.selectedPageIndex() * Soundboard::padsPerPage + slotIndex;
+        if (owner.board.getPadInfo (globalPad).file.isNotEmpty())
+            owner.board.trigger (globalPad);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto& t = Theme::p();
+        const int globalPad = owner.selectedPageIndex() * Soundboard::padsPerPage + slotIndex;
+        const auto info = owner.board.getPadInfo (globalPad);
+        const bool isEmpty = info.file.isEmpty();
+        const int resolvedTarget = owner.resolveTargetPadForLoad (-1);
+        const bool isTarget = (resolvedTarget == globalPad);
+        const bool isExplicit = (owner.explicitTargetPad == globalPad);
+        const bool playing = owner.board.isPlaying (globalPad);
+
+        const auto r = getLocalBounds().toFloat().reduced (0.5f);
+        auto fill = isEmpty ? t.well : (t.dark ? t.raised.withAlpha (0.86f) : t.panel);
+        if (hovered)
+            fill = fill.brighter (0.06f);
+        g.setColour (fill);
+        g.fillRoundedRectangle (r, 4.0f);
+
+        if (isTarget)
+        {
+            g.setColour (t.accent.withAlpha (isExplicit ? 0.16f : 0.08f));
+            g.fillRoundedRectangle (r, 4.0f);
+        }
+
+        const auto borderCol = playing   ? t.meterLow
+                             : isTarget  ? t.accent
+                             : hovered   ? t.controlEdge
+                             : isEmpty   ? t.line.withAlpha (0.6f)
+                                         : t.line;
+        g.setColour (borderCol);
+        g.drawRoundedRectangle (r, 4.0f, isTarget || playing ? 1.5f : 1.0f);
+
+        // Bottom accent strip for loaded pads
+        if (! isEmpty)
+        {
+            const int colIdx = (info.colour >= 0 && info.colour < (int) std::size (kPadAccents))
+                             ? info.colour
+                             : (slotIndex % (int) std::size (kPadAccents));
+            g.setColour (juce::Colour (kPadAccents[colIdx]));
+            g.fillRoundedRectangle (r.getX() + 3.0f, r.getBottom() - 3.5f, r.getWidth() - 6.0f, 2.2f, 1.0f);
+        }
+
+        auto inner = getLocalBounds().reduced (6, 4);
+        auto top = inner.removeFromTop (14);
+
+        g.setFont (Theme::mono (10.0f));
+        g.setColour (isTarget ? t.accent : t.textFaint);
+        g.drawText (formatShortPadName (globalPad), top.removeFromLeft (24), juce::Justification::centredLeft, false);
+
+        if (isTarget)
+        {
+            g.setFont (Theme::mono (9.0f));
+            g.setColour (t.accent);
+            g.drawText (isExplicit ? "LOCK" : "NEXT", top, juce::Justification::centredRight, false);
+        }
+        else if (playing)
+        {
+            g.setColour (t.meterLow);
+            g.fillEllipse (top.removeFromRight (8).withSizeKeepingCentre (6, 6).toFloat());
+        }
+
+        g.setFont (Theme::ui (11.0f, ! isEmpty));
+        g.setColour (isEmpty ? t.textFaint : t.text);
+        g.drawText (isEmpty ? juce::String ("Empty") : info.name, inner.withTrimmedBottom (2),
+                    juce::Justification::centredLeft, true);
+    }
+
+private:
+    SoundboardBrowser& owner;
+    int slotIndex = 0;
+    bool hovered = false;
+};
+
+//==============================================================================
 class SoundboardBrowser::RowComponent : public juce::Component
 {
 public:
     explicit RowComponent (SoundboardBrowser& owner_) : owner (owner_)
     {
-        makeClickable (previewBtn);
-        makeClickable (loadBtn);
+        makeButtonVariant (previewBtn, "subtle");
+        makeButtonVariant (loadBtn, "primary");
         previewBtn.onClick = [this] { owner.startPreview (row); };
         loadBtn.onClick = [this] { owner.loadSoundToPad (row); };
         addAndMakeVisible (previewBtn);
@@ -333,19 +485,43 @@ public:
             return;
 
         const bool isPreviewing = (owner.previewingRow == row && owner.board.isPreviewPlaying());
-        previewBtn.setButtonText (isPreviewing ? "Stop" : "Preview");
+        const bool isDownloading = (owner.busy && owner.activeDownloadRow == row);
+
+        previewBtn.setButtonText (isDownloading ? "Loading..." : isPreviewing ? "Stop" : "Preview");
+        previewBtn.setEnabled (! isDownloading);
         if (isPreviewing)
-            previewBtn.getProperties().set ("lamp", "key");
+        {
+            makeLamp (previewBtn, "key");
+            previewBtn.setToggleState (true, juce::dontSendNotification);
+        }
         else
+        {
             previewBtn.getProperties().remove ("lamp");
-        previewBtn.setToggleState (isPreviewing, juce::dontSendNotification);
+            makeButtonVariant (previewBtn, "subtle");
+            previewBtn.setToggleState (false, juce::dontSendNotification);
+        }
 
         const int targetPad = owner.resolveTargetPadForLoad (-1);
-        loadBtn.setButtonText (targetPad >= 0 ? ("+ Pad " + juce::String (targetPad + 1)) : "Pad full");
-        loadBtn.setEnabled (targetPad >= 0);
+        if (targetPad >= 0)
+        {
+            const bool padOccupied = owner.board.getPadInfo (targetPad).file.isNotEmpty();
+            const auto tag = formatShortPadName (targetPad);
+            loadBtn.setButtonText (padOccupied ? ("Replace " + tag) : ("+ Pad " + tag));
+            makeButtonVariant (loadBtn, padOccupied ? "subtle" : "primary");
+            loadBtn.setEnabled (! isDownloading);
+        }
+        else
+        {
+            loadBtn.setButtonText ("All Full");
+            makeButtonVariant (loadBtn, "subtle");
+            loadBtn.setEnabled (false);
+        }
 
         repaint();
     }
+
+    void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+    void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
 
     void mouseUp (const juce::MouseEvent& e) override
     {
@@ -361,79 +537,116 @@ public:
 
         const auto& s = owner.sounds[(size_t) row];
         auto r = getLocalBounds();
-        if (selected)
+        const bool isPreviewing = (owner.previewingRow == row && owner.board.isPreviewPlaying());
+
+        if (isPreviewing)
+        {
+            g.setColour (t.accent.withAlpha (0.11f));
+            g.fillRect (r);
+            g.setColour (t.accent);
+            g.fillRect (r.getX(), r.getY() + 4, 3, r.getHeight() - 8);
+        }
+        else if (selected)
         {
             g.setColour (t.selBg);
+            g.fillRect (r);
+            g.setColour (t.accent.withAlpha (0.7f));
+            g.fillRect (r.getX(), r.getY() + 6, 2, r.getHeight() - 12);
+        }
+        else if (hovered)
+        {
+            g.setColour (t.dark ? t.raised.withAlpha (0.38f) : t.panel.withAlpha (0.55f));
             g.fillRect (r);
         }
         else if (row % 2 == 1)
         {
-            g.setColour (t.panel.withAlpha (0.35f));
+            g.setColour (t.panel.withAlpha (0.28f));
             g.fillRect (r);
         }
 
-        g.setColour (t.line.withAlpha (0.5f));
+        g.setColour (t.line.withAlpha (0.45f));
         g.fillRect (r.removeFromBottom (1));
 
-        auto inner = r.reduced (8, 4);
-        inner.removeFromRight (164);   // reserve space for Preview + Load buttons
+        auto inner = r.reduced (10, 6);
+        inner.removeFromRight (184);   // Preview + Load button column
 
-        // Myinstants button colour dot
-        auto dotArea = inner.removeFromLeft (18);
-        const auto dotCol = s.hasColour ? juce::Colour (s.colourArgb) : t.accent;
-        g.setColour (dotCol);
-        g.fillEllipse (dotArea.withSizeKeepingCentre (10, 10).toFloat());
-        g.setColour (t.controlEdge.withAlpha (0.6f));
-        g.drawEllipse (dotArea.withSizeKeepingCentre (10, 10).toFloat(), 1.0f);
-        inner.removeFromLeft (6);
+        // Crisp vertical colour bar on the left (matching console tape strips; no circle icon)
+        if (s.hasColour)
+        {
+            auto bar = inner.removeFromLeft (4).reduced (0, 2).toFloat();
+            g.setColour (juce::Colour (s.colourArgb));
+            g.fillRoundedRectangle (bar, 2.0f);
+            inner.removeFromLeft (9);
+        }
+
+        if (isPreviewing)
+        {
+            // Clean 3-bar equalizer glyph while previewing
+            auto eqArea = inner.removeFromLeft (14);
+            const float cx = (float) eqArea.getCentreX(), cy = (float) eqArea.getCentreY();
+            g.setColour (t.accent);
+            g.fillRoundedRectangle (cx - 4.5f, cy - 3.0f, 2.2f, 6.0f, 1.0f);
+            g.fillRoundedRectangle (cx - 1.1f, cy - 5.0f, 2.2f, 10.0f, 1.0f);
+            g.fillRoundedRectangle (cx + 2.3f, cy - 3.0f, 2.2f, 6.0f, 1.0f);
+            inner.removeFromLeft (6);
+        }
 
         const auto cached = MyinstantsClient::cacheFileFor (s, owner.cacheDir);
         const bool isCached = juce::File::isAbsolutePath (s.audioUrl)
                            || (cached.existsAsFile() && cached.getSize() > 128);
         const int loadedPad = padSlotLoadedWith (owner.board, cached, s.audioUrl);
 
-        auto top = inner.removeFromTop (20);
+        auto top = inner.removeFromTop (21);
         g.setColour (t.text);
-        g.setFont (Theme::ui (13.0f, true));
+        g.setFont (Theme::ui (13.5f, true));
         g.drawFittedText (s.title, top, juce::Justification::centredLeft, 1, 0.85f);
 
-        juce::String meta;
-        if (loadedPad >= 0)
+        // Metadata badges row
+        auto metaRow = inner;
+        auto drawBadge = [&] (const juce::String& txt, juce::Colour fg, juce::Colour bg)
         {
-            const int pg = loadedPad / Soundboard::padsPerPage;
-            const int slot = loadedPad % Soundboard::padsPerPage + 1;
-            meta << "Loaded on Pad " << (loadedPad + 1) << " (" << kPageNames[pg] << slot << ")";
-        }
-        if (isCached)
-        {
-            if (meta.isNotEmpty()) meta << juce::String::fromUTF8 (" \xc2\xb7 ");
-            meta << "Cached";
-        }
-        if (s.slug.isNotEmpty())
-        {
-            if (meta.isNotEmpty()) meta << juce::String::fromUTF8 (" \xc2\xb7 ");
-            meta << s.slug;
-        }
-        if (meta.isEmpty())
-            meta = s.audioUrl;
+            const auto badgeFont = Theme::mono (9.5f);
+            g.setFont (badgeFont);
+            const int bw = juce::jmax (38, juce::GlyphArrangement::getStringWidthInt (badgeFont, txt) + 12);
+            if (metaRow.getWidth() < bw + 4)
+                return;
+            auto b = metaRow.removeFromLeft (bw).withSizeKeepingCentre (bw, 16).toFloat();
+            g.setColour (bg);
+            g.fillRoundedRectangle (b, 3.0f);
+            g.setColour (fg);
+            g.drawText (txt, b, juce::Justification::centred, false);
+            metaRow.removeFromLeft (6);
+        };
 
-        g.setColour (loadedPad >= 0 ? t.accent : t.textFaint);
-        g.setFont (Theme::mono (10.5f));
-        g.drawFittedText (meta, inner, juce::Justification::centredLeft, 1, 0.85f);
+        if (loadedPad >= 0)
+            drawBadge ("ON " + formatShortPadName (loadedPad), t.accent, t.accent.withAlpha (0.16f));
+        if (isCached)
+            drawBadge ("CACHED", t.meterLow, t.meterLow.withAlpha (0.14f));
+        if (isPreviewing)
+            drawBadge ("PLAYING", t.accent, t.accent.withAlpha (0.18f));
+
+        const juce::String sub = s.slug.isNotEmpty() ? s.slug : s.audioUrl;
+        if (sub.isNotEmpty() && metaRow.getWidth() > 24)
+        {
+            g.setColour (t.textFaint);
+            g.setFont (Theme::mono (10.5f));
+            g.drawText (sub, metaRow, juce::Justification::centredLeft, true);
+        }
     }
 
     void resized() override
     {
-        auto r = getLocalBounds().reduced (8, 7);
-        loadBtn.setBounds (r.removeFromRight (78));
+        auto r = getLocalBounds().reduced (10, 11);
+        loadBtn.setBounds (r.removeFromRight (94));
         r.removeFromRight (6);
-        previewBtn.setBounds (r.removeFromRight (74));
+        previewBtn.setBounds (r.removeFromRight (76));
     }
 
 private:
     SoundboardBrowser& owner;
     int row = 0;
     bool selected = false;
+    bool hovered = false;
     juce::TextButton previewBtn { "Preview" }, loadBtn { "+ Pad" };
 };
 
@@ -445,70 +658,141 @@ SoundboardBrowser::SoundboardBrowser (MixerEngine& e,
     : engine (e),
       board (e.getSoundboard()),
       cacheDir (MyinstantsClient::getDefaultCacheFolder()),
-      onBoardChanged (std::move (onChangedCb))
+      onBoardChanged (std::move (onChangedCb)),
+      activePage (juce::jlimit (0, 3, initialPage)),
+      explicitTargetPad (juce::isPositiveAndBelow (initialTargetPad, Soundboard::numPads) ? initialTargetPad : -1)
 {
-    const auto& feeds = MyinstantsClient::getFeeds();
-    for (int i = 0; i < (int) feeds.size(); ++i)
-        feedBox.addItem (feeds[(size_t) i].label, kFeedIdBase + i);
-    feedBox.addSeparator();
-    feedBox.addItem ("Downloaded (Local)", kLocalCacheFeedId);
-    feedBox.setSelectedId (kFeedIdBase, juce::dontSendNotification);
-    feedBox.setTooltip ("Choose a Myinstants feed/category or your local cached sounds.");
-    feedBox.onChange = [this]
+    setWantsKeyboardFocus (true);
+
+    // Search bar & utility buttons
+    searchEdit.setFont (Theme::ui (12.5f));
+    searchEdit.setIndents (8, 5);
+    searchEdit.setTextToShowWhenEmpty ("Search Myinstants / filter Local, or paste a URL...", Theme::p().textFaint);
+    searchEdit.setTooltip ("Enter a search term, filter Local Cache live, or paste a myinstants.com / direct .mp3 URL.");
+    searchEdit.onTextChange = [this]
+    {
+        clearSearchButton.setVisible (searchEdit.getText().isNotEmpty());
+        resized();
+        if (! usingSearchOrUrl && feedBox.getSelectedId() == kLocalCacheFeedId)
+            applyLocalFilter();
+    };
+    searchEdit.onReturnKey = [this]
+    {
+        const auto q = searchEdit.getText().trim();
+        if (! usingSearchOrUrl && feedBox.getSelectedId() == kLocalCacheFeedId && ! q.containsIgnoreCase ("://"))
+        {
+            applyLocalFilter();
+            return;
+        }
+        usingSearchOrUrl = q.isNotEmpty();
+        triggerFeedOrSearch (1);
+    };
+    addAndMakeVisible (searchEdit);
+
+    makeButtonVariant (clearSearchButton, "subtle");
+    clearSearchButton.setTooltip ("Clear search filter and reload the active feed.");
+    clearSearchButton.onClick = [this]
     {
         searchEdit.clear();
         usingSearchOrUrl = false;
         triggerFeedOrSearch (1);
     };
-    makeClickable (feedBox);
-    addAndMakeVisible (feedBox);
+    addChildComponent (clearSearchButton);
 
-    searchEdit.setTextToShowWhenEmpty ("Search Myinstants or paste a myinstants.com / .mp3 URL...", Theme::p().textFaint);
-    searchEdit.setTooltip ("Enter a search term, a Myinstants page/soundboard URL, or a direct .mp3 URL.");
-    searchEdit.onReturnKey = [this]
-    {
-        usingSearchOrUrl = searchEdit.getText().trim().isNotEmpty();
-        triggerFeedOrSearch (1);
-    };
-    addAndMakeVisible (searchEdit);
-
+    makeButtonVariant (searchButton, "primary");
     searchButton.setTooltip ("Search Myinstants or open the pasted URL.");
     searchButton.onClick = [this]
     {
-        usingSearchOrUrl = searchEdit.getText().trim().isNotEmpty();
+        const auto q = searchEdit.getText().trim();
+        usingSearchOrUrl = q.isNotEmpty();
         triggerFeedOrSearch (1);
     };
-    makeClickable (searchButton);
     addAndMakeVisible (searchButton);
 
-    for (int p = 0; p < Soundboard::numPads / Soundboard::padsPerPage; ++p)
-        pageBox.addItem ("Page " + juce::String (kPageNames[p]), p + 1);
-    pageBox.setSelectedId (juce::jlimit (0, 3, initialPage) + 1, juce::dontSendNotification);
-    pageBox.setTooltip ("Which soundboard page Next empty and Fill empty target.");
-    pageBox.onChange = [this] { refreshTargetPads(); list.repaint(); };
-    makeClickable (pageBox);
-    addAndMakeVisible (pageBox);
+    makeClickable (localFileButton);
+    localFileButton.setTooltip ("Load an audio file (WAV, MP3, FLAC, Ogg, M4A) from this PC onto the selected pad.");
+    localFileButton.onClick = [this] { browseLocalAudioFile(); };
+    addAndMakeVisible (localFileButton);
 
-    refreshTargetPads();
-    if (juce::isPositiveAndBelow (initialTargetPad, Soundboard::numPads))
-        targetPadBox.setSelectedId (kTargetPadIdBase + initialTargetPad, juce::dontSendNotification);
-    else
-        targetPadBox.setSelectedId (kTargetNextEmptyId, juce::dontSendNotification);
-    targetPadBox.setTooltip ("Choose a specific pad or automatically pick the next empty pad on the page.");
-    targetPadBox.onChange = [this] { list.updateContent(); };
-    makeClickable (targetPadBox);
-    addAndMakeVisible (targetPadBox);
+    makeButtonVariant (cacheFolderButton, "subtle");
+    cacheFolderButton.setTooltip ("Open %APPDATA%\\OpenMix\\SoundboardCache in Explorer.");
+    cacheFolderButton.onClick = [this]
+    {
+        cacheDir.createDirectory();
+        cacheDir.startAsProcess();
+    };
+    addAndMakeVisible (cacheFolderButton);
 
-    fillPageButton.setTooltip ("Download sounds from the list above to fill every empty pad on the selected page.");
+    // Quick feed bar + full feed ComboBox
+    for (int i = 0; i < kQuickFeedCount; ++i)
+    {
+        auto& btn = quickFeedBtns[(size_t) i];
+        btn.setButtonText (kQuickFeeds[i].label);
+        makeLamp (btn, "key");
+        btn.onClick = [this, i]
+        {
+            if (kQuickFeeds[i].isLocal)
+                selectLocalCacheFeed();
+            else
+                selectFeedByIndex (kQuickFeeds[i].feedIndex);
+        };
+        addAndMakeVisible (btn);
+    }
+
+    const auto& feeds = MyinstantsClient::getFeeds();
+    for (int i = 0; i < (int) feeds.size(); ++i)
+        feedBox.addItem (feeds[(size_t) i].label, kFeedIdBase + i);
+    feedBox.addSeparator();
+    feedBox.addItem ("Downloaded (Local Cache)", kLocalCacheFeedId);
+    feedBox.setSelectedId (kFeedIdBase, juce::dontSendNotification);
+    feedBox.setTooltip ("All Myinstants categories & feeds.");
+    feedBox.onChange = [this]
+    {
+        searchEdit.clear();
+        clearSearchButton.setVisible (false);
+        usingSearchOrUrl = false;
+        syncFeedUiSelection();
+        triggerFeedOrSearch (1);
+    };
+    makeClickable (feedBox);
+    addAndMakeVisible (feedBox);
+
+    // Visual 8-pad target dock
+    for (int p = 0; p < 4; ++p)
+    {
+        auto& pb = pageButtons[(size_t) p];
+        pb.setButtonText (kPageNames[p]);
+        pb.setConnectedEdges ((p > 0 ? juce::Button::ConnectedOnLeft : 0)
+                            | (p < 3 ? juce::Button::ConnectedOnRight : 0));
+        makeLamp (pb, "key");
+        pb.setTooltip ("Select Soundboard Page " + juce::String (kPageNames[p]));
+        pb.onClick = [this, p] { selectPage (p); };
+        addAndMakeVisible (pb);
+    }
+
+    makeLamp (autoTargetBtn, "key");
+    autoTargetBtn.setTooltip ("Automatically load onto the next empty pad on this page.");
+    autoTargetBtn.onClick = [this] { selectExplicitTargetPad (-1); };
+    addAndMakeVisible (autoTargetBtn);
+
+    makeButtonVariant (fillPageButton, "primary");
+    fillPageButton.setTooltip ("Download sounds from the results below into every empty pad on the selected page.");
     fillPageButton.onClick = [this] { fillEmptyPadsOnSelectedPage(); };
-    makeClickable (fillPageButton);
     addAndMakeVisible (fillPageButton);
 
-    list.setRowHeight (48);
+    for (int s = 0; s < Soundboard::padsPerPage; ++s)
+    {
+        padSlots[(size_t) s] = std::make_unique<PadTargetSlot> (*this, s);
+        addAndMakeVisible (*padSlots[(size_t) s]);
+    }
+
+    // ListBox
+    list.setRowHeight (54);
     list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
     list.setColour (juce::ListBox::outlineColourId, juce::Colours::transparentBlack);
     addAndMakeVisible (list);
 
+    // Bottom bar
     prevPageButton.setTooltip ("Previous page of results.");
     prevPageButton.onClick = [this] { if (currentPage > 1) triggerFeedOrSearch (currentPage - 1); };
     makeClickable (prevPageButton);
@@ -523,6 +807,7 @@ SoundboardBrowser::SoundboardBrowser (MixerEngine& e,
     makeClickable (nextPageButton);
     addAndMakeVisible (nextPageButton);
 
+    makeButtonVariant (stopPreviewButton, "subtle");
     stopPreviewButton.setTooltip ("Stop the currently previewing sound.");
     stopPreviewButton.setEnabled (false);
     stopPreviewButton.onClick = [this]
@@ -532,23 +817,26 @@ SoundboardBrowser::SoundboardBrowser (MixerEngine& e,
         stopPreviewButton.setEnabled (false);
         list.updateContent();
     };
-    makeClickable (stopPreviewButton);
     addAndMakeVisible (stopPreviewButton);
 
-    cacheFolderButton.setTooltip ("Open the folder where downloaded soundboard clips are saved.");
-    cacheFolderButton.onClick = [this]
+    makeButtonVariant (cancelJobButton, "danger");
+    cancelJobButton.setTooltip ("Abort the active fetch or batch download.");
+    cancelJobButton.onClick = [this]
     {
-        cacheDir.createDirectory();
-        cacheDir.startAsProcess();
+        cancelActiveJob();
+        setStatus ("Cancelled.");
+        updatePaginationControls();
+        list.updateContent();
     };
-    makeClickable (cacheFolderButton);
-    addAndMakeVisible (cacheFolderButton);
+    addChildComponent (cancelJobButton);
 
     worker = std::make_unique<WorkerThread> (*this, cacheDir, jobGeneration, cancelFlag);
 
-    setSize (740, 560);
+    syncFeedUiSelection();
+    updateTargetUi();
+    setSize (820, 620);
     triggerFeedOrSearch (1);
-    startTimerHz (10);
+    startTimerHz (12);
 }
 
 SoundboardBrowser::~SoundboardBrowser()
@@ -559,59 +847,116 @@ SoundboardBrowser::~SoundboardBrowser()
     board.stopPreview();
 }
 
-void SoundboardBrowser::setTargetPad (int targetPad, int page)
+void SoundboardBrowser::selectFeedByIndex (int feedIndex)
 {
-    if (juce::isPositiveAndBelow (page, Soundboard::numPads / Soundboard::padsPerPage))
-        pageBox.setSelectedId (page + 1, juce::dontSendNotification);
-    refreshTargetPads();
-    if (juce::isPositiveAndBelow (targetPad, Soundboard::numPads))
-        targetPadBox.setSelectedId (kTargetPadIdBase + targetPad, juce::dontSendNotification);
-    else
-        targetPadBox.setSelectedId (kTargetNextEmptyId, juce::dontSendNotification);
+    searchEdit.clear();
+    clearSearchButton.setVisible (false);
+    usingSearchOrUrl = false;
+    feedBox.setSelectedId (kFeedIdBase + feedIndex, juce::dontSendNotification);
+    syncFeedUiSelection();
+    triggerFeedOrSearch (1);
+}
+
+void SoundboardBrowser::selectLocalCacheFeed()
+{
+    usingSearchOrUrl = false;
+    feedBox.setSelectedId (kLocalCacheFeedId, juce::dontSendNotification);
+    syncFeedUiSelection();
+    triggerFeedOrSearch (1);
+}
+
+void SoundboardBrowser::syncFeedUiSelection()
+{
+    const int selId = feedBox.getSelectedId();
+    for (int i = 0; i < kQuickFeedCount; ++i)
+    {
+        const bool match = ! usingSearchOrUrl
+                        && (kQuickFeeds[i].isLocal ? (selId == kLocalCacheFeedId)
+                                                   : (selId == kFeedIdBase + kQuickFeeds[i].feedIndex));
+        quickFeedBtns[(size_t) i].setToggleState (match, juce::dontSendNotification);
+    }
+}
+
+void SoundboardBrowser::selectPage (int pageIndex)
+{
+    activePage = juce::jlimit (0, 3, pageIndex);
+    if (explicitTargetPad >= 0)
+    {
+        // Keep the same slot column (0..7) on the newly selected page when explicit mode is active.
+        const int col = explicitTargetPad % Soundboard::padsPerPage;
+        explicitTargetPad = activePage * Soundboard::padsPerPage + col;
+    }
+    updateTargetUi();
     list.updateContent();
 }
 
-int SoundboardBrowser::selectedPageIndex() const
+void SoundboardBrowser::selectExplicitTargetPad (int padIndex)
 {
-    return juce::jlimit (0, 3, pageBox.getSelectedId() - 1);
+    explicitTargetPad = juce::isPositiveAndBelow (padIndex, Soundboard::numPads) ? padIndex : -1;
+    if (explicitTargetPad >= 0)
+        activePage = explicitTargetPad / Soundboard::padsPerPage;
+    updateTargetUi();
+    list.updateContent();
+}
+
+void SoundboardBrowser::setTargetPad (int targetPad, int page)
+{
+    if (juce::isPositiveAndBelow (targetPad, Soundboard::numPads))
+    {
+        explicitTargetPad = targetPad;
+        activePage = targetPad / Soundboard::padsPerPage;
+    }
+    else
+    {
+        explicitTargetPad = -1;
+        activePage = juce::jlimit (0, 3, page);
+    }
+    updateTargetUi();
+    list.updateContent();
 }
 
 void SoundboardBrowser::refreshTargetPads()
 {
-    const int prevId = targetPadBox.getSelectedId();
-    targetPadBox.clear (juce::dontSendNotification);
+    updateTargetUi();
+}
 
-    const int pg = selectedPageIndex();
-    targetPadBox.addItem ("Next empty (Page " + juce::String (kPageNames[pg]) + ")", kTargetNextEmptyId);
-    targetPadBox.addSeparator();
+int SoundboardBrowser::countEmptyPadsOnSelectedPage() const
+{
+    int empty = 0;
+    const int pageStart = activePage * Soundboard::padsPerPage;
+    for (int i = 0; i < Soundboard::padsPerPage; ++i)
+        if (board.getPadInfo (pageStart + i).file.isEmpty())
+            ++empty;
+    return empty;
+}
 
-    for (int p = 0; p < Soundboard::numPads; ++p)
-    {
-        const auto info = board.getPadInfo (p);
-        const int pPage = p / Soundboard::padsPerPage;
-        const int pSlot = p % Soundboard::padsPerPage + 1;
-        juce::String label = "Pad " + juce::String (p + 1) + " (" + kPageNames[pPage] + juce::String (pSlot) + ") - ";
-        label << (info.name.isNotEmpty() ? info.name : "Empty");
-        targetPadBox.addItem (label, kTargetPadIdBase + p);
-    }
+void SoundboardBrowser::updateTargetUi()
+{
+    for (int p = 0; p < 4; ++p)
+        pageButtons[(size_t) p].setToggleState (p == activePage, juce::dontSendNotification);
 
-    if (prevId > 0)
-        targetPadBox.setSelectedId (prevId, juce::dontSendNotification);
-    else
-        targetPadBox.setSelectedId (kTargetNextEmptyId, juce::dontSendNotification);
+    autoTargetBtn.setToggleState (explicitTargetPad < 0, juce::dontSendNotification);
+
+    for (int s = 0; s < Soundboard::padsPerPage; ++s)
+        if (padSlots[(size_t) s] != nullptr)
+            padSlots[(size_t) s]->refresh();
+
+    const int emptyCount = countEmptyPadsOnSelectedPage();
+    fillPageButton.setButtonText (emptyCount > 0
+        ? ("Fill " + juce::String (emptyCount) + " empty")
+        : ("Page " + juce::String (kPageNames[activePage]) + " full"));
+    fillPageButton.setEnabled (emptyCount > 0 && ! sounds.empty() && ! busy);
+    repaint (targetCardRect);
 }
 
 int SoundboardBrowser::resolveTargetPadForLoad (int explicitPad) const
 {
     if (juce::isPositiveAndBelow (explicitPad, Soundboard::numPads))
         return explicitPad;
+    if (juce::isPositiveAndBelow (explicitTargetPad, Soundboard::numPads))
+        return explicitTargetPad;
 
-    const int id = targetPadBox.getSelectedId();
-    if (id >= kTargetPadIdBase)
-        return juce::jlimit (0, Soundboard::numPads - 1, id - kTargetPadIdBase);
-
-    const int pg = selectedPageIndex();
-    const int pageStart = pg * Soundboard::padsPerPage;
+    const int pageStart = activePage * Soundboard::padsPerPage;
     for (int i = 0; i < Soundboard::padsPerPage; ++i)
         if (board.getPadInfo (pageStart + i).file.isEmpty())
             return pageStart + i;
@@ -621,7 +966,8 @@ int SoundboardBrowser::resolveTargetPadForLoad (int explicitPad) const
     return -1;
 }
 
-void SoundboardBrowser::applyLoadedFileToPad (int pad, const juce::File& file, const MyinstantsSound& sound)
+void SoundboardBrowser::applyLoadedFileToPad (int pad, const juce::File& file, const juce::String& title,
+                                              bool hasColour, juce::uint32 colourArgb)
 {
     juce::String error;
     if (! board.loadPad (pad, file, error))
@@ -630,21 +976,42 @@ void SoundboardBrowser::applyLoadedFileToPad (int pad, const juce::File& file, c
         return;
     }
 
-    if (sound.title.isNotEmpty())
-        board.renamePad (pad, sound.title);
-    if (sound.hasColour)
-        board.setPadColour (pad, nearestPadColourIndex (sound.colourArgb));
+    if (title.isNotEmpty())
+        board.renamePad (pad, title);
+    if (hasColour)
+        board.setPadColour (pad, nearestPadColourIndex (colourArgb));
 
-    refreshTargetPads();
+    updateTargetUi();
     list.updateContent();
 
-    const int pg = pad / Soundboard::padsPerPage;
-    const int slot = pad % Soundboard::padsPerPage + 1;
-    setStatus ("Loaded \"" + sound.title + "\" onto Pad " + juce::String (pad + 1)
-               + " (" + kPageNames[pg] + juce::String (slot) + ").");
+    const auto slotTag = formatShortPadName (pad);
+    setStatus ("Loaded \"" + (title.isNotEmpty() ? title : file.getFileNameWithoutExtension())
+               + "\" onto Pad " + juce::String (pad + 1) + " (" + slotTag + ").");
 
     if (onBoardChanged)
         onBoardChanged();
+}
+
+void SoundboardBrowser::browseLocalAudioFile()
+{
+    const int target = resolveTargetPadForLoad (-1);
+    if (target < 0)
+    {
+        setStatus ("All 32 soundboard pads are full. Clear a pad or click a slot above to replace it.", true);
+        return;
+    }
+
+    fileChooser = std::make_unique<juce::FileChooser> ("Load audio file onto Pad " + formatShortPadName (target),
+                                                       cacheDir, "*.wav;*.mp3;*.flac;*.ogg;*.aiff;*.m4a;*.aac");
+    juce::Component::SafePointer<SoundboardBrowser> safe (this);
+    fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [safe, target] (const juce::FileChooser& fc)
+    {
+        if (safe == nullptr) return;
+        const auto f = fc.getResult();
+        if (f == juce::File()) return;
+        safe->applyLoadedFileToPad (target, f, f.getFileNameWithoutExtension(), false, 0);
+    });
 }
 
 void SoundboardBrowser::cancelActiveJob()
@@ -652,6 +1019,8 @@ void SoundboardBrowser::cancelActiveJob()
     cancelFlag.store (true, std::memory_order_release);
     jobGeneration.fetch_add (1, std::memory_order_acq_rel);
     busy = false;
+    batchProgress = -1.0f;
+    activeDownloadRow = -1;
 }
 
 void SoundboardBrowser::startFetchJob (const juce::String& url,
@@ -665,6 +1034,8 @@ void SoundboardBrowser::startFetchJob (const juce::String& url,
     const auto gen = jobGeneration.fetch_add (1, std::memory_order_acq_rel) + 1;
 
     busy = true;
+    batchProgress = -1.0f;
+    activeDownloadRow = -1;
     setStatus ("Loading " + description + (targetPage > 1 ? (" (Page " + juce::String (targetPage) + ")") : "") + "...");
     updatePaginationControls();
 
@@ -686,7 +1057,11 @@ void SoundboardBrowser::startDownloadJob (JobKind kind, const MyinstantsSound& s
     const auto gen = jobGeneration.fetch_add (1, std::memory_order_acq_rel) + 1;
 
     busy = true;
-    setStatus ("Downloading " + sound.title + "...");
+    batchProgress = -1.0f;
+    activeDownloadRow = row;
+    setStatus ("Downloading \"" + sound.title + "\"...");
+    updatePaginationControls();
+    list.updateContent();
 
     WorkerThread::Job job;
     job.generation = gen;
@@ -704,7 +1079,10 @@ void SoundboardBrowser::startBatchFillJob (std::vector<MyinstantsSound> items, s
     const auto gen = jobGeneration.fetch_add (1, std::memory_order_acq_rel) + 1;
 
     busy = true;
+    batchProgress = 0.0f;
+    activeDownloadRow = -1;
     setStatus ("Downloading " + juce::String ((int) targetPads.size()) + " sounds...");
+    updatePaginationControls();
 
     WorkerThread::Job job;
     job.generation = gen;
@@ -720,6 +1098,7 @@ void SoundboardBrowser::triggerFeedOrSearch (int newPage)
     const int requestedPage = juce::jmax (1, newPage);
     previewingRow = -1;
     board.stopPreview();
+    syncFeedUiSelection();
 
     const auto query = searchEdit.getText().trim();
     if (usingSearchOrUrl && query.isNotEmpty())
@@ -766,11 +1145,25 @@ void SoundboardBrowser::loadLocalCacheFeed()
     cancelActiveJob();
     currentPage = 1;
     hasNextPage = false;
-    sounds = MyinstantsClient::listCachedSounds (cacheDir);
+    allLocalCachedSounds = MyinstantsClient::listCachedSounds (cacheDir);
+    applyLocalFilter();
+}
+
+void SoundboardBrowser::applyLocalFilter()
+{
+    const auto filter = searchEdit.getText().trim();
+    sounds.clear();
+    for (const auto& s : allLocalCachedSounds)
+    {
+        if (filter.isEmpty() || s.title.containsIgnoreCase (filter) || s.slug.containsIgnoreCase (filter))
+            sounds.push_back (s);
+    }
     list.updateContent();
-    setStatus (sounds.empty()
-        ? "No downloaded sounds yet. Browse a feed to download sounds."
-        : juce::String ((int) sounds.size()) + " cached sounds on disk.");
+    setStatus (allLocalCachedSounds.empty()
+        ? "No downloaded sounds in local cache yet."
+        : (filter.isEmpty()
+            ? juce::String ((int) sounds.size()) + " cached sounds on disk."
+            : juce::String ((int) sounds.size()) + " of " + juce::String ((int) allLocalCachedSounds.size()) + " cached sounds match \"" + filter + "\"."));
     updatePaginationControls();
 }
 
@@ -835,21 +1228,21 @@ void SoundboardBrowser::loadSoundToPad (int row, int explicitPad)
     const int pad = resolveTargetPadForLoad (explicitPad);
     if (pad < 0)
     {
-        setStatus ("All 32 soundboard pads are full. Clear a pad or pick a specific pad slot.", true);
+        setStatus ("All 32 soundboard pads are full. Click any pad tile above to replace it.", true);
         return;
     }
 
     const auto& sound = sounds[(size_t) row];
     if (juce::File::isAbsolutePath (sound.audioUrl) && juce::File (sound.audioUrl).existsAsFile())
     {
-        applyLoadedFileToPad (pad, juce::File (sound.audioUrl), sound);
+        applyLoadedFileToPad (pad, juce::File (sound.audioUrl), sound.title, sound.hasColour, sound.colourArgb);
         return;
     }
 
     const auto cached = MyinstantsClient::cacheFileFor (sound, cacheDir);
     if (cached.existsAsFile() && cached.getSize() > 128)
     {
-        applyLoadedFileToPad (pad, cached, sound);
+        applyLoadedFileToPad (pad, cached, sound.title, sound.hasColour, sound.colourArgb);
         return;
     }
 
@@ -917,11 +1310,11 @@ void SoundboardBrowser::deleteFromCache (int row)
         previewingRow = -1;
     }
     f.deleteFile();
-    setStatus ("Removed " + s.title + " from local cache.");
+    setStatus ("Removed \"" + s.title + "\" from local cache.");
     if (! usingSearchOrUrl && feedBox.getSelectedId() == kLocalCacheFeedId)
         loadLocalCacheFeed();
     else
-        list.repaint();
+        list.updateContent();
 }
 
 void SoundboardBrowser::showRowMenu (int row, juce::Component* anchor)
@@ -936,12 +1329,9 @@ void SoundboardBrowser::showRowMenu (int row, juce::Component* anchor)
     juce::PopupMenu menu, padSubmenu;
     for (int p = 0; p < Soundboard::numPads; ++p)
     {
-        const int pg = p / Soundboard::padsPerPage;
-        const int slot = p % Soundboard::padsPerPage + 1;
         const auto info = board.getPadInfo (p);
-        juce::String label = "Pad " + juce::String (p + 1) + " (" + kPageNames[pg] + juce::String (slot) + ")";
-        if (info.name.isNotEmpty())
-            label << " - " << info.name;
+        juce::String label = formatShortPadName (p) + " (Pad " + juce::String (p + 1) + ")";
+        label << " - " << (info.name.isNotEmpty() ? info.name : juce::String ("Empty"));
         padSubmenu.addItem (label, [this, row, p] { loadSoundToPad (row, p); });
     }
 
@@ -961,6 +1351,30 @@ void SoundboardBrowser::showRowMenu (int row, juce::Component* anchor)
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (anchor));
 }
 
+void SoundboardBrowser::showPadSlotMenu (int padIndex, juce::Component* anchor)
+{
+    if (! juce::isPositiveAndBelow (padIndex, Soundboard::numPads))
+        return;
+
+    const auto info = board.getPadInfo (padIndex);
+    const bool hasFile = info.file.isNotEmpty();
+
+    juce::PopupMenu menu;
+    menu.addItem ("Target " + formatShortPadName (padIndex) + " for downloads", true, explicitTargetPad == padIndex,
+                  [this, padIndex] { selectExplicitTargetPad (padIndex); });
+    menu.addItem ("Play on Soundboard", hasFile, false, [this, padIndex] { board.trigger (padIndex); });
+    menu.addSeparator();
+    menu.addItem ("Clear pad", hasFile, false, [this, padIndex]
+    {
+        board.clearPad (padIndex);
+        updateTargetUi();
+        list.updateContent();
+        if (onBoardChanged)
+            onBoardChanged();
+    });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (anchor));
+}
+
 void SoundboardBrowser::setStatus (const juce::String& text, bool isError)
 {
     statusText = text;
@@ -974,7 +1388,9 @@ void SoundboardBrowser::updatePaginationControls()
     prevPageButton.setEnabled (onlinePaged && currentPage > 1 && ! busy);
     nextPageButton.setEnabled (onlinePaged && hasNextPage && ! sounds.empty() && ! busy);
     pageLabel.setText (onlinePaged ? ("Page " + juce::String (currentPage)) : "Local", juce::dontSendNotification);
-    fillPageButton.setEnabled (! sounds.empty() && ! busy);
+    cancelJobButton.setVisible (busy);
+    resized();
+    updateTargetUi();
 }
 
 void SoundboardBrowser::timerCallback()
@@ -988,6 +1404,43 @@ void SoundboardBrowser::timerCallback()
         previewingRow = -1;
         list.updateContent();
     }
+
+    if (busy)
+    {
+        busyPhase += 0.08f;
+        if (busyPhase > 1.0f)
+            busyPhase -= 1.0f;
+        repaint (listFrame.withHeight (6));
+    }
+
+    // Keep live playing indicators on the 8 mini pad slots snappy.
+    for (int s = 0; s < Soundboard::padsPerPage; ++s)
+        if (board.isPlaying (activePage * Soundboard::padsPerPage + s))
+            if (padSlots[(size_t) s] != nullptr)
+                padSlots[(size_t) s]->repaint();
+}
+
+bool SoundboardBrowser::keyPressed (const juce::KeyPress& k)
+{
+    if (k.isKeyCode (juce::KeyPress::spaceKey) && ! searchEdit.hasKeyboardFocus (true))
+    {
+        const int sel = list.getSelectedRow();
+        if (juce::isPositiveAndBelow (sel, (int) sounds.size()))
+        {
+            startPreview (sel);
+            return true;
+        }
+    }
+    if (k.isKeyCode (juce::KeyPress::returnKey) && ! searchEdit.hasKeyboardFocus (true))
+    {
+        const int sel = list.getSelectedRow();
+        if (juce::isPositiveAndBelow (sel, (int) sounds.size()))
+        {
+            loadSoundToPad (sel);
+            return true;
+        }
+    }
+    return false;
 }
 
 void SoundboardBrowser::paintListBoxItem (int, juce::Graphics&, int, int, bool)
@@ -1029,13 +1482,45 @@ void SoundboardBrowser::paint (juce::Graphics& g)
     const auto& t = Theme::p();
     g.fillAll (t.window);
 
-    Theme::drawLegend (g, "Page", pageLegend);
-    Theme::drawLegend (g, "Target", targetLegend);
+    // Target pad dock faceplate
+    Theme::drawFaceplate (g, targetCardRect.toFloat());
+    Theme::drawLegend (g, "TARGET PAD & PAGE", targetCardLegend);
 
-    g.setColour (t.well);
+    // Main results container
+    g.setColour (t.selBg);
     g.fillRoundedRectangle (listFrame.toFloat(), Theme::controlRadius);
     g.setColour (t.line);
     g.drawRoundedRectangle (listFrame.toFloat().reduced (0.5f), Theme::controlRadius, 1.0f);
+
+    // Subtle animated activity bar across top of results frame when fetching / batch-downloading
+    if (busy)
+    {
+        auto bar = listFrame.reduced (2, 1).removeFromTop (3).toFloat();
+        g.setColour (t.accent.withAlpha (0.22f));
+        g.fillRoundedRectangle (bar, 1.5f);
+        g.setColour (t.accent);
+        if (batchProgress >= 0.0f)
+        {
+            g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.04f, 1.0f, batchProgress)), 1.5f);
+        }
+        else
+        {
+            const float segW = bar.getWidth() * 0.24f;
+            const float travel = bar.getWidth() - segW;
+            const float xOff = 0.5f * (1.0f - std::cos (busyPhase * juce::MathConstants<float>::twoPi)) * travel;
+            g.fillRoundedRectangle (bar.getX() + xOff, bar.getY(), segW, bar.getHeight(), 1.5f);
+        }
+    }
+
+    if (sounds.empty())
+    {
+        g.setFont (Theme::ui (13.0f, false));
+        g.setColour (t.textDim);
+        const juce::String emptyTitle = busy ? "Fetching sounds..."
+                                      : statusIsError ? statusText
+                                                      : "No sounds to display yet";
+        g.drawFittedText (emptyTitle, listFrame.reduced (28), juce::Justification::centred, 3);
+    }
 
     g.setFont (Theme::ui (12.0f));
     g.setColour (statusIsError ? t.mute : t.textDim);
@@ -1046,42 +1531,84 @@ void SoundboardBrowser::resized()
 {
     auto r = getLocalBounds().reduced (Theme::s3);
 
-    // Row 1: Feed/Category selector + Search/URL bar
-    auto top = r.removeFromTop (28);
-    feedBox.setBounds (top.removeFromLeft (168));
-    top.removeFromLeft (Theme::s2);
-    searchButton.setBounds (top.removeFromRight (78));
-    top.removeFromRight (Theme::s2);
-    searchEdit.setBounds (top);
+    // Row 1: Search bar (+ clear when non-empty) + Search + Local file + Cache folder
+    auto searchRow = r.removeFromTop (28);
+    cacheFolderButton.setBounds (searchRow.removeFromRight (92));
+    searchRow.removeFromRight (6);
+    localFileButton.setBounds (searchRow.removeFromRight (88));
+    searchRow.removeFromRight (6);
+    searchButton.setBounds (searchRow.removeFromRight (74));
+    searchRow.removeFromRight (6);
+    if (clearSearchButton.isVisible())
+    {
+        clearSearchButton.setBounds (searchRow.removeFromRight (54));
+        searchRow.removeFromRight (4);
+    }
+    searchEdit.setBounds (searchRow);
 
     r.removeFromTop (Theme::s2);
 
-    // Row 2: Page selector, target pad selector, Fill empty button
-    auto targetRow = r.removeFromTop (28);
-    pageLegend = targetRow.removeFromLeft (38);
-    pageBox.setBounds (targetRow.removeFromLeft (92));
-    targetRow.removeFromLeft (Theme::s3);
-    targetLegend = targetRow.removeFromLeft (50);
-    fillPageButton.setBounds (targetRow.removeFromRight (96));
-    targetRow.removeFromRight (Theme::s2);
-    targetPadBox.setBounds (targetRow);
+    // Row 2: Quick category pills + full category dropdown
+    auto feedRow = r.removeFromTop (26);
+    feedBox.setBounds (feedRow.removeFromRight (168));
+    feedRow.removeFromRight (Theme::s2);
+    const int pillGap = 4;
+    const int pillW = juce::jmax (54, (feedRow.getWidth() - (kQuickFeedCount - 1) * pillGap) / kQuickFeedCount);
+    for (int i = 0; i < kQuickFeedCount; ++i)
+    {
+        const int w = (i == kQuickFeedCount - 1) ? feedRow.getWidth() : juce::jmin (pillW, feedRow.getWidth());
+        quickFeedBtns[(size_t) i].setBounds (feedRow.removeFromLeft (w));
+        if (i + 1 < kQuickFeedCount)
+            feedRow.removeFromLeft (pillGap);
+    }
 
     r.removeFromTop (Theme::s2);
 
-    // Bottom bar: status + pagination + stop preview + cache folder
+    // Row 3: Visual 8-slot Target Pad Dock card
+    targetCardRect = r.removeFromTop (96);
+    auto cardInner = targetCardRect.reduced (10, 8);
+    auto dockHdr = cardInner.removeFromTop (24);
+    targetCardLegend = dockHdr.removeFromLeft (130);
+    fillPageButton.setBounds (dockHdr.removeFromRight (104));
+    dockHdr.removeFromRight (8);
+    autoTargetBtn.setBounds (dockHdr.removeFromRight (118));
+    dockHdr.removeFromRight (8);
+
+    const int pgW = 30;
+    for (int p = 0; p < 4; ++p)
+        pageButtons[(size_t) p].setBounds (dockHdr.removeFromLeft (pgW));
+
+    cardInner.removeFromTop (8);
+    const int slotGap = 6;
+    const int slotW = (cardInner.getWidth() - 7 * slotGap) / Soundboard::padsPerPage;
+    for (int s = 0; s < Soundboard::padsPerPage; ++s)
+    {
+        const int w = (s == Soundboard::padsPerPage - 1) ? cardInner.getWidth() : slotW;
+        if (padSlots[(size_t) s] != nullptr)
+            padSlots[(size_t) s]->setBounds (cardInner.removeFromLeft (w));
+        if (s + 1 < Soundboard::padsPerPage)
+            cardInner.removeFromLeft (slotGap);
+    }
+
+    r.removeFromTop (Theme::s2);
+
+    // Bottom bar: status + optional Cancel + pagination + Stop preview
     auto bottom = r.removeFromBottom (28);
-    cacheFolderButton.setBounds (bottom.removeFromRight (92));
+    stopPreviewButton.setBounds (bottom.removeFromRight (94));
     bottom.removeFromRight (Theme::s2);
-    stopPreviewButton.setBounds (bottom.removeFromRight (92));
-    bottom.removeFromRight (Theme::s3);
     nextPageButton.setBounds (bottom.removeFromRight (64));
     pageLabel.setBounds (bottom.removeFromRight (58));
     prevPageButton.setBounds (bottom.removeFromRight (64));
     bottom.removeFromRight (Theme::s2);
+    if (cancelJobButton.isVisible())
+    {
+        cancelJobButton.setBounds (bottom.removeFromRight (66));
+        bottom.removeFromRight (Theme::s2);
+    }
     statusArea = bottom;
 
     r.removeFromBottom (Theme::s2);
 
     listFrame = r;
-    list.setBounds (r.reduced (2));
+    list.setBounds (r.reduced (2).withTrimmedTop (busy ? 4 : 2));
 }

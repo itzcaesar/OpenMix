@@ -39,6 +39,7 @@ private:
     void showPadMenu (int pad);
     void renamePad (int pad);
     void showPadVolume (int pad);
+    void showPadEditor (int pad);
     void setPage (int page);
     int padAt (int slot) const noexcept { return page * Soundboard::padsPerPage + slot; }
 

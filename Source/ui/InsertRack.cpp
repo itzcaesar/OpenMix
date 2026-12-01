@@ -297,9 +297,9 @@ void InsertRack::showPluginMenu (int slot)
 
     if (plugins.isEmpty() && ! scanner.isScanning())
 #if OPENMIX_VST2_ENABLED
-        menu.addItem ("No plugins found in the VST3 folder or the VST2 folders", false, false, nullptr);
+        menu.addItem ("No plugins found in configured scan folders", false, false, nullptr);
 #else
-        menu.addItem ("No VST3 plugins found in C:\\Program Files\\Common Files\\VST3", false, false, nullptr);
+        menu.addItem ("No VST3 plugins found in configured scan folders", false, false, nullptr);
 #endif
 
     auto addPlugin = [this, slot] (juce::PopupMenu& m, const juce::PluginDescription& d, const juce::String& label)
@@ -334,6 +334,43 @@ void InsertRack::showPluginMenu (int slot)
 
     menu.addSeparator();
     menu.addItem ("Scan for new plugins", ! scanner.isScanning(), false, [this] { engine.getScanner().startScan (false); });
+    menu.addItem ("Add & scan custom folder...", ! scanner.isScanning(), false, [this]
+    {
+        auto initialDir = juce::File ("C:\\Program Files\\Common Files\\VST3");
+        const auto cur = engine.getScanner().getSearchPaths();
+        if (cur.getNumPaths() > 0 && cur[cur.getNumPaths() - 1].isDirectory())
+            initialDir = cur[cur.getNumPaths() - 1];
+
+        scanDirChooser = std::make_unique<juce::FileChooser> ("Select custom plugin folder to scan", initialDir);
+        juce::Component::SafePointer<InsertRack> safe (this);
+        scanDirChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                                     [safe] (const juce::FileChooser& fc)
+        {
+            if (safe == nullptr) return;
+            const auto dir = fc.getResult();
+            if (dir == juce::File()) return;
+
+            auto addAndScan = [safe, dir]
+            {
+                if (safe->engine.getScanner().addSearchPath (dir))
+                    safe->engine.getScanner().startScan (false);
+            };
+
+            if (PluginScanner::isPotentiallyUnsuitableScanPath (dir))
+            {
+                auto opts = juce::MessageBoxOptions()
+                                .withIconType (juce::MessageBoxIconType::WarningIcon)
+                                .withTitle ("Plugin Scanning")
+                                .withMessage ("Scanning \"" + dir.getFullPathName()
+                                              + "\" recursively includes OS or user folders and may take a long time.\n\nAdd and scan it anyway?")
+                                .withButton ("Add & Scan", 1)
+                                .withButton ("Cancel", 0);
+                juce::AlertWindow::showAsync (opts, [addAndScan] (int r) { if (r == 1) addAndScan(); });
+                return;
+            }
+            addAndScan();
+        });
+    });
 
     const auto skipped = scanner.getSkippedFiles();
     if (! skipped.isEmpty())

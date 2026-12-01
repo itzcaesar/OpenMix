@@ -26,6 +26,11 @@ uint32_t findAudioAppByExe (const std::wstring& exeName);
 
 bool isProcessAlive (uint32_t pid);
 
+// Foreground app .exe name (e.g. "VALORANT-Win64-Shipping.exe"), or empty if none / self.
+std::wstring getForegroundAppExeName();
+// Sorted unique list of visible top-level window .exe names (for scene auto-switch rules).
+std::vector<std::wstring> listRunningWindowExes();
+
 // Output devices, for choosing where an app's own sound goes.
 struct RenderDevice
 {

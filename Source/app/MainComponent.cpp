@@ -10,6 +10,7 @@
 #include "ui/TrayIcon.h"
 #include "ui/HotkeysPanel.h"
 #include "ui/SoundboardBrowser.h"
+#include "engine/AppCapture.h"
 #include <cstring>
 #include <thread>
 
@@ -1747,6 +1748,8 @@ void MainComponent::showSettings (SettingsPanel::Tab initialTab)
     callbacks.openRouting        = [this] { showRouting(); };
     callbacks.importSession      = [this] { loadSettings(); };
     callbacks.exportSession      = [this] { saveSettings(); };
+    callbacks.importRigBundle    = [this] { importRigBundle(); };
+    callbacks.exportRigBundle    = [this] { exportRigBundle(); };
     callbacks.resetSession       = [this] { resetSettings(); };
     callbacks.checkUpdatesNow    = [this] { updater.checkInBackground (true); };
     callbacks.openUpdater        = [this] { showUpdateDialog(); };
@@ -1844,7 +1847,9 @@ void MainComponent::updateStatus()
         const double sr = device->getCurrentSampleRate();
         const int bs = device->getCurrentBufferSizeSamples();
         const double latencyMs = sr > 0 ? 1000.0 * (bs + device->getInputLatencyInSamples() + device->getOutputLatencyInSamples()) / sr : 0.0;
-        const int dropouts = juce::jmax (0, device->getXRunCount()) + engine.getLinkDropouts();
+        const int devDropouts = juce::jmax (0, device->getXRunCount());
+        const int linkDropouts = engine.getLinkDropouts();
+        const int dropouts = devDropouts + linkDropouts;
 
         audioState.active      = true;
         audioState.driverBadge = compactDriverName (device->getTypeName());
@@ -1856,7 +1861,17 @@ void MainComponent::updateStatus()
         statusSegments.add (device->getTypeName() + " " + device->getName());
         statusSegments.add (audioState.rateAndBuf);
         statusSegments.add (audioState.latency);
-        statusSegments.add (juce::String (dropouts) + (dropouts == 1 ? " dropout" : " dropouts"));
+        if (dropouts > 0)
+        {
+            const auto bridgeInfo = engine.getDropoutBreakdown();
+            statusSegments.add (juce::String (dropouts) + (dropouts == 1 ? " xrun" : " xruns")
+                                + " (device: " + juce::String (devDropouts)
+                                + (bridgeInfo.isNotEmpty() ? ", links: " + bridgeInfo : juce::String()) + ")");
+        }
+        else
+        {
+            statusSegments.add ("0 xruns");
+        }
     }
     else
     {
@@ -2097,6 +2112,25 @@ void MainComponent::timerCallback()
     {
         updateStatus();
         updateRecordButton();
+    }
+
+    if (ticks % 30 == 0)
+    {
+        if (engine.getRecorder().isRecording())
+        {
+            juce::String maintMsg;
+            bool stoppedRec = false;
+            if (engine.getRecorder().checkMaintenance (maintMsg, stoppedRec))
+            {
+                updateRecordButton();
+                updateStatus();
+                if (stoppedRec)
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Recording stopped", maintMsg);
+                else if (maintMsg.isNotEmpty())
+                    showNote (maintMsg);
+            }
+        }
+        checkAutoSceneSwitch();
     }
 
     // Changes made over OSC: refresh what's on screen.
@@ -2410,7 +2444,7 @@ void MainComponent::showRecordMenu()
     auto& settings = AppSettings::get();
     juce::PopupMenu menu;
 
-    menu.addSectionHeader ("Record (one WAV file each)");
+    menu.addSectionHeader ("Record (one stem file each)");
     const char* choices[] { "Every bus", "Every strip", "Buses and strips" };
     for (int i = 0; i < 3; ++i)
         menu.addItem (choices[i], ! engine.getRecorder().isRecording(), settings.recordWhat() == i, [this, i]
@@ -2418,6 +2452,21 @@ void MainComponent::showRecordMenu()
             AppSettings::get().setRecordWhat (i);
             updateRecordButton();
         });
+
+    juce::PopupMenu fmtMenu;
+    fmtMenu.addItem ("WAV (16/24-bit PCM or 32-bit float, auto-splits >3.8 GB)", ! engine.getRecorder().isRecording(),
+                     settings.recordFormat() == 0, [this]
+    {
+        AppSettings::get().setRecordFormat (0);
+        updateRecordButton();
+    });
+    fmtMenu.addItem ("FLAC (Lossless 16/24-bit, ~55% smaller files)", ! engine.getRecorder().isRecording(),
+                     settings.recordFormat() == 1, [this]
+    {
+        AppSettings::get().setRecordFormat (1);
+        updateRecordButton();
+    });
+    menu.addSubMenu ("Recording format", fmtMenu);
 
     menu.addSectionHeader ("Replay buffer (save the last seconds on demand)");
     for (int secs : { 0, 30, 60, 120 })
@@ -2687,7 +2736,11 @@ void MainComponent::showSceneMenu()
     if (n == 0)
         menu.addItem ("No scenes yet. Save the current mix to make one.", false, false, nullptr);
     for (int i = 0; i < n; ++i)
-        menu.addItem (engine.scenes[(size_t) i].name, true, i == engine.currentScene, [this, i] { recallScene (i); });
+    {
+        const auto& sc = engine.scenes[(size_t) i];
+        const juce::String label = sc.autoAppExe.isNotEmpty() ? (sc.name + "  [" + sc.autoAppExe + "]") : sc.name;
+        menu.addItem (label, true, i == engine.currentScene, [this, i] { recallScene (i); });
+    }
 
     menu.addSeparator();
     menu.addItem ("Save current mix as a new scene...", [this] { saveScene (-1); });
@@ -2699,6 +2752,56 @@ void MainComponent::showSceneMenu()
         menu.addItem ("Update \"" + name + "\" with the current mix", [this, c] { saveScene (c); });
         menu.addItem ("Rename \"" + name + "\"...", [this, c] { renameScene (c); });
         menu.addItem ("Delete \"" + name + "\"...", [this, c] { deleteScene (c); });
+    }
+
+    if (n > 0)
+    {
+        juce::PopupMenu autoMenu;
+        const bool autoEnabled = AppSettings::get().autoSceneSwitchEnabled();
+        autoMenu.addItem ("Enable automatic foreground app switching", true, autoEnabled, [autoEnabled]
+        {
+            AppSettings::get().setAutoSceneSwitchEnabled (! autoEnabled);
+        });
+        autoMenu.addSeparator();
+
+        const auto runningExes = listRunningWindowExes();
+        for (int i = 0; i < n; ++i)
+        {
+            const auto& sc = engine.scenes[(size_t) i];
+            juce::PopupMenu scAppMenu;
+            scAppMenu.addItem ("None (manual recall only)", true, sc.autoAppExe.isEmpty(), [this, i]
+            {
+                if (juce::isPositiveAndBelow (i, (int) engine.scenes.size()))
+                {
+                    engine.scenes[(size_t) i].autoAppExe.clear();
+                    Session::save (engine);
+                }
+            });
+            scAppMenu.addItem ("Type .exe name manually...", [this, i] { chooseSceneAutoApp (i); });
+            if (! runningExes.empty())
+            {
+                scAppMenu.addSeparator();
+                for (const auto& wexe : runningExes)
+                {
+                    const juce::String exeStr (wexe.c_str());
+                    const bool isCur = sc.autoAppExe.equalsIgnoreCase (exeStr);
+                    scAppMenu.addItem (exeStr, true, isCur, [this, i, exeStr]
+                    {
+                        if (juce::isPositiveAndBelow (i, (int) engine.scenes.size()))
+                        {
+                            engine.scenes[(size_t) i].autoAppExe = exeStr;
+                            Session::save (engine);
+                            showNote ("Scene \"" + engine.scenes[(size_t) i].name + "\" linked to " + exeStr);
+                        }
+                    });
+                }
+            }
+            const juce::String subTitle = sc.autoAppExe.isNotEmpty()
+                                        ? (sc.name + " (" + sc.autoAppExe + ")")
+                                        : sc.name;
+            autoMenu.addSubMenu (subTitle, scAppMenu);
+        }
+        menu.addSubMenu ("Auto-switch scene for active app/game", autoMenu);
     }
 
     juce::PopupMenu fade;
@@ -2992,6 +3095,9 @@ void MainComponent::showMixerMenu()
     menu.addItem ("Save mix as a new scene...", [this] { saveScene (-1); });
     menu.addItem ("Scenes...", [this] { showSceneMenu(); });
     menu.addItem ("Hotkeys...", [this] { showHotkeys(); });
+    menu.addSeparator();
+    menu.addItem ("Export Rig Bundle (.openmix)...", [this] { exportRigBundle(); });
+    menu.addItem ("Import Rig Bundle (.openmix)...", [this] { importRigBundle(); });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (mixerMenuButton));
 }
 
@@ -3073,6 +3179,7 @@ void MainComponent::showSetupMenu()
     menu.addItem ("Reset settings...", [this] { resetSettings(); });
     menu.addSeparator();
     menu.addItem ("Settings...", [this] { showSettings(); });
+    menu.addItem ("Plugin scan folders...", [this] { showSettings (SettingsPanel::Tab::Plugins); });
     menu.addItem ("Hotkeys...", [this] { showHotkeys(); });
     menu.addSeparator();
     menu.addItem ("Recording options...", [this] { showRecordMenu(); });
@@ -3108,6 +3215,7 @@ void MainComponent::restartAudioEngine (bool fromUser)
     dm.closeAudioDevice();
     const auto error = dm.setAudioDeviceSetup (setup, true);
     engine.reopenExternalDevices();
+    engine.resetDropoutCounters();
     if (fromUser)
         showNote (error.isEmpty() ? "Audio engine restarted" : "Couldn't reopen the audio device: " + error);
     else if (error.isEmpty())
@@ -3188,9 +3296,127 @@ void MainComponent::saveSettings()
         if (file == juce::File())
             return;
         Session::save (engine);
+        Session::flush();
         showNote (Session::getFile().copyFileTo (file.withFileExtension ("xml")) ? "Settings saved to " + file.getFileName()
                                                                                  : "Couldn't save " + file.getFileName());
     });
+}
+
+void MainComponent::exportRigBundle()
+{
+    settingsChooser = std::make_unique<juce::FileChooser> ("Export OpenMix Rig Bundle (.openmix)",
+        juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("OpenMix Rig.openmix"), "*.openmix");
+    settingsChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                      | juce::FileBrowserComponent::warnAboutOverwriting,
+                                  [this] (const juce::FileChooser& fc)
+    {
+        auto file = fc.getResult();
+        if (file == juce::File())
+            return;
+        if (! file.hasFileExtension (".openmix"))
+            file = file.withFileExtension (".openmix");
+        juce::String err;
+        if (Session::exportRigBundle (engine, file, true, err))
+            showNote ("Exported rig bundle: " + file.getFileName());
+        else
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Export failed", err);
+    });
+}
+
+void MainComponent::importRigBundle()
+{
+    settingsChooser = std::make_unique<juce::FileChooser> ("Import OpenMix Rig Bundle (.openmix)",
+        juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), "*.openmix");
+    settingsChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                  [this] (const juce::FileChooser& fc)
+    {
+        const auto file = fc.getResult();
+        if (file == juce::File())
+            return;
+        juce::String err;
+        if (Session::importRigBundle (file, engine, err))
+        {
+            hotkeys.load();
+            console->relayout();
+            for (auto& s : console->strips) s->refreshFromStrip();
+            for (auto& b : console->buses)  b->refreshFromBus();
+            console->soundboard.refresh();
+            updateSceneButton();
+            updateStatus();
+            showNote ("Imported rig bundle: " + file.getFileName());
+        }
+        else
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Import failed", err);
+        }
+    });
+}
+
+void MainComponent::checkAutoSceneSwitch()
+{
+    if (! AppSettings::get().autoSceneSwitchEnabled() || engine.scenes.empty())
+        return;
+
+    bool anyRule = false;
+    for (const auto& sc : engine.scenes)
+        if (sc.autoAppExe.isNotEmpty())
+            anyRule = true;
+    if (! anyRule)
+        return;
+
+    const auto wexe = getForegroundAppExeName();
+    if (wexe.empty())
+        return;
+
+    const juce::String fgExe (wexe.c_str());
+    if (fgExe.equalsIgnoreCase (lastForegroundExe)
+        || fgExe.equalsIgnoreCase ("explorer.exe")
+        || fgExe.equalsIgnoreCase ("SearchHost.exe"))
+        return;
+
+    lastForegroundExe = fgExe;
+    for (int i = 0; i < (int) engine.scenes.size(); ++i)
+    {
+        if (engine.scenes[(size_t) i].autoAppExe.equalsIgnoreCase (fgExe))
+        {
+            if (engine.currentScene != i)
+            {
+                recallScene (i);
+                showNote ("Auto-scene \"" + engine.scenes[(size_t) i].name + "\" (" + fgExe + ")");
+            }
+            break;
+        }
+    }
+}
+
+void MainComponent::chooseSceneAutoApp (int sceneIndex)
+{
+    if (! juce::isPositiveAndBelow (sceneIndex, (int) engine.scenes.size()))
+        return;
+
+    const auto& sc = engine.scenes[(size_t) sceneIndex];
+    auto* w = new juce::AlertWindow ("Auto-switch scene \"" + sc.name + "\"",
+                                     "Enter the game or application executable name (e.g. VALORANT-Win64-Shipping.exe or obs64.exe). "
+                                     "Leave blank to turn off automatic switching for this scene.",
+                                     juce::MessageBoxIconType::NoIcon, this);
+    w->addTextEditor ("exe", sc.autoAppExe, "Executable (.exe)");
+    w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<MainComponent> safe (this);
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w, sceneIndex] (int result)
+    {
+        if (safe == nullptr || result != 1 || ! juce::isPositiveAndBelow (sceneIndex, (int) safe->engine.scenes.size()))
+            return;
+        auto exe = w->getTextEditorContents ("exe").trim();
+        if (exe.isNotEmpty() && ! exe.endsWithIgnoreCase (".exe"))
+            exe += ".exe";
+        safe->engine.scenes[(size_t) sceneIndex].autoAppExe = exe;
+        Session::save (safe->engine);
+        safe->showNote (exe.isNotEmpty()
+                            ? ("Scene \"" + safe->engine.scenes[(size_t) sceneIndex].name + "\" linked to " + exe)
+                            : ("Cleared auto-app link on \"" + safe->engine.scenes[(size_t) sceneIndex].name + "\""));
+    }), true);
 }
 
 void MainComponent::chooseStartupSettings()
@@ -3290,8 +3516,8 @@ void MainComponent::showSoundboardBrowser (int targetPad, int page)
     });
 
     const auto inside = getScreenBounds().reduced (24, 40);
-    panel->setSize (juce::jmin (740, inside.getWidth()),
-                    juce::jmin (560, inside.getHeight() - 30));
+    panel->setSize (juce::jmin (820, inside.getWidth()),
+                    juce::jmin (620, inside.getHeight() - 30));
 
     juce::DialogWindow::LaunchOptions o;
     o.content.setOwned (panel);

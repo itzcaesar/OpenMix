@@ -59,11 +59,23 @@ struct MixerEngine::AudioWorkerPool
 
                 while (! stopFlag.load (std::memory_order_acquire))
                 {
-                    const uint64_t cur = workerEpochs[(size_t) w].load (std::memory_order_acquire);
+                    uint64_t cur = workerEpochs[(size_t) w].load (std::memory_order_acquire);
                     if (cur == seenEpoch)
                     {
-                        WaitForSingleObject (wakeEvents[(size_t) w], INFINITE);
-                        continue;
+                        // Short user-mode spin (~50 us) avoids Win32 kernel scheduler wakeup jitter
+                        // during tight 64-sample ASIO callbacks while dropping to 0% CPU when idle.
+                        for (int spin = 0; spin < 1600; ++spin)
+                        {
+                            _mm_pause();
+                            cur = workerEpochs[(size_t) w].load (std::memory_order_acquire);
+                            if (cur != seenEpoch || stopFlag.load (std::memory_order_relaxed))
+                                break;
+                        }
+                        if (cur == seenEpoch)
+                        {
+                            WaitForSingleObject (wakeEvents[(size_t) w], INFINITE);
+                            continue;
+                        }
                     }
                     seenEpoch = cur;
                     if (stopFlag.load (std::memory_order_acquire))
@@ -1005,6 +1017,49 @@ int MixerEngine::getLinkDropouts() const
     return total;
 }
 
+juce::String MixerEngine::getDropoutBreakdown() const
+{
+    juce::StringArray parts;
+    for (int i = 0; i < kNumStrips; ++i)
+    {
+        if (auto* src = strips[(size_t) i]->getExternalSource())
+        {
+            const int u = src->bridge.underruns.load();
+            const int o = src->bridge.overruns.load();
+            if (u + o > 0)
+                parts.add (getStripName (i) + ": " + juce::String (u) + "u/" + juce::String (o) + "o");
+        }
+    }
+    for (int b = 0; b < kNumBuses; ++b)
+    {
+        if (buses[(size_t) b].sink != nullptr)
+        {
+            const int u = buses[(size_t) b].sink->bridge.underruns.load();
+            const int o = buses[(size_t) b].sink->bridge.overruns.load();
+            if (u + o > 0)
+                parts.add (getBusName (b) + ": " + juce::String (u) + "u/" + juce::String (o) + "o");
+        }
+    }
+    return parts.joinIntoString (", ");
+}
+
+void MixerEngine::resetDropoutCounters()
+{
+    for (auto& s : strips)
+        if (auto* src = s->getExternalSource())
+        {
+            src->bridge.underruns.store (0);
+            src->bridge.overruns.store (0);
+        }
+
+    for (auto& bus : buses)
+        if (bus.sink != nullptr)
+        {
+            bus.sink->bridge.underruns.store (0);
+            bus.sink->bridge.overruns.store (0);
+        }
+}
+
 bool MixerEngine::mainDeviceHasSplitClocks() const
 {
     auto* device = deviceManager.getCurrentAudioDevice();
@@ -1205,6 +1260,7 @@ void MixerEngine::processBusTask (int b, int n) noexcept
         }
         eq.process (L, R, n);
     });
+    bus.fx.pushEqRta (L, R, n);
 
     auto& comp = busComp[(size_t) b];
     if (bus.fx.compOn.load() && busCompMix[(size_t) b].getCurrentValue() == 0.0f)

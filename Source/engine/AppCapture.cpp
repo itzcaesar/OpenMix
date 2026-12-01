@@ -17,9 +17,16 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cmath>
 #include <cwctype>
 #include <future>
 #include <thread>
+#include <vector>
+
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+ #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
 
 #include "engine/AppCapture.h"
 #include "engine/ClockBridge.h"
@@ -196,6 +203,63 @@ bool isProcessAlive (uint32_t pid)
     return alive;
 }
 
+std::wstring getForegroundAppExeName()
+{
+    HWND fg = GetForegroundWindow();
+    if (fg == nullptr)
+        return {};
+    DWORD pid = 0;
+    GetWindowThreadProcessId (fg, &pid);
+    if (pid == 0 || pid == GetCurrentProcessId())
+        return {};
+    return exeNameForPid (pid);
+}
+
+std::vector<std::wstring> listRunningWindowExes()
+{
+    std::vector<std::wstring> names;
+    const DWORD selfPid = GetCurrentProcessId();
+    struct Ctx { std::vector<std::wstring>* out; DWORD self; } ctx { &names, selfPid };
+
+    EnumWindows ([] (HWND hwnd, LPARAM lp) -> BOOL
+    {
+        auto* c = reinterpret_cast<Ctx*> (lp);
+        if (! IsWindowVisible (hwnd) || GetWindowTextLengthW (hwnd) <= 0)
+            return TRUE;
+        DWORD pid = 0;
+        GetWindowThreadProcessId (hwnd, &pid);
+        if (pid == 0 || pid == c->self)
+            return TRUE;
+        auto exe = exeNameForPid (pid);
+        if (exe.empty() || _wcsicmp (exe.c_str(), L"explorer.exe") == 0
+            || _wcsicmp (exe.c_str(), L"ApplicationFrameHost.exe") == 0)
+            return TRUE;
+        for (const auto& existing : *c->out)
+            if (_wcsicmp (existing.c_str(), exe.c_str()) == 0)
+                return TRUE;
+        c->out->push_back (std::move (exe));
+        return TRUE;
+    }, reinterpret_cast<LPARAM> (&ctx));
+
+    for (const auto& a : listAudioApps())
+    {
+        if (a.exeName.empty() || a.pid == selfPid)
+            continue;
+        bool seen = false;
+        for (const auto& existing : names)
+            if (_wcsicmp (existing.c_str(), a.exeName.c_str()) == 0)
+                seen = true;
+        if (! seen)
+            names.push_back (a.exeName);
+    }
+
+    std::sort (names.begin(), names.end(), [] (const std::wstring& a, const std::wstring& b)
+    {
+        return _wcsicmp (a.c_str(), b.c_str()) < 0;
+    });
+    return names;
+}
+
 //==============================================================================
 struct AppCapture::Impl
 {
@@ -274,7 +338,7 @@ struct AppCapture::Impl
                           | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
         double captureRate = AppCapture::sampleRate;
         int channels = 2;
-        const REFERENCE_TIME bufferDuration = 100000;   // 10 ms (native shared-mode WASAPI quantum)
+        const REFERENCE_TIME bufferDuration = 400000;   // 40 ms capture capacity prevents Windows loopback drops
 
         bool isFloat = true;
         hr = client->Initialize (AUDCLNT_SHAREMODE_SHARED, flags, bufferDuration, 0, &fmt, nullptr);
@@ -329,28 +393,44 @@ struct AppCapture::Impl
         DWORD taskIndex = 0;
         HANDLE mmcss = AvSetMmThreadCharacteristicsW (L"Pro Audio", &taskIndex);
 
-        std::vector<float> left (4096), right (4096);
-        int idleWaits = 0;
+        const size_t minScratch = (size_t) std::max (4096.0, captureRate * 0.08);
+        std::vector<float> left (minScratch, 0.0f), right (minScratch, 0.0f);
+
+        // Pre-seed 15 ms of silence so ClockBridge has initial headroom if the captured app
+        // delays its first loopback event on startup.
+        {
+            const int seedFrames = std::clamp ((int) std::llround (captureRate * 0.015), 64, (int) left.size());
+            const float* silent[2] { left.data(), right.data() };
+            target->write (silent, 2, seedFrames, captureRate);
+        }
+
+        HANDLE wakeTimer = CreateWaitableTimerExW (nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        if (wakeTimer == nullptr)
+            wakeTimer = CreateWaitableTimerW (nullptr, FALSE, nullptr);
+
+        auto lastRealPacket = std::chrono::steady_clock::now();
+        auto lastWriteTime  = lastRealPacket;
+
         while (! stopRequested.load() && ! failed.load())
         {
-            // Windows sends nothing while the device (or app) is silent. Keep the bridge fed
-            // with silence then, so a quiet source doesn't count as dropouts.
-            if (WaitForSingleObject (event, 10) != WAIT_OBJECT_0)
+            if (wakeTimer != nullptr)
             {
-                if (++idleWaits >= 3)
-                {
-                    const int frames = (int) (captureRate * 0.01);
-                    if ((size_t) frames > left.size()) { left.resize ((size_t) frames); right.resize ((size_t) frames); }
-                    std::fill (left.begin(), left.begin() + frames, 0.0f);
-                    std::fill (right.begin(), right.begin() + frames, 0.0f);
-                    const float* silent[2] { left.data(), right.data() };
-                    target->write (silent, 2, frames, captureRate);
-                }
-                continue;
+                LARGE_INTEGER due {};
+                due.QuadPart = -100000LL;   // 10 ms high-resolution wait
+                SetWaitableTimer (wakeTimer, &due, 0, nullptr, nullptr, FALSE);
+                HANDLE handles[2] { event, wakeTimer };
+                WaitForMultipleObjects (2, handles, FALSE, 15);
             }
-            idleWaits = 0;
+            else
+            {
+                WaitForSingleObject (event, 10);
+            }
+
+            if (stopRequested.load() || failed.load())
+                break;
 
             UINT32 packet = 0;
+            uint64_t realFramesThisTurn = 0;
             for (;;)
             {
                 if (FAILED (capture->GetNextPacketSize (&packet)))
@@ -396,10 +476,40 @@ struct AppCapture::Impl
 
                 const float* chans[2] { left.data(), right.data() };
                 target->write (chans, 2, (int) frames, captureRate);
+                realFramesThisTurn += frames;
                 capture->ReleaseBuffer (frames);
+            }
+
+            const auto now = std::chrono::steady_clock::now();
+            if (realFramesThisTurn > 0)
+            {
+                lastRealPacket = now;
+                lastWriteTime  = now;
+                continue;
+            }
+
+            // Windows sends no loopback packets while an app is quiet or stalled. Keep ClockBridge fed
+            // at exact wall-clock captureRate once idle for >= 22 ms so silence never counts as xruns.
+            const double gapSinceReal = std::chrono::duration<double> (now - lastRealPacket).count();
+            const double dt           = std::chrono::duration<double> (now - lastWriteTime).count();
+            if (gapSinceReal >= 0.022 && dt >= 0.008)
+            {
+                const int maxFrames = std::min ((int) left.size(), std::max (64, (int) (captureRate * 0.06)));
+                const int frames = std::clamp ((int) std::llround (dt * captureRate), 1, maxFrames);
+                std::fill (left.begin(), left.begin() + frames, 0.0f);
+                std::fill (right.begin(), right.begin() + frames, 0.0f);
+                const float* silent[2] { left.data(), right.data() };
+                target->write (silent, 2, frames, captureRate);
+
+                const auto stepNs = std::chrono::nanoseconds ((int64_t) std::llround ((double) frames / captureRate * 1.0e9));
+                lastWriteTime += stepNs;
+                if (now - lastWriteTime > std::chrono::milliseconds (100))
+                    lastWriteTime = now;
             }
         }
 
+        if (wakeTimer != nullptr)
+            CloseHandle (wakeTimer);
         client->Stop();
         if (mmcss != nullptr)
             AvRevertMmThreadCharacteristics (mmcss);

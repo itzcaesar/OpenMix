@@ -77,22 +77,22 @@ namespace
             scaleAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (apvts, "scale", scaleBox);
 
             lowLatButton.setButtonText ("Low latency");
-            lowLatButton.setClickingTogglesState (true);
             makeLamp (lowLatButton, "key");
+            lowLatButton.setClickingTogglesState (true);
             lowLatButton.setTooltip ("Live low-latency mode (~27 ms @ 48 kHz) vs Full vocal range down to 48 Hz (~43 ms).");
             addAndMakeVisible (lowLatButton);
             lowLatAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (apvts, "lowLatency", lowLatButton);
 
             formantButton.setButtonText ("Formant");
-            formantButton.setClickingTogglesState (true);
             makeLamp (formantButton, "key");
+            formantButton.setClickingTogglesState (true);
             formantButton.setTooltip ("Preserve vocal formant envelope during pitch correction.");
             addAndMakeVisible (formantButton);
             formantAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (apvts, "formantPreserve", formantButton);
 
             robotButton.setButtonText ("Robot");
-            robotButton.setClickingTogglesState (true);
             makeLamp (robotButton, "key");
+            robotButton.setClickingTogglesState (true);
             robotButton.setTooltip ("Lock vocals onto a single monotone pitch set by Key.");
             addAndMakeVisible (robotButton);
             robotAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (apvts, "robotMode", robotButton);
@@ -101,8 +101,8 @@ namespace
             {
                 auto& k = noteKeys[(size_t) i];
                 k.setButtonText (kNoteNames[i]);
-                k.setClickingTogglesState (true);
                 makeLamp (k, "key");
+                k.setClickingTogglesState (true);
                 addAndMakeVisible (k);
                 noteAttaches[(size_t) i] = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
                     apvts, "note_" + juce::String (i), k);

@@ -4,6 +4,22 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.8] - 2026-12-01
+
+### Added
+
+- **Real-time DSP & engine optimizations:** SSE2 `__m128` stereo biquads (`Biquad::processStereo` / `processBlockStereo`) across EQ, de-esser, strip filters, and `VoicePad`; hybrid `_mm_pause()` spin-wait in `MixerEngine::AudioWorkerPool` before kernel sleep; silent-strip quiescent fast-path preserving constant PDC latency; and 100% wait-free `Soundboard` 4-slot clip ring and `ReplayBuffer` 2-slot guard-band ring.
+- **Soundboard waveform Trim, Fade & Pitch editor + Soundboard Browser 2.0:** non-destructive `trimStartSec`/`trimEndSec`, `fadeInMs`/`fadeOutMs`, and `-12..+12` semitone pitch/speed playback with an interactive waveform popover (`PadTrimEditor`) plus redesigned **Soundboard Browser** (`820x620`) featuring quick category pills, live local-cache filtering, a visual 8-pad Target Dock, `Local file...` loader, and batch progress/cancel controls.
+- **Live post-EQ RTA spectrum overlay:** zero-idle-cost 2048-point Hann FFT spectrum analyser drawn behind the 8-band EQ curve on active strips and buses.
+- **Lossless FLAC recording, `~3.8 GB` WAV auto-split & low-disk guard:** `16/24-bit` FLAC multitrack and replay capture, automatic `_part2.wav` rollover before the 4 GB RIFF boundary, and `1 GB` warn / `128 MB` hard-stop free-disk safety checks.
+- **Phone Remote 2.0 & QR Pairing PIN auth:** optional 6-digit Pairing PIN (`X-OpenMix-Pin` / `?pin=`) auto-embedded in QR links with `401 Unauthorized` protection and live WebSocket revocation, paired with a dark studio console UI, 1-column/2-column phone+tablet layout, dual RMS+Peak+Clip meters, fine `±0.5 dB` fader nudges, 10-slot FX drawers, 5-mode `7.1` XY VoicePad with snapshot `Save`/`Clear` arming, `Hold`-mode pad release, and live CPU%/Scene pills.
+- **Workflow & hardware ergonomics:** custom VST3/VST plugin scan directories (`Settings > Plugins` drag-and-drop list, path input, folder picker, `+ Add plugin > Add & scan custom folder...`), per-game/foreground-app auto-scene switching (`Scene::autoAppExe`), portable `.openmix` Rig Bundle export/import (`Session::exportRigBundle` / `importRigBundle`), and one-click `OpenMixASIO.dll` COM registration/unregistration in **Settings > Audio & Recording**.
+
+### Fixed
+
+- **App-capture & WASAPI link dropouts (`xruns`):** replaced fixed `480`-frame timeout padding in `AppCapture` with wall-clock paced silence fill + 40 ms loopback buffer + high-res waitable timer, raised `ClockBridge` initial WASAPI burst margin (`960` samples, `480` shrink floor), added Main-device duplicate warnings in `BusView`, and exposed per-link dropout breakdowns in the status bar tooltip.
+- **Pitch Correction editor toggles & `180°` UTF-8 labels:** reordered `makeLamp(..., "key")` before `setClickingTogglesState(true)` so `Low latency`, `Formant`, `Robot`, and the `C`–`B` note keys toggle normally; wrapped `\xc2\xb0` and `\xc2\xb7` strings in `juce::String::fromUTF8` in `VoicePad` and `SoundboardPanel` (`REAR 180°`, `Rear (180°)`).
+
 ## [0.2.7] - 2026-12-01
 
 ### Added

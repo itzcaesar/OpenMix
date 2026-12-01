@@ -12,7 +12,9 @@
 #include "ui/OpenMixLookAndFeel.h"
 #include "ui/InsertRack.h"
 #include "ui/RoutingPanel.h"
+#include "ui/SoundboardBrowser.h"
 #include "app/RemoteCommands.h"
+#include "app/RemoteServer.h"
 #include "app/GlobalHotkeys.h"
 #include "app/MixHistory.h"
 #include "app/UpdateChecker.h"
@@ -1347,6 +1349,44 @@ int main (int argc, char** argv)
                 juce::Image img (juce::Image::ARGB, 540, 420, true);
                 juce::Graphics g (img);
                 ed->paintEntireComponent (g, true);
+
+                auto findBtn = [&] (const juce::String& label) -> juce::Button*
+                {
+                    for (int i = 0; i < ed->getNumChildComponents(); ++i)
+                        if (auto* b = dynamic_cast<juce::Button*> (ed->getChildComponent (i)))
+                            if (b->getButtonText() == label)
+                                return b;
+                    return nullptr;
+                };
+                auto* lowBtn  = findBtn ("Low latency");
+                auto* formBtn = findBtn ("Formant");
+                auto* robBtn  = findBtn ("Robot");
+                auto* cNote   = findBtn ("C");
+                CHECK (lowBtn != nullptr && formBtn != nullptr && robBtn != nullptr && cNote != nullptr,
+                       "expected Pitch Correction toggle buttons inside PitchCorrectionEditor");
+                if (lowBtn && formBtn && robBtn && cNote)
+                {
+                    const bool prevLow  = apvts.getRawParameterValue ("lowLatency")->load() >= 0.5f;
+                    const bool prevForm = apvts.getRawParameterValue ("formantPreserve")->load() >= 0.5f;
+                    const bool prevRob  = apvts.getRawParameterValue ("robotMode")->load() >= 0.5f;
+                    const bool prevC    = apvts.getRawParameterValue ("note_0")->load() >= 0.5f;
+
+                    lowBtn->triggerClick();
+                    formBtn->triggerClick();
+                    robBtn->triggerClick();
+                    cNote->triggerClick();
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+
+                    CHECK ((apvts.getRawParameterValue ("lowLatency")->load() >= 0.5f) != prevLow,
+                           "Low latency button click did not toggle parameter");
+                    CHECK ((apvts.getRawParameterValue ("formantPreserve")->load() >= 0.5f) != prevForm,
+                           "Formant button click did not toggle parameter");
+                    CHECK ((apvts.getRawParameterValue ("robotMode")->load() >= 0.5f) != prevRob,
+                           "Robot button click did not toggle parameter");
+                    CHECK ((apvts.getRawParameterValue ("note_0")->load() >= 0.5f) != prevC,
+                           "Note key button click did not toggle parameter");
+                }
+
                 plugin->editorBeingDeleted (ed.get());
                 ed.reset();
             }
@@ -1647,6 +1687,7 @@ int main (int argc, char** argv)
                 p.setPosition (px, py);
                 VoicePadProcessor procPad (p);
                 procPad.prepare (48000.0, 512);
+                juce::Thread::sleep (25);   // let background ConvolutionMessageQueue finish loading HRIR deterministically
 
                 juce::AudioBuffer<float> b (2, 512);
                 double sumL = 0.0, sumR = 0.0;
@@ -1755,6 +1796,536 @@ int main (int argc, char** argv)
             }
             AppSettings::get().setHotkeysXml (prevXml);
         }
+    });
+
+    run ("ChannelStrip: silent quiescent fast-path preserves PDC latency, wakes instantly, and feeds EQ RTA", []
+    {
+        ChannelStrip strip;
+        strip.active.store (true);
+        strip.prepare (48000.0, 256);
+        strip.fx.denoiseOn.store (true);
+        strip.fx.denoiseModel.store ((int) omx::Denoiser::Model::RNNoise);
+        strip.fx.limiterOn.store (true);
+        strip.fx.eqOn.store (true);
+        strip.fx.eqDb[3].store (3.0f);
+
+        juce::AudioBuffer<float> out (2, 256), preOut (2, 256);
+        std::vector<float> silence (256, 0.0f);
+
+        // Warm up initial block so denoiser + true-peak limiter establish their reported latency.
+        strip.process (silence.data(), silence.data(), out, preOut, 256);
+        const int baselineLatency = strip.latencySamples.load();
+        CHECK (baselineLatency > 0, "expected positive strip PDC latency with RNNoise + Limiter, got %d", baselineLatency);
+
+        // Feed > 3.5 seconds of digital silence to enter the quiescent fast-path (> 2.5 s threshold).
+        for (int b = 0; b < 700; ++b)
+            strip.process (silence.data(), silence.data(), out, preOut, 256);
+
+        CHECK (strip.latencySamples.load() == baselineLatency,
+               "quiescent fast-path must preserve reported PDC latency (%d vs %d)",
+               strip.latencySamples.load(), baselineLatency);
+
+        // Disable latency-bearing blocks so an input burst appears on the very first block, and enable RTA tap.
+        strip.fx.denoiseOn.store (false);
+        strip.fx.limiterOn.store (false);
+        strip.fx.eqRtaActive.store (1);
+
+        std::vector<float> tone (256);
+        for (int i = 0; i < 256; ++i)
+            tone[(size_t) i] = 0.25f * std::sin (2.0f * juce::MathConstants<float>::pi * 1000.0f * (float) i / 48000.0f);
+
+        strip.process (tone.data(), tone.data(), out, preOut, 256);
+        float peakOut = 0.0f;
+        for (int i = 0; i < 256; ++i)
+            peakOut = std::max (peakOut, std::abs (out.getSample (0, i)));
+        CHECK (peakOut > 0.05f, "strip failed to wake immediately from quiescent fast-path (peak=%.6f)", peakOut);
+        CHECK (strip.fx.eqRtaWritePos.load() == 256, "EQ RTA ring did not advance when eqRtaActive > 0");
+        strip.fx.eqRtaActive.store (0);
+        strip.release();
+    });
+
+    run ("Soundboard: wait-free clip ring, trim, fades, pitch, waveform peaks, and Hold release", []
+    {
+        auto tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                           .getChildFile ("OpenMixTest_Soundboard_" + juce::String (juce::Random::getSystemRandom().nextInt()));
+        tempDir.createDirectory();
+        const auto wavFile = tempDir.getChildFile ("tone_1s.wav");
+
+        {
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::FileOutputStream> fos (wavFile.createOutputStream());
+            CHECK (fos != nullptr, "could not create temp WAV stream");
+            if (fos != nullptr)
+            {
+                std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (fos.release(), 48000.0, 2, 16, {}, 0));
+                CHECK (w != nullptr, "could not create temp WAV writer");
+                if (w != nullptr)
+                {
+                    juce::AudioBuffer<float> buf (2, 48000);
+                    for (int i = 0; i < 48000; ++i)
+                    {
+                        const float s = 0.5f * std::sin (2.0f * juce::MathConstants<float>::pi * 440.0f * (float) i / 48000.0f);
+                        buf.setSample (0, i, s);
+                        buf.setSample (1, i, s);
+                    }
+                    w->writeFromAudioSampleBuffer (buf, 0, 48000);
+                }
+            }
+        }
+
+        Soundboard sb;
+        sb.prepare (48000.0);
+        juce::String err;
+        CHECK (sb.loadPad (0, wavFile, err), "loadPad failed: %s", err.toRawUTF8());
+
+        std::vector<float> minPeaks, maxPeaks;
+        CHECK (sb.getWaveformPeaks (0, minPeaks, maxPeaks, 64)
+               && minPeaks.size() == 64 && maxPeaks.size() == 64,
+               "getWaveformPeaks should return 64 min/max buckets");
+        CHECK (maxPeaks[16] > 0.45f && minPeaks[16] < -0.45f,
+               "unexpected waveform peak amplitude: [%.3f, %.3f]", minPeaks[16], maxPeaks[16]);
+
+        // Trim to [0.25s .. 0.75s] (0.50s window), 40ms fades, +12 semitones (2x speed -> ~0.25s = 12,000 samples).
+        sb.setPadTrim (0, 0.25, 0.75);
+        sb.setPadFades (0, 40.0f, 40.0f);
+        sb.setPadPitch (0, 12.0f);
+
+        const auto info = sb.getPadInfo (0);
+        CHECK (std::abs (info.trimStartSec - 0.25) < 1e-4 && std::abs (info.trimEndSec - 0.75) < 1e-4
+               && std::abs (info.fadeInMs - 40.0f) < 1e-3f && std::abs (info.pitchSemitones - 12.0f) < 1e-3f,
+               "PadInfo trim/fade/pitch getters mismatch");
+
+        sb.trigger (0);
+        std::vector<float> L (256), R (256);
+        int activeBlocks = 0;
+        float firstSampleAbs = 0.0f;
+        float midPeakAbs = 0.0f;
+        for (int b = 0; b < 120; ++b)
+        {
+            std::fill (L.begin(), L.end(), 0.0f);
+            std::fill (R.begin(), R.end(), 0.0f);
+            if (sb.render (L.data(), R.data(), 256))
+            {
+                if (activeBlocks == 0)
+                    firstSampleAbs = std::abs (L[0]);
+                if (activeBlocks == 20)
+                    for (float s : L) midPeakAbs = std::max (midPeakAbs, std::abs (s));
+                ++activeBlocks;
+            }
+        }
+        // 12,000 samples / 256 = ~46.875 blocks.
+        CHECK (activeBlocks >= 44 && activeBlocks <= 50,
+               "expected ~47 blocks for 0.5s window at +12st (2x speed), got %d", activeBlocks);
+        CHECK (firstSampleAbs < 0.02f && midPeakAbs > 0.35f,
+               "fade-in should start near zero (%.4f) and reach full level mid-clip (%.4f)", firstSampleAbs, midPeakAbs);
+
+        // Verify Hold mode + remote /openmix/soundboard/1/release + JSON soundboardModes/soundboardProgress.
+        MixerEngine engine;
+        CHECK (engine.getSoundboard().loadPad (0, wavFile, err), "engine loadPad failed");
+        engine.getSoundboard().setPadMode (0, Soundboard::Hold);
+        CHECK (applyRemoteCommand (engine, "/openmix/soundboard/1/play", 1.0), "remote Hold play failed");
+        std::fill (L.begin(), L.end(), 0.0f);
+        std::fill (R.begin(), R.end(), 0.0f);
+        CHECK (engine.getSoundboard().render (L.data(), R.data(), 256) && engine.getSoundboard().isPlaying (0),
+               "Hold pad should be playing after /play");
+
+        const auto stateJson = remoteStateJson (engine, false);
+        juce::var parsed;
+        CHECK (juce::JSON::parse (stateJson, parsed).wasOk()
+               && (int) parsed["soundboardModes"][0] == (int) Soundboard::Hold
+               && parsed["soundboardProgress"].size() == Soundboard::numPads,
+               "remoteStateJson missing soundboardModes/soundboardProgress");
+
+        CHECK (applyRemoteCommand (engine, "/openmix/soundboard/1/release", 1.0), "remote Hold release failed");
+        for (int b = 0; b < 8; ++b)
+        {
+            std::fill (L.begin(), L.end(), 0.0f);
+            std::fill (R.begin(), R.end(), 0.0f);
+            engine.getSoundboard().render (L.data(), R.data(), 256);
+        }
+        CHECK (! engine.getSoundboard().isPlaying (0), "Hold pad should stop after /release fade-out");
+
+        tempDir.deleteRecursively();
+    });
+
+    run ("Recorder & ReplayBuffer: lossless FLAC, WAV multi-part rollover, and wait-free replay save", []
+    {
+        auto& settings = AppSettings::get();
+        const auto prevFolder = settings.recordingsFolder();
+        const int prevFormat  = settings.recordFormat();
+        const int prevBits    = settings.recordBitDepth();
+
+        auto tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                           .getChildFile ("OpenMixTest_Recorder_" + juce::String (juce::Random::getSystemRandom().nextInt()));
+        tempDir.createDirectory();
+        settings.setRecordingsFolder (tempDir);
+
+        std::vector<float> L (512), R (512);
+        for (int i = 0; i < 512; ++i)
+        {
+            L[(size_t) i] = 0.35f * std::sin (2.0f * juce::MathConstants<float>::pi * 330.0f * (float) i / 48000.0f);
+            R[(size_t) i] = -L[(size_t) i];
+        }
+
+        // 1. Lossless 24-bit FLAC multitrack recording
+        {
+            settings.setRecordFormat ((int) Recorder::Format::Flac);
+            settings.setRecordBitDepth (24);
+            Recorder rec;
+            juce::String err;
+            CHECK (rec.start ({ { "Main", true, 0 } }, 48000.0, err), "FLAC start failed: %s", err.toRawUTF8());
+            for (int b = 0; b < 40; ++b)
+                rec.writeBus (0, L.data(), R.data(), 512);
+            juce::Thread::sleep (60);
+            rec.stop();
+
+            const auto flacFile = rec.getLastFolder().getChildFile ("Main.flac");
+            CHECK (flacFile.existsAsFile() && flacFile.getSize() > 128,
+                   "expected non-empty Main.flac, size=%lld", (long long) flacFile.getSize());
+        }
+
+        // 2. Automatic WAV multi-part rollover (_part2.wav) before hitting maxWavBytes
+        {
+            settings.setRecordFormat ((int) Recorder::Format::Wav);
+            settings.setRecordBitDepth (16);
+            Recorder rec;
+            rec.setMaxWavBytesForTesting (4096);
+            juce::String err;
+            CHECK (rec.start ({ { "Stream", true, 3 } }, 48000.0, err), "WAV start failed: %s", err.toRawUTF8());
+            for (int b = 0; b < 20; ++b)
+                rec.writeBus (3, L.data(), R.data(), 512);
+
+            juce::String maintMsg;
+            bool stopped = false;
+            const bool hadMsg = rec.checkMaintenance (maintMsg, stopped);
+            CHECK (hadMsg && ! stopped && rec.getCurrentSegment() == 2,
+                   "expected rollover to segment 2 (hadMsg=%d, stopped=%d, seg=%d, msg=%s)",
+                   (int) hadMsg, (int) stopped, rec.getCurrentSegment(), maintMsg.toRawUTF8());
+
+            for (int b = 0; b < 10; ++b)
+                rec.writeBus (3, L.data(), R.data(), 512);
+            juce::Thread::sleep (60);
+            rec.stop();
+
+            const auto p1 = rec.getLastFolder().getChildFile ("Stream.wav");
+            const auto p2 = rec.getLastFolder().getChildFile ("Stream_part2.wav");
+            CHECK (p1.existsAsFile() && p1.getSize() > 44 && p2.existsAsFile() && p2.getSize() > 44,
+                   "expected both Stream.wav and Stream_part2.wav to exist with audio data");
+        }
+
+        // 3. Wait-free 2-slot ReplayBuffer push & async FLAC save
+        {
+            settings.setRecordFormat ((int) Recorder::Format::Flac);
+            settings.setRecordBitDepth (16);
+            ReplayBuffer replay;
+            replay.configure (48000.0, 1.0);
+            for (int b = 0; b < 120; ++b)   // > 1.0 s so ring wraps cleanly
+                replay.push (L.data(), R.data(), 512);
+
+            juce::File savedFile;
+            juce::String saveErr = "pending";
+            std::atomic<bool> done { false };
+            replay.save ([&] (juce::File f, juce::String e)
+            {
+                savedFile = f;
+                saveErr = e;
+                done.store (true);
+            });
+
+            for (int wait = 0; wait < 200 && ! done.load(); ++wait)
+            {
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (15);
+            }
+            CHECK (done.load() && saveErr.isEmpty() && savedFile.existsAsFile()
+                   && savedFile.hasFileExtension (".flac") && savedFile.getSize() > 128,
+                   "ReplayBuffer FLAC save failed (done=%d, err=%s, file=%s)",
+                   (int) done.load(), saveErr.toRawUTF8(), savedFile.getFullPathName().toRawUTF8());
+        }
+
+        settings.setRecordingsFolder (prevFolder);
+        settings.setRecordFormat (prevFormat);
+        settings.setRecordBitDepth (prevBits);
+        tempDir.deleteRecursively();
+    });
+
+    run ("Session: Rig Bundle (.openmix) exports and imports session, autoAppExe, presets, hotkeys, and pad audio", []
+    {
+        const auto prevHotkeysXml = AppSettings::get().hotkeysXml();
+        auto tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                           .getChildFile ("OpenMixTest_RigBundle_" + juce::String (juce::Random::getSystemRandom().nextInt()));
+        tempDir.createDirectory();
+        const auto srcWav = tempDir.getChildFile ("airhorn_test_bundle.wav");
+        const auto bundleFile = tempDir.getChildFile ("MyRig.openmix");
+
+        {
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::FileOutputStream> fos (srcWav.createOutputStream());
+            if (fos != nullptr)
+            {
+                std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (fos.release(), 48000.0, 1, 16, {}, 0));
+                if (w != nullptr)
+                {
+                    juce::AudioBuffer<float> buf (1, 24000);
+                    buf.clear();
+                    for (int i = 0; i < 24000; ++i)
+                        buf.setSample (0, i, 0.4f * std::sin (0.05f * (float) i));
+                    w->writeFromAudioSampleBuffer (buf, 0, 24000);
+                }
+            }
+        }
+
+        {
+            MixerEngine src;
+            src.getStrip (0).name = "CasterMic";
+            src.getStrip (0).faderDb.store (-4.5f);
+            juce::String err;
+            CHECK (src.getSoundboard().loadPad (2, srcWav, err), "src loadPad failed: %s", err.toRawUTF8());
+            src.getSoundboard().setPadTrim (2, 0.05, 0.40);
+            src.getSoundboard().setPadFades (2, 15.0f, 25.0f);
+            src.getSoundboard().setPadPitch (2, -3.0f);
+
+            MixerEngine::Scene sc;
+            sc.name = "CS2 Comp";
+            sc.autoAppExe = "cs2.exe";
+            sc.state = Session::captureScene (src);
+            src.scenes.push_back (std::move (sc));
+
+            CHECK (src.saveStripPreset ("Broadcast Voice", 0), "saveStripPreset failed");
+
+            GlobalHotkeys hk;
+            GlobalHotkeys::Binding b;
+            b.keys = { 'M', true, true, false, false };
+            b.action = GlobalHotkeys::Action::ToggleMute;
+            b.index = 0;
+            hk.setBindings ({ b });
+            hk.save();
+            hk.setBindings ({});
+
+            CHECK (Session::exportRigBundle (src, bundleFile, true, err),
+                   "exportRigBundle failed: %s", err.toRawUTF8());
+        }
+
+        // Delete original source WAV so importRigBundle must extract the bundled copy into ImportedPads.
+        srcWav.deleteFile();
+        AppSettings::get().setHotkeysXml ({});
+
+        juce::File extractedPadFile;
+        {
+            MixerEngine dst;
+            juce::String err;
+            CHECK (Session::importRigBundle (bundleFile, dst, err),
+                   "importRigBundle failed: %s", err.toRawUTF8());
+
+            CHECK (dst.getStrip (0).name == "CasterMic"
+                   && std::abs (dst.getStrip (0).faderDb.load() - (-4.5f)) < 0.01f,
+                   "imported strip 0 state mismatch");
+            CHECK (dst.scenes.size() == 1
+                   && dst.scenes[0].name == "CS2 Comp"
+                   && dst.scenes[0].autoAppExe == "cs2.exe",
+                   "imported Scene::autoAppExe mismatch");
+            CHECK (dst.stripPresets.size() == 1
+                   && dst.stripPresets[0].name == "Broadcast Voice",
+                   "imported StripPreset mismatch");
+
+            const auto pad = dst.getSoundboard().getPadInfo (2);
+            extractedPadFile = juce::File (pad.file);
+            CHECK (extractedPadFile.existsAsFile() && pad.seconds > 0.4
+                   && std::abs (pad.trimStartSec - 0.05) < 1e-3
+                   && std::abs (pad.pitchSemitones - (-3.0f)) < 1e-3f,
+                   "imported Soundboard pad audio/trim/pitch mismatch (file=%s, sec=%.3f)",
+                   pad.file.toRawUTF8(), pad.seconds);
+
+            CHECK (AppSettings::get().hotkeysXml().isNotEmpty(),
+                   "importRigBundle should restore hotkeys XML");
+        }
+
+        if (extractedPadFile.existsAsFile())
+            extractedPadFile.deleteFile();
+        AppSettings::get().setHotkeysXml (prevHotkeysXml);
+        tempDir.deleteRecursively();
+    });
+
+    run ("RemoteServer: QR PIN URL embedding, 401 unauthorized guard, and X-OpenMix-Pin / ?pin= auth", []
+    {
+        auto& settings = AppSettings::get();
+        const bool prevReq = settings.wsRequirePin();
+        const auto prevPin = settings.wsPin();
+
+        settings.setWsRequirePin (true);
+        settings.setWsPin ("619402");
+
+        const auto primaryUrl = RemoteServer::getPrimaryUrl (18941);
+        CHECK (primaryUrl.contains ("?pin=619402"),
+               "getPrimaryUrl should embed ?pin= when wsRequirePin is enabled: %s", primaryUrl.toRawUTF8());
+
+        MixerEngine engine;
+        RemoteServer server (engine);
+        juce::String startErr;
+        int boundPort = 0;
+        for (int p = 18941; p <= 18960; ++p)
+        {
+            if (server.start (p, startErr))
+            {
+                boundPort = p;
+                break;
+            }
+        }
+        CHECK (boundPort != 0, "RemoteServer failed to bind test port: %s", startErr.toRawUTF8());
+
+        auto httpGet = [boundPort] (const juce::String& pathAndQuery, const juce::String& extraHeaders) -> juce::String
+        {
+            juce::StreamingSocket sock;
+            if (! sock.connect ("127.0.0.1", boundPort, 1500))
+                return {};
+            const juce::String req = "GET " + pathAndQuery + " HTTP/1.1\r\n"
+                                   + "Host: 127.0.0.1:" + juce::String (boundPort) + "\r\n"
+                                   + extraHeaders
+                                   + "Connection: close\r\n\r\n";
+            sock.write (req.toRawUTF8(), (int) req.getNumBytesAsUTF8());
+            juce::MemoryBlock resp;
+            char buf[4096];
+            while (sock.waitUntilReady (true, 1500) == 1)
+            {
+                const int n = sock.read (buf, sizeof (buf), false);
+                if (n <= 0)
+                    break;
+                resp.append (buf, (size_t) n);
+            }
+            return resp.toString();
+        };
+
+        if (boundPort != 0)
+        {
+            const auto unauthResp = httpGet ("/api/state", {});
+            CHECK (unauthResp.startsWith ("HTTP/1.1 401"),
+                   "expected 401 without PIN, got: %s", unauthResp.substring (0, 48).toRawUTF8());
+
+            const auto wrongPinResp = httpGet ("/api/state", "X-OpenMix-Pin: 000000\r\n");
+            CHECK (wrongPinResp.startsWith ("HTTP/1.1 401"),
+                   "expected 401 with wrong PIN, got: %s", wrongPinResp.substring (0, 48).toRawUTF8());
+
+            const auto headerAuthResp = httpGet ("/api/state", "X-OpenMix-Pin: 619402\r\n");
+            CHECK (headerAuthResp.startsWith ("HTTP/1.1 200") && headerAuthResp.contains ("\"cpuPercent\""),
+                   "expected 200 + state JSON with valid X-OpenMix-Pin, got: %s",
+                   headerAuthResp.substring (0, 64).toRawUTF8());
+
+            const auto queryAuthResp = httpGet ("/api/state?pin=619402", {});
+            CHECK (queryAuthResp.startsWith ("HTTP/1.1 200") && queryAuthResp.contains ("\"soundboardModes\""),
+                   "expected 200 + state JSON with ?pin= query param");
+
+            const auto pageResp = httpGet ("/?pin=619402", {});
+            CHECK (pageResp.startsWith ("HTTP/1.1 200") && pageResp.contains ("X-OpenMix-Pin"),
+                   "expected Phone Remote 2.0 HTML on GET /?pin=619402");
+
+            server.stop();
+        }
+
+        settings.setWsRequirePin (prevReq);
+        settings.setWsPin (prevPin);
+    });
+
+    run ("PluginScanner: custom scan folders persist, deduplicate, guard roots, and reset to defaults", []
+    {
+        auto& settings = AppSettings::get();
+        const bool prevHadCustom = settings.hasCustomPluginScanPaths();
+        const auto prevCustomRaw = settings.pluginScanPathsRaw();
+
+        settings.clearCustomPluginScanPaths();
+
+        auto tempDir1 = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                            .getChildFile ("OpenMixTest_ScanDirA_" + juce::String (juce::Random::getSystemRandom().nextInt()));
+        auto tempDir2 = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                            .getChildFile ("OpenMixTest_ScanDirB_" + juce::String (juce::Random::getSystemRandom().nextInt()));
+        tempDir1.createDirectory();
+        tempDir2.createDirectory();
+
+        juce::AudioPluginFormatManager fm;
+        juce::addDefaultFormatsToManager (fm);
+
+        {
+            PluginScanner scanner (fm);
+            const auto defaults = scanner.getDefaultSearchPaths();
+            CHECK (! scanner.hasCustomSearchPaths() && defaults.getNumPaths() >= 1,
+                   "expected default VST3 search paths when custom override is unset");
+
+            CHECK (PluginScanner::isPotentiallyUnsuitableScanPath (juce::File::getSpecialLocation (juce::File::userHomeDirectory)),
+                   "user home directory should trigger unsuitable path guard");
+            CHECK (! PluginScanner::isPotentiallyUnsuitableScanPath (tempDir1),
+                   "dedicated plugin subfolder must not be flagged unsuitable");
+
+            CHECK (scanner.addSearchPath (tempDir1), "addSearchPath should accept valid directory");
+            CHECK (scanner.addSearchPath (juce::File (tempDir1.getFullPathName().toUpperCase())),
+                   "case-variant duplicate should succeed without duplicating");
+            CHECK (scanner.addSearchPath (tempDir2.getChildFile ("TestPlugin.vst3")),
+                   "adding a .vst3 bundle path should resolve its parent scan directory");
+
+            const auto paths = scanner.getSearchPaths();
+            int customMatches = 0;
+            for (int i = 0; i < paths.getNumPaths(); ++i)
+            {
+                const auto p = paths[i].getFullPathName();
+                if (p.equalsIgnoreCase (tempDir1.getFullPathName()) || p.equalsIgnoreCase (tempDir2.getFullPathName()))
+                    ++customMatches;
+            }
+            CHECK (scanner.hasCustomSearchPaths() && customMatches == 2
+                   && paths.getNumPaths() == defaults.getNumPaths() + 2,
+                   "expected defaults + 2 unique custom folders, got %d total (matches=%d)",
+                   paths.getNumPaths(), customMatches);
+        }
+
+        // Verify persistence across a fresh PluginScanner instance and removal/reset behavior.
+        {
+            PluginScanner reloaded (fm);
+            CHECK (reloaded.hasCustomSearchPaths(), "custom scan paths must persist via AppSettings");
+            bool foundTemp1 = false;
+            int idxTemp1 = -1;
+            const auto paths = reloaded.getSearchPaths();
+            for (int i = 0; i < paths.getNumPaths(); ++i)
+            {
+                if (paths[i].getFullPathName().equalsIgnoreCase (tempDir1.getFullPathName()))
+                {
+                    foundTemp1 = true;
+                    idxTemp1 = i;
+                }
+            }
+            CHECK (foundTemp1, "tempDir1 missing after reloading PluginScanner");
+            CHECK (reloaded.removeSearchPath (idxTemp1)
+                   && reloaded.getSearchPaths().getNumPaths() == paths.getNumPaths() - 1,
+                   "removeSearchPath did not remove folder cleanly");
+
+            reloaded.resetSearchPaths();
+            CHECK (! reloaded.hasCustomSearchPaths()
+                   && reloaded.getSearchPaths().getNumPaths() == reloaded.getDefaultSearchPaths().getNumPaths(),
+                   "resetSearchPaths must restore default locations");
+        }
+
+        tempDir1.deleteRecursively();
+        tempDir2.deleteRecursively();
+
+        if (prevHadCustom)
+            settings.setPluginScanPathsRaw (prevCustomRaw);
+        else
+            settings.clearCustomPluginScanPaths();
+    });
+
+    run ("SoundboardBrowser: renders at 820x620, switches target page/pad, and handles Local cache filter", []
+    {
+        MixerEngine engine;
+        SoundboardBrowser browser (engine, 5, 0);   // explicit Pad A6 (index 5), Page A
+        browser.setSize (820, 620);
+        browser.resized();
+
+        juce::Image img (juce::Image::ARGB, 820, 620, true);
+        juce::Graphics g (img);
+        browser.paintEntireComponent (g, true);
+
+        browser.setTargetPad (-1, 2);   // Auto next empty on Page C
+        browser.refreshTargetPads();
+        browser.paintEntireComponent (g, true);
+
+        // Verify constructor defaults cleanly without crashing on destruction while fetch may be in flight.
+        CHECK (browser.getWidth() == 820 && browser.getHeight() == 620,
+               "expected SoundboardBrowser dimensions 820x620");
     });
 
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);

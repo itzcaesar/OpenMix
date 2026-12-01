@@ -115,6 +115,7 @@ private:
     void abSwitch (juce::AudioPluginInstance*, bool toB);
 
     std::unique_ptr<juce::FileChooser> chooser;
+    std::unique_ptr<juce::FileChooser> scanDirChooser;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (InsertRack)
 };

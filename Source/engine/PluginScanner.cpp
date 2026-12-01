@@ -1,7 +1,38 @@
 #include "engine/PluginScanner.h"
 #include "engine/BuiltInPlugins.h"
+#include "app/AppSettings.h"
 
-static constexpr int childTimeoutMs = 30000;   // a plugin that takes longer than this to open is skipped
+namespace
+{
+    constexpr int childTimeoutMs = 30000;   // a plugin that takes longer than this to open is skipped
+
+    juce::File normaliseScanDirectory (const juce::File& dir)
+    {
+        if (dir == juce::File())
+            return {};
+        const auto target = dir.hasFileExtension (".vst3") ? dir.getParentDirectory() : dir;
+        return target;
+    }
+
+    void addUniqueScanPath (juce::FileSearchPath& dest, const juce::File& dir)
+    {
+        if (dir == juce::File())
+            return;
+        const auto norm = dir.getFullPathName();
+        for (int i = 0; i < dest.getNumPaths(); ++i)
+            if (dest[i].getFullPathName().equalsIgnoreCase (norm))
+                return;
+        dest.add (dir);
+    }
+
+    juce::FileSearchPath cleanScanPathList (const juce::FileSearchPath& src)
+    {
+        juce::FileSearchPath clean;
+        for (int i = 0; i < src.getNumPaths(); ++i)
+            addUniqueScanPath (clean, src[i]);
+        return clean;
+    }
+}
 
 PluginScanner::PluginScanner (juce::AudioPluginFormatManager& f)
     : juce::Thread ("OpenMix plugin scanner"),
@@ -11,6 +42,14 @@ PluginScanner::PluginScanner (juce::AudioPluginFormatManager& f)
 {
     if (auto xml = juce::parseXML (cacheFile))
         known.recreateFromXml (*xml);
+
+    auto& settings = AppSettings::get();
+    if (settings.hasCustomPluginScanPaths())
+    {
+        const juce::ScopedLock sl (pathLock);
+        usingCustomSearchPaths = true;
+        customSearchPaths = cleanScanPathList (juce::FileSearchPath (settings.pluginScanPathsRaw()));
+    }
 }
 
 PluginScanner::~PluginScanner()
@@ -70,6 +109,120 @@ void PluginScanner::blacklistFile (const juce::String& file)
 {
     known.addToBlacklist (file);
     saveCache();
+}
+
+juce::FileSearchPath PluginScanner::getDefaultSearchPaths() const
+{
+    juce::FileSearchPath result;
+    for (auto* f : formatsToScan())
+    {
+        const auto defaults = f->getDefaultLocationsToSearch();
+        for (int i = 0; i < defaults.getNumPaths(); ++i)
+            addUniqueScanPath (result, defaults[i]);
+    }
+   #ifdef _WIN32
+    const auto commonVst3 = juce::File::getSpecialLocation (juce::File::windowsProgramFilesCommon).getChildFile ("VST3");
+    if (commonVst3 != juce::File())
+        addUniqueScanPath (result, commonVst3);
+   #endif
+    return result;
+}
+
+juce::FileSearchPath PluginScanner::getSearchPaths() const
+{
+    {
+        const juce::ScopedLock sl (pathLock);
+        if (usingCustomSearchPaths)
+            return customSearchPaths;
+    }
+    return getDefaultSearchPaths();
+}
+
+bool PluginScanner::hasCustomSearchPaths() const noexcept
+{
+    const juce::ScopedLock sl (pathLock);
+    return usingCustomSearchPaths;
+}
+
+void PluginScanner::setSearchPaths (const juce::FileSearchPath& paths)
+{
+    const auto clean = cleanScanPathList (paths);
+    {
+        const juce::ScopedLock sl (pathLock);
+        usingCustomSearchPaths = true;
+        customSearchPaths = clean;
+    }
+    AppSettings::get().setPluginScanPathsRaw (clean.toString());
+    sendChangeMessage();
+}
+
+bool PluginScanner::addSearchPath (const juce::File& directory)
+{
+    const auto dir = normaliseScanDirectory (directory);
+    if (! dir.isDirectory())
+        return false;
+
+    auto paths = getSearchPaths();
+    const int before = paths.getNumPaths();
+    addUniqueScanPath (paths, dir);
+    if (paths.getNumPaths() == before)
+        return true;
+
+    setSearchPaths (paths);
+    return true;
+}
+
+bool PluginScanner::removeSearchPath (int index)
+{
+    auto paths = getSearchPaths();
+    if (! juce::isPositiveAndBelow (index, paths.getNumPaths()))
+        return false;
+    paths.remove (index);
+    setSearchPaths (paths);
+    return true;
+}
+
+void PluginScanner::resetSearchPaths()
+{
+    AppSettings::get().clearCustomPluginScanPaths();
+    {
+        const juce::ScopedLock sl (pathLock);
+        usingCustomSearchPaths = false;
+        customSearchPaths = juce::FileSearchPath();
+    }
+    sendChangeMessage();
+}
+
+bool PluginScanner::isPotentiallyUnsuitableScanPath (const juce::File& dir)
+{
+    if (dir == juce::File())
+        return false;
+
+    juce::Array<juce::File> roots;
+    juce::File::findFileSystemRoots (roots);
+    if (roots.contains (dir))
+        return true;
+
+    static constexpr juce::File::SpecialLocationType guarded[] {
+        juce::File::globalApplicationsDirectory,
+       #ifdef _WIN32
+        juce::File::windowsSystemDirectory,
+       #endif
+        juce::File::userHomeDirectory,
+        juce::File::userDocumentsDirectory,
+        juce::File::userDesktopDirectory,
+        juce::File::tempDirectory,
+        juce::File::userMusicDirectory,
+        juce::File::userMoviesDirectory,
+        juce::File::userPicturesDirectory
+    };
+    for (auto loc : guarded)
+    {
+        const auto special = juce::File::getSpecialLocation (loc);
+        if (dir == special || special.isAChildOf (dir))
+            return true;
+    }
+    return false;
 }
 
 PluginScanner::ProbeResult PluginScanner::probePluginFile (const juce::String& file, juce::String& error)
@@ -156,12 +309,17 @@ void PluginScanner::run()
     if (retry.load())
         known.clearBlacklistedFiles();
 
-    // Collect candidate files from every enabled format (VST3 .vst3 files,
-    // VST2 .dll files when enabled). A file is only scanned once even if two
-    // formats list it.
+    // Collect candidate files from every configured search location and enabled format
+    // (VST3 .vst3 bundles, VST2 .dll files when enabled). Each file is scanned once.
+    const auto configuredPaths = getSearchPaths();
+    juce::FileSearchPath activePaths;
+    for (int i = 0; i < configuredPaths.getNumPaths(); ++i)
+        if (configuredPaths[i].isDirectory())
+            activePaths.add (configuredPaths[i]);
+
     juce::StringArray allFiles;
     for (auto* format : scanFormats)
-        for (const auto& file : format->searchPathsForPlugins (format->getDefaultLocationsToSearch(), true))
+        for (const auto& file : format->searchPathsForPlugins (activePaths, true))
             allFiles.addIfNotAlreadyThere (file);
 
     // Forget plugins whose files are gone.

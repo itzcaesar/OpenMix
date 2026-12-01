@@ -34,4 +34,11 @@ namespace Session
     // with their state. Not its source, mute or solo.
     std::unique_ptr<juce::XmlElement> copyStrip (MixerEngine&, int strip);
     void pasteStrip (const juce::XmlElement&, MixerEngine&, int strip);
+
+    // Portable single-file Rig Bundle (.openmix ZIP archive): packs session.xml (strips, buses,
+    // scenes + autoAppExe, strip presets, soundboard pad settings), global hotkeys, and optional
+    // soundboard audio clips so a complete setup moves cleanly between PCs.
+    std::unique_ptr<juce::XmlElement> createSessionXml (MixerEngine&, bool reusePluginState = false);
+    bool exportRigBundle (MixerEngine&, const juce::File& targetBundle, bool includeAudioFiles, juce::String& error);
+    bool importRigBundle (const juce::File& sourceBundle, MixerEngine&, juce::String& error);
 }

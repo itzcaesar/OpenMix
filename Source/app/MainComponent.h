@@ -190,11 +190,16 @@ private:
     void restartApp();
     void loadSettings();
     void saveSettings();
+    void exportRigBundle();
+    void importRigBundle();
     void resetSettings();
     void chooseStartupSettings();
+    void checkAutoSceneSwitch();
+    void chooseSceneAutoApp (int sceneIndex);
     void applyLock();
     void globalFocusChanged (juce::Component*) override;   // Lock controls: keeps focus off the desk
     juce::String lastDeviceList;   // auto restart (all devices): Windows' device list last time
+    juce::String lastForegroundExe;
     std::unique_ptr<juce::FileChooser> settingsChooser;
     std::array<int, kNumStrips> silentTicks {};   // timer ticks each hardware input has been digitally silent
     juce::String captureMixText (const juce::Array<int>& fullStrips = {});

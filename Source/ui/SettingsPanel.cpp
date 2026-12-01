@@ -7,6 +7,11 @@
 #include "creator/Recorder.h"
 #include "ui/Theme.h"
 
+#ifdef _WIN32
+ #include <windows.h>
+ #include <shellapi.h>
+#endif
+
 namespace
 {
     constexpr int kSidebarW = 198;
@@ -123,6 +128,146 @@ namespace
         }
     }
 }
+
+class SettingsPanel::ScanPathsList : public juce::Component,
+                                     public juce::ListBoxModel,
+                                     public juce::FileDragAndDropTarget
+{
+public:
+    ScanPathsList()
+    {
+        list.setModel (this);
+        list.setRowHeight (26);
+        list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
+        list.setOutlineThickness (0);
+        addAndMakeVisible (list);
+    }
+
+    ~ScanPathsList() override { list.setModel (nullptr); }
+
+    void setPaths (const juce::FileSearchPath& currentPaths, const juce::FileSearchPath& defaults)
+    {
+        paths.clear();
+        defaultFlags.clear();
+        for (int i = 0; i < currentPaths.getNumPaths(); ++i)
+        {
+            const auto f = currentPaths[i];
+            paths.add (f);
+            bool isDef = false;
+            const auto full = f.getFullPathName();
+            for (int d = 0; d < defaults.getNumPaths(); ++d)
+                if (defaults[d].getFullPathName().equalsIgnoreCase (full)) { isDef = true; break; }
+            defaultFlags.add (isDef ? 1 : 0);
+        }
+        list.updateContent();
+        if (list.getSelectedRow() >= paths.size())
+            list.selectRow (paths.size() - 1);
+        repaint();
+    }
+
+    int getSelectedIndex() const noexcept { return list.getSelectedRow(); }
+    juce::File getSelectedDirectory() const
+    {
+        const int r = list.getSelectedRow();
+        return juce::isPositiveAndBelow (r, paths.size()) ? paths[r] : juce::File();
+    }
+
+    std::function<void()> onSelectionChanged;
+    std::function<void (int)> onRemoveIndex;
+    std::function<void (const juce::StringArray&)> onDropFiles;
+
+    void resized() override { list.setBounds (getLocalBounds().reduced (2)); }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto& t = Theme::p();
+        const auto r = getLocalBounds().toFloat().reduced (0.5f);
+        g.setColour (t.selBg);
+        g.fillRoundedRectangle (r, Theme::controlRadius);
+        g.setColour (dragOver ? t.focus : t.line);
+        g.drawRoundedRectangle (r, Theme::controlRadius, dragOver ? 1.5f : 1.0f);
+
+        if (paths.isEmpty())
+        {
+            g.setFont (Theme::ui (12.0f));
+            g.setColour (t.textDim);
+            g.drawFittedText ("No scan folders configured. Click Add folder... or drop a plugin folder here.",
+                              getLocalBounds().reduced (14), juce::Justification::centred, 2);
+        }
+    }
+
+    int getNumRows() override { return paths.size(); }
+
+    void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected) override
+    {
+        if (! juce::isPositiveAndBelow (row, paths.size()))
+            return;
+        const auto& t = Theme::p();
+        const auto& f = paths.getReference (row);
+        const bool exists = f.isDirectory();
+        const bool isDefault = defaultFlags[row] != 0;
+
+        if (selected)
+        {
+            g.setColour (t.accent.withAlpha (0.14f));
+            g.fillRect (2, 1, w - 4, h - 2);
+            g.setColour (t.accent);
+            g.fillRect (2, 4, 2, h - 8);
+        }
+
+        auto area = juce::Rectangle<int> (8, 0, w - 16, h);
+        g.setColour (exists ? t.meterLow : t.meterMid);
+        g.fillEllipse (area.removeFromLeft (10).withSizeKeepingCentre (6, 6).toFloat());
+        area.removeFromLeft (6);
+
+        const juce::String badge = ! exists ? "MISSING" : isDefault ? "DEFAULT" : "CUSTOM";
+        auto badgeRect = area.removeFromRight (64).withSizeKeepingCentre (60, 17);
+        const auto badgeCol = ! exists ? t.meterMid : isDefault ? t.textDim : t.accent;
+        g.setColour (badgeCol.withAlpha (selected ? 0.22f : 0.14f));
+        g.fillRoundedRectangle (badgeRect.toFloat(), 3.0f);
+        g.setColour (badgeCol);
+        g.setFont (Theme::mono (9.5f));
+        g.drawText (badge, badgeRect, juce::Justification::centred, false);
+
+        area.removeFromRight (6);
+        g.setFont (Theme::mono (11.5f));
+        g.setColour (exists ? t.text : t.textDim);
+        g.drawText (f.getFullPathName(), area, juce::Justification::centredLeft, true);
+    }
+
+    void selectedRowsChanged (int) override
+    {
+        if (onSelectionChanged) onSelectionChanged();
+    }
+
+    void deleteKeyPressed (int lastRowSelected) override
+    {
+        if (juce::isPositiveAndBelow (lastRowSelected, paths.size()) && onRemoveIndex)
+            onRemoveIndex (lastRowSelected);
+    }
+
+    void listBoxItemDoubleClicked (int row, const juce::MouseEvent&) override
+    {
+        if (juce::isPositiveAndBelow (row, paths.size()) && paths[row].isDirectory())
+            paths[row].startAsProcess();
+    }
+
+    bool isInterestedInFileDrag (const juce::StringArray&) override { return true; }
+    void fileDragEnter (const juce::StringArray&, int, int) override { dragOver = true; repaint(); }
+    void fileDragExit (const juce::StringArray&) override { dragOver = false; repaint(); }
+    void filesDropped (const juce::StringArray& files, int, int) override
+    {
+        dragOver = false;
+        repaint();
+        if (onDropFiles) onDropFiles (files);
+    }
+
+private:
+    juce::ListBox list { "Plugin scan folders", this };
+    juce::Array<juce::File> paths;
+    juce::Array<int> defaultFlags;
+    bool dragOver = false;
+};
 
 class SettingsPanel::NavButton : public juce::Button
 {
@@ -275,9 +420,15 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
     importSessionBtn.onClick = [this] { if (cb.importSession) cb.importSession(); };
     makeClickable (exportSessionBtn);
     exportSessionBtn.onClick = [this] { if (cb.exportSession) cb.exportSession(); };
+    makeButtonVariant (importRigBtn, "primary");
+    importRigBtn.setTooltip ("Import a portable .openmix Rig Bundle (session, scenes, presets, hotkeys, and soundboard clips).");
+    importRigBtn.onClick = [this] { if (cb.importRigBundle) cb.importRigBundle(); };
+    makeButtonVariant (exportRigBtn, "primary");
+    exportRigBtn.setTooltip ("Export the complete mixer setup, hotkeys, and soundboard clips into a single .openmix bundle.");
+    exportRigBtn.onClick = [this] { if (cb.exportRigBundle) cb.exportRigBundle(); };
     makeButtonVariant (resetSessionBtn, "danger");
     resetSessionBtn.onClick = [this] { if (cb.resetSession) cb.resetSession(); };
-    for (auto* b : { &importSessionBtn, &exportSessionBtn, &resetSessionBtn })
+    for (auto* b : { &importSessionBtn, &exportSessionBtn, &importRigBtn, &exportRigBtn, &resetSessionBtn })
         content.addChildComponent (b);
 
     // --- Tab 1: Console & UI ---
@@ -540,8 +691,8 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
     autoRestartBox.onChange = [this] { AppSettings::get().setAutoRestart (autoRestartBox.getSelectedId() - 1); };
     content.addChildComponent (autoRestartBox);
 
-    recordWhatBox.addItem ("Every active bus (one WAV each)", 1);
-    recordWhatBox.addItem ("Every active strip (one WAV each)", 2);
+    recordWhatBox.addItem ("Every active bus (one stem each)", 1);
+    recordWhatBox.addItem ("Every active strip (one stem each)", 2);
     recordWhatBox.addItem ("All active buses and strips", 3);
     recordWhatBox.setSelectedId (s.recordWhat() + 1, juce::dontSendNotification);
     recordWhatBox.setTitle ("Recording tracks");
@@ -552,6 +703,29 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
         if (cb.recordingChanged) cb.recordingChanged();
     };
     content.addChildComponent (recordWhatBox);
+
+    recordFormatBox.addItem ("WAV (Uncompressed PCM / Float)", 1);
+    recordFormatBox.addItem ("FLAC (Lossless ~55% smaller)", 2);
+    recordFormatBox.setSelectedId (s.recordFormat() + 1, juce::dontSendNotification);
+    recordFormatBox.setTitle ("Recording file format");
+    makeClickable (recordFormatBox);
+    recordFormatBox.onChange = [this]
+    {
+        AppSettings::get().setRecordFormat (recordFormatBox.getSelectedId() - 1);
+        if (cb.recordingChanged) cb.recordingChanged();
+    };
+    content.addChildComponent (recordFormatBox);
+
+    makeButtonVariant (registerAsioBtn, "primary");
+    registerAsioBtn.setTooltip ("Registers OpenMixASIO.dll under HKLM\\SOFTWARE\\ASIO\\OpenMix ASIO (prompts for Administrator).");
+    registerAsioBtn.onClick = [this] { runAsioRegsvr (false); };
+    content.addChildComponent (registerAsioBtn);
+
+    makeButtonVariant (unregisterAsioBtn, "subtle");
+    unregisterAsioBtn.setTooltip ("Removes the OpenMix ASIO COM registration from Windows.");
+    unregisterAsioBtn.onClick = [this] { runAsioRegsvr (true); };
+    content.addChildComponent (unregisterAsioBtn);
+    updateAsioDriverUi();
 
     recordBitDepthBox.addItem ("16-bit PCM", 1);
     recordBitDepthBox.addItem ("24-bit PCM (recommended)", 2);
@@ -649,6 +823,106 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
     updateAudioSummary();
 
     // --- Tab 3: Plugins ---
+    scanPathsList = std::make_unique<ScanPathsList>();
+    scanPathsList->onSelectionChanged = [this] { updateScanPathsUi(); };
+    scanPathsList->onRemoveIndex = [this] (int idx)
+    {
+        if (engine.getScanner().removeSearchPath (idx))
+        {
+            updateScanPathsUi();
+            updateScanText();
+        }
+    };
+    scanPathsList->onDropFiles = [this] (const juce::StringArray& files) { confirmAndAddScanPaths (files); };
+    content.addChildComponent (*scanPathsList);
+
+    scanPathInput.setFont (Theme::mono (11.5f));
+    scanPathInput.setIndents (7, 5);
+    scanPathInput.setTextToShowWhenEmpty ("Paste or type a plugin folder path (or drag & drop above)...", Theme::p().textDim);
+    scanPathInput.setTitle ("Custom plugin folder path");
+    scanPathInput.onReturnKey = [this]
+    {
+        const auto raw = scanPathInput.getText().trim().unquoted();
+        if (raw.isNotEmpty())
+            confirmAndAddScanPaths ({ raw });
+    };
+    content.addChildComponent (scanPathInput);
+
+    makeClickable (addScanPathBtn);
+    addScanPathBtn.onClick = [this]
+    {
+        const auto raw = scanPathInput.getText().trim().unquoted();
+        if (raw.isNotEmpty())
+            confirmAndAddScanPaths ({ raw });
+    };
+    content.addChildComponent (addScanPathBtn);
+
+    makeButtonVariant (browseScanPathBtn, "primary");
+    browseScanPathBtn.setTooltip ("Choose a custom folder of VST3 plugins to add to the scan list and scan immediately.");
+    browseScanPathBtn.onClick = [this]
+    {
+        auto initialDir = juce::File ("C:\\Program Files\\Common Files\\VST3");
+        if (scanPathsList != nullptr && scanPathsList->getSelectedDirectory().isDirectory())
+            initialDir = scanPathsList->getSelectedDirectory();
+        else
+        {
+            const auto cur = engine.getScanner().getSearchPaths();
+            if (cur.getNumPaths() > 0 && cur[cur.getNumPaths() - 1].isDirectory())
+                initialDir = cur[cur.getNumPaths() - 1];
+        }
+
+        fileChooser = std::make_unique<juce::FileChooser> ("Choose custom plugin folder to scan", initialDir);
+        juce::Component::SafePointer<SettingsPanel> safe (this);
+        fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                                  [safe] (const juce::FileChooser& fc)
+        {
+            if (safe == nullptr) return;
+            const auto dir = fc.getResult();
+            if (dir != juce::File())
+                safe->confirmAndAddScanPaths ({ dir.getFullPathName() });
+        });
+    };
+    content.addChildComponent (browseScanPathBtn);
+
+    makeClickable (removeScanPathBtn);
+    removeScanPathBtn.setTooltip ("Remove the selected directory from OpenMix's plugin scan list.");
+    removeScanPathBtn.onClick = [this]
+    {
+        if (scanPathsList != nullptr && engine.getScanner().removeSearchPath (scanPathsList->getSelectedIndex()))
+        {
+            updateScanPathsUi();
+            updateScanText();
+        }
+    };
+    content.addChildComponent (removeScanPathBtn);
+
+    makeClickable (openScanFolderBtn);
+    openScanFolderBtn.onClick = [this]
+    {
+        juce::File dir = scanPathsList != nullptr ? scanPathsList->getSelectedDirectory() : juce::File();
+        if (! dir.isDirectory())
+        {
+            const auto paths = engine.getScanner().getSearchPaths();
+            for (int i = 0; i < paths.getNumPaths(); ++i)
+                if (paths[i].isDirectory()) { dir = paths[i]; break; }
+        }
+        if (! dir.isDirectory())
+            dir = juce::File ("C:\\Program Files\\Common Files\\VST3");
+        if (dir.isDirectory())
+            dir.startAsProcess();
+    };
+    content.addChildComponent (openScanFolderBtn);
+
+    makeButtonVariant (resetScanPathsBtn, "subtle");
+    resetScanPathsBtn.setTooltip ("Restore the default system VST3/VST plugin scan directories.");
+    resetScanPathsBtn.onClick = [this]
+    {
+        engine.getScanner().resetSearchPaths();
+        updateScanPathsUi();
+        updateScanText();
+    };
+    content.addChildComponent (resetScanPathsBtn);
+
     makeButtonVariant (scanButton, "primary");
     scanButton.onClick  = [this] { engine.getScanner().startScan (false); updateScanText(); };
     makeClickable (retryButton);
@@ -660,17 +934,9 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
         dir.createDirectory();
         dir.startAsProcess();
     };
-    makeClickable (pluginsFolderBtn);
-    pluginsFolderBtn.onClick = []
-    {
-        juce::File ("C:\\Program Files\\Common Files\\VST3").startAsProcess();
-#if OPENMIX_VST2_ENABLED
-        juce::File ("C:\\Program Files\\Steinberg\\VstPlugins").startAsProcess();
-        juce::File ("C:\\Program Files\\VstPlugins").startAsProcess();
-#endif
-    };
-    for (auto* b : { &scanButton, &retryButton, &presetsFolderBtn, &pluginsFolderBtn })
+    for (auto* b : { &scanButton, &retryButton, &presetsFolderBtn })
         content.addChildComponent (b);
+    updateScanPathsUi();
 
     pluginProbe.setToggleState (s.pluginProbeEnabled(), juce::dontSendNotification);
     pluginProbe.onClick = [this] { AppSettings::get().setPluginProbeEnabled (pluginProbe.getToggleState()); };
@@ -732,6 +998,48 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
     wsUrlBox.setIndents (7, 5);
     wsUrlBox.setTitle ("Phone remote URL");
     content.addChildComponent (wsUrlBox);
+
+    wsRequirePin.setToggleState (s.wsRequirePin(), juce::dontSendNotification);
+    wsRequirePin.onClick = [this]
+    {
+        AppSettings::get().setWsRequirePin (wsRequirePin.getToggleState());
+        if (cb.remoteChanged) cb.remoteChanged();
+        updatePhoneLinkUi();
+    };
+    makeClickable (wsRequirePin);
+    content.addChildComponent (wsRequirePin);
+
+    wsPinBox.setFont (Theme::mono (12.0f));
+    wsPinBox.setIndents (8, 5);
+    wsPinBox.setInputRestrictions (8, "0123456789");
+    wsPinBox.setText (s.wsPin(), false);
+    wsPinBox.setTitle ("Phone remote pairing PIN (4-8 digits)");
+    auto commitWsPin = [this]
+    {
+        const auto clean = wsPinBox.getText().retainCharacters ("0123456789");
+        if (clean.length() < 4)
+        {
+            wsPinBox.setText (AppSettings::get().wsPin(), false);
+            return;
+        }
+        AppSettings::get().setWsPin (clean);
+        wsPinBox.setText (AppSettings::get().wsPin(), false);
+        if (cb.remoteChanged) cb.remoteChanged();
+        updatePhoneLinkUi();
+    };
+    wsPinBox.onReturnKey = commitWsPin;
+    wsPinBox.onFocusLost = commitWsPin;
+    content.addChildComponent (wsPinBox);
+
+    makeButtonVariant (regenPinButton, "subtle");
+    regenPinButton.setTooltip ("Generate a new random 6-digit pairing PIN.");
+    regenPinButton.onClick = [this]
+    {
+        wsPinBox.setText (AppSettings::get().regenerateWsPin(), false);
+        if (cb.remoteChanged) cb.remoteChanged();
+        updatePhoneLinkUi();
+    };
+    content.addChildComponent (regenPinButton);
 
     makeClickable (copyPhoneUrlButton);
     copyPhoneUrlButton.onClick = [this]
@@ -816,7 +1124,10 @@ SettingsPanel::~SettingsPanel()
 void SettingsPanel::changeListenerCallback (juce::ChangeBroadcaster* src)
 {
     if (src == &engine.getScanner())
+    {
+        updateScanPathsUi();
         updateScanText();
+    }
     else if (src == &engine.getDeviceManager())
         updateAudioSummary();
 }
@@ -840,6 +1151,11 @@ void SettingsPanel::selectTab (Tab tab)
     else if (activeTab == Tab::Console)
     {
         showSoundboard.setToggleState (AppSettings::get().soundboardShown(), juce::dontSendNotification);
+    }
+    else if (activeTab == Tab::Plugins)
+    {
+        updateScanPathsUi();
+        updateScanText();
     }
 
     updateVisibilityForTab();
@@ -866,7 +1182,7 @@ void SettingsPanel::updateVisibilityForTab()
             showAll ({ &startWithWindows, &startMinimized, &closeToTray,
                        &alwaysOnTop, &lockControls, &confirmDestructive,
                        &startupSessionBox, &chooseStartupBtn, &clearStartupBtn,
-                       &importSessionBtn, &exportSessionBtn, &resetSessionBtn });
+                       &importSessionBtn, &exportSessionBtn, &importRigBtn, &exportRigBtn, &resetSessionBtn });
             break;
 
         case Tab::Console:
@@ -879,18 +1195,22 @@ void SettingsPanel::updateVisibilityForTab()
 
         case Tab::Audio:
             showAll ({ &audioSettingsBtn, &restartEngineBtn, &autoRestartBox,
-                       &recordWhatBox, &recordBitDepthBox,
+                       &registerAsioBtn, &unregisterAsioBtn,
+                       &recordWhatBox, &recordFormatBox, &recordBitDepthBox,
                        &recordingsFolderBox, &browseRecFolderBtn, &resetRecFolderBtn, &openRecFolderBtn,
                        &replaySecondsBox, &replayBusBox });
             break;
 
         case Tab::Plugins:
-            showAll ({ &scanButton, &retryButton, &pluginsFolderBtn, &presetsFolderBtn,
+            showAll ({ scanPathsList.get(), &scanPathInput, &addScanPathBtn, &browseScanPathBtn,
+                       &removeScanPathBtn, &openScanFolderBtn, &resetScanPathsBtn,
+                       &scanButton, &retryButton, &presetsFolderBtn,
                        &pluginProbe, &pluginSandbox });
             break;
 
         case Tab::Remote:
-            showAll ({ &wsEnabled, &wsPort, &wsUrlBox, &copyPhoneUrlButton, &qrPhoneButton });
+            showAll ({ &wsEnabled, &wsPort, &wsRequirePin, &wsPinBox, &regenPinButton,
+                       &wsUrlBox, &copyPhoneUrlButton, &qrPhoneButton });
             break;
 
         case Tab::About:
@@ -962,22 +1282,188 @@ void SettingsPanel::updateScanText()
     auto& scanner = engine.getScanner();
     const int found = scanner.getPlugins().size();
     const int skipped = scanner.getSkippedFiles().size();
+    const int numFolders = scanner.getSearchPaths().getNumPaths();
 
     if (scanner.isScanning())
+    {
+        const auto cur = scanner.getCurrentPluginName();
         scanText = "Scanning plugins: " + juce::String (scanner.getNumDone()) + " of "
-                 + juce::String (scanner.getNumToScan()) + " files checked...";
+                 + juce::String (scanner.getNumToScan()) + " files checked"
+                 + (cur.isNotEmpty() ? " (" + cur + ")..." : "...");
+    }
     else
-        scanText = juce::String (found) + (found == 1 ? " VST3 plugin" : " VST3 plugins") + " ready"
+    {
+        scanText = juce::String (found) + (found == 1 ? " plugin ready" : " plugins ready")
+                 + " across " + juce::String (numFolders) + (numFolders == 1 ? " folder" : " folders")
                  + (skipped > 0 ? juce::String::fromUTF8 ("  \xc2\xb7  ") + juce::String (skipped) + " skipped after crashing or timing out during scan." : ".");
+    }
 
     retryButton.setEnabled (! scanner.isScanning() && skipped > 0);
     scanButton.setEnabled (! scanner.isScanning());
     content.repaint (scanStatusBox);
 }
 
+void SettingsPanel::updateScanPathsUi()
+{
+    auto& scanner = engine.getScanner();
+    if (scanPathsList != nullptr)
+        scanPathsList->setPaths (scanner.getSearchPaths(), scanner.getDefaultSearchPaths());
+
+    const int sel = scanPathsList != nullptr ? scanPathsList->getSelectedIndex() : -1;
+    removeScanPathBtn.setEnabled (sel >= 0);
+    resetScanPathsBtn.setEnabled (scanner.hasCustomSearchPaths());
+    openScanFolderBtn.setEnabled (scanner.getSearchPaths().getNumPaths() > 0 || sel >= 0);
+}
+
+void SettingsPanel::confirmAndAddScanPaths (const juce::StringArray& rawPaths)
+{
+    juce::Array<juce::File> dirs;
+    juce::StringArray missing;
+    juce::StringArray risky;
+
+    for (const auto& p : rawPaths)
+    {
+        const juce::File f (p);
+        const auto dir = f.hasFileExtension (".vst3") ? f.getParentDirectory() : f;
+        if (! dir.isDirectory())
+        {
+            missing.add (p);
+            continue;
+        }
+        dirs.addIfNotAlreadyThere (dir);
+        if (PluginScanner::isPotentiallyUnsuitableScanPath (dir))
+            risky.add (dir.getFullPathName());
+    }
+
+    if (dirs.isEmpty())
+    {
+        if (! missing.isEmpty())
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                "Folder not found", "Could not find directory:\n" + missing[0]);
+        return;
+    }
+
+    auto commit = [this, dirs]
+    {
+        bool anyAdded = false;
+        for (const auto& d : dirs)
+            if (engine.getScanner().addSearchPath (d))
+                anyAdded = true;
+        if (anyAdded)
+        {
+            scanPathInput.clear();
+            updateScanPathsUi();
+            engine.getScanner().startScan (false);
+            updateScanText();
+        }
+    };
+
+    if (! risky.isEmpty())
+    {
+        juce::Component::SafePointer<SettingsPanel> safe (this);
+        juce::AlertWindow::showAsync (
+            juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::WarningIcon)
+                .withTitle ("Plugin Scanning")
+                .withMessage ("Scanning \"" + risky[0]
+                              + "\" recursively includes OS or user folders and may take a long time.\n\nAdd and scan it anyway?")
+                .withButton ("Add & Scan", 1)
+                .withButton ("Cancel", 0)
+                .withAssociatedComponent (this),
+            [safe, commit] (int res) { if (safe != nullptr && res == 1) commit(); });
+        return;
+    }
+
+    commit();
+}
+
+void SettingsPanel::updateAsioDriverUi()
+{
+    const auto dllFile = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getSiblingFile ("OpenMixASIO.dll");
+    const bool dllPresent = dllFile.existsAsFile();
+    asioRegistered = false;
+    juce::String registeredPath;
+
+#ifdef _WIN32
+    HKEY hkAsio = nullptr;
+    if (RegOpenKeyExW (HKEY_LOCAL_MACHINE, L"SOFTWARE\\ASIO\\OpenMix ASIO", 0, KEY_READ, &hkAsio) == ERROR_SUCCESS)
+    {
+        wchar_t clsid[96] {};
+        DWORD clsidBytes = sizeof (clsid);
+        DWORD type = 0;
+        if (RegQueryValueExW (hkAsio, L"CLSID", nullptr, &type, reinterpret_cast<LPBYTE> (clsid), &clsidBytes) == ERROR_SUCCESS && type == REG_SZ)
+        {
+            const juce::String keyPath = "CLSID\\" + juce::String (clsid) + "\\InprocServer32";
+            HKEY hkSrv = nullptr;
+            if (RegOpenKeyExW (HKEY_CLASSES_ROOT, keyPath.toWideCharPointer(), 0, KEY_READ, &hkSrv) == ERROR_SUCCESS)
+            {
+                wchar_t srvPath[MAX_PATH] {};
+                DWORD srvCb = sizeof (srvPath);
+                if (RegQueryValueExW (hkSrv, nullptr, nullptr, &type, reinterpret_cast<LPBYTE> (srvPath), &srvCb) == ERROR_SUCCESS)
+                {
+                    registeredPath = juce::String (srvPath);
+                    asioRegistered = juce::File (registeredPath).existsAsFile();
+                }
+                RegCloseKey (hkSrv);
+            }
+        }
+        RegCloseKey (hkAsio);
+    }
+#endif
+
+    if (asioRegistered)
+    {
+        asioStatusTitle = "OpenMix ASIO registered for DAWs";
+        asioStatusDetail = registeredPath;
+    }
+    else if (dllPresent)
+    {
+        asioStatusTitle = "OpenMixASIO.dll ready (not registered in Windows)";
+        asioStatusDetail = dllFile.getFullPathName();
+    }
+    else
+    {
+        asioStatusTitle = "OpenMixASIO.dll not found next to OpenMix.exe";
+        asioStatusDetail = dllFile.getFullPathName();
+    }
+
+    registerAsioBtn.setEnabled (dllPresent);
+    registerAsioBtn.setButtonText (asioRegistered ? "Re-register ASIO Driver" : "Register ASIO Driver");
+    unregisterAsioBtn.setEnabled (asioRegistered && dllPresent);
+    content.repaint (asioStatusBox);
+}
+
+void SettingsPanel::runAsioRegsvr (bool unregister)
+{
+#ifdef _WIN32
+    const auto dllFile = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getSiblingFile ("OpenMixASIO.dll");
+    if (! dllFile.existsAsFile())
+    {
+        updateAsioDriverUi();
+        return;
+    }
+    const juce::String args = (unregister ? "/u /s \"" : "/s \"") + dllFile.getFullPathName() + "\"";
+    SHELLEXECUTEINFOW sei {};
+    sei.cbSize = sizeof (sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    sei.lpVerb = L"runas";
+    sei.lpFile = L"regsvr32.exe";
+    sei.lpParameters = args.toWideCharPointer();
+    sei.nShow = SW_HIDE;
+    if (ShellExecuteExW (&sei) && sei.hProcess != nullptr)
+    {
+        WaitForSingleObject (sei.hProcess, 5000);
+        CloseHandle (sei.hProcess);
+    }
+#else
+    juce::ignoreUnused (unregister);
+#endif
+    updateAsioDriverUi();
+}
+
 void SettingsPanel::updatePhoneLinkUi()
 {
     const bool enabled = AppSettings::get().wsEnabled();
+    const bool pinOn   = AppSettings::get().wsRequirePin();
     const int port = AppSettings::get().wsPort();
     const auto primary = RemoteServer::getPrimaryUrl (port);
     wsUrlBox.setColour (juce::TextEditor::textColourId, enabled ? Theme::p().text : Theme::p().textDim);
@@ -985,6 +1471,8 @@ void SettingsPanel::updatePhoneLinkUi()
     wsUrlBox.applyColourToAllText (enabled ? Theme::p().text : Theme::p().textDim);
     wsUrlBox.setCaretPosition (0);
     wsUrlBox.setTooltip (enabled ? primary : ("Enable above to serve " + primary));
+    wsPinBox.setEnabled (pinOn);
+    regenPinButton.setEnabled (pinOn);
     copyPhoneUrlButton.setEnabled (enabled);
     qrPhoneButton.setEnabled (enabled);
 }
@@ -1095,6 +1583,29 @@ void SettingsPanel::paintContent (juce::Graphics& g)
         g.drawText (audioDeviceSpecs, inner, juce::Justification::centredLeft, true);
     }
 
+    if (activeTab == Tab::Audio && ! asioStatusBox.isEmpty())
+    {
+        const auto bf = asioStatusBox.toFloat().reduced (0.5f);
+        g.setColour (t.selBg);
+        g.fillRoundedRectangle (bf, Theme::controlRadius);
+        g.setColour (t.line);
+        g.drawRoundedRectangle (bf, Theme::controlRadius, 1.0f);
+
+        auto inner = asioStatusBox.reduced (12, 8);
+        auto topRow = inner.removeFromTop (18);
+        g.setColour (asioRegistered ? t.meterLow : t.meterMid);
+        g.fillEllipse (topRow.removeFromLeft (10).withSizeKeepingCentre (8, 8).toFloat());
+        topRow.removeFromLeft (6);
+        g.setFont (Theme::ui (12.5f, true));
+        g.setColour (t.text);
+        g.drawText (asioStatusTitle, topRow, juce::Justification::centredLeft, true);
+
+        inner.removeFromTop (3);
+        g.setFont (Theme::mono (11.0f));
+        g.setColour (t.textDim);
+        g.drawText (asioStatusDetail, inner, juce::Justification::centredLeft, true);
+    }
+
     if (activeTab == Tab::Plugins && ! scanStatusBox.isEmpty())
     {
         const auto bf = scanStatusBox.toFloat().reduced (0.5f);
@@ -1119,6 +1630,8 @@ void SettingsPanel::paintContent (juce::Graphics& g)
         g.setColour (t.textDim);
         if (! wsPortLabelArea.isEmpty())
             g.drawText ("TCP Port", wsPortLabelArea, juce::Justification::centredRight);
+        if (! wsPinLabelArea.isEmpty())
+            g.drawText ("PIN", wsPinLabelArea, juce::Justification::centredRight);
     }
 
     if (activeTab == Tab::About)
@@ -1165,7 +1678,7 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
         cards.clear();
         rowLabels.clear();
         notes.clear();
-        audioStatusBox = scanStatusBox = wsPortLabelArea = updateStatusBox = aboutSummaryBox = {};
+        audioStatusBox = asioStatusBox = scanStatusBox = wsPortLabelArea = wsPinLabelArea = updateStatusBox = aboutSummaryBox = {};
     }
 
     const int totalW = juce::jmax (520, content.getWidth());
@@ -1262,9 +1775,10 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                 c.finish();
             }
             {
-                CardBuilder c (*this, applyBounds, y, "Session & Backup", innerX, innerW);
+                CardBuilder c (*this, applyBounds, y, "Session & Rig Backup", innerX, innerW);
                 auto lbl = c.take (34, 6);
                 auto pathRow = c.take (kRowH, 10);
+                auto rigRow = c.take (kRowH, 8);
                 auto actionsRow = c.take (kRowH);
                 if (applyBounds)
                 {
@@ -1275,6 +1789,11 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                     chooseStartupBtn.setBounds (pathRow.removeFromRight (84));
                     pathRow.removeFromRight (6);
                     startupSessionBox.setBounds (pathRow);
+
+                    const int rw = (rigRow.getWidth() - 8) / 2;
+                    exportRigBtn.setBounds (rigRow.removeFromLeft (rw));
+                    rigRow.removeFromLeft (8);
+                    importRigBtn.setBounds (rigRow);
 
                     const int bw = (actionsRow.getWidth() - 16) / 3;
                     importSessionBtn.setBounds (actionsRow.removeFromLeft (bw));
@@ -1354,11 +1873,26 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                 c.finish();
             }
             {
-                CardBuilder c (*this, applyBounds, y, "Multi-track WAV Recording", innerX, innerW);
-                placeRightControl (c.take (34), "Tracks to record", "Writes one time-aligned stereo WAV file per selected bus or strip.",
-                                   recordWhatBox, 240);
-                placeRightControl (c.take (34, 10), "WAV bit depth", "24-bit PCM suits most DAWs; 32-bit Float preserves headroom above 0 dBFS.",
-                                   recordBitDepthBox, 240);
+                CardBuilder c (*this, applyBounds, y, "OpenMix Virtual ASIO Driver (DAWs)", innerX, innerW);
+                auto st = c.take (52, 10);
+                auto btnRow = c.take (kRowH);
+                if (applyBounds)
+                {
+                    asioStatusBox = st;
+                    unregisterAsioBtn.setBounds (btnRow.removeFromRight (116));
+                    btnRow.removeFromRight (8);
+                    registerAsioBtn.setBounds (btnRow);
+                }
+                c.finish();
+            }
+            {
+                CardBuilder c (*this, applyBounds, y, "Multi-track Stem Recording (WAV & FLAC)", innerX, innerW);
+                placeRightControl (c.take (34), "Tracks to record", "Writes one time-aligned stereo stem per selected bus or strip.",
+                                   recordWhatBox, 250);
+                placeRightControl (c.take (34), "Audio container", "Lossless FLAC saves ~55% disk space; WAV auto-splits safely before 4 GB.",
+                                   recordFormatBox, 250);
+                placeRightControl (c.take (34, 10), "Sample bit depth", "24-bit PCM/FLAC suits most DAWs; 32-bit Float (WAV) preserves >0 dBFS peaks.",
+                                   recordBitDepthBox, 250);
                 auto folderLbl = c.take (18, 4);
                 auto folderRow = c.take (kRowH);
                 if (applyBounds)
@@ -1388,21 +1922,37 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
         case Tab::Plugins:
         {
             {
-                CardBuilder c (*this, applyBounds, y, "VST3 Plugin Scanner & Folders", innerX, innerW);
+                CardBuilder c (*this, applyBounds, y, "Plugin Scanner & Search Locations", innerX, innerW);
                 auto st = c.take (38, 10);
-                auto row1 = c.take (kRowH, 8);
-                auto row2 = c.take (kRowH);
+                auto listRect = c.take (124, 8);
+                auto addRow = c.take (kRowH, 8);
+                auto dirBtnRow = c.take (kRowH, 10);
+                auto scanRow = c.take (kRowH);
                 if (applyBounds)
                 {
                     scanStatusBox = st;
-                    const int bw = (row1.getWidth() - 8) / 2;
-                    scanButton.setBounds (row1.removeFromLeft (bw));
-                    row1.removeFromLeft (8);
-                    retryButton.setBounds (row1);
+                    if (scanPathsList != nullptr)
+                        scanPathsList->setBounds (listRect);
 
-                    pluginsFolderBtn.setBounds (row2.removeFromLeft (bw));
-                    row2.removeFromLeft (8);
-                    presetsFolderBtn.setBounds (row2);
+                    browseScanPathBtn.setBounds (addRow.removeFromRight (108));
+                    addRow.removeFromRight (6);
+                    addScanPathBtn.setBounds (addRow.removeFromRight (64));
+                    addRow.removeFromRight (6);
+                    scanPathInput.setBounds (addRow);
+
+                    const int dbw = (dirBtnRow.getWidth() - 16) / 3;
+                    removeScanPathBtn.setBounds (dirBtnRow.removeFromLeft (dbw));
+                    dirBtnRow.removeFromLeft (8);
+                    openScanFolderBtn.setBounds (dirBtnRow.removeFromLeft (dbw));
+                    dirBtnRow.removeFromLeft (8);
+                    resetScanPathsBtn.setBounds (dirBtnRow);
+
+                    const int sbw = (scanRow.getWidth() - 16) / 3;
+                    scanButton.setBounds (scanRow.removeFromLeft (sbw));
+                    scanRow.removeFromLeft (8);
+                    retryButton.setBounds (scanRow.removeFromLeft (sbw));
+                    scanRow.removeFromLeft (8);
+                    presetsFolderBtn.setBounds (scanRow);
                 }
                 c.finish();
             }
@@ -1431,6 +1981,7 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
             {
                 CardBuilder c (*this, applyBounds, y, "Phone / Browser Remote & WebSocket", innerX, innerW);
                 auto topRow = c.take (kRowH, 8);
+                auto pinRow = c.take (kRowH, 8);
                 auto linkRow = c.take (kRowH, 6);
                 auto noteRow = c.take (32);
                 if (applyBounds)
@@ -1441,6 +1992,14 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                     topRow.removeFromRight (8);
                     wsEnabled.setBounds (topRow);
 
+                    regenPinButton.setBounds (pinRow.removeFromRight (78));
+                    pinRow.removeFromRight (6);
+                    wsPinBox.setBounds (pinRow.removeFromRight (90));
+                    pinRow.removeFromRight (6);
+                    wsPinLabelArea = pinRow.removeFromRight (38);
+                    pinRow.removeFromRight (8);
+                    wsRequirePin.setBounds (pinRow);
+
                     auto lr = linkRow.withTrimmedLeft (28);
                     qrPhoneButton.setBounds (lr.removeFromRight (92));
                     lr.removeFromRight (6);
@@ -1450,7 +2009,7 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                     wsUrlBox.setCaretPosition (0);
 
                     notes.push_back ({ noteRow.withTrimmedLeft (28),
-                                       "Open this link on any phone or tablet on your LAN to control OpenMix over Wi-Fi." });
+                                       "Scan the QR code on your phone to open (and auto-pair when PIN protection is enabled) over LAN Wi-Fi." });
                 }
                 c.finish();
             }

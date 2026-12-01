@@ -94,17 +94,17 @@ public:
         if (fill < numFrames * step * 1.01 + 12.0)   // + the sinc's look-ahead
         {
             underruns.fetch_add (1, std::memory_order_relaxed);
-            margin = std::min (margin + 256.0, 8192.0);
+            margin = std::min (margin + std::max (256.0, readerBlock * step), 8192.0);
             framesSinceUnderrun = 0;
             primed = false;
             return silence (outL, outR, numFrames);
         }
 
-        // After 4 s without trouble, give back some of the extra margin (= latency).
+        // After 8 s without trouble, gently give back extra jitter margin down to kMinMargin (10 ms @ 48 kHz).
         framesSinceUnderrun += numFrames;
-        if (framesSinceUnderrun > (int64_t) (rate * 4.0) && margin > 128.0)
+        if (framesSinceUnderrun > (int64_t) (rate * 8.0) && margin > kMinMargin)
         {
-            margin = std::max (128.0, margin - 64.0);
+            margin = std::max (kMinMargin, margin - 64.0);
             framesSinceUnderrun = 0;
         }
 
@@ -163,7 +163,8 @@ private:
     double designedStep = 1.0;
     double readPos = 0.0;
     double avgFill = 0.0;
-    double margin = 128.0;
+    static constexpr double kMinMargin = 480.0;
+    double margin = 960.0;   // ~20 ms @ 48 kHz: absorbs shared-mode WASAPI burst pulls & timer jitter
     int readerBlock = 0;
     bool primed = false;
     int64_t framesSinceUnderrun = 0;

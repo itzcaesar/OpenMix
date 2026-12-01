@@ -3,8 +3,16 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#if defined (_M_X64) || defined (__x86_64__) || defined (__SSE2__)
+ #include <emmintrin.h>
+ #define OMX_BIQUAD_SSE2 1
+#else
+ #define OMX_BIQUAD_SSE2 0
+#endif
 
 // Allocation-free stereo biquad (RBJ cookbook), safe to retune on the audio thread.
+// Supports both single-channel scalar filtering and dual-channel SSE2 stereo filtering
+// sharing the exact same (z1[0..1], z2[0..1]) delay registers.
 struct Biquad
 {
     float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
@@ -18,6 +26,70 @@ struct Biquad
         z1[ch] = b1 * x - a1 * y + z2[ch];
         z2[ch] = b2 * x - a2 * y;
         return y;
+    }
+
+    void processStereo (float& l, float& r) noexcept
+    {
+#if OMX_BIQUAD_SSE2
+        const __m128 vx  = _mm_set_ps (0.0f, 0.0f, r, l);
+        const __m128 vb0 = _mm_set1_ps (b0);
+        const __m128 vb1 = _mm_set1_ps (b1);
+        const __m128 vb2 = _mm_set1_ps (b2);
+        const __m128 va1 = _mm_set1_ps (a1);
+        const __m128 va2 = _mm_set1_ps (a2);
+        __m128 vz1 = _mm_loadl_pi (_mm_setzero_ps(), reinterpret_cast<const __m64*> (z1));
+        __m128 vz2 = _mm_loadl_pi (_mm_setzero_ps(), reinterpret_cast<const __m64*> (z2));
+
+        const __m128 vy = _mm_add_ps (_mm_mul_ps (vb0, vx), vz1);
+        vz1 = _mm_add_ps (_mm_sub_ps (_mm_mul_ps (vb1, vx), _mm_mul_ps (va1, vy)), vz2);
+        vz2 = _mm_sub_ps (_mm_mul_ps (vb2, vx), _mm_mul_ps (va2, vy));
+
+        _mm_storel_pi (reinterpret_cast<__m64*> (z1), vz1);
+        _mm_storel_pi (reinterpret_cast<__m64*> (z2), vz2);
+        alignas (8) float out[2];
+        _mm_storel_pi (reinterpret_cast<__m64*> (out), vy);
+        l = out[0];
+        r = out[1];
+#else
+        l = process (l, 0);
+        r = process (r, 1);
+#endif
+    }
+
+    void processBlockStereo (float* l, float* r, int n) noexcept
+    {
+        if (n <= 0)
+            return;
+#if OMX_BIQUAD_SSE2
+        const __m128 vb0 = _mm_set1_ps (b0);
+        const __m128 vb1 = _mm_set1_ps (b1);
+        const __m128 vb2 = _mm_set1_ps (b2);
+        const __m128 va1 = _mm_set1_ps (a1);
+        const __m128 va2 = _mm_set1_ps (a2);
+        __m128 vz1 = _mm_loadl_pi (_mm_setzero_ps(), reinterpret_cast<const __m64*> (z1));
+        __m128 vz2 = _mm_loadl_pi (_mm_setzero_ps(), reinterpret_cast<const __m64*> (z2));
+        alignas (8) float out[2];
+
+        for (int i = 0; i < n; ++i)
+        {
+            const __m128 vx = _mm_set_ps (0.0f, 0.0f, r[i], l[i]);
+            const __m128 vy = _mm_add_ps (_mm_mul_ps (vb0, vx), vz1);
+            vz1 = _mm_add_ps (_mm_sub_ps (_mm_mul_ps (vb1, vx), _mm_mul_ps (va1, vy)), vz2);
+            vz2 = _mm_sub_ps (_mm_mul_ps (vb2, vx), _mm_mul_ps (va2, vy));
+            _mm_storel_pi (reinterpret_cast<__m64*> (out), vy);
+            l[i] = out[0];
+            r[i] = out[1];
+        }
+
+        _mm_storel_pi (reinterpret_cast<__m64*> (z1), vz1);
+        _mm_storel_pi (reinterpret_cast<__m64*> (z2), vz2);
+#else
+        for (int i = 0; i < n; ++i)
+        {
+            l[i] = process (l[i], 0);
+            r[i] = process (r[i], 1);
+        }
+#endif
     }
 
     void setPeak (double fs, double freq, double q, double gainDb) noexcept

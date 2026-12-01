@@ -153,21 +153,27 @@ these settings across your **Playback** and **Recording** devices:
 
 - **General:** startup with Windows, start minimized, close to system tray,
   destructive action confirmations, quick buttons for **Hotkeys...** and
-  **Routing matrix...**, and session import/export/reset. In the tray,
-  double-click opens the mixer; right-click quits.
+  **Routing matrix...**, session import/export/reset, and **Portable Rig Bundle
+  (`.openmix`)** export/import (packs `session.xml`, global hotkeys, strip
+  presets, scenes and soundboard pad audio into one archive for moving between
+  PCs). In the tray, double-click opens the mixer; right-click quits.
 - **Console & UI:** dark/light theme, compact desk, always on top, lock
   controls, embedded **Inter / JetBrains Mono** vs **System** font family,
   Direct2D **Smooth AA** vs **Grid-fitted** text rendering, and meter peak-hold
   ballistics (*Off*, *Standard 1.5 s*, *Long 4 s*, *Infinite*).
-- **Audio & Recording:** live audio device summary card, auto-restart engine,
-  10-second digital-silence input warning, multitrack recording target, WAV bit
-  depth (**16-bit**, **24-bit** or **32-bit float**), custom recordings folder,
-  and replay buffer length/bus.
-- **Plugins:** VST3 scan folders, background rescan, crash-safe process probing,
+- **Audio & Recording:** live audio device summary card, one-click
+  **OpenMixASIO.dll** virtual ASIO driver registration/unregistration,
+  auto-restart engine, 10-second digital-silence input warning, multitrack
+  recording target, **WAV** (`16/24-bit` PCM or `32-bit float`, auto-split at
+  `~3.8 GB`) or lossless **FLAC** (`16/24-bit`) format with `1 GB` / `128 MB`
+  free-disk protection, custom recordings folder, and replay buffer length/bus.
+- **Plugins:** custom VST3/VST plugin scan locations (add via folder picker,
+  paste path, or drag-and-drop), background rescan, crash-safe process probing,
   optional out-of-process audio worker isolation, skipped-plugin retry, and
   presets folder.
-- **Phone Remote:** phone / browser remote & WebSocket API over LAN (with live
-  URL link and QR code).
+- **Phone Remote:** phone / browser remote & WebSocket API over LAN, optional
+  **6-digit Pairing PIN** protection (auto-embedded in the QR code URL), live
+  URL link and QR code.
 - **Updates & About:** automatic startup/periodic GitHub release checks, manual
   **Check for updates**, one-click in-app installer/portable updater, and quick
   access to the log folder.

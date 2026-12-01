@@ -123,6 +123,27 @@ struct ProcessingParams
     std::atomic<bool>  denoiseUnavailable { false }; // selected denoiser or model isn't available
     std::atomic<bool>  denoiseLoading { false };
     std::atomic<int>   denoiseLatencyMs { 20 };      // for the panel text
+
+    // Lock-free post-EQ RTA ring (heap-allocated once at construction so MixerEngine stays small;
+    // zero cost on the audio thread when eqRtaActive == 0).
+    static constexpr int kRtaRingSize = 4096;
+    std::atomic<int> eqRtaActive { 0 };
+    std::atomic<int> eqRtaWritePos { 0 };
+    std::unique_ptr<std::array<float, kRtaRingSize>> eqRtaRing = std::make_unique<std::array<float, kRtaRingSize>>();
+
+    void pushEqRta (const float* l, const float* r, int n) noexcept
+    {
+        if (eqRtaActive.load (std::memory_order_relaxed) <= 0 || n <= 0 || eqRtaRing == nullptr)
+            return;
+        auto& ring = *eqRtaRing;
+        int wp = eqRtaWritePos.load (std::memory_order_relaxed) & (kRtaRingSize - 1);
+        for (int i = 0; i < n; ++i)
+        {
+            ring[(size_t) wp] = 0.5f * (l[i] + r[i]);
+            wp = (wp + 1) & (kRtaRingSize - 1);
+        }
+        eqRtaWritePos.store (wp, std::memory_order_release);
+    }
 };
 
 // One input strip. Signal flow (top to bottom, same as the UI):
@@ -278,4 +299,5 @@ private:
     juce::SmoothedValue<float> inGain, muteGain, faderGain, duckGain;
 
     double sampleRate = 48000.0;
+    int silentInputSamples = 0;
 };

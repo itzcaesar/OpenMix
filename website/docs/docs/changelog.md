@@ -5,6 +5,19 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.8 (2026-12-01)
+
+Real-time SSE2 stereo biquads, hybrid worker-pool spin-wait, silent-strip
+quiescent fast-path, and wait-free `Soundboard` / `ReplayBuffer` rings;
+interactive Soundboard waveform trim/fade/pitch editor & redesigned Soundboard
+Browser 2.0 (quick category pills, live local filter, visual 8-pad Target
+Dock); live post-EQ 2048-pt RTA overlay; `16/24-bit` FLAC multitrack & replay
+recording with `~3.8 GB` WAV auto-split and low-disk guard; custom VST3/VST
+plugin scan directories; foreground app/game auto-scene switching and portable
+`.openmix` Rig Bundles; one-click `OpenMixASIO.dll` registration in Settings;
+Phone Remote 2.0 UI with QR Pairing PIN auth; plus `AppCapture` / `ClockBridge`
+xrun fixes, Pitch Correction toggle-button fix, and `REAR 180°` UTF-8 fix.
+
 ## 0.2.7 (2026-12-01)
 
 `3D 7.1` Binaural surround mode on `VoicePad` (virtual 5.1/7.1 stage with

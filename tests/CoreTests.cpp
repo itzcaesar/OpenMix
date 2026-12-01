@@ -152,9 +152,33 @@ int main()
     run ("ClockBridge: heavy 3 ms jitter recovers and stays stable", []
     {
         const auto r = simulateBridge (48000.0, 48000.0, 480, 48000.0, 480, 600.0, 3.0, 1000.0);
-        // The adaptive margin may need a couple of underruns to learn this much jitter.
-        CHECK (r.underrunsAfterWarmup <= 3, "underruns after warm-up: %d", r.underrunsAfterWarmup);
+        CHECK (r.underrunsAfterWarmup == 0, "underruns after warm-up: %d", r.underrunsAfterWarmup);
         CHECK (r.overruns == 0, "overruns: %d", r.overruns);
+    });
+
+    run ("ClockBridge: shared WASAPI back-to-back double-quantum pulls stay xrun-free", []
+    {
+        ClockBridge bridge;
+        std::vector<float> wl (480, 0.2f), wr (480, 0.2f), rl (480), rr (480);
+        const float* chans[2] { wl.data(), wr.data() };
+
+        // Prime initial steady stream (10 blocks @ 480 frames).
+        for (int i = 0; i < 10; ++i)
+        {
+            bridge.write (chans, 2, 480, 48000.0);
+            bridge.read (rl.data(), rr.data(), 480, 48000.0);
+        }
+        const int uBefore = bridge.underruns.load();
+
+        // Simulate Windows WASAPI pulling two 480-frame callbacks back-to-back before next writer tick.
+        bridge.read (rl.data(), rr.data(), 480, 48000.0);
+        bridge.read (rl.data(), rr.data(), 480, 48000.0);
+        bridge.write (chans, 2, 480, 48000.0);
+        bridge.write (chans, 2, 480, 48000.0);
+        bridge.read (rl.data(), rr.data(), 480, 48000.0);
+
+        CHECK (bridge.underruns.load() == uBefore,
+               "back-to-back double-quantum pull caused %d underrun(s)", bridge.underruns.load() - uBefore);
     });
 
     run ("ClockBridge: 48k -> 44.1k keeps pitch and level", []
@@ -1046,6 +1070,58 @@ int main()
         CHECK (copy.padMode == 4 && copy.padModeX[4] == -0.75f && copy.padModeY[4] == 0.65f
                && copy.padSnapSaved[2] && copy.padSnapX[2][4] == 0.9f && copy.padSnapY[2][4] == 0.8f,
                "Binaural 5th mode coordinates lost in StripPreset copy");
+    });
+
+    run ("Biquad: SSE2 processStereo and processBlockStereo match scalar process", []
+    {
+        auto verifyFilter = [] (auto&& setupFilter, const char* label)
+        {
+            Biquad scalar, simdSample, simdBlock;
+            setupFilter (scalar);
+            setupFilter (simdSample);
+            setupFilter (simdBlock);
+
+            Lcg rng;
+            constexpr int N = 512;
+            std::vector<float> blkL (N), blkR (N), refL (N), refR (N);
+            float maxSampleErr = 0.0f;
+
+            for (int i = 0; i < N; ++i)
+            {
+                const float xL = (float) rng.next();
+                const float xR = (float) rng.next() * 0.73f;
+                blkL[(size_t) i] = xL;
+                blkR[(size_t) i] = xR;
+
+                refL[(size_t) i] = scalar.process (xL, 0);
+                refR[(size_t) i] = scalar.process (xR, 1);
+
+                float sL = xL, sR = xR;
+                simdSample.processStereo (sL, sR);
+                maxSampleErr = std::max (maxSampleErr,
+                    std::max (std::abs (sL - refL[(size_t) i]), std::abs (sR - refR[(size_t) i])));
+            }
+
+            // Exercise multi-chunk block processing to verify delay state z1/z2 carry-over across calls.
+            simdBlock.processBlockStereo (blkL.data(), blkR.data(), 137);
+            simdBlock.processBlockStereo (blkL.data() + 137, blkR.data() + 137, N - 137);
+
+            float maxBlockErr = 0.0f;
+            for (int i = 0; i < N; ++i)
+                maxBlockErr = std::max (maxBlockErr,
+                    std::max (std::abs (blkL[(size_t) i] - refL[(size_t) i]),
+                              std::abs (blkR[(size_t) i] - refR[(size_t) i])));
+
+            CHECK (maxSampleErr < 1.0e-6f, "%s processStereo mismatch: %.9f", label, maxSampleErr);
+            CHECK (maxBlockErr  < 1.0e-6f, "%s processBlockStereo mismatch: %.9f", label, maxBlockErr);
+        };
+
+        verifyFilter ([] (Biquad& b) { b.setSymmetricPeak (48000.0, 1250.0, 2.2, 7.5); },  "SymmetricPeak+7.5dB");
+        verifyFilter ([] (Biquad& b) { b.setSymmetricPeak (48000.0, 3400.0, 1.4, -9.0); }, "SymmetricPeak-9dB");
+        verifyFilter ([] (Biquad& b) { b.setLowShelf (48000.0, 120.0, 5.0); },             "LowShelf");
+        verifyFilter ([] (Biquad& b) { b.setHighShelf (48000.0, 8500.0, -6.0); },          "HighShelf");
+        verifyFilter ([] (Biquad& b) { b.setHighPass (48000.0, 95.0); },                   "HighPass");
+        verifyFilter ([] (Biquad& b) { b.setLowPass (48000.0, 14000.0); },                 "LowPass");
     });
 
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);

@@ -635,7 +635,11 @@ void BusView::showTargetMenu()
         });
     }
 
-    menu.addSectionHeader ("Main device");
+    auto* mainDev = engine.getDeviceManager().getCurrentAudioDevice();
+    const juce::String mainDevName = mainDev != nullptr ? mainDev->getName() : juce::String();
+    const bool mainIsAsio = mainDev != nullptr && mainDev->getTypeName().containsIgnoreCase ("ASIO");
+
+    menu.addSectionHeader (mainDevName.isNotEmpty() ? ("Main device (" + mainDevName + ")") : juce::String ("Main device"));
     const auto pairs = engine.getActiveOutputPairNames();
     if (pairs.isEmpty())
         menu.addItem ("No outputs enabled. Turn some on in Audio settings.", false, false, nullptr);
@@ -652,10 +656,18 @@ void BusView::showTargetMenu()
     for (const auto& name : engine.getWindowsOutputNames())
         (isVirtualCable (name) ? cables : physical).add (name);
 
-    auto addDevice = [this, current] (juce::PopupMenu& m, const juce::String& name)
+    auto addDevice = [this, current, &mainDevName, mainIsAsio] (juce::PopupMenu& m, const juce::String& name)
     {
-        m.addItem (name, true, current == BusTarget::Device && bus.deviceName == name, [this, name]
+        const bool sameAsMain = ! mainIsAsio && mainDevName.isNotEmpty() && name == mainDevName;
+        const auto label = sameAsMain ? (name + " (already Main output - prefer Main pair above)") : name;
+        m.addItem (label, true, current == BusTarget::Device && bus.deviceName == name, [this, name, sameAsMain]
         {
+            if (sameAsMain && engine.getActiveOutputPairNames().size() > 0)
+            {
+                engine.setBusMainPair (index, 0);
+                refreshDevice();
+                return;
+            }
             juce::String error;
             if (! engine.setBusDevice (index, name, error))
                 juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't open " + name, error);
