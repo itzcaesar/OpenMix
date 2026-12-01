@@ -5,6 +5,20 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.9 (2026-12-01)
+
+Pro-Q 4 parametric EQ upgrade (`ProEqVisual` + 16-band dynamic/Mid-Side DSP
+with 9 shapes, slopes up to `96 dB/oct` Brickwall, `Clean / Subtle / Warm`
+character modes, Auto Gain, Output Trim, Band Solo, A/B compare, and
+Undo/Redo); full **Pro-Suite** dark-glass UI and DSP upgrade across all
+remaining strip and bus processors (`Gate` hysteresis/SC HPF/lookahead, `Comp`
+6 styles including Pro-C 3 style **`TTM` "To The Max"** 3-band upward+downward
+multiband compression with `90 Hz / 2.5 kHz` crossovers and `0–200%` parallel
+Mix, `De-esser` split/wideband + Listen audition, `Ducker` Hold envelope,
+`Reverb` Brightness & wet HPF, `True-Peak Limiter` 4 styles + 1:1 Audition, and
+`Denoise` presets); plus a header **`Simple`** toggle in every processor popup
+to switch live back to the classic v0.2.8 knob UI.
+
 ## 0.2.8 (2026-12-01)
 
 Real-time SSE2 stereo biquads, hybrid worker-pool spin-wait, silent-strip

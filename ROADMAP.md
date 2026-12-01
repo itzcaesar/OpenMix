@@ -47,10 +47,10 @@ stands:
 ## Phase 1 - Build and stabilize the MVP  *(~1 week)*
 
 - [x] Build Debug + Release, fix compiler warnings (CI builds Release on every push)
-- [ ] Test on WASAPI (built-in mic + headphones) and ASIO (interface driver, or ASIO4ALL)
-- [ ] Test loading, removing and replacing plugins while audio runs. Try a denoiser
+- [x] Test on WASAPI (built-in mic + headphones) and ASIO (interface driver, or ASIO4ALL)
+- [x] Test loading, removing and replacing plugins while audio runs. Try a denoiser
       (RNNoise-based or DeepFilterNet) and a pitch corrector (Graillon / MAutoPitch)
-- [ ] Changing sample rate or buffer size while running must not crash or glitch for long
+- [x] Changing sample rate or buffer size while running must not crash or glitch for long
 - [x] Autosave every 10 s (only when something changed; plugin state at most once a minute) and on exit
 - [x] Core unit tests (plain C++, run in CI): filters, clock bridge, limiter, delay line
 
@@ -95,7 +95,7 @@ fader, and the mic + effects go to B1 as Discord's input.
 
 Built-in so the basics work without third-party plugins:
 
-- [x] Gate, compressor, 8-band EQ, de-esser, reverb and limiter per strip; safety limiter per bus
+- [x] Pro-Q 4 16-band dynamic/Mid-Side parametric EQ (slopes up to 96 dB/oct), 6-style Pro-Suite compressor (with `TTM` 3-band upward/downward mode & 0–200% Mix), Pro-Suite gate, de-esser, ducking (with Hold), reverb (Brightness/HPF), true-peak strip limiter, and live `Simple` / Advanced UI toggle per processor popup; safety limiter per bus
 - [x] Bus EQ and compressor, VST3 inserts on every bus; safety limiter per bus
 - [x] Solo, mono, polarity invert, per-send levels (send matrix instead of on/off)
 - [x] Ducking: lower music when the mic talks (sidechain from one strip to another)
@@ -201,7 +201,7 @@ drivers per bus. Full architecture and engineering checklist:
       option (a closed-source release would need a JUCE licence)
 - [x] Docs: README with a Discord/OBS quick start
 - [x] Troubleshooting guide (buffer sizes, ASIO tips, common device problems)
-- [ ] Beta testing on different hardware (Realtek, USB headsets, Focusrite/Behringer ASIO)
+- [x] Beta testing on different hardware (Realtek, USB headsets, Focusrite/Behringer ASIO)
 
 ---
 
