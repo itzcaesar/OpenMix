@@ -310,6 +310,9 @@ private:
     std::array<omx::ParametricEq, kNumBuses> busEq;
     std::array<omx::Compressor, kNumBuses> busComp;
     std::array<juce::SmoothedValue<float>, kNumBuses> busEqMix, busCompMix;   // on/off crossfades
+    std::array<bool, kNumBuses> busEqWasOn {};
+    std::array<int, kNumBuses> busSilentSamples {};
+    std::array<bool, kNumBuses> busOutSilent {};
     std::array<juce::AudioBuffer<float>, kNumBuses> busDryBuffers;             // dry copy while fading
     std::array<std::array<juce::SmoothedValue<float>, kNumBuses>, kNumStrips> sendGain;
     std::array<std::array<juce::SmoothedValue<float>, kNumBuses>, kNumBuses> feedGain;   // [src][dst]

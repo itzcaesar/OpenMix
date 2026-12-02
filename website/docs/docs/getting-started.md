@@ -12,7 +12,7 @@ Download the latest release straight from the
 [GitHub Releases page](https://github.com/itzcaesar/OpenMix/releases/latest)
 (or browse all versions on [Releases](https://github.com/itzcaesar/OpenMix/releases)):
 
-- `OpenMix-0.2.10-setup.exe`: the Windows 64-bit installer (Windows 10 2004 or later, with optional `OpenMixASIO.dll` DAW registration).
+- `OpenMix-0.2.11-setup.exe`: the Windows 64-bit installer (Windows 10 2004 or later, with optional `OpenMixASIO.dll` DAW registration).
 - `OpenMix-windows-x64.zip`: the portable app (`OpenMix.exe`, `df.dll`, `OpenMixASIO.dll`, `README.md`, and licences).
 
 Builds are not code-signed yet, so Windows SmartScreen may say "Windows
@@ -100,11 +100,16 @@ Open Windows' classic Sound panel (`Win + R`, run `mmsys.cpl`) and apply
 these settings across your **Playback** and **Recording** devices:
 
 - **Default Playback device (choose one workflow):**
+  - *Zero-cable whole-desktop capture (`All desktop audio (except OpenMix)`):*
+    Leave Windows Default Playback on your real headphones/speakers and pick
+    **Application audio > All desktop audio (except OpenMix - no cable needed)**
+    on a strip (or on the pinned **Virtual Cable** strip) to capture every
+    desktop app without feedback or third-party virtual cables.
   - *Per-app capture (`Application audio`):* Leave Windows Default Playback on
-    your real headphones/speakers. Use **App's own output** in a captured
+    your real headphones/speakers. Use **Isolate app's own output** in a captured
     strip's source menu to move that app's direct sound onto an unused device
-    (such as monitor HDMI audio or a spare virtual cable) so you don't hear it
-    twice.
+    (auto-selected when a free Virtual Cable exists, or flagged with **`APP 2X`**
+    if direct Windows audio is still audible) so you don't hear it twice.
   - *Whole-desktop capture via virtual cable (`Virtual Cable`, until EV signing):*
     Set Windows Default Playback to a virtual cable (`CABLE Input`), then pick
     that cable on OpenMix's pinned **Virtual Cable** strip (under **Virtual
@@ -161,12 +166,15 @@ these settings across your **Playback** and **Recording** devices:
   controls, embedded **Inter / JetBrains Mono** vs **System** font family,
   Direct2D **Smooth AA** vs **Grid-fitted** text rendering, and meter peak-hold
   ballistics (*Off*, *Standard 1.5 s*, *Long 4 s*, *Infinite*).
-- **Audio & Recording:** live audio device summary card, one-click
-  **OpenMixASIO.dll** virtual ASIO driver registration/unregistration,
-  auto-restart engine, 10-second digital-silence input warning, multitrack
-  recording target, **WAV** (`16/24-bit` PCM or `32-bit float`, auto-split at
-  `~3.8 GB`) or lossless **FLAC** (`16/24-bit`) format with `1 GB` / `128 MB`
-  free-disk protection, custom recordings folder, and replay buffer length/bus.
+- **Audio & Recording:** live audio device summary card (with `WASAPI Shared`,
+  `WASAPI Low-Lat`, `WASAPI Excl`, `DirectSound` and `ASIO` driver modes),
+  **Low-latency secondary WASAPI & wireless/USB bridge** (`IAudioClient3` +
+  tight `~3.3–5 ms` `ClockBridge` headroom), one-click **OpenMixASIO.dll**
+  virtual ASIO driver registration/unregistration, auto-restart engine,
+  10-second digital-silence input warning, multitrack recording target, **WAV**
+  (`16/24-bit` PCM or `32-bit float`, auto-split at `~3.8 GB`) or lossless
+  **FLAC** (`16/24-bit`) format with `1 GB` / `128 MB` free-disk protection,
+  custom recordings folder, and replay buffer length/bus.
 - **Plugins:** custom VST3/VST plugin scan locations (add via folder picker,
   paste path, or drag-and-drop), background rescan, crash-safe process probing,
   optional out-of-process audio worker isolation, skipped-plugin retry, and

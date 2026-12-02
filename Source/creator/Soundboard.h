@@ -68,6 +68,8 @@ public:
 
     // Audio thread: adds the pads (or preview) into left/right (which the caller cleared).
     // Returns false if nothing is playing (the caller can skip the mix).
+    bool hasActivePads() const noexcept;
+    bool hasActivePreview() const noexcept;
     bool render (float* left, float* right, int numSamples) noexcept;
     bool renderPreview (float* left, float* right, int numSamples) noexcept;
 

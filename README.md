@@ -101,16 +101,16 @@ to `OpenMix.exe` and press F5.
 | Folder | What's in it |
 |---|---|
 | `Source/app/` | Window, menus, session saving, settings, auto-updater, hotkeys, phone/browser WebSocket remote |
-| `Source/engine/` | Parallel mixer engine, strips, plugin hosting (in-process & optional sandbox), `DriverBridge`, device and app capture |
-| `Source/creator/` | Recorder, replay buffer, soundboard, Myinstants browser client |
-| `Source/dsp/` | Real-time DSP: filters, dynamics, reverb, pitch correction, voice changer, true-peak limiter, loudness, noise removal |
+| `Source/engine/` | Zero-syscall parallel multi-core mixer engine, quiescent strip/bus fast-paths, low-latency `IAudioClient3` / desktop & app capture, plugin hosting, `DriverBridge` |
+| `Source/creator/` | Recorder, replay buffer, wait-free soundboard, Myinstants browser client |
+| `Source/dsp/` | SSE2-vectorized real-time DSP: 16-band EQ, Pro-Suite dynamics (`TTM`), 4-wide XMM reverb, 4-phase true-peak limiter, pitch correction, voice changer, K-weighted loudness, neural denoise |
 | `Source/ui/` | Embedded fonts, theme, widgets, collapsible strip and bus views, 6-tab settings & panels |
 | `driver/` | Shared-memory virtual audio ABI (`OpenMixDriverABI.h`) and user-mode `OpenMixASIO.dll` COM driver |
 | `tests/` | `CoreTests` (DSP & driver ABI, no JUCE) and `AppTests` (engine, sessions, presets, phone remote), run by `ctest` |
 | `installer/` | Inno Setup installer and the signing script |
 | `docs/`, `website/` | Design notes, [code signing](docs/SIGNING.md), the [virtual driver plan](docs/VIRTUAL_DRIVER_PLAN.md), and the user guide source |
 
-**Releases:** push a version tag (`git tag v0.2.10`, `git push origin v0.2.10`). CI builds and
+**Releases:** push a version tag (`git tag v0.2.11`, `git push origin v0.2.11`). CI builds and
 tests the app and attaches the zip and installer to a GitHub release.
 
 ## License

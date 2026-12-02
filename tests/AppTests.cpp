@@ -2748,6 +2748,47 @@ int main (int argc, char** argv)
         CHECK (engine.getStrip (1).sourceType.load() == (int) SourceType::Desktop,
                "Session::apply failed to restore SourceType::Desktop (got %d)", engine.getStrip (1).sourceType.load());
         engine.setStripSourceNone (1);   // stop live DesktopLoopbackSource thread cleanly before teardown
+
+        // Quiescent silent-bus fast-path: settles on digital silence and wakes on the very first active block
+        engine.getStrip (0).active.store (false);
+        engine.getStrip (1).active.store (true);
+        engine.setStripSourceMain (1, 1);
+        engine.getStrip (1).faderDb.store (0.0f);
+        for (int b = 0; b < kNumBuses; ++b)
+            engine.getStrip (1).busOn[b].store (b == 0);
+        engine.getBus (0).active.store (true);
+        engine.setBusMainPair (0, 0);
+
+        std::fill (in0.begin(), in0.end(), 0.0f);
+        std::fill (in1.begin(), in1.end(), 0.0f);
+        for (int pass = 0; pass < 600; ++pass)   // > 3.0 s @ 256/48k -> enters quiescent bus fast-path
+            engine.processOfflineBlock (ins, 2, outs, 4, N);
+
+        float silentMax = 0.0f;
+        for (float v : out0L) silentMax = std::max (silentMax, std::abs (v));
+        CHECK (silentMax == 0.0f, "quiescent bus must emit exact digital zero, got %g", silentMax);
+
+        // First non-zero sine block must wake bus A1 immediately without dropping samples
+        fillSineAndRun();
+        float wakeMax = 0.0f;
+        for (float v : out0L) wakeMax = std::max (wakeMax, std::abs (v));
+        CHECK (wakeMax > 0.15f, "quiescent bus failed to wake immediately on first signal block (got %g)", wakeMax);
+
+        // All 9 strips (8 user + 9th reserved Virtual Cable) active in parallel with heavy Pro-Suite DSP
+        for (int s = 0; s < kNumStrips; ++s)
+        {
+            auto& st = engine.getStrip (s);
+            st.active.store (true);
+            st.sourceType.store ((int) SourceType::Main);
+            st.inputChannel.store (0);
+            st.fx.eqOn.store (true);
+            st.fx.compOn.store (true);
+            st.fx.limiterOn.store (true);
+            st.busOn[0].store (true);
+        }
+        for (int pass = 0; pass < 4; ++pass)
+            fillSineAndRun();
+        CHECK (! AudioSafety::containsNonFinite (out0L.data(), N), "9-strip parallel worker dispatch produced non-finite output");
     });
 
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);

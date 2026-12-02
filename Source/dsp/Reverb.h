@@ -6,9 +6,11 @@
 // Plain C++, no JUCE: covered by CoreTests.
 
 #include "dsp/Biquad.h"
+#include "dsp/AudioSafety.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <vector>
 
 namespace omx
@@ -98,58 +100,174 @@ namespace omx
             const float wet2 = 0.5f * (1.0f - w);
             const float targetMix = std::clamp (mix, 0.0f, 1.0f);
             const bool useBright = std::abs (configuredBrightness) > 0.02f;
+            const bool badIn = AudioSafety::containsNonFinite (left, numSamples)
+                            || AudioSafety::containsNonFinite (right, numSamples);
             constexpr float kWetGain = 0.035f;
+            constexpr float kAntiDenorm = 1.0e-25f;
+            constexpr int kChunk = 64;
 
-            for (int n = 0; n < numSamples; ++n)
+            float pdChunkL[kChunk], pdChunkR[kChunk];
+            float wetChunkL[kChunk], wetChunkR[kChunk];
+            float dryChunkL[kChunk], dryChunkR[kChunk];
+
+            const float hpc = hpCoeff, oneMinusHpc = 1.0f - hpCoeff;
+            float hpL = hpState[0], hpR = hpState[1];
+            int pdPos = preDelayPos;
+            float* pdBuf0 = preDelayBuf[0].data();
+            float* pdBuf1 = preDelayBuf[1].data();
+
+            for (int offset = 0; offset < numSamples; offset += kChunk)
             {
-                smoothedMix += (targetMix - smoothedMix) * mixAlpha;
+                const int cn = std::min (kChunk, numSamples - offset);
+                float* lp = left + offset;
+                float* rp = right + offset;
 
-                const float dryL = std::isfinite (left[n]) ? left[n] : 0.0f;
-                const float dryR = std::isfinite (right[n]) ? right[n] : 0.0f;
+                // 1. Input sanitize + 1st-order wet HPF + pre-delay line
+                for (int i = 0; i < cn; ++i)
+                {
+                    float dl = lp[i], dr = rp[i];
+                    if (badIn)
+                    {
+                        if (! std::isfinite (dl)) dl = 0.0f;
+                        if (! std::isfinite (dr)) dr = 0.0f;
+                    }
+                    dryChunkL[i] = dl;
+                    dryChunkR[i] = dr;
 
-                // 1st-order HPF on wet feed keeps low-end mud out of the reverb tail.
-                const float lpL = flushDenormal (hpState[0] * hpCoeff + dryL * (1.0f - hpCoeff));
-                const float lpR = flushDenormal (hpState[1] * hpCoeff + dryR * (1.0f - hpCoeff));
-                hpState[0] = lpL;
-                hpState[1] = lpR;
-                const float inL = dryL - lpL;
-                const float inR = dryR - lpR;
+                    hpL = hpL * hpc + dl * oneMinusHpc + kAntiDenorm;
+                    hpR = hpR * hpc + dr * oneMinusHpc + kAntiDenorm;
+                    pdBuf0[pdPos] = dl - hpL;
+                    pdBuf1[pdPos] = dr - hpR;
 
-                preDelayBuf[0][(size_t) preDelayPos] = inL;
-                preDelayBuf[1][(size_t) preDelayPos] = inR;
-                int readPos = preDelayPos - preDelaySamples;
-                if (readPos < 0)
-                    readPos += pdBufSize;
-                const float pdL = preDelayBuf[0][(size_t) readPos];
-                const float pdR = preDelayBuf[1][(size_t) readPos];
-                if (++preDelayPos >= pdBufSize)
-                    preDelayPos = 0;
+                    int readPos = pdPos - preDelaySamples;
+                    if (readPos < 0) readPos += pdBufSize;
+                    pdChunkL[i] = pdBuf0[readPos];
+                    pdChunkR[i] = pdBuf1[readPos];
+                    if (++pdPos >= pdBufSize) pdPos = 0;
+                }
 
-                float wetL = 0.0f;
-                float wetR = 0.0f;
+                // 2. 8 parallel damped combs per channel: 4-wide SSE2 XMM register groups
+                // overlap all 16 comb feedback/damper chains simultaneously without pointer chasing.
+               #if OMX_SAFETY_SSE2
+                {
+                    float* bL[kNumCombs], *bR[kNumCombs];
+                    int szL[kNumCombs], szR[kNumCombs], pL[kNumCombs], pR[kNumCombs];
+                    for (int c = 0; c < kNumCombs; ++c)
+                    {
+                        bL[c] = combs[0][(size_t) c].buf.data(); szL[c] = (int) combs[0][(size_t) c].buf.size(); pL[c] = combs[0][(size_t) c].pos;
+                        bR[c] = combs[1][(size_t) c].buf.data(); szR[c] = (int) combs[1][(size_t) c].buf.size(); pR[c] = combs[1][(size_t) c].pos;
+                    }
+
+                    const __m128 fbVec = _mm_set1_ps (combs[0][0].feedback);
+                    const __m128 d1Vec = _mm_set1_ps (combs[0][0].damp1);
+                    const __m128 d2Vec = _mm_set1_ps (combs[0][0].damp2);
+                    const __m128 antiV = _mm_set1_ps (kAntiDenorm);
+
+                    __m128 fsL0 = _mm_setr_ps (combs[0][0].filterStore, combs[0][1].filterStore, combs[0][2].filterStore, combs[0][3].filterStore);
+                    __m128 fsL1 = _mm_setr_ps (combs[0][4].filterStore, combs[0][5].filterStore, combs[0][6].filterStore, combs[0][7].filterStore);
+                    __m128 fsR0 = _mm_setr_ps (combs[1][0].filterStore, combs[1][1].filterStore, combs[1][2].filterStore, combs[1][3].filterStore);
+                    __m128 fsR1 = _mm_setr_ps (combs[1][4].filterStore, combs[1][5].filterStore, combs[1][6].filterStore, combs[1][7].filterStore);
+
+                    alignas (16) float wL0[4], wL1[4], wR0[4], wR1[4];
+                    for (int i = 0; i < cn; ++i)
+                    {
+                        const __m128 oL0 = _mm_setr_ps (bL[0][pL[0]], bL[1][pL[1]], bL[2][pL[2]], bL[3][pL[3]]);
+                        const __m128 oL1 = _mm_setr_ps (bL[4][pL[4]], bL[5][pL[5]], bL[6][pL[6]], bL[7][pL[7]]);
+                        const __m128 oR0 = _mm_setr_ps (bR[0][pR[0]], bR[1][pR[1]], bR[2][pR[2]], bR[3][pR[3]]);
+                        const __m128 oR1 = _mm_setr_ps (bR[4][pR[4]], bR[5][pR[5]], bR[6][pR[6]], bR[7][pR[7]]);
+
+                        fsL0 = _mm_add_ps (_mm_add_ps (_mm_mul_ps (oL0, d2Vec), _mm_mul_ps (fsL0, d1Vec)), antiV);
+                        fsL1 = _mm_add_ps (_mm_add_ps (_mm_mul_ps (oL1, d2Vec), _mm_mul_ps (fsL1, d1Vec)), antiV);
+                        fsR0 = _mm_add_ps (_mm_add_ps (_mm_mul_ps (oR0, d2Vec), _mm_mul_ps (fsR0, d1Vec)), antiV);
+                        fsR1 = _mm_add_ps (_mm_add_ps (_mm_mul_ps (oR1, d2Vec), _mm_mul_ps (fsR1, d1Vec)), antiV);
+
+                        const __m128 inLV = _mm_set1_ps (pdChunkL[i]);
+                        const __m128 inRV = _mm_set1_ps (pdChunkR[i]);
+                        _mm_store_ps (wL0, _mm_add_ps (inLV, _mm_mul_ps (fsL0, fbVec)));
+                        _mm_store_ps (wL1, _mm_add_ps (inLV, _mm_mul_ps (fsL1, fbVec)));
+                        _mm_store_ps (wR0, _mm_add_ps (inRV, _mm_mul_ps (fsR0, fbVec)));
+                        _mm_store_ps (wR1, _mm_add_ps (inRV, _mm_mul_ps (fsR1, fbVec)));
+
+                        bL[0][pL[0]] = wL0[0]; bL[1][pL[1]] = wL0[1]; bL[2][pL[2]] = wL0[2]; bL[3][pL[3]] = wL0[3];
+                        bL[4][pL[4]] = wL1[0]; bL[5][pL[5]] = wL1[1]; bL[6][pL[6]] = wL1[2]; bL[7][pL[7]] = wL1[3];
+                        bR[0][pR[0]] = wR0[0]; bR[1][pR[1]] = wR0[1]; bR[2][pR[2]] = wR0[2]; bR[3][pR[3]] = wR0[3];
+                        bR[4][pR[4]] = wR1[0]; bR[5][pR[5]] = wR1[1]; bR[6][pR[6]] = wR1[2]; bR[7][pR[7]] = wR1[3];
+
+                        for (int c = 0; c < kNumCombs; ++c)
+                        {
+                            if (++pL[c] >= szL[c]) pL[c] = 0;
+                            if (++pR[c] >= szR[c]) pR[c] = 0;
+                        }
+
+                        __m128 sumL = _mm_add_ps (oL0, oL1);
+                        sumL = _mm_add_ps (sumL, _mm_movehl_ps (sumL, sumL));
+                        sumL = _mm_add_ss (sumL, _mm_shuffle_ps (sumL, sumL, 1));
+                        wetChunkL[i] = _mm_cvtss_f32 (sumL) * kWetGain;
+
+                        __m128 sumR = _mm_add_ps (oR0, oR1);
+                        sumR = _mm_add_ps (sumR, _mm_movehl_ps (sumR, sumR));
+                        sumR = _mm_add_ss (sumR, _mm_shuffle_ps (sumR, sumR, 1));
+                        wetChunkR[i] = _mm_cvtss_f32 (sumR) * kWetGain;
+                    }
+
+                    _mm_store_ps (wL0, fsL0); _mm_store_ps (wL1, fsL1);
+                    _mm_store_ps (wR0, fsR0); _mm_store_ps (wR1, fsR1);
+                    for (int c = 0; c < 4; ++c)
+                    {
+                        combs[0][(size_t) c].filterStore = flushDenormal (wL0[c]);
+                        combs[0][(size_t) (c + 4)].filterStore = flushDenormal (wL1[c]);
+                        combs[1][(size_t) c].filterStore = flushDenormal (wR0[c]);
+                        combs[1][(size_t) (c + 4)].filterStore = flushDenormal (wR1[c]);
+                    }
+                    for (int c = 0; c < kNumCombs; ++c)
+                    {
+                        combs[0][(size_t) c].pos = pL[c];
+                        combs[1][(size_t) c].pos = pR[c];
+                    }
+                }
+               #else
+                std::memset (wetChunkL, 0, (size_t) cn * sizeof (float));
+                std::memset (wetChunkR, 0, (size_t) cn * sizeof (float));
                 for (int i = 0; i < kNumCombs; ++i)
                 {
-                    wetL += combs[0][(size_t) i].process (pdL);
-                    wetR += combs[1][(size_t) i].process (pdR);
+                    combs[0][(size_t) i].processAccumulate (pdChunkL, wetChunkL, cn);
+                    combs[1][(size_t) i].processAccumulate (pdChunkR, wetChunkR, cn);
                 }
-                wetL *= kWetGain;
-                wetR *= kWetGain;
+                for (int i = 0; i < cn; ++i)
+                {
+                    wetChunkL[i] *= kWetGain;
+                    wetChunkR[i] *= kWetGain;
+                }
+               #endif
 
+                // 3. 4 series allpasses per channel, processed in contiguous L1 spans
                 for (int i = 0; i < kNumAllpasses; ++i)
                 {
-                    wetL = allpasses[0][(size_t) i].process (wetL);
-                    wetR = allpasses[1][(size_t) i].process (wetR);
+                    allpasses[0][(size_t) i].processInPlace (wetChunkL, cn);
+                    allpasses[1][(size_t) i].processInPlace (wetChunkR, cn);
                 }
 
+                // 4. Optional Brightness shelf (SSE2 block biquad) + smoothed stereo width mix
                 if (useBright)
-                    brightShelf.processStereo (wetL, wetR);
+                    brightShelf.processBlockStereo (wetChunkL, wetChunkR, cn);
 
-                const float m = smoothedMix;
-                const float outL = dryL * (1.0f - m) + (wetL * wet1 + wetR * wet2) * m;
-                const float outR = dryR * (1.0f - m) + (wetR * wet1 + wetL * wet2) * m;
-                left[n]  = flushDenormal (outL);
-                right[n] = flushDenormal (outR);
+                float sm = smoothedMix;
+                const float ma = mixAlpha;
+                for (int i = 0; i < cn; ++i)
+                {
+                    sm += (targetMix - sm) * ma;
+                    const float wl = wetChunkL[i], wr = wetChunkR[i];
+                    const float outL = dryChunkL[i] * (1.0f - sm) + (wl * wet1 + wr * wet2) * sm;
+                    const float outR = dryChunkR[i] * (1.0f - sm) + (wr * wet1 + wl * wet2) * sm;
+                    lp[i] = flushDenormal (outL);
+                    rp[i] = flushDenormal (outR);
+                }
+                smoothedMix = sm;
             }
+
+            hpState[0] = flushDenormal (hpL);
+            hpState[1] = flushDenormal (hpR);
+            preDelayPos = pdPos;
         }
 
         bool isPrepared() const noexcept { return prepared; }
@@ -169,14 +287,32 @@ namespace omx
             float damp1 = 0.5f;
             float damp2 = 0.5f;
 
-            float process (float input) noexcept
+            void processAccumulate (const float* __restrict in, float* __restrict accum, int count) noexcept
             {
-                const float output = buf[(size_t) pos];
-                filterStore = flushDenormal (output * damp2 + filterStore * damp1);
-                buf[(size_t) pos] = flushDenormal (input + filterStore * feedback);
-                if (++pos >= (int) buf.size())
-                    pos = 0;
-                return output;
+                float* __restrict b = buf.data();
+                const int sz = (int) buf.size();
+                int p = pos;
+                float fs = filterStore;
+                const float fb = feedback, d1 = damp1, d2 = damp2;
+                constexpr float kAntiDenorm = 1.0e-25f;
+
+                int k = 0;
+                while (k < count)
+                {
+                    const int span = std::min (count - k, sz - p);
+                    for (int s = 0; s < span; ++s)
+                    {
+                        const float output = b[p + s];
+                        accum[k + s] += output;
+                        fs = output * d2 + fs * d1 + kAntiDenorm;
+                        b[p + s] = in[k + s] + fs * fb;
+                    }
+                    p += span;
+                    if (p >= sz) p = 0;
+                    k += span;
+                }
+                pos = p;
+                filterStore = flushDenormal (fs);
             }
         };
 
@@ -185,14 +321,29 @@ namespace omx
             std::vector<float> buf;
             int pos = 0;
 
-            float process (float input) noexcept
+            void processInPlace (float* __restrict io, int count) noexcept
             {
-                const float bufOut = buf[(size_t) pos];
-                const float output = -input + bufOut;
-                buf[(size_t) pos] = flushDenormal (input + bufOut * 0.5f);
-                if (++pos >= (int) buf.size())
-                    pos = 0;
-                return output;
+                float* __restrict b = buf.data();
+                const int sz = (int) buf.size();
+                int p = pos;
+                constexpr float kAntiDenorm = 1.0e-25f;
+
+                int k = 0;
+                while (k < count)
+                {
+                    const int span = std::min (count - k, sz - p);
+                    for (int s = 0; s < span; ++s)
+                    {
+                        const float input = io[k + s];
+                        const float bufOut = b[p + s];
+                        io[k + s] = bufOut - input;
+                        b[p + s] = input + bufOut * 0.5f + kAntiDenorm;
+                    }
+                    p += span;
+                    if (p >= sz) p = 0;
+                    k += span;
+                }
+                pos = p;
             }
         };
 

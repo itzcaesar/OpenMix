@@ -11,6 +11,13 @@
 #include <numbers>
 #include <vector>
 
+#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+ #define OMX_LOUDNESS_SSE2 1
+ #include <emmintrin.h>
+#else
+ #define OMX_LOUDNESS_SSE2 0
+#endif
+
 namespace omx
 {
     // BS.1770 K-weighting for one stereo signal, any sample rate (same derivation as
@@ -48,6 +55,55 @@ namespace omx
         double process (double x, int channel)
         {
             return filter (stage2, state[channel][1], filter (stage1, state[channel][0], x));
+        }
+
+        // Vectorized 2-channel IEEE-754 double K-weighting block energy sum:
+        // packs Left and Right into one 128-bit __m128d register, keeping bit-exact BS.1770 precision.
+        double processBlockSumSq (const float* left, const float* right, int numSamples) noexcept
+        {
+           #if OMX_LOUDNESS_SSE2
+            __m128d z1_0 = _mm_setr_pd (state[0][0].z1, state[1][0].z1);
+            __m128d z2_0 = _mm_setr_pd (state[0][0].z2, state[1][0].z2);
+            __m128d z1_1 = _mm_setr_pd (state[0][1].z1, state[1][1].z1);
+            __m128d z2_1 = _mm_setr_pd (state[0][1].z2, state[1][1].z2);
+
+            const __m128d b0_0 = _mm_set1_pd (stage1.b0), b1_0 = _mm_set1_pd (stage1.b1), b2_0 = _mm_set1_pd (stage1.b2);
+            const __m128d a1_0 = _mm_set1_pd (stage1.a1), a2_0 = _mm_set1_pd (stage1.a2);
+            const __m128d b0_1 = _mm_set1_pd (stage2.b0), b1_1 = _mm_set1_pd (stage2.b1), b2_1 = _mm_set1_pd (stage2.b2);
+            const __m128d a1_1 = _mm_set1_pd (stage2.a1), a2_1 = _mm_set1_pd (stage2.a2);
+
+            __m128d acc = _mm_setzero_pd();
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const __m128d x = _mm_setr_pd ((double) left[i], (double) right[i]);
+                const __m128d y0 = _mm_add_pd (_mm_mul_pd (b0_0, x), z1_0);
+                z1_0 = _mm_add_pd (_mm_sub_pd (_mm_mul_pd (b1_0, x), _mm_mul_pd (a1_0, y0)), z2_0);
+                z2_0 = _mm_sub_pd (_mm_mul_pd (b2_0, x), _mm_mul_pd (a2_0, y0));
+
+                const __m128d y1 = _mm_add_pd (_mm_mul_pd (b0_1, y0), z1_1);
+                z1_1 = _mm_add_pd (_mm_sub_pd (_mm_mul_pd (b1_1, y0), _mm_mul_pd (a1_1, y1)), z2_1);
+                z2_1 = _mm_sub_pd (_mm_mul_pd (b2_1, y0), _mm_mul_pd (a2_1, y1));
+
+                acc = _mm_add_pd (acc, _mm_mul_pd (y1, y1));
+            }
+
+            alignas (16) double t[2];
+            _mm_store_pd (t, z1_0); state[0][0].z1 = t[0]; state[1][0].z1 = t[1];
+            _mm_store_pd (t, z2_0); state[0][0].z2 = t[0]; state[1][0].z2 = t[1];
+            _mm_store_pd (t, z1_1); state[0][1].z1 = t[0]; state[1][1].z1 = t[1];
+            _mm_store_pd (t, z2_1); state[0][1].z2 = t[0]; state[1][1].z2 = t[1];
+            _mm_store_pd (t, acc);
+            return t[0] + t[1];
+           #else
+            double sum = 0.0;
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const double yl = process (left[i], 0);
+                const double yr = process (right[i], 1);
+                sum += yl * yl + yr * yr;
+            }
+            return sum;
+           #endif
         }
 
     private:

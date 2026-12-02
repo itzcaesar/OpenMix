@@ -451,8 +451,7 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
             }
         }
 
-        dcBlocker.process (L, numSamples, 0);
-        dcBlocker.process (R, numSamples, 1);
+        dcBlocker.processStereo (L, R, numSamples);
     }
     else
     {
@@ -516,8 +515,12 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
         sidechainLevel.store (0.0f, std::memory_order_relaxed);
         rmsL.store (rmsMeterL.push (L, numSamples));
         rmsR.store (rmsMeterR.push (R, numSamples));
+        lastPreOutputSilent.store (true, std::memory_order_relaxed);
+        lastOutputSilent.store (true, std::memory_order_relaxed);
+        quiescentFlag.store (true, std::memory_order_relaxed);
         return;
     }
+    quiescentFlag.store (false, std::memory_order_relaxed);
     if (denoiseOn != denoiseWasOn || denoiseModel != denoiseWasModel)
     {
         denoiser.reset();
@@ -613,30 +616,34 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
     }
 
     fx.pushEqPreRta (L, R, numSamples);
-    if (fx.eqOn.load())
+    if (fx.eqOn.load (std::memory_order_relaxed))
     {
         fx.syncToEq (eq);
         eq.process (L, R, numSamples);
         fx.publishEqTelemetry (eq);
+        eqWasOn = true;
     }
-    else
+    else if (eqWasOn)
     {
         for (size_t b = 0; b < (size_t) omx::kEqBands; ++b)
             fx.eqDynAppliedDb[b].store (0.0f, std::memory_order_relaxed);
+        eqWasOn = false;
     }
     fx.pushEqRta (L, R, numSamples);
 
-    if (fx.compOn.load())
+    if (fx.compOn.load (std::memory_order_relaxed))
     {
         fx.syncToComp (comp);
         storeMin (fx.compGain, comp.process (L, R, numSamples));
         fx.publishCompTelemetry (comp);
         latency += std::clamp ((int) std::lround (std::clamp (comp.lookaheadMs, 0.0f, 10.0f) * 0.001 * sampleRate),
                                0, omx::Compressor::kMaxLookahead - 1);
+        compWasOn = true;
     }
-    else
+    else if (compWasOn)
     {
         for (auto& b : fx.compTtmBandDb) b.store (0.0f, std::memory_order_relaxed);
+        compWasOn = false;
     }
 
     if (fx.deessOn.load())
@@ -737,15 +744,21 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
             effDuckTarget = duckHoldDepth;
         }
 
-        const float atkMs = juce::jlimit (1.0f, 100.0f, fx.duckAttackMs.load());
-        const float relMs = juce::jlimit (20.0f, 1500.0f, fx.duckReleaseMs.load());
         const float envStart = duckEnvGain;
-        const float atkCoeff = std::exp (-1.0f / (0.001f * atkMs * (float) sampleRate));
-        const float relCoeff = std::exp (-1.0f / (0.001f * relMs * (float) sampleRate));
-        const float c = effDuckTarget < duckEnvGain ? atkCoeff : relCoeff;
-        // Closed-form exponential advance over numSamples
-        const float cBlock = std::pow (c, (float) numSamples);
-        duckEnvGain = cBlock * duckEnvGain + (1.0f - cBlock) * effDuckTarget;
+        if (! dOn && std::abs (duckEnvGain - 1.0f) < 1.0e-6f)
+        {
+            duckEnvGain = 1.0f;
+        }
+        else
+        {
+            const float atkMs = juce::jlimit (1.0f, 100.0f, fx.duckAttackMs.load (std::memory_order_relaxed));
+            const float relMs = juce::jlimit (20.0f, 1500.0f, fx.duckReleaseMs.load (std::memory_order_relaxed));
+            const float atkCoeff = std::exp (-1.0f / (0.001f * atkMs * (float) sampleRate));
+            const float relCoeff = std::exp (-1.0f / (0.001f * relMs * (float) sampleRate));
+            const float c = effDuckTarget < duckEnvGain ? atkCoeff : relCoeff;
+            const float cBlock = std::pow (c, (float) numSamples);
+            duckEnvGain = cBlock * duckEnvGain + (1.0f - cBlock) * effDuckTarget;
+        }
 
         duckGain.setTargetValue (automix.load() ? automixTarget.load (std::memory_order_relaxed) : 1.0f);
         const float amStart = duckGain.getCurrentValue();
@@ -765,8 +778,10 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
 
     // Level for other strips' ducking: taken before mute and fader on purpose
     // (muting the mic on the desk shouldn't stop it from ducking the music).
-    sidechainLevel.store (juce::jmax (out.getMagnitude (0, 0, numSamples), out.getMagnitude (1, 0, numSamples)),
-                          std::memory_order_relaxed);
+    const float preMagL = out.getMagnitude (0, 0, numSamples);
+    const float preMagR = out.getMagnitude (1, 0, numSamples);
+    const float prePeak = juce::jmax (preMagL, preMagR);
+    sidechainLevel.store (prePeak, std::memory_order_relaxed);
 
     if (preMuteOut != nullptr)
     {
@@ -775,8 +790,10 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
     }
 
     // 7. Mute (applies to pre- and post-fader sends), then the pre-fader tap, then the fader
-    muteGain.setTargetValue (mute.load() ? 0.0f : 1.0f);
-    if (muteGain.isSmoothing())
+    muteGain.setTargetValue (mute.load (std::memory_order_relaxed) ? 0.0f : 1.0f);
+    const bool muteSmoothing = muteGain.isSmoothing();
+    bool preSilent = (prePeak == 0.0f);
+    if (muteSmoothing)
     {
         const float start = muteGain.getCurrentValue();
         muteGain.skip (numSamples);
@@ -785,28 +802,46 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
     else if (muteGain.getCurrentValue() == 0.0f)
     {
         out.clear (0, numSamples);
+        preSilent = true;
     }
 
     preOut.copyFrom (0, 0, out, 0, 0, numSamples);
     preOut.copyFrom (1, 0, out, 1, 0, numSamples);
+    lastPreOutputSilent.store (preSilent, std::memory_order_relaxed);
 
-    faderGain.setTargetValue (dbToGain (faderDb.load()));
-    if (faderGain.isSmoothing())
+    faderGain.setTargetValue (dbToGain (faderDb.load (std::memory_order_relaxed)));
+    const bool faderSmoothing = faderGain.isSmoothing();
+    float pl = 0.0f, pr = 0.0f;
+    if (faderSmoothing)
     {
         const float start = faderGain.getCurrentValue();
         faderGain.skip (numSamples);
         out.applyGainRamp (0, numSamples, start, faderGain.getCurrentValue());
+        pl = preSilent ? 0.0f : out.getMagnitude (0, 0, numSamples);
+        pr = preSilent ? 0.0f : out.getMagnitude (1, 0, numSamples);
     }
-    else if (const float fg = faderGain.getCurrentValue(); fg != 1.0f)
+    else
     {
-        out.applyGain (0, numSamples, fg);
+        const float fg = faderGain.getCurrentValue();
+        if (fg == 0.0f)
+        {
+            if (! preSilent)
+                out.clear (0, numSamples);
+            pl = pr = 0.0f;
+        }
+        else
+        {
+            if (fg != 1.0f && ! preSilent)
+                out.applyGain (0, numSamples, fg);
+            pl = muteSmoothing ? out.getMagnitude (0, 0, numSamples) : (preSilent ? 0.0f : preMagL * fg);
+            pr = muteSmoothing ? out.getMagnitude (1, 0, numSamples) : (preSilent ? 0.0f : preMagR * fg);
+        }
     }
+    lastOutputSilent.store (pl == 0.0f && pr == 0.0f, std::memory_order_relaxed);
 
     // 8. Meters (post-fader; peak hold and decay are done by the UI)
-    const float pl = out.getMagnitude (0, 0, numSamples);
-    const float pr = out.getMagnitude (1, 0, numSamples);
-    if (pl > peakL.load()) peakL.store (pl);
-    if (pr > peakR.load()) peakR.store (pr);
-    rmsL.store (rmsMeterL.push (out.getReadPointer (0), numSamples));
-    rmsR.store (rmsMeterR.push (out.getReadPointer (1), numSamples));
+    if (pl > peakL.load (std::memory_order_relaxed)) peakL.store (pl, std::memory_order_relaxed);
+    if (pr > peakR.load (std::memory_order_relaxed)) peakR.store (pr, std::memory_order_relaxed);
+    rmsL.store (rmsMeterL.push (out.getReadPointer (0), numSamples), std::memory_order_relaxed);
+    rmsR.store (rmsMeterR.push (out.getReadPointer (1), numSamples), std::memory_order_relaxed);
 }

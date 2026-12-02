@@ -8,16 +8,27 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
+
+#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+ #define OMX_TP_SSE2 1
+ #include <emmintrin.h>
+#else
+ #define OMX_TP_SSE2 0
+#endif
 
 namespace omx
 {
-    // 4x polyphase interpolator for one channel. push() takes one sample and returns the largest
-    // absolute value of the 4 interpolated points it produces. Those points sit `delay` samples
-    // back, between x[n - delay] and x[n - delay + 1] (phase 0 is x[n - delay] itself).
+    // 4x polyphase interpolator for one or two channels.
+    // Stores a 16-sample mirrored ring (hist[pos] == hist[pos + 16]) and 13 aligned 4-lane
+    // phase coefficient vectors so SSE2 evaluates all 4 fractional phases simultaneously
+    // without ring-masking or scalar phase loops.
     class TruePeakDetector
     {
     public:
         static constexpr int taps = 49, phases = 4, delay = (taps - 1) / (2 * phases);   // 6 samples
+        static constexpr int numTapGroups = (taps + phases - 1) / phases;               // 13 groups (52 floats)
 
         TruePeakDetector()
         {
@@ -28,32 +39,119 @@ namespace omx
                 const double t = (k - (taps - 1) / 2.0) / phases;
                 const double sinc = t == 0.0 ? 1.0 : std::sin (pi * t) / (pi * t);
                 const double w = 0.42 - 0.5 * std::cos (2.0 * pi * k / (taps - 1)) + 0.08 * std::cos (4.0 * pi * k / (taps - 1));
-                coeffs[(size_t) k] = (float) (sinc * w);
+                const float c = (float) (sinc * w);
+                coeffs[(size_t) k] = c;
+                phaseCoeffs[(size_t) (k / phases)][(size_t) (k % phases)] = c;
             }
         }
 
-        void reset() noexcept { hist.fill (0.0f); pos = 0; }
+        void reset() noexcept
+        {
+            hist.fill (0.0f);
+            pos = histSize - 1;
+        }
 
         float push (float x) noexcept
         {
-            pos = (pos + 1) & histMask;
+            pos = (pos == 0) ? (histSize - 1) : (pos - 1);
             hist[(size_t) pos] = x;
+            hist[(size_t) (pos + histSize)] = x;
+
+           #if OMX_TP_SSE2
+            const float* h = hist.data() + pos;
+            // Note: j = 0 and j = 12 have zero Blackman window on phases (or only tiny tail);
+            // unroll all 13 tap groups into two independent SSE2 accumulators to hide mul/add latency.
+            __m128 acc0 = _mm_mul_ps (_mm_loadu_ps (phaseCoeffs[0]),  _mm_set1_ps (h[0]));
+            __m128 acc1 = _mm_mul_ps (_mm_loadu_ps (phaseCoeffs[1]),  _mm_set1_ps (h[1]));
+            acc0 = _mm_add_ps (acc0, _mm_mul_ps (_mm_loadu_ps (phaseCoeffs[2]),  _mm_set1_ps (h[2])));
+            acc1 = _mm_add_ps (acc1, _mm_mul_ps (_mm_loadu_ps (phaseCoeffs[3]),  _mm_set1_ps (h[3])));
+            acc0 = _mm_add_ps (acc0, _mm_mul_ps (_mm_loadu_ps (phaseCoeffs[4]),  _mm_set1_ps (h[4])));
+            acc1 = _mm_add_ps (acc1, _mm_mul_ps (_mm_loadu_ps (phaseCoeffs[5]),  _mm_set1_ps (h[5])));
+            acc0 = _mm_add_ps (acc0, _mm_mul_ps (_mm_loadu_ps (phaseCoeffs[6]),  _mm_set1_ps (h[6])));
+            acc1 = _mm_add_ps (acc1, _mm_mul_ps (_mm_loadu_ps (phaseCoeffs[7]),  _mm_set1_ps (h[7])));
+            acc0 = _mm_add_ps (acc0, _mm_mul_ps (_mm_loadu_ps (phaseCoeffs[8]),  _mm_set1_ps (h[8])));
+            acc1 = _mm_add_ps (acc1, _mm_mul_ps (_mm_loadu_ps (phaseCoeffs[9]),  _mm_set1_ps (h[9])));
+            acc0 = _mm_add_ps (acc0, _mm_mul_ps (_mm_loadu_ps (phaseCoeffs[10]), _mm_set1_ps (h[10])));
+            acc1 = _mm_add_ps (acc1, _mm_mul_ps (_mm_loadu_ps (phaseCoeffs[11]), _mm_set1_ps (h[11])));
+            acc0 = _mm_add_ps (acc0, _mm_mul_ps (_mm_loadu_ps (phaseCoeffs[12]), _mm_set1_ps (h[12])));
+
+            const __m128 signClear = _mm_castsi128_ps (_mm_set1_epi32 (0x7fffffff));
+            __m128 m = _mm_and_ps (_mm_add_ps (acc0, acc1), signClear);
+            m = _mm_max_ps (m, _mm_shuffle_ps (m, m, _MM_SHUFFLE (2, 3, 0, 1)));
+            m = _mm_max_ps (m, _mm_shuffle_ps (m, m, _MM_SHUFFLE (1, 0, 3, 2)));
+            return _mm_cvtss_f32 (m);
+           #else
+            const float* h = hist.data() + pos;
             float peak = 0.0f;
             for (int p = 0; p < phases; ++p)
             {
                 float y = 0.0f;
                 for (int j = 0, k = p; k < taps; ++j, k += phases)
-                    y += coeffs[(size_t) k] * hist[(size_t) ((pos - j) & histMask)];
+                    y += coeffs[(size_t) k] * h[j];
                 peak = std::max (peak, std::abs (y));
             }
             return peak;
+           #endif
+        }
+
+        // Joint stereo true-peak evaluation: shares coefficient loads across L and R.
+        static float pushStereo (TruePeakDetector& dl, TruePeakDetector& dr, float xl, float xr) noexcept
+        {
+           #if OMX_TP_SSE2
+            dl.pos = (dl.pos == 0) ? (histSize - 1) : (dl.pos - 1);
+            dr.pos = dl.pos;
+            dl.hist[(size_t) dl.pos] = xl; dl.hist[(size_t) (dl.pos + histSize)] = xl;
+            dr.hist[(size_t) dr.pos] = xr; dr.hist[(size_t) (dr.pos + histSize)] = xr;
+
+            const float* hl = dl.hist.data() + dl.pos;
+            const float* hr = dr.hist.data() + dr.pos;
+            const auto& pc = dl.phaseCoeffs;
+
+            const __m128 c0  = _mm_loadu_ps (pc[0]);
+            const __m128 c1  = _mm_loadu_ps (pc[1]);
+            __m128 al0 = _mm_mul_ps (c0, _mm_set1_ps (hl[0]));
+            __m128 ar0 = _mm_mul_ps (c0, _mm_set1_ps (hr[0]));
+            __m128 al1 = _mm_mul_ps (c1, _mm_set1_ps (hl[1]));
+            __m128 ar1 = _mm_mul_ps (c1, _mm_set1_ps (hr[1]));
+
+            #define OMX_TP_STEP_PAIR(J0, J1) \
+                { \
+                    const __m128 ca = _mm_loadu_ps (pc[J0]); \
+                    const __m128 cb = _mm_loadu_ps (pc[J1]); \
+                    al0 = _mm_add_ps (al0, _mm_mul_ps (ca, _mm_set1_ps (hl[J0]))); \
+                    ar0 = _mm_add_ps (ar0, _mm_mul_ps (ca, _mm_set1_ps (hr[J0]))); \
+                    al1 = _mm_add_ps (al1, _mm_mul_ps (cb, _mm_set1_ps (hl[J1]))); \
+                    ar1 = _mm_add_ps (ar1, _mm_mul_ps (cb, _mm_set1_ps (hr[J1]))); \
+                }
+            OMX_TP_STEP_PAIR (2, 3)
+            OMX_TP_STEP_PAIR (4, 5)
+            OMX_TP_STEP_PAIR (6, 7)
+            OMX_TP_STEP_PAIR (8, 9)
+            OMX_TP_STEP_PAIR (10, 11)
+            #undef OMX_TP_STEP_PAIR
+
+            const __m128 c12 = _mm_loadu_ps (pc[12]);
+            al0 = _mm_add_ps (al0, _mm_mul_ps (c12, _mm_set1_ps (hl[12])));
+            ar0 = _mm_add_ps (ar0, _mm_mul_ps (c12, _mm_set1_ps (hr[12])));
+
+            const __m128 signClear = _mm_castsi128_ps (_mm_set1_epi32 (0x7fffffff));
+            const __m128 ml = _mm_and_ps (_mm_add_ps (al0, al1), signClear);
+            const __m128 mr = _mm_and_ps (_mm_add_ps (ar0, ar1), signClear);
+            __m128 m = _mm_max_ps (ml, mr);
+            m = _mm_max_ps (m, _mm_shuffle_ps (m, m, _MM_SHUFFLE (2, 3, 0, 1)));
+            m = _mm_max_ps (m, _mm_shuffle_ps (m, m, _MM_SHUFFLE (1, 0, 3, 2)));
+            return _mm_cvtss_f32 (m);
+           #else
+            return std::max (dl.push (xl), dr.push (xr));
+           #endif
         }
 
     private:
-        static constexpr int histSize = 16, histMask = histSize - 1;
+        static constexpr int histSize = 16;
+        alignas (16) float phaseCoeffs[numTapGroups][phases] {};
         std::array<float, taps> coeffs {};
-        std::array<float, histSize> hist {};
-        int pos = 0;
+        std::array<float, histSize * 2> hist {};
+        int pos = histSize - 1;
     };
 
     // Highest true peak of a stereo signal since the last reset.
@@ -64,8 +162,10 @@ namespace omx
 
         void push (const float* left, const float* right, int numSamples) noexcept
         {
+            float mp = maxPeak;
             for (int i = 0; i < numSamples; ++i)
-                maxPeak = std::max ({ maxPeak, l.push (left[i]), r.push (right[i]) });
+                mp = std::max (mp, TruePeakDetector::pushStereo (l, r, left[i], right[i]));
+            maxPeak = mp;
         }
 
         float peak() const noexcept { return maxPeak; }
@@ -113,6 +213,7 @@ namespace omx
             for (auto& b : delayed) b.fill (0.0f);
             targets.fill (1.0f);
             pos = 0;
+            targetPos = 0;
             gain = 1.0f;
             slowGain = 1.0f;
             lastOutDb = -100.0f;
@@ -125,44 +226,55 @@ namespace omx
                 updateReleaseCoeff();
 
             const Style st = (Style) std::clamp (style, 0, (int) Style::Dynamic);
+            const bool dualStage = (st == Style::Modern || st == Style::Dynamic);
+            const float effFastRel = (st == Style::Modern) ? release : fastRelease;
+            const float rel = release, sRel = slowRelease;
+            float g = gain, sg = slowGain;
             float minGain = 1.0f;
             float maxOut = 0.0f;
+            int slot = pos;
+            int tSlot = targetPos;
 
             for (int i = 0; i < numSamples; ++i)
             {
-                const float l = std::isfinite (left[i]) ? left[i] : 0.0f;
-                const float r = std::isfinite (right[i]) ? right[i] : 0.0f;
-                const float peak = std::max (dl.push (l), dr.push (r));
+                std::uint32_t bl, br;
+                std::memcpy (&bl, left + i, 4);
+                std::memcpy (&br, right + i, 4);
+                const float l = ((bl & 0x7f800000u) != 0x7f800000u) ? left[i]  : 0.0f;
+                const float r = ((br & 0x7f800000u) != 0x7f800000u) ? right[i] : 0.0f;
+                const float peak = TruePeakDetector::pushStereo (dl, dr, l, r);
 
-                targets[(size_t) (pos % 3)] = peak > ceiling ? ceiling / peak : 1.0f;
-                const float target = std::min ({ targets[0], targets[1], targets[2] });
+                targets[(size_t) tSlot] = peak > ceiling ? ceiling / peak : 1.0f;
+                if (++tSlot == 3) tSlot = 0;
+                const float target = std::min (targets[0], std::min (targets[1], targets[2]));
 
-                // Style-adaptive dual/fast release envelope while never exceeding ceiling.
-                if (st == Style::Modern || st == Style::Dynamic)
+                if (dualStage)
                 {
-                    const float gSlow = target < slowGain ? target : target + (slowGain - target) * slowRelease;
-                    slowGain = gSlow;
-                    const float effRel = (st == Style::Modern) ? release : fastRelease;
-                    const float gFast = target < gain ? target : target + (gain - target) * effRel;
-                    gain = std::min (gFast, std::max (gSlow, target));
+                    sg = target < sg ? target : target + (sg - target) * sRel;
+                    const float gFast = target < g ? target : target + (g - target) * effFastRel;
+                    g = std::min (gFast, std::max (sg, target));
                 }
                 else
                 {
-                    gain = target < gain ? target : target + (gain - target) * release;
+                    g = target < g ? target : target + (g - target) * rel;
                 }
 
-                const int slot = pos % latency;
                 const float outL = delayed[0][(size_t) slot], outR = delayed[1][(size_t) slot];
                 delayed[0][(size_t) slot] = l;
                 delayed[1][(size_t) slot] = r;
-                const float fl = std::clamp (outL * gain, -ceiling, ceiling);
-                const float fr = std::clamp (outR * gain, -ceiling, ceiling);
+                if (++slot == latency) slot = 0;
+
+                const float fl = std::clamp (outL * g, -ceiling, ceiling);
+                const float fr = std::clamp (outR * g, -ceiling, ceiling);
                 left[i]  = fl;
                 right[i] = fr;
-                maxOut = std::max ({ maxOut, std::abs (fl), std::abs (fr) });
-                minGain = std::min (minGain, gain);
-                pos = (pos + 1) % (3 * latency);
+                maxOut   = std::max (maxOut, std::max (std::abs (fl), std::abs (fr)));
+                minGain  = std::min (minGain, g);
             }
+            pos = slot;
+            targetPos = tSlot;
+            gain = g;
+            slowGain = sg;
             lastOutDb = maxOut > 1.0e-5f ? (20.0f * std::log10 (maxOut)) : -100.0f;
             return minGain;
         }
@@ -186,6 +298,7 @@ namespace omx
         std::array<std::array<float, latency>, 2> delayed {};
         std::array<float, 3> targets { 1.0f, 1.0f, 1.0f };
         int pos = 0;
+        int targetPos = 0;
         double sr = 48000.0;
         float currentReleaseSec = 0.15f;
         int configuredStyle = -1;

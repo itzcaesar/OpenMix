@@ -319,12 +319,35 @@ void Soundboard::prepare (double sampleRate)
     atomicRate.store (sampleRate, std::memory_order_release);
 }
 
+bool Soundboard::hasActivePads() const noexcept
+{
+    if (gain.isSmoothing())
+        return true;
+    for (const auto& pad : pads)
+        if (pad.playing || pad.command.load (std::memory_order_relaxed) != 0
+            || pad.clipEpoch.load (std::memory_order_relaxed) != pad.audioSeenEpoch)
+            return true;
+    return false;
+}
+
+bool Soundboard::hasActivePreview() const noexcept
+{
+    return previewGain.isSmoothing()
+        || previewPad.playing
+        || previewPad.command.load (std::memory_order_relaxed) != 0
+        || previewPad.clipEpoch.load (std::memory_order_relaxed) != previewPad.audioSeenEpoch;
+}
+
 bool Soundboard::renderPad (Pad& pad, float* left, float* right, int numSamples) noexcept
 {
+    // Lock-free read-only fast exit when pad is completely idle (avoids LOCK XCHG + floor/ceil on 33 pads/block).
+    const uint32_t curEpoch = pad.clipEpoch.load (std::memory_order_acquire);
+    if (! pad.playing && curEpoch == pad.audioSeenEpoch && pad.command.load (std::memory_order_relaxed) == 0)
+        return false;
+
     const double curRate = std::max (8000.0, atomicRate.load (std::memory_order_relaxed));
     const int stopFadeSamples = juce::jmax (1, (int) (curRate * 0.005));   // 5 ms anti-click stop fade
 
-    const uint32_t curEpoch = pad.clipEpoch.load (std::memory_order_acquire);
     if (curEpoch != pad.audioSeenEpoch)
     {
         pad.audioSeenEpoch = curEpoch;
@@ -459,15 +482,27 @@ bool Soundboard::render (float* left, float* right, int numSamples) noexcept
     for (auto& pad : pads)
         any = renderPad (pad, left, right, numSamples) || any;
 
-    gain.setTargetValue (juce::Decibels::decibelsToGain (volumeDb.load(), -60.0f));
-    if (! any && ! gain.isSmoothing())
-        return false;
-
-    for (int i = 0; i < numSamples; ++i)
+    if (! any)
     {
-        const float g = gain.getNextValue();
-        left[i] *= g;
-        right[i] *= g;
+        gain.setTargetValue (juce::Decibels::decibelsToGain (volumeDb.load (std::memory_order_relaxed), -60.0f));
+        gain.skip (numSamples);
+        return false;
+    }
+
+    gain.setTargetValue (juce::Decibels::decibelsToGain (volumeDb.load (std::memory_order_relaxed), -60.0f));
+    if (gain.isSmoothing())
+    {
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float g = gain.getNextValue();
+            left[i] *= g;
+            right[i] *= g;
+        }
+    }
+    else if (const float g = gain.getCurrentValue(); g != 1.0f)
+    {
+        juce::FloatVectorOperations::multiply (left, g, numSamples);
+        juce::FloatVectorOperations::multiply (right, g, numSamples);
     }
 
     const auto rangeL = juce::FloatVectorOperations::findMinAndMax (left, numSamples);
@@ -484,15 +519,27 @@ bool Soundboard::render (float* left, float* right, int numSamples) noexcept
 bool Soundboard::renderPreview (float* left, float* right, int numSamples) noexcept
 {
     const bool any = renderPad (previewPad, left, right, numSamples);
-    previewGain.setTargetValue (juce::Decibels::decibelsToGain (volumeDb.load(), -60.0f));
-    if (! any && ! previewGain.isSmoothing())
-        return false;
-
-    for (int i = 0; i < numSamples; ++i)
+    if (! any)
     {
-        const float g = previewGain.getNextValue();
-        left[i] *= g;
-        right[i] *= g;
+        previewGain.setTargetValue (juce::Decibels::decibelsToGain (volumeDb.load (std::memory_order_relaxed), -60.0f));
+        previewGain.skip (numSamples);
+        return false;
     }
-    return any;
+
+    previewGain.setTargetValue (juce::Decibels::decibelsToGain (volumeDb.load (std::memory_order_relaxed), -60.0f));
+    if (previewGain.isSmoothing())
+    {
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float g = previewGain.getNextValue();
+            left[i] *= g;
+            right[i] *= g;
+        }
+    }
+    else if (const float g = previewGain.getCurrentValue(); g != 1.0f)
+    {
+        juce::FloatVectorOperations::multiply (left, g, numSamples);
+        juce::FloatVectorOperations::multiply (right, g, numSamples);
+    }
+    return true;
 }

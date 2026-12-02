@@ -22,14 +22,36 @@
 
 namespace omx
 {
-    inline float blockRms (const float* x, int numSamples) noexcept
+    inline double blockMeanSquare (const float* x, int numSamples) noexcept
     {
         if (x == nullptr || numSamples <= 0)
-            return 0.0f;
+            return 0.0;
+
+        int i = 0;
         double sum = 0.0;
-        for (int i = 0; i < numSamples; ++i)
+       #if OMX_LOUDNESS_SSE2
+        __m128d acc0 = _mm_setzero_pd();
+        __m128d acc1 = _mm_setzero_pd();
+        for (; i + 4 <= numSamples; i += 4)
+        {
+            const __m128 vf = _mm_loadu_ps (x + i);
+            const __m128d d0 = _mm_cvtps_pd (vf);
+            const __m128d d1 = _mm_cvtps_pd (_mm_movehl_ps (vf, vf));
+            acc0 = _mm_add_pd (acc0, _mm_mul_pd (d0, d0));
+            acc1 = _mm_add_pd (acc1, _mm_mul_pd (d1, d1));
+        }
+        alignas (16) double tmp[2];
+        _mm_store_pd (tmp, _mm_add_pd (acc0, acc1));
+        sum = tmp[0] + tmp[1];
+       #endif
+        for (; i < numSamples; ++i)
             sum += (double) x[i] * (double) x[i];
-        return (float) std::sqrt (sum / numSamples);
+        return sum / (double) numSamples;
+    }
+
+    inline float blockRms (const float* x, int numSamples) noexcept
+    {
+        return (float) std::sqrt (blockMeanSquare (x, numSamples));
     }
 
     // Smoothed RMS level for one channel. Audio thread only.
@@ -40,15 +62,22 @@ namespace omx
         {
             fs = sampleRate > 0.0 ? sampleRate : 48000.0;
             levelSq = 0.0;
+            lastN = -1;
         }
 
         // Returns the smoothed RMS level (linear, 0..1) after this block.
         float push (const float* x, int numSamples) noexcept
         {
-            const double blockMs = 1000.0 * numSamples / fs;
-            const double alpha = 1.0 - std::exp (-blockMs / 300.0);   // ~300 ms time constant
-            const float rms = blockRms (x, numSamples);
-            levelSq = levelSq + alpha * ((double) rms * rms - levelSq);
+            if (numSamples <= 0)
+                return level();
+            if (numSamples != lastN)
+            {
+                lastN = numSamples;
+                const double blockMs = 1000.0 * numSamples / fs;
+                cachedAlpha = 1.0 - std::exp (-blockMs / 300.0);   // ~300 ms time constant
+            }
+            const double ms = blockMeanSquare (x, numSamples);
+            levelSq = levelSq + cachedAlpha * (ms - levelSq);
             return (float) std::sqrt (std::max (0.0, levelSq));
         }
 
@@ -58,6 +87,8 @@ namespace omx
     private:
         double fs = 48000.0;
         double levelSq = 0.0;
+        double cachedAlpha = 0.01;
+        int lastN = -1;
     };
 
     // Slow gain that pulls a stereo signal towards a target loudness. Audio thread only.
@@ -105,13 +136,7 @@ namespace omx
             }
             wasActive = active;
 
-            double sum = 0.0;
-            for (int i = 0; i < numSamples; ++i)
-            {
-                const double l = kWeighting.process (left[i], 0);
-                const double r = kWeighting.process (right[i], 1);
-                sum += l * l + r * r;   // channels are summed, as in BS.1770
-            }
+            const double sum = kWeighting.processBlockSumSq (left, right, numSamples);
 
             // Only blocks with real signal (above -60 LUFS) count, like BS.1770's absolute
             // gate: pauses and silence neither lower the reading nor push the gain up.
