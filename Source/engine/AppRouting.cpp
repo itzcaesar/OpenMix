@@ -80,8 +80,13 @@ namespace
         return buf;
     }
 
-    bool setOnThisThread (uint32_t pid, const std::wstring& deviceId, std::string& error)
+    bool setBatchOnThisThread (const std::vector<uint32_t>& pids, const std::wstring& deviceId,
+                               std::vector<uint32_t>& appliedPids, std::string& error)
     {
+        appliedPids.clear();
+        if (pids.empty())
+            return true;
+
         static constexpr wchar_t className[] = L"Windows.Media.Internal.AudioPolicyConfig";
         HSTRING cls = nullptr;
         HRESULT hr = WindowsCreateString (className, (UINT32) (std::size (className) - 1), &cls);
@@ -118,19 +123,32 @@ namespace
             }
         }
 
-        for (const auto role : { eConsole, eMultimedia })
+        HRESULT firstFailure = S_OK;
+        for (const uint32_t pid : pids)
         {
-            hr = factory->SetPersistedDefaultAudioEndpoint ((UINT32) pid, eRender, role, device);
-            if (FAILED (hr))
-                break;
+            if (pid == 0 || ! isProcessAlive (pid))
+                continue;
+
+            HRESULT pidHr = S_OK;
+            for (const auto role : { eConsole, eMultimedia, eCommunications })
+            {
+                const HRESULT rHr = factory->SetPersistedDefaultAudioEndpoint ((UINT32) pid, eRender, role, device);
+                if (FAILED (rHr) && SUCCEEDED (pidHr))
+                    pidHr = rHr;
+            }
+
+            if (SUCCEEDED (pidHr))
+                appliedPids.push_back (pid);
+            else if (SUCCEEDED (firstFailure))
+                firstFailure = pidHr;
         }
 
         if (device != nullptr)
             WindowsDeleteString (device);
 
-        if (FAILED (hr))
+        if (appliedPids.empty() && FAILED (firstFailure))
         {
-            error = hrText ("Setting the app's output device", hr);
+            error = hrText ("Setting the app's output device", firstFailure);
             return false;
         }
         return true;
@@ -181,7 +199,8 @@ std::vector<RenderDevice> listRenderDevices()
     return result;
 }
 
-bool setAppOutputDevice (uint32_t pid, const std::wstring& deviceId, std::string& error)
+bool setAppOutputDevices (const std::vector<uint32_t>& pids, const std::wstring& deviceId,
+                          std::vector<uint32_t>& appliedPids, std::string& error)
 {
     // Run on a fresh thread with its own Windows Runtime apartment, so the caller's (UI thread)
     // COM state doesn't matter.
@@ -189,10 +208,16 @@ bool setAppOutputDevice (uint32_t pid, const std::wstring& deviceId, std::string
     std::thread worker ([&]
     {
         const HRESULT init = RoInitialize (RO_INIT_MULTITHREADED);
-        ok = setOnThisThread (pid, deviceId, error);
+        ok = setBatchOnThisThread (pids, deviceId, appliedPids, error);
         if (SUCCEEDED (init))
             RoUninitialize();
     });
     worker.join();
     return ok;
+}
+
+bool setAppOutputDevice (uint32_t pid, const std::wstring& deviceId, std::string& error)
+{
+    std::vector<uint32_t> applied;
+    return setAppOutputDevices ({ pid }, deviceId, applied, error);
 }

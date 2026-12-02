@@ -691,6 +691,18 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
     autoRestartBox.onChange = [this] { AppSettings::get().setAutoRestart (autoRestartBox.getSelectedId() - 1); };
     content.addChildComponent (autoRestartBox);
 
+    lowLatencyExtToggle.setToggleState (s.lowLatencyExternalIo(), juce::dontSendNotification);
+    lowLatencyExtToggle.setTooltip ("Uses Windows 10/11 IAudioClient3 low-latency periods (with automatic shared WASAPI fallback) and a ~4-5 ms ClockBridge target on wireless 2.4 GHz / USB mics, extra bus outputs, and app/desktop capture.");
+    lowLatencyExtToggle.onClick = [this]
+    {
+        const bool on = lowLatencyExtToggle.getToggleState();
+        AppSettings::get().setLowLatencyExternalIo (on);
+        engine.setLowLatencyExternalIo (on);
+        updateAudioSummary();
+    };
+    makeClickable (lowLatencyExtToggle);
+    content.addChildComponent (lowLatencyExtToggle);
+
     recordWhatBox.addItem ("Every active bus (one stem each)", 1);
     recordWhatBox.addItem ("Every active strip (one stem each)", 2);
     recordWhatBox.addItem ("All active buses and strips", 3);
@@ -1194,7 +1206,7 @@ void SettingsPanel::updateVisibilityForTab()
             break;
 
         case Tab::Audio:
-            showAll ({ &audioSettingsBtn, &restartEngineBtn, &autoRestartBox,
+            showAll ({ &audioSettingsBtn, &restartEngineBtn, &autoRestartBox, &lowLatencyExtToggle,
                        &registerAsioBtn, &unregisterAsioBtn,
                        &recordWhatBox, &recordFormatBox, &recordBitDepthBox,
                        &recordingsFolderBox, &browseRecFolderBtn, &resetRecFolderBtn, &openRecFolderBtn,
@@ -1259,8 +1271,9 @@ void SettingsPanel::updateAudioSummary()
         audioDeviceTitle = dev->getTypeName() + juce::String::fromUTF8 ("  \xc2\xb7  ") + dev->getName();
         const double sr = dev->getCurrentSampleRate();
         const int bs = dev->getCurrentBufferSizeSamples();
+        const int reportedLatSamples = dev->getInputLatencyInSamples() + dev->getOutputLatencyInSamples();
         const double latMs = sr > 0.0
-            ? 1000.0 * (bs + dev->getInputLatencyInSamples() + dev->getOutputLatencyInSamples()) / sr
+            ? 1000.0 * (reportedLatSamples > 0 ? reportedLatSamples : bs) / sr
             : 0.0;
         const int xruns = juce::jmax (0, dev->getXRunCount()) + engine.getLinkDropouts();
         audioDeviceSpecs = juce::String (sr / 1000.0, 1) + " kHz   |   "
@@ -1860,8 +1873,10 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                 CardBuilder c (*this, applyBounds, y, "Audio Engine & Device Recovery", innerX, innerW);
                 auto statusRect = c.take (54, 10);
                 auto btnRow = c.take (kRowH, 10);
-                placeRightControl (c.take (36), "Auto-restart audio engine", "Automatically reopen audio if a USB interface resets or reconnects.",
+                placeRightControl (c.take (36, 10), "Auto-restart audio engine", "Automatically reopen audio if a USB interface resets or reconnects.",
                                    autoRestartBox, 260);
+                auto llRow = c.take (26, 2);
+                auto llNote = c.take (32);
                 if (applyBounds)
                 {
                     audioStatusBox = statusRect;
@@ -1869,6 +1884,9 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                     audioSettingsBtn.setBounds (btnRow.removeFromLeft (bw));
                     btnRow.removeFromLeft (8);
                     restartEngineBtn.setBounds (btnRow);
+                    lowLatencyExtToggle.setBounds (llRow);
+                    notes.push_back ({ llNote.withTrimmedLeft (28),
+                                       "Shaves ~12-18 ms off 2.4 GHz wireless/USB strip mics, extra bus outputs, and app/desktop capture (falls back automatically on Bluetooth or legacy drivers)." });
                 }
                 c.finish();
             }

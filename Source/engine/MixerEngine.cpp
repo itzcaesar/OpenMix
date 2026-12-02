@@ -220,6 +220,24 @@ void MixerEngine::setPluginSandboxEnabled (bool enabled)
         b.inserts.setSandboxEnabled (enabled);
 }
 
+void MixerEngine::setLowLatencyExternalIo (bool enabled)
+{
+    const bool prev = lowLatencyExternal.exchange (enabled, std::memory_order_relaxed);
+    if (prev == enabled)
+        return;
+
+    bool anyOpen = false;
+    for (auto& s : strips)
+        if (s->getExternalSource() != nullptr)
+            anyOpen = true;
+    for (auto& b : buses)
+        if (b.sink != nullptr)
+            anyOpen = true;
+
+    if (anyOpen)
+        reopenExternalDevices();
+}
+
 void MixerEngine::start (const juce::XmlElement* savedDeviceState)
 {
     juce::String error;
@@ -288,6 +306,13 @@ juce::AudioIODeviceType* MixerEngine::getWindowsAudioType()
     return windowsType.get();
 }
 
+juce::AudioIODeviceType* MixerEngine::getWindowsLowLatencyAudioType()
+{
+    if (windowsLowLatType == nullptr)
+        windowsLowLatType.reset (juce::AudioIODeviceType::createAudioIODeviceType_WASAPI (juce::WASAPIDeviceMode::sharedLowLatency));
+    return windowsLowLatType.get();
+}
+
 juce::StringArray MixerEngine::getWindowsInputNames()
 {
     if (auto* type = getWindowsAudioType())
@@ -345,7 +370,11 @@ bool MixerEngine::setStripSourceDevice (int s, const juce::String& name, juce::S
     }
 
     type->scanForDevices();
-    auto source = DeviceInputSource::open (*type, name, getSampleRate(), error);
+    const bool lowLat = lowLatencyExternal.load (std::memory_order_relaxed);
+    auto* llType = lowLat ? getWindowsLowLatencyAudioType() : nullptr;
+    if (llType != nullptr)
+        llType->scanForDevices();
+    auto source = DeviceInputSource::open (llType, *type, name, getSampleRate(), lowLat, error);
     strip.setExternalSource (std::move (source));
     return strip.getExternalSource() != nullptr;
 }
@@ -358,9 +387,23 @@ bool MixerEngine::setStripSourceApp (int s, const juce::String& exeName, juce::S
         undoAppRedirect (s);
         strip.appOutputDeviceId.clear();
         strip.appOutputDeviceName.clear();
+        strip.appOutputAutoAssigned = false;
     }
     strip.sourceAppExe = exeName;
     strip.sourceType.store ((int) SourceType::App);
+
+    // Auto-isolate onto a free, uncaptured virtual cable if one is available so the strip's
+    // fader, mute, and processing control what the user hears immediately.
+    if (strip.appOutputDeviceId.isEmpty())
+    {
+        juce::String autoId, autoName;
+        if (findUnusedVirtualCableForAppIsolation (s, autoId, autoName))
+        {
+            strip.appOutputDeviceId = autoId;
+            strip.appOutputDeviceName = autoName;
+            strip.appOutputAutoAssigned = true;
+        }
+    }
 
     const auto pid = findAudioAppByExe (exeName.toWideCharPointer());
     if (pid == 0)
@@ -370,14 +413,36 @@ bool MixerEngine::setStripSourceApp (int s, const juce::String& exeName, juce::S
         return true;
     }
 
-    auto source = AppLoopbackSource::open (pid, error);
+    const bool lowLat = lowLatencyExternal.load (std::memory_order_relaxed);
+    auto source = AppLoopbackSource::open (pid, lowLat, error);
     strip.setExternalSource (std::move (source));
 
     if (strip.getExternalSource() != nullptr && strip.appOutputDeviceId.isNotEmpty())
     {
         juce::String routeError;
-        setStripAppOutput (s, strip.appOutputDeviceId, strip.appOutputDeviceName, routeError);
+        const bool wasAuto = strip.appOutputAutoAssigned;
+        if (! setStripAppOutput (s, strip.appOutputDeviceId, strip.appOutputDeviceName, routeError) && wasAuto)
+        {
+            strip.appOutputDeviceId.clear();
+            strip.appOutputDeviceName.clear();
+            strip.appOutputAutoAssigned = false;
+        }
+        else
+        {
+            strip.appOutputAutoAssigned = wasAuto;
+        }
     }
+    return strip.getExternalSource() != nullptr;
+}
+
+bool MixerEngine::setStripSourceDesktop (int s, juce::String& error)
+{
+    auto& strip = getStrip (s);
+    undoAppRedirect (s);
+    strip.sourceType.store ((int) SourceType::Desktop);
+
+    const bool lowLat = lowLatencyExternal.load (std::memory_order_relaxed);
+    strip.setExternalSource (DesktopLoopbackSource::open (lowLat, error));
     return strip.getExternalSource() != nullptr;
 }
 
@@ -389,7 +454,8 @@ bool MixerEngine::setStripSourceLoopback (int s, const juce::String& endpointId,
     strip.loopbackName = name;
     strip.sourceType.store ((int) SourceType::Loopback);
 
-    strip.setExternalSource (DeviceLoopbackSource::open (endpointId, error));
+    const bool lowLat = lowLatencyExternal.load (std::memory_order_relaxed);
+    strip.setExternalSource (DeviceLoopbackSource::open (endpointId, lowLat, error));
     return strip.getExternalSource() != nullptr;
 }
 
@@ -404,15 +470,77 @@ juce::StringArray MixerEngine::getOwnOutputDeviceNames() const
     return names;
 }
 
+bool MixerEngine::isRenderDeviceCapturedOnOtherStrip (int forStrip, const juce::String& deviceId, const juce::String& deviceName) const
+{
+    const auto pairedInput = deviceName.containsIgnoreCase ("Input")
+        ? deviceName.replaceFirstOccurrenceOf ("Input", "Output", true)
+        : deviceName;
+
+    for (int i = 0; i < kNumStrips; ++i)
+    {
+        if (i == forStrip || ! strips[(size_t) i]->active.load())
+            continue;
+        const auto& other = *strips[(size_t) i];
+        const auto st = (SourceType) other.sourceType.load();
+        if (st == SourceType::Loopback
+            && ((deviceId.isNotEmpty() && other.loopbackId == deviceId)
+                || (deviceName.isNotEmpty() && other.loopbackName.equalsIgnoreCase (deviceName))))
+            return true;
+        if (st == SourceType::Device && deviceName.isNotEmpty()
+            && (other.sourceDeviceName.equalsIgnoreCase (deviceName)
+                || other.sourceDeviceName.equalsIgnoreCase (pairedInput)))
+            return true;
+    }
+    return false;
+}
+
+bool MixerEngine::findUnusedVirtualCableForAppIsolation (int forStrip, juce::String& deviceId, juce::String& deviceName) const
+{
+    const auto own = getOwnOutputDeviceNames();
+    for (const auto& d : listRenderDevices())
+    {
+        const juce::String id (d.id.c_str()), name (d.name.c_str());
+        if (! isVirtualCableDeviceName (name))
+            continue;
+        if (own.contains (name))
+            continue;
+        if (isRenderDeviceCapturedOnOtherStrip (forStrip, id, name))
+            continue;
+        deviceId = id;
+        deviceName = name;
+        return true;
+    }
+    return false;
+}
+
+bool MixerEngine::isStripAppUnisolatedOnHardware (int s) const noexcept
+{
+    if (! juce::isPositiveAndBelow (s, kNumStrips))
+        return false;
+    const auto& strip = *strips[(size_t) s];
+    if (! strip.active.load() || (SourceType) strip.sourceType.load() != SourceType::App)
+        return false;
+    if (strip.appOutputDeviceId.isNotEmpty())
+        return false;
+
+    for (int b = 0; b < kNumBuses; ++b)
+    {
+        const auto& bus = buses[(size_t) b];
+        if (! bus.active.load() || ! strip.busOn[b].load())
+            continue;
+        const auto tgt = (BusTarget) bus.target.load();
+        if (tgt == BusTarget::MainPair || tgt == BusTarget::Device)
+            return true;
+    }
+    return false;
+}
+
 bool MixerEngine::setStripAppOutput (int s, const juce::String& deviceId, const juce::String& deviceName, juce::String& error)
 {
     auto& strip = getStrip (s);
     strip.appOutputDeviceId = deviceId;
     strip.appOutputDeviceName = deviceName;
-
-    auto* app = dynamic_cast<AppLoopbackSource*> (strip.getExternalSource());
-    if (app == nullptr)
-        return true;   // applied when the app is captured next
+    strip.appOutputAutoAssigned = false;
 
     if (deviceId.isEmpty())
     {
@@ -420,28 +548,46 @@ bool MixerEngine::setStripAppOutput (int s, const juce::String& deviceId, const 
         return true;
     }
 
+    auto pids = findAllPidsForExe (strip.sourceAppExe.toWideCharPointer());
+    if (auto* app = dynamic_cast<AppLoopbackSource*> (strip.getExternalSource()))
+        if (app->getPid() != 0 && std::find (pids.begin(), pids.end(), app->getPid()) == pids.end())
+            pids.push_back (app->getPid());
+
+    if (pids.empty())
+        return true;   // applied when the app starts
+
+    std::vector<uint32_t> applied;
     std::string err;
-    if (! setAppOutputDevice (app->getPid(), deviceId.toWideCharPointer(), err))
+    if (! setAppOutputDevices (pids, deviceId.toWideCharPointer(), applied, err))
     {
         error = juce::String (err);
         return false;
     }
-    strip.redirectedPid = app->getPid();
+
+    for (uint32_t pid : applied)
+        if (std::find (strip.redirectedPids.begin(), strip.redirectedPids.end(), pid) == strip.redirectedPids.end())
+            strip.redirectedPids.push_back (pid);
     return true;
 }
 
 void MixerEngine::undoAppRedirect (int s)
 {
     auto& strip = getStrip (s);
-    if (strip.redirectedPid == 0)
+    if (strip.redirectedPids.empty())
         return;
 
-    if (isProcessAlive (strip.redirectedPid))
+    std::vector<uint32_t> alive;
+    for (uint32_t pid : strip.redirectedPids)
+        if (pid != 0 && isProcessAlive (pid))
+            alive.push_back (pid);
+
+    if (! alive.empty())
     {
+        std::vector<uint32_t> restored;
         std::string err;
-        setAppOutputDevice (strip.redirectedPid, L"", err);   // back to the Windows default
+        setAppOutputDevices (alive, L"", restored, err);   // back to the Windows default
     }
-    strip.redirectedPid = 0;
+    strip.redirectedPids.clear();
 }
 
 void MixerEngine::undoAllAppRedirects()
@@ -856,9 +1002,51 @@ void MixerEngine::maintainSources()
                 if (s.sourceAppExe.isEmpty())
                     break;
 
+                // If OpenMix auto-assigned an isolation virtual cable that the user has now
+                // connected to a bus or another strip, vacate it so the app doesn't bleed there.
+                if (s.appOutputAutoAssigned && s.appOutputDeviceId.isNotEmpty())
+                {
+                    const auto own = getOwnOutputDeviceNames();
+                    if (own.contains (s.appOutputDeviceName)
+                        || isRenderDeviceCapturedOnOtherStrip (i, s.appOutputDeviceId, s.appOutputDeviceName))
+                    {
+                        juce::String newId, newName, routeErr;
+                        if (findUnusedVirtualCableForAppIsolation (i, newId, newName)
+                            && setStripAppOutput (i, newId, newName, routeErr))
+                        {
+                            s.appOutputAutoAssigned = true;
+                        }
+                        else
+                        {
+                            undoAppRedirect (i);
+                            s.appOutputDeviceId.clear();
+                            s.appOutputDeviceName.clear();
+                            s.appOutputAutoAssigned = false;
+                        }
+                    }
+                }
+
                 auto* app = dynamic_cast<AppLoopbackSource*> (current);
                 if (app != nullptr && app->isHealthy() && isProcessAlive (app->getPid()))
+                {
+                    // Catch newly spawned audio-utility subprocesses (e.g. browser tabs / Discord voice).
+                    if (s.appOutputDeviceId.isNotEmpty())
+                    {
+                        std::vector<uint32_t> missing;
+                        for (uint32_t pid : findAllPidsForExe (s.sourceAppExe.toWideCharPointer()))
+                            if (std::find (s.redirectedPids.begin(), s.redirectedPids.end(), pid) == s.redirectedPids.end())
+                                missing.push_back (pid);
+                        if (! missing.empty())
+                        {
+                            std::vector<uint32_t> applied;
+                            std::string err;
+                            if (setAppOutputDevices (missing, s.appOutputDeviceId.toWideCharPointer(), applied, err))
+                                for (uint32_t pid : applied)
+                                    s.redirectedPids.push_back (pid);
+                        }
+                    }
                     break;
+                }
 
                 if (current != nullptr)
                     s.setExternalSource (nullptr);   // app exited or stream died
@@ -866,11 +1054,26 @@ void MixerEngine::maintainSources()
                 if (const auto pid = findAudioAppByExe (s.sourceAppExe.toWideCharPointer()); pid != 0)
                 {
                     juce::String error;
-                    s.redirectedPid = 0;   // the old process is gone
-                    s.setExternalSource (AppLoopbackSource::open (pid, error));
+                    s.redirectedPids.clear();   // the old process is gone
+                    s.setExternalSource (AppLoopbackSource::open (pid, lowLatencyExternal.load (std::memory_order_relaxed), error));
                     if (s.getExternalSource() != nullptr && s.appOutputDeviceId.isNotEmpty())
+                    {
+                        const bool wasAuto = s.appOutputAutoAssigned;
                         setStripAppOutput (i, s.appOutputDeviceId, s.appOutputDeviceName, error);
+                        s.appOutputAutoAssigned = wasAuto;
+                    }
                 }
+                break;
+            }
+
+            case SourceType::Desktop:
+            {
+                if (current != nullptr && current->isHealthy())
+                    break;
+                if (current != nullptr)
+                    s.setExternalSource (nullptr);
+                juce::String error;
+                setStripSourceDesktop (i, error);
                 break;
             }
 
@@ -992,7 +1195,11 @@ bool MixerEngine::setBusDevice (int b, const juce::String& name, juce::String& e
     }
 
     type->scanForDevices();
-    auto sink = DeviceOutputSink::open (*type, name, getSampleRate(), error);
+    const bool lowLat = lowLatencyExternal.load (std::memory_order_relaxed);
+    auto* llType = lowLat ? getWindowsLowLatencyAudioType() : nullptr;
+    if (llType != nullptr)
+        llType->scanForDevices();
+    auto sink = DeviceOutputSink::open (llType, *type, name, getSampleRate(), lowLat, error);
     if (sink == nullptr)
         return false;
 
@@ -1075,11 +1282,26 @@ bool MixerEngine::mainDeviceHasSplitClocks() const
 //==============================================================================
 // Audio
 
+void MixerEngine::prepareOffline (double sr, int maxBlockSize)
+{
+    currentSampleRate.store (sr > 0.0 ? sr : 48000.0);
+    maxBlock = juce::jmax (32, maxBlockSize);
+    maxBlockSizeAtomic.store (maxBlock, std::memory_order_relaxed);
+    audioDeviceAboutToStart (nullptr);
+}
+
+void MixerEngine::processOfflineBlock (const float* const* inputs, int numInputs,
+                                       float* const* outputs, int numOutputs, int numSamples)
+{
+    const juce::AudioIODeviceCallbackContext ctx {};
+    audioDeviceIOCallbackWithContext (inputs, numInputs, outputs, numOutputs, numSamples, ctx);
+}
+
 void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
 {
-    const double sr = device->getCurrentSampleRate();
+    const double sr = device != nullptr ? device->getCurrentSampleRate() : currentSampleRate.load();
     currentSampleRate.store (sr);
-    maxBlock = juce::jmax (32, device->getCurrentBufferSizeSamples());
+    maxBlock = juce::jmax (32, device != nullptr ? device->getCurrentBufferSizeSamples() : maxBlock);
     maxBlockSizeAtomic.store (maxBlock, std::memory_order_relaxed);
     driverBridge.open (sr, maxBlock);
 
@@ -1198,6 +1420,7 @@ void MixerEngine::processStripTask (int s, const float* const* inputs, int numIn
         case SourceType::Device:
         case SourceType::App:
         case SourceType::Loopback:
+        case SourceType::Desktop:
         {
             auto& srcBuf = sourceBuffers[(size_t) s];
             auto* l = srcBuf.getWritePointer (0);
@@ -1398,20 +1621,77 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
     const double sr = currentSampleRate.load();
     busBuffer.clear (0, n);
 
-    // Plugin delay compensation: every strip is delayed to match the slowest one, so strips
-    // that meet on a bus stay in time (e.g. a mic with a lookahead denoiser + its own echo).
-    int maxLatency = 0;
+    const int talkStrip = talkbackStrip.load();
+    const bool talking = talkbackOn.load() && juce::isPositiveAndBelow (talkStrip, kNumStrips);
+
+    // Plugin delay compensation: independent strips (Mic, Game, Browser, Music) keep zero extra
+    // delay so enabling a lookahead processor (e.g. 20 ms RNNoise / 40 ms DeepFilterNet) on one
+    // strip never delays or glitches other strips. Strips explicitly paired in the same Link Group
+    // (linkGroup > 0) that reach a common active bus stay sample-aligned.
     bool anySolo = false;
-    for (auto& st : strips)
-        if (st->active.load())
+    {
+        uint8_t busReach[kNumBuses] {};
+        for (int b = 0; b < kNumBuses; ++b)
+            if (buses[(size_t) b].active.load (std::memory_order_relaxed))
+            {
+                uint8_t m = (uint8_t) (1u << b);
+                for (int d = 0; d < kNumBuses; ++d)
+                    if (buses[(size_t) d].active.load (std::memory_order_relaxed)
+                        && buses[(size_t) b].feedOn[(size_t) d].load (std::memory_order_relaxed))
+                        m |= (uint8_t) (1u << d);
+                busReach[b] = m;
+            }
+        for (int pass = 0; pass < kNumBuses; ++pass)
+            for (int b = 0; b < kNumBuses; ++b)
+                for (int d = 0; d < kNumBuses; ++d)
+                    if ((busReach[b] & (1u << d)) != 0)
+                        busReach[b] |= busReach[d];
+
+        uint8_t stripMask[kNumStrips] {};
+        int stripLat[kNumStrips] {};
+        int stripGrp[kNumStrips] {};
+        for (int s = 0; s < kNumStrips; ++s)
         {
-            maxLatency = juce::jmax (maxLatency, st->latencySamples.load (std::memory_order_relaxed));
-            anySolo = anySolo || st->solo.load();
+            const auto& st = *strips[(size_t) s];
+            stripLat[s] = st.latencySamples.load (std::memory_order_relaxed);
+            if (! st.active.load (std::memory_order_relaxed))
+                continue;
+            anySolo = anySolo || st.solo.load (std::memory_order_relaxed);
+            stripGrp[s] = st.linkGroup.load (std::memory_order_relaxed);
+            uint8_t m = 0;
+            for (int b = 0; b < kNumBuses; ++b)
+                if (busReach[b] != 0 && (st.busOn[b].load (std::memory_order_relaxed)
+                                         || (talking && s == talkStrip && talkbackBus[(size_t) b].load (std::memory_order_relaxed))))
+                    m |= busReach[b];
+            stripMask[s] = m;
         }
-    for (auto& st : strips)
-        st->alignDelay.store (maxLatency - st->latencySamples.load (std::memory_order_relaxed)
-                                  + (int) std::lround (st->syncDelayMs.load (std::memory_order_relaxed) * 0.001 * sr),
-                              std::memory_order_relaxed);
+
+        for (int s = 0; s < kNumStrips; ++s)
+        {
+            int groupMaxLat = stripLat[s];
+            const int grp = stripGrp[s];
+            if (grp > 0 && stripMask[s] != 0)
+            {
+                uint8_t comp = stripMask[s];
+                for (bool grew = true; grew;)
+                {
+                    grew = false;
+                    for (int o = 0; o < kNumStrips; ++o)
+                        if (stripGrp[o] == grp && (stripMask[o] & comp) != 0 && (stripMask[o] & ~comp) != 0)
+                        {
+                            comp |= stripMask[o];
+                            grew = true;
+                        }
+                }
+                for (int o = 0; o < kNumStrips; ++o)
+                    if (stripGrp[o] == grp && (stripMask[o] & comp) != 0)
+                        groupMaxLat = juce::jmax (groupMaxLat, stripLat[o]);
+            }
+            const int syncSamples = (int) std::lround (strips[(size_t) s]->syncDelayMs.load (std::memory_order_relaxed) * 0.001 * sr);
+            strips[(size_t) s]->alignDelay.store (juce::jmax (0, groupMaxLat - stripLat[s]) + syncSamples,
+                                                  std::memory_order_relaxed);
+        }
+    }
 
     // Automix: muted or inactive mics leave the group, so they don't take a share.
     {
@@ -1427,8 +1707,6 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
         for (int s = 0; s < kNumStrips; ++s)
             strips[(size_t) s]->automixTarget.store (gains[(size_t) s], std::memory_order_relaxed);
     }
-    const int talkStrip = talkbackStrip.load();
-    const bool talking = talkbackOn.load() && juce::isPositiveAndBelow (talkStrip, kNumStrips);
 
     // Ducking: a strip gets quieter while its source strip had signal in the last block.
     for (auto& st : strips)

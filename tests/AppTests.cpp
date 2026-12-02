@@ -2623,6 +2623,133 @@ int main (int argc, char** argv)
         }
     });
 
+    run ("Strip isolation: per-strip processing, independent PDC, and App output isolation guards", []
+    {
+        auto engPtr = std::make_unique<MixerEngine>();
+        auto& engine = *engPtr;
+        engine.prepareOffline (48000.0, 512);
+
+        auto& s0 = engine.getStrip (0);
+        auto& s1 = engine.getStrip (1);
+        s0.active.store (true);
+        s1.active.store (true);
+        s0.sourceType.store ((int) SourceType::Main);
+        s0.inputChannel.store (0);
+        s1.sourceType.store ((int) SourceType::Main);
+        s1.inputChannel.store (1);
+
+        // Route s0 -> B1 (bus 3), s1 -> A1 (bus 0)
+        for (int b = 0; b < kNumBuses; ++b)
+        {
+            s0.busOn[b].store (b == 3);
+            s1.busOn[b].store (b == 0);
+        }
+        engine.getBus (0).active.store (true);
+        engine.getBus (3).active.store (true);
+        engine.setBusMainPair (0, 0);
+        engine.setBusMainPair (3, 1);
+
+        // Put heavy processing + RNNoise (960-sample latency) + -60 dB fader on s0, keep s1 clean at 0 dB
+        s0.fx.denoiseOn.store (true);
+        s0.fx.eqOn.store (true);
+        s0.fx.eqUsed[2].store (true);
+        s0.fx.eqDb[2].store (12.0f);
+        s0.fx.compOn.store (true);
+        s0.fx.compStyle.store ((int) omx::Compressor::Style::TTM);
+        s0.fx.limiterOn.store (true);
+        s0.faderDb.store (-60.0f);
+        s1.faderDb.store (0.0f);
+
+        constexpr int N = 256;
+        std::vector<float> in0 (N, 0.0f), in1 (N, 0.0f);
+        const float* ins[2] { in0.data(), in1.data() };
+        std::vector<float> out0L (N, 0.0f), out0R (N, 0.0f), out1L (N, 0.0f), out1R (N, 0.0f);
+        float* outs[4] { out0L.data(), out0R.data(), out1L.data(), out1R.data() };
+
+        // Settle smoothing ramps and publish strip latencies with a 1 kHz sine (passes DcBlocker cleanly)
+        int sampleIdx = 0;
+        auto fillSineAndRun = [&]
+        {
+            for (int i = 0; i < N; ++i, ++sampleIdx)
+            {
+                const float v = 0.25f * std::sin (2.0f * 3.14159265358979323846f * 1000.0f * (float) sampleIdx / 48000.0f);
+                in0[(size_t) i] = v;
+                in1[(size_t) i] = v;
+            }
+            engine.processOfflineBlock (ins, 2, outs, 4, N);
+        };
+        for (int pass = 0; pass < 8; ++pass)
+            fillSineAndRun();
+
+        CHECK (s0.latencySamples.load() > 0 && s1.latencySamples.load() == 0,
+               "expected positive latency on s0 (%d) and zero on s1 (%d)",
+               s0.latencySamples.load(), s1.latencySamples.load());
+        CHECK (s1.alignDelay.load() == 0,
+               "unlinked strip s1 must not inherit s0 lookahead PDC (%d samples)", s1.alignDelay.load());
+
+        // B1 (outs 2,3) receives s0 at -60 dB (-inf -> 0 gain), while A1 (outs 0,1) receives clean s1 at ~0.25
+        float maxB1 = 0.0f, maxA1 = 0.0f;
+        for (int i = 0; i < N; ++i)
+        {
+            maxA1 = std::max (maxA1, std::abs (out0L[(size_t) i]));
+            maxB1 = std::max (maxB1, std::abs (out1L[(size_t) i]));
+        }
+        CHECK (maxB1 < 1.0e-5f, "fader at -60 dB (-inf) must silence strip s0 completely, got %f", maxB1);
+        CHECK (std::abs (maxA1 - 0.25f) < 0.02f, "s0 processing/fader bled onto clean strip s1 (got %f, expected ~0.25)", maxA1);
+
+        // When explicitly paired in the same Link Group on a shared bus, PDC aligns s1 to s0
+        s0.busOn[0].store (true);
+        s0.linkGroup.store (1);
+        s1.linkGroup.store (1);
+        fillSineAndRun();
+        CHECK (s1.alignDelay.load() == s0.latencySamples.load(),
+               "linked strips sharing A1 must align (%d vs %d)", s1.alignDelay.load(), s0.latencySamples.load());
+
+        // App isolation guards: unisolated App strip on hardware bus warns, virtual-only bus does not
+        s1.linkGroup.store (0);
+        s0.linkGroup.store (0);
+        s1.sourceType.store ((int) SourceType::App);
+        s1.sourceAppExe = "Spotify.exe";
+        s1.appOutputDeviceId.clear();
+        CHECK (engine.isStripAppUnisolatedOnHardware (1), "unisolated App strip on A1 MainPair must be flagged");
+        engine.setBusVirtualDriver (0);
+        CHECK (! engine.isStripAppUnisolatedOnHardware (1), "App strip routed only to VirtualDriver bus should not be flagged as hardware 2X");
+        engine.setBusMainPair (0, 0);
+        s1.appOutputDeviceId = "{0.0.0.00000000}.{dummy}";
+        CHECK (! engine.isStripAppUnisolatedOnHardware (1), "isolated App strip must not be flagged");
+
+        // Virtual cable capture conflict detection across strips
+        auto& vc = engine.getStrip (kVirtualCableStrip);
+        vc.active.store (true);
+        vc.sourceType.store ((int) SourceType::Device);
+        vc.sourceDeviceName = "CABLE Output (VB-Audio Virtual Cable)";
+        CHECK (engine.isRenderDeviceCapturedOnOtherStrip (1, "{id}", "CABLE Input (VB-Audio Virtual Cable)"),
+               "paired CABLE Input must be detected as captured when Virtual Cable strip reads CABLE Output");
+
+        // Low-latency external I/O preference & engine toggle
+        const bool prevLl = AppSettings::get().lowLatencyExternalIo();
+        AppSettings::get().setLowLatencyExternalIo (false);
+        CHECK (! AppSettings::get().lowLatencyExternalIo(), "lowLatencyExternalIo failed to store false");
+        AppSettings::get().setLowLatencyExternalIo (true);
+        CHECK (AppSettings::get().lowLatencyExternalIo(), "lowLatencyExternalIo failed to store true");
+        AppSettings::get().setLowLatencyExternalIo (prevLl);
+
+        engine.setLowLatencyExternalIo (false);
+        CHECK (! engine.isLowLatencyExternalIo(), "engine lowLatencyExternalIo did not toggle off");
+        engine.setLowLatencyExternalIo (true);
+        CHECK (engine.isLowLatencyExternalIo(), "engine lowLatencyExternalIo did not toggle on");
+
+        // Zero-cable Desktop (EXCLUDE_TARGET_PROCESS_TREE) SourceType::Desktop session XML round-trip
+        s1.sourceType.store ((int) SourceType::Desktop);
+        auto deskSession = Session::createSessionXml (engine);
+        CHECK (deskSession != nullptr, "Desktop createSessionXml failed");
+        s1.sourceType.store ((int) SourceType::None);
+        Session::apply (*deskSession, engine, false);
+        CHECK (engine.getStrip (1).sourceType.load() == (int) SourceType::Desktop,
+               "Session::apply failed to restore SourceType::Desktop (got %d)", engine.getStrip (1).sourceType.load());
+        engine.setStripSourceNone (1);   // stop live DesktopLoopbackSource thread cleanly before teardown
+    });
+
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);
     return failures == 0 ? 0 : 1;
 }

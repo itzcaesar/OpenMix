@@ -138,6 +138,7 @@ private:
     // --- Tab 2: Audio & Recording ---
     juce::TextButton audioSettingsBtn { "Audio Device Settings..." }, restartEngineBtn { "Restart Audio Engine" };
     juce::ComboBox autoRestartBox;
+    juce::ToggleButton lowLatencyExtToggle { "Low-latency mode for extra devices & app capture (WASAPI IAudioClient3 + tight ClockBridge)" };
     juce::TextButton registerAsioBtn { "Register ASIO Driver" }, unregisterAsioBtn { "Unregister" };
     juce::String asioStatusTitle, asioStatusDetail;
     bool asioRegistered = false;

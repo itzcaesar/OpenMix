@@ -5,6 +5,19 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.10 (2026-12-02)
+
+Low-latency secondary WASAPI (`IAudioClient3`, `>= 128` samples with automatic
+shared fallback) + tight `3.3–5.0 ms` `ClockBridge` headroom for 2.4 GHz
+wireless dongles, USB mics, extra bus outputs, and app/desktop capture;
+zero-cable **All desktop audio (except OpenMix)** strip source
+(`PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE`); explicit `WASAPI Shared`,
+`WASAPI Low-Lat` (`WASAPI LL`), and `WASAPI Excl` driver buttons with corrected
+status-bar latency reporting; full multi-process root-tree `App` capture +
+`eCommunications`/subprocess output isolation (`APP 2X` warning &
+auto-isolation onto free virtual cables); and `Link group`-scoped PDC so
+lookahead processors on one strip never delay independent strips.
+
 ## 0.2.9 (2026-12-01)
 
 Pro-Q 4 parametric EQ upgrade (`ProEqVisual` + 16-band dynamic/Mid-Side DSP

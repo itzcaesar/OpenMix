@@ -1246,10 +1246,11 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
         juce::String error;
         switch ((SourceType) xs->getIntAttribute ("sourceType", (int) SourceType::Main))
         {
-            case SourceType::None:   engine.setStripSourceNone (s); break;
-            case SourceType::Main:   engine.setStripSourceMain (s, xs->getIntAttribute ("input", -1), xs->getIntAttribute ("inputRight", -1)); break;
-            case SourceType::Device: engine.setStripSourceDevice (s, xs->getStringAttribute ("sourceDevice"), error); break;
-            case SourceType::App:    engine.setStripSourceApp (s, xs->getStringAttribute ("sourceApp"), error); break;
+            case SourceType::None:    engine.setStripSourceNone (s); break;
+            case SourceType::Main:    engine.setStripSourceMain (s, xs->getIntAttribute ("input", -1), xs->getIntAttribute ("inputRight", -1)); break;
+            case SourceType::Device:  engine.setStripSourceDevice (s, xs->getStringAttribute ("sourceDevice"), error); break;
+            case SourceType::App:     engine.setStripSourceApp (s, xs->getStringAttribute ("sourceApp"), error); break;
+            case SourceType::Desktop: engine.setStripSourceDesktop (s, error); break;
             case SourceType::Loopback:
                 if (! engine.setStripSourceLoopback (s, xs->getStringAttribute ("loopbackId"), xs->getStringAttribute ("loopbackName"), error))
                     juce::Logger::writeToLog ("Loopback " + strip.loopbackName + ": " + error);   // maintainSources() retries

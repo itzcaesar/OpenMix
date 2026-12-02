@@ -4,6 +4,20 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.10] - 2026-12-02
+
+### Added
+
+- **Low-Latency Secondary WASAPI (`IAudioClient3`) & Tight `ClockBridge` Mode:** secondary Windows input devices (2.4 GHz wireless dongles, USB microphones), secondary bus outputs, and process/desktop loopback captures now default to Windows 10/11 `WASAPIDeviceMode::sharedLowLatency` (`>= 128`-sample `IAudioClient3` periods with automatic fallback to `WASAPIDeviceMode::shared` for Bluetooth/legacy drivers) paired with a `3.3–5.0 ms` `ClockBridge` margin and `4 ms` capture pre-seed, cutting ~12–18 ms of latency on wireless/USB devices (`Settings > Audio & Recording`).
+- **Zero-Cable Desktop Audio Capture (`SourceType::Desktop`):** added `"All desktop audio (except OpenMix - no cable needed)"` under `Application audio` and on the `Virtual Cable` strip using `PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE` targeting OpenMix's own process tree, capturing all desktop apps without feedback or VB-Cable.
+- **Explicit WASAPI Low-Latency & Exclusive Driver Selector Buttons:** `Audio settings` now displays clear `WASAPI Shared`, `WASAPI Low-Lat` (`WASAPI LL` badge), `WASAPI Excl`, `DirectSound`, and `ASIO` buttons with tooltips while preserving your selected output device and requesting native low-latency buffers when switching modes.
+
+### Fixed
+
+- **Per-App Strip Fader & Multi-Process Output Isolation (`AppCapture`, `AppRouting`, `MixerEngine`, `StripView`):** `findAudioAppByExe` now resolves the root process of multi-PID apps (`msedge.exe`, `chrome.exe`, `Discord.exe`, Electron/CEF games) for complete process-tree capture; `setAppOutputDevices` redirects all live subprocesses across `eConsole`, `eMultimedia`, and `eCommunications` (catching newly spawned audio subprocesses in `maintainSources()`); `setStripSourceApp` auto-isolates onto a free uncaptured Virtual Cable when available and displays an `APP 2X` warning badge + `Isolate app's own output` submenu when direct Windows audio would otherwise bypass the strip fader.
+- **Independent Strip Processing & Scoped PDC (`MixerEngine::processChunk`):** automatic cross-strip plugin delay compensation (`alignDelay`) now only aligns strips explicitly paired in the same `Link group` (`linkGroup > 0`) on a shared active bus, preventing lookahead processors (`RNNoise`, `DeepFilterNet`, `Limiter`) on one strip from adding 20–40 ms of delay to unrelated game/app strips.
+- **Audio Status Latency Double-Count (`MainComponent` & `SettingsPanel`):** removed duplicate `bufferSize` addition on top of JUCE's `getInputLatencyInSamples() + getOutputLatencyInSamples()` (which already includes `currentBufferSizeSamples`), fixing standard `480`-sample WASAPI output reporting `20.0 ms` instead of `10.0 ms`.
+
 ## [0.2.9] - 2026-12-01
 
 ### Added
