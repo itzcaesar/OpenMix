@@ -132,6 +132,7 @@ private:
     std::atomic<std::uint64_t> deepFilterDownloadGeneration { 0 };
     bool deepFilterDownloadActive = false, ownsDeepFilterDownloadSlot = false;
     int deepFilterLastProgressPercent = -1;
+    int deepFilterDownloadVariant = 0;   // 0 = DeepFilterNet 3, 1 = low latency
 
 };
 

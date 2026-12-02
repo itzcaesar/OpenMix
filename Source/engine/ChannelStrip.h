@@ -339,10 +339,12 @@ public:
     // preMuteOut (optional): the signal before mute and fader, for talkback.
     void process (const float* inL, const float* inR, juce::AudioBuffer<float>& out,
                   juce::AudioBuffer<float>& preOut, int numSamples,
-                  juce::AudioBuffer<float>* preMuteOut = nullptr) noexcept;
+                  juce::AudioBuffer<float>* preMuteOut = nullptr,
+                  juce::AudioBuffer<float>* directOut = nullptr) noexcept;   // directOut: see directMonitor
 
     // Audio thread: pulls from the external source, if any. Returns false if there's none.
-    bool pullExternal (float* l, float* r, int numSamples, double sampleRate) noexcept;
+    // mono: the source has one channel (r then holds a copy of l).
+    bool pullExternal (float* l, float* r, int numSamples, double sampleRate, bool& monoSource) noexcept;
 
     // Message thread: replaces the external source (nullptr removes it).
     void setExternalSource (std::unique_ptr<ExternalSource>);
@@ -379,9 +381,15 @@ public:
     // noise removal); the engine delays every strip to match the slowest.
     std::atomic<int> latencySamples { 0 };
     std::atomic<int> alignDelay { 0 };
+    std::atomic<int> sourceDelaySamples { 0 };   // device/app source sync buffer (audio thread writes)
     // Sync delay: extra delay to line this strip up with video (e.g. a camera that runs late).
     static constexpr float maxSyncDelayMs = 1000.0f;
     std::atomic<float> syncDelayMs { 0.0f };
+
+    // Direct monitoring: the monitor bus hears this strip straight after its input gain (no noise
+    // removal, processing, plugins or alignment, so no added delay), still following its mute and
+    // fader. Every other bus gets the processed sound.
+    std::atomic<bool> directMonitor { false };
 
     // Automix (gain sharing between open mics, see omx::Automixer): the engine sets
     // automixTarget each block from every member's automixLevel (mean square before ducking).

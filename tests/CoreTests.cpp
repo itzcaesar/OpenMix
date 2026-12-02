@@ -156,6 +156,30 @@ int main()
         CHECK (r.overruns == 0, "overruns: %d", r.overruns);
     });
 
+    run ("ClockBridge: reports a one-channel writer as mono", []
+    {
+        ClockBridge bridge;
+        std::vector<float> a (128, 0.1f), b (128, 0.2f);
+        const float* one[1] { a.data() };
+        const float* two[2] { a.data(), b.data() };
+        bridge.write (one, 1, 128, 48000.0);
+        CHECK (bridge.isMono(), "one channel should read as mono");
+        bridge.write (two, 2, 128, 48000.0);
+        CHECK (! bridge.isMono(), "two channels should read as stereo");
+    });
+
+    run ("Denoiser: DeepFilterNet delay at 48 kHz is one frame plus one block (at least 3 ms)", []
+    {
+        omx::Denoiser small, big;
+        small.prepare (48000.0, 128);
+        big.prepare (48000.0, 512);
+        const int model = 480;   // lookahead before a model reports its own
+        CHECK (small.getLatency (omx::Denoiser::Model::DeepFilterNet) == 480 + 144 + model,
+               "128-sample blocks: got %d", small.getLatency (omx::Denoiser::Model::DeepFilterNet));
+        CHECK (big.getLatency (omx::Denoiser::Model::DeepFilterNet) == 960 + model,
+               "large blocks keep the full frame: got %d", big.getLatency (omx::Denoiser::Model::DeepFilterNet));
+    });
+
     run ("ClockBridge: shared WASAPI back-to-back double-quantum pulls stay xrun-free", []
     {
         ClockBridge bridge;
@@ -1490,6 +1514,37 @@ int main()
             const float p100 = runMix (1.0f), p200 = runMix (2.0f);
             CHECK (p200 > p100 * 1.25f, "TTM Mix=200%% should exceed Mix=100%% upward delta (%.4f vs %.4f)", p200, p100);
         }
+    });
+
+    run ("ClockBridge: a jittery low-latency device settles instead of retrying a failed margin", []
+    {
+        ClockBridge bridge (1 << 15, true);
+        constexpr int block = 128;
+        std::vector<float> wl (block, 0.1f), wr (block, 0.1f), rl (block), rr (block);
+        Lcg rng;
+        double writerSched = 0.0, readerSched = 0.0, nextWriter = 0.0, nextReader = 0.0;
+        int uHalf = -1;
+        while (std::min (nextWriter, nextReader) < 180.0)
+        {
+            if (nextWriter <= nextReader)
+            {
+                const float* chans[2] { wl.data(), wr.data() };
+                bridge.write (chans, 2, block, 48000.0);
+                writerSched += block / 48000.0;
+                nextWriter = writerSched + rng.next() * 0.004;   // +/-4 ms: more than the minimum margin covers
+            }
+            else
+            {
+                bridge.read (rl.data(), rr.data(), block, 48000.0);
+                if (nextReader >= 90.0 && uHalf < 0)
+                    uHalf = bridge.underruns.load();
+                readerSched += block / 48000.0;
+                nextReader = readerSched + rng.next() * 0.004;
+            }
+        }
+        const int late = bridge.underruns.load() - uHalf;
+        CHECK (late == 0, "margin kept cycling back to one that underran: %d underruns in the last 90 s", late);
+        CHECK (bridge.getDelayFrames() > 2 * block, "delay should cover both blocks, got %.0f", bridge.getDelayFrames());
     });
 
     run ("ClockBridge: low-latency IAudioClient3 128-sample mode stays xrun-free and switches cleanly", []

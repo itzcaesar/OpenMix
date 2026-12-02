@@ -5,6 +5,19 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.12 (2026-12-03)
+
+Latency reduction pass. DeepFilterNet 3 noise removal is `27 ms` faster at
+`128` samples / `48 kHz` (`70 ms` to `43 ms`), and the new **DeepFilterNet 3
+(low latency)** model adds about `23 ms`. Per-strip **Direct monitoring** lets
+the monitor bus hear a mic before processing, and clicking a strip's
+`LATENCY` readout shows a breakdown (noise removal, lookaheads, plugins,
+limiter, source sync buffer, alignment and the main device). One-channel
+device mics are now processed once instead of twice, the `3D 7.1` binaural
+mode uses about 1/14 of the CPU with the same sound, and device/app sync
+buffers settle lower (`2 ms` minimum margin) without cycling back to a size
+that dropped out.
+
 ## 0.2.11 (2026-12-02)
 
 Real-time audio engine and SSE2 SIMD DSP optimization pass (`1.95x` faster 4-strip

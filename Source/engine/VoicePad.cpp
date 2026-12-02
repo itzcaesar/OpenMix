@@ -9,71 +9,25 @@
 
 namespace
 {
-    std::shared_ptr<juce::dsp::ConvolutionMessageQueue> sharedBinauralQueue()
-    {
-        static std::mutex mutex;
-        static std::weak_ptr<juce::dsp::ConvolutionMessageQueue> weak;
-        const std::lock_guard<std::mutex> lock (mutex);
-        auto q = weak.lock();
-        if (! q)
-        {
-            q = std::make_shared<juce::dsp::ConvolutionMessageQueue> (256);
-            weak = q;
-        }
-        return q;
-    }
-
-    // Synthesizes a compact stereo pinna + 7.1 virtual control-room early-reflection HRIR
-    // (~24 ms) for juce::dsp::Convolution so positioned sources externalize outside the head.
-    juce::AudioBuffer<float> makeBinauralStageImpulse (double sampleRate)
-    {
-        const int len = juce::jmax (64, (int) std::round (sampleRate * 0.024));
-        juce::AudioBuffer<float> ir (2, len);
-        ir.clear();
-
-        auto* irL = ir.getWritePointer (0);
-        auto* irR = ir.getWritePointer (1);
-
-        struct Tap { double ms; float gainL; float gainR; };
-        static constexpr Tap taps[] {
-            // Asymmetric pinna cavum conchae & tragus micro-diffraction
-            { 0.36,  0.34f,  0.31f },
-            { 0.71, -0.22f, -0.19f },
-            { 1.18,  0.16f,  0.18f },
-            { 1.67,  0.09f, -0.08f },
-            // Virtual 7.1 control-room early lateral/floor reflections (decorrelated L/R)
-            { 5.80,  0.14f,  0.06f },
-            { 6.45,  0.05f,  0.14f },
-            { 10.90, -0.09f, 0.04f },
-            { 11.75, 0.04f, -0.09f },
-            { 16.40, 0.06f, -0.03f },
-            { 17.60, -0.03f, 0.06f },
-            { 21.80, 0.035f, 0.025f }
-        };
-
-        for (const auto& tap : taps)
-        {
-            const int idx = (int) std::round (tap.ms * 0.001 * sampleRate);
-            if (juce::isPositiveAndBelow (idx, len))
-            {
-                irL[idx] += tap.gainL;
-                irR[idx] += tap.gainR;
-            }
-        }
-
-        // Gentle 1-pole air/surfaceHF absorption across the early room tail (~5.5 kHz)
-        const float coeff = (float) std::exp (-2.0 * juce::MathConstants<double>::pi * 5500.0 / std::max (8000.0, sampleRate));
-        float lpL = 0.0f, lpR = 0.0f;
-        const int roomStart = juce::jmin (len, (int) std::round (0.003 * sampleRate));
-        for (int i = roomStart; i < len; ++i)
-        {
-            lpL = (1.0f - coeff) * irL[i] + coeff * lpL;
-            lpR = (1.0f - coeff) * irR[i] + coeff * lpR;
-            irL[i] = lpL;
-            irR[i] = lpR;
-        }
-        return ir;
-    }
+    // Compact stereo pinna + 7.1 virtual control-room early reflections (~24 ms), so positioned
+    // sources externalize outside the head. Pinna taps are plain; the room taps (after 3 ms) go
+    // through a gentle 1-pole air/surface HF absorption (~5.5 kHz).
+    struct BinauralTap { double ms; float gainL; float gainR; };
+    constexpr BinauralTap binauralTaps[] {
+        // Asymmetric pinna cavum conchae & tragus micro-diffraction
+        { 0.36,  0.34f,  0.31f },
+        { 0.71, -0.22f, -0.19f },
+        { 1.18,  0.16f,  0.18f },
+        { 1.67,  0.09f, -0.08f },
+        // Virtual 7.1 control-room early lateral/floor reflections (decorrelated L/R)
+        { 5.80,  0.14f,  0.06f },
+        { 6.45,  0.05f,  0.14f },
+        { 10.90, -0.09f, 0.04f },
+        { 11.75, 0.04f, -0.09f },
+        { 16.40, 0.06f, -0.03f },
+        { 17.60, -0.03f, 0.06f },
+        { 21.80, 0.035f, 0.025f }
+    };
 }
 
 static float toUnitY (float y) noexcept
@@ -151,21 +105,54 @@ void VoicePadProcessor::prepare (double sampleRate, int maxBlockSize)
 
     const int convBlock = juce::jmax (64, maxBlockSize);
     binConvBuf.setSize (4, convBlock, false, true, false);
-    if (! binConvQueue)
-        binConvQueue = sharedBinauralQueue();
-    if (! binConv)
-        binConv = std::make_unique<juce::dsp::Convolution> (*binConvQueue);
 
-    juce::dsp::ProcessSpec spec {};
-    spec.sampleRate = std::max (8000.0, sampleRate);
-    spec.maximumBlockSize = (juce::uint32) convBlock;
-    spec.numChannels = 2;
-    binConv->prepare (spec);
-    binConv->loadImpulseResponse (makeBinauralStageImpulse (spec.sampleRate),
-                                  spec.sampleRate,
-                                  juce::dsp::Convolution::Stereo::yes,
-                                  juce::dsp::Convolution::Trim::no,
-                                  juce::dsp::Convolution::Normalise::no);
+    const double stageRate = std::max (8000.0, sampleRate);
+    const int stageLen = juce::jmax (64, (int) std::round (stageRate * 0.024));
+    binNumTaps = 0;
+    for (const auto& tap : binauralTaps)
+    {
+        const int idx = (int) std::round (tap.ms * 0.001 * stageRate);
+        if (juce::isPositiveAndBelow (idx, stageLen))
+            binTaps[(size_t) binNumTaps++] = { idx, tap.gainL, tap.gainR, idx >= (int) std::round (0.003 * stageRate) };
+    }
+    binRoomCoeff = (float) std::exp (-2.0 * juce::MathConstants<double>::pi * 5500.0 / stageRate);
+    binStageL.assign ((size_t) stageLen, 0.0f);
+    binStageR.assign ((size_t) stageLen, 0.0f);
+    binStagePos = 0;
+    binRoomLpL = binRoomLpR = 0.0f;
+    binCacheLat = 99.0f;
+}
+
+// y = pinna taps + low-passed room taps, per ear (what convolving with the stage's impulse gives).
+void VoicePadProcessor::processBinauralStage (float* l, float* r, int numSamples) noexcept
+{
+    const int cap = (int) binStageL.size();
+    if (cap == 0)
+        return;
+    const float c = binRoomCoeff;
+    for (int k = 0; k < numSamples; ++k)
+    {
+        binStageL[(size_t) binStagePos] = l[k];
+        binStageR[(size_t) binStagePos] = r[k];
+        float pinnaL = 0.0f, pinnaR = 0.0f, roomL = 0.0f, roomR = 0.0f;
+        for (int t = 0; t < binNumTaps; ++t)
+        {
+            const auto& tap = binTaps[(size_t) t];
+            int p = binStagePos - tap.delay;
+            if (p < 0)
+                p += cap;
+            const float xl = binStageL[(size_t) p] * tap.gainL;
+            const float xr = binStageR[(size_t) p] * tap.gainR;
+            if (tap.room) { roomL += xl; roomR += xr; }
+            else          { pinnaL += xl; pinnaR += xr; }
+        }
+        binRoomLpL = (1.0f - c) * roomL + c * binRoomLpL;
+        binRoomLpR = (1.0f - c) * roomR + c * binRoomLpR;
+        l[k] = pinnaL + binRoomLpL;
+        r[k] = pinnaR + binRoomLpR;
+        if (++binStagePos == cap)
+            binStagePos = 0;
+    }
 }
 
 void VoicePadProcessor::reset() noexcept
@@ -186,8 +173,10 @@ void VoicePadProcessor::reset() noexcept
     binShadowL.reset(); binShadowR.reset(); binPinnaNotch.reset(); binPinnaRim.reset();
     std::fill (binDelayBuf.begin(), binDelayBuf.end(), 0.0f);
     binWritePos = 0;
-    if (binConv)
-        binConv->reset();
+    std::fill (binStageL.begin(), binStageL.end(), 0.0f);
+    std::fill (binStageR.begin(), binStageR.end(), 0.0f);
+    binStagePos = 0;
+    binRoomLpL = binRoomLpR = 0.0f;
 }
 
 void VoicePadProcessor::updateVoiceFilters (float x, float y01) noexcept
@@ -535,10 +524,18 @@ void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSample
                 const float pinnaShaped = binPinnaRim.process (binPinnaNotch.process (srcMono, 0), 0);
                 binDelayBuf[(size_t) binWritePos] = pinnaShaped;
 
-                // Woodworth-Schlosberg spherical-head ITD: tau = (a / c) * (theta + sin(theta)), a = 8.75 cm
-                const float absSin = juce::jlimit (0.0f, 1.0f, std::abs (lat));
-                const float theta = std::asin (absSin);
-                const float itdSamples = 0.0002551f * (theta + absSin) * (float) fs;
+                // Woodworth-Schlosberg spherical-head ITD: tau = (a / c) * (theta + sin(theta)), a = 8.75 cm.
+                // ITD and ILD depend only on lat, so they're recomputed only while the puck moves.
+                if (lat != binCacheLat)
+                {
+                    binCacheLat = lat;
+                    binAbsSin = juce::jlimit (0.0f, 1.0f, std::abs (lat));
+                    binItd = 0.0002551f * (std::asin (binAbsSin) + binAbsSin) * (float) fs;
+                    binIldL = juce::Decibels::decibelsToGain (lat > 0.0f ? -4.5f * lat : 1.2f * (-lat));
+                    binIldR = juce::Decibels::decibelsToGain (lat < 0.0f ? -4.5f * (-lat) : 1.2f * lat);
+                }
+                const float absSin = binAbsSin;
+                const float itdSamples = binItd;
                 const float maxFrac = (float) (delayCap - 3);
                 const float dL = juce::jlimit (1.0f, maxFrac, 1.5f + (lat > 0.0f ? itdSamples : 0.0f));
                 const float dR = juce::jlimit (1.0f, maxFrac, 1.5f + (lat < 0.0f ? itdSamples : 0.0f));
@@ -558,8 +555,8 @@ void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSample
                     binWritePos = 0;
 
                 // Broadband ILD + frequency-dependent spherical head shadow + subtle stereo side retention near front
-                const float ildL = juce::Decibels::decibelsToGain (lat > 0.0f ? -4.5f * lat : 1.2f * (-lat));
-                const float ildR = juce::Decibels::decibelsToGain (lat < 0.0f ? -4.5f * (-lat) : 1.2f * lat);
+                const float ildL = binIldL;
+                const float ildR = binIldR;
                 const float sideKeep = 0.25f * (L[i] - R[i]) * (1.0f - 0.65f * absSin);
 
                 const float earL = binShadowL.process (rawEarL, 0) * ildL + sideKeep;
@@ -582,15 +579,8 @@ void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSample
 
             if (canConv)
             {
-                float wetStage = 0.0f;
-                if (binConv)
-                {
-                    wetStage = 0.20f * (avgRadial / (float) chunk);
-                    juce::dsp::AudioBlock<float> fullBlock (binConvBuf);
-                    auto stereoSub = fullBlock.getSubsetChannelBlock (0, 2).getSubBlock (0, (size_t) chunk);
-                    juce::dsp::ProcessContextReplacing<float> ctx (stereoSub);
-                    binConv->process (ctx);
-                }
+                const float wetStage = 0.20f * (avgRadial / (float) chunk);
+                processBinauralStage (convL, convR, chunk);
 
                 for (int k = 0; k < chunk; ++k)
                 {

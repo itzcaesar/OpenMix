@@ -296,7 +296,7 @@ private:
     DriverBridge driverBridge;
     std::array<juce::SmoothedValue<float>, kNumBuses> soundSend;
 
-    std::array<juce::AudioBuffer<float>, kNumStrips> stripBuffers, preBuffers, sourceBuffers;
+    std::array<juce::AudioBuffer<float>, kNumStrips> stripBuffers, preBuffers, sourceBuffers, directBuffers;
     juce::AudioBuffer<float> busBuffer, soundBuffer, talkBuffer;
     std::array<juce::SmoothedValue<float>, kNumBuses> talkGain;
     std::array<omx::TruePeakLimiter, kNumBuses> busTp;

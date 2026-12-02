@@ -2294,12 +2294,13 @@ void ProDenoiseVisual::tickTelemetry()
 void ProDenoiseVisual::drawOverviewItems (juce::Graphics& g, juce::Rectangle<float> header) const
 {
     const bool unavail = fx.denoiseUnavailable.load(), loading = fx.denoiseLoading.load();
-    const bool dfn = fx.denoiseModel.load() == (int) omx::Denoiser::Model::DeepFilterNet;
+    const bool dfn = fx.denoiseModel.load() != (int) omx::Denoiser::Model::RNNoise;
+    const bool dfnLow = fx.denoiseModel.load() == (int) omx::Denoiser::Model::DeepFilterNetLowLatency;
     const bool active = fx.denoiseOn.load() && ! unavail;
     const int vp = juce::roundToInt (fx.voiceProbability.load() * 100.0f);
     drawMetricChips (g, header,
         {
-            { "MODEL", unavail ? (dfn ? "NO MODEL" : "ERR") : loading ? "LOADING" : dfn ? "DFN3" : "RNNoise", ! unavail && ! loading },
+            { "MODEL", unavail ? (dfn ? "NO MODEL" : "ERR") : loading ? "LOADING" : dfnLow ? "DFN3 LL" : dfn ? "DFN3" : "RNNoise", ! unavail && ! loading },
             { "AMT",   juce::String (juce::roundToInt (fx.denoiseAmount.load() * 100.0f)) + "%", active },
             { "VOICE", active ? (juce::String (vp) + "%") : "--", active && vp >= 40 },
             { "LAT",   juce::String (fx.denoiseLatencyMs.load()) + " ms", false }

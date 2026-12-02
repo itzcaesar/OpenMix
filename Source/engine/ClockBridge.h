@@ -58,6 +58,7 @@ public:
 
         const float* l = data[0];
         const float* r = numChannels > 1 ? data[1] : data[0];
+        monoWriter.store (numChannels == 1, std::memory_order_relaxed);
         for (int i = 0; i < numFrames; ++i)
         {
             const auto idx = (w + (uint64_t) i) & mask;
@@ -67,6 +68,9 @@ public:
 
         written.store (w + (uint64_t) numFrames, std::memory_order_release);
     }
+
+    // True when the writer has one channel (both outputs carry the same samples).
+    bool isMono() const noexcept { return monoWriter.load (std::memory_order_relaxed); }
 
     // Reader thread. Always fills both outputs (with silence if there's nothing to play).
     void read (float* outL, float* outR, int numFrames, double rate) noexcept
@@ -82,6 +86,7 @@ public:
         {
             activeLowLatency = wantLowLat;
             margin = wantLowLat ? kLowLatInitMargin : kInitMargin;
+            marginFloor = 0.0;
             primed = false;
         }
         const double minMargin = activeLowLatency ? kLowLatMinMargin : kMinMargin;
@@ -99,6 +104,7 @@ public:
         // Enough to cover one block from each side plus scheduling jitter. Every underrun
         // widens the safety margin, so a jittery device settles on a margin that works.
         const double target = writerBlock.load (std::memory_order_relaxed) + readerBlock * step + margin;
+        delayFrames.store ((float) (target / step), std::memory_order_relaxed);
         double fill = (double) w - readPos;
 
         if (! primed)
@@ -116,17 +122,20 @@ public:
         if (fill < numFrames * step * 1.01 + 12.0)   // + the sinc's look-ahead
         {
             underruns.fetch_add (1, std::memory_order_relaxed);
+            marginFloor = std::max (marginFloor, margin + 32.0);   // this margin failed: don't come back to it
             margin = std::min (margin + std::max (activeLowLatency ? 160.0 : 256.0, readerBlock * step), 8192.0);
             framesSinceUnderrun = 0;
             primed = false;
             return silence (outL, outR, numFrames);
         }
 
-        // After 8 s without trouble, gently give back extra jitter margin down to minMargin.
+        // After 8 s without trouble, gently give back extra jitter margin, down to minMargin or
+        // just above the smallest margin that underran, so a device settles instead of cycling.
         framesSinceUnderrun += numFrames;
-        if (framesSinceUnderrun > (int64_t) (rate * 8.0) && margin > minMargin)
+        const double floor = std::max (minMargin, marginFloor);
+        if (framesSinceUnderrun > (int64_t) (rate * 8.0) && margin > floor)
         {
-            margin = std::max (minMargin, margin - 64.0);
+            margin = std::max (floor, margin - 64.0);
             framesSinceUnderrun = 0;
         }
 
@@ -162,6 +171,9 @@ public:
                          std::memory_order_release);
     }
 
+    // Any thread: the delay this bridge adds, in reader samples (writer block + reader block + margin).
+    float getDelayFrames() const noexcept { return delayFrames.load (std::memory_order_relaxed); }
+
     // Diagnostics
     std::atomic<int> underruns { 0 }, overruns { 0 };
 
@@ -180,6 +192,8 @@ private:
     std::atomic<double> writerRate { 0.0 };
     std::atomic<int> writerBlock { 0 };
     std::atomic<bool> lowLatencyRequested { false };
+    std::atomic<bool> monoWriter { false };
+    std::atomic<float> delayFrames { 0.0f };
 
     // Reader-only state
     omx::SincTable sinc;
@@ -189,9 +203,10 @@ private:
     static constexpr double kInitMargin       = 960.0;   // ~20 ms @ 48 kHz conservative shared WASAPI
     static constexpr double kMinMargin        = 480.0;   // ~10 ms @ 48 kHz
     static constexpr double kLowLatInitMargin = 240.0;   //  ~5.0 ms @ 48 kHz low-latency mode
-    static constexpr double kLowLatMinMargin  = 160.0;   //  ~3.3 ms @ 48 kHz
+    static constexpr double kLowLatMinMargin  = 96.0;    //  ~2.0 ms @ 48 kHz
     bool activeLowLatency = false;
     double margin = kInitMargin;
+    double marginFloor = 0.0;   // just above the largest margin that underran
     int readerBlock = 0;
     bool primed = false;
     int64_t framesSinceUnderrun = 0;

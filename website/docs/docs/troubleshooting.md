@@ -1,6 +1,27 @@
 # Troubleshooting & known limits
 
-## Known limits (v0.2.11)
+## Lowering latency
+
+Click a strip's **LATENCY** readout to see where its delay comes from, then:
+
+- **Noise removal** is usually the biggest part. RNNoise adds 20 ms.
+  DeepFilterNet 3 adds about 43 ms and **DeepFilterNet 3 (low latency)**
+  about 23 ms at 48 kHz with 128-sample buffers; larger buffers add up to
+  7 ms more.
+- **Direct monitoring** (three-dot strip menu) lets your headphones hear the
+  mic before any processing, so you don't hear yourself late, while the
+  stream and call still get the processed sound.
+- **Pitch correction** adds about 27 ms in Low latency mode (43 ms in full
+  range); it needs that much audio to find pitches down to 75 Hz.
+- **Gate and compressor lookahead** add up to 10 ms each; set them to 0
+  if you don't need them.
+- **Device and app sources** go through a small sync buffer. Keep
+  **Low-latency external devices** on in Settings (the default); the buffer
+  settles at the smallest size your device handles without dropouts.
+- Use small device buffers (ASIO, or `WASAPI Low-Lat`): the main device
+  line in the breakdown shows its input, output and buffer delay.
+
+## Known limits (v0.2.12)
 
 Read these before using OpenMix live. They are honest limits, not bugs
 to work around silently.
