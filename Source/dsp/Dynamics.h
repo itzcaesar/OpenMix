@@ -12,6 +12,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 namespace omx
 {
@@ -345,74 +346,92 @@ namespace omx
         float processTtm (float* l, float* r, int n, float makeup, float activeKneeDb,
                           float wetMix, bool useScHpf, int laSamples) noexcept
         {
+            constexpr int kChunk = 64;
+            alignas (16) float lowL[kChunk], lowR[kChunk];
+            alignas (16) float midL[kChunk], midR[kChunk];
+            alignas (16) float highL[kChunk], highR[kChunk];
+
             float maxDownGr = 0.0f;
             float blockPeak = 0.0f;
             std::array<float, 3> lastBandNet {};
+            const float downFloorDb = thresholdDb - 0.5f * safeKneeDb (activeKneeDb);
 
-            for (int i = 0; i < n; ++i)
+            for (int offset = 0; offset < n; offset += kChunk)
             {
-                const float inL = l[i], inR = r[i];
-                blockPeak = std::max (blockPeak, std::max (std::abs (inL), std::abs (inR)));
+                const int cn = std::min (kChunk, n - offset);
+                float* lp = l + offset;
+                float* rp = r + offset;
 
-                // Phase-coherent 3-band Linkwitz-Riley LR4 crossover (90 Hz & 2.5 kHz)
-                float lowL = inL, lowR = inR;
-                lp90a.processStereo (lowL, lowR);
-                lp90b.processStereo (lowL, lowR);
-                ap2k5.processStereo (lowL, lowR);
+                // Phase-coherent 3-band Linkwitz-Riley LR4 crossover (90 Hz & 2.5 kHz) via SSE2 block biquads
+                std::memcpy (lowL, lp, (size_t) cn * sizeof (float));
+                std::memcpy (lowR, rp, (size_t) cn * sizeof (float));
+                lp90a.processBlockStereo (lowL, lowR, cn);
+                lp90b.processBlockStereo (lowL, lowR, cn);
+                ap2k5.processBlockStereo (lowL, lowR, cn);
 
-                float mhL = inL, mhR = inR;
-                hp90a.processStereo (mhL, mhR);
-                hp90b.processStereo (mhL, mhR);
+                std::memcpy (midL, lp, (size_t) cn * sizeof (float));
+                std::memcpy (midR, rp, (size_t) cn * sizeof (float));
+                hp90a.processBlockStereo (midL, midR, cn);
+                hp90b.processBlockStereo (midL, midR, cn);
 
-                float midL = mhL, midR = mhR;
-                lp2k5a.processStereo (midL, midR);
-                lp2k5b.processStereo (midL, midR);
+                std::memcpy (highL, midL, (size_t) cn * sizeof (float));
+                std::memcpy (highR, midR, (size_t) cn * sizeof (float));
 
-                float highL = mhL, highR = mhR;
-                hp2k5a.processStereo (highL, highR);
-                hp2k5b.processStereo (highL, highR);
+                lp2k5a.processBlockStereo (midL, midR, cn);
+                lp2k5b.processBlockStereo (midL, midR, cn);
 
-                float bL[3] { lowL, midL, highL };
-                float bR[3] { lowR, midR, highR };
-                float sumL = 0.0f, sumR = 0.0f;
+                hp2k5a.processBlockStereo (highL, highR, cn);
+                hp2k5b.processBlockStereo (highL, highR, cn);
 
-                for (int b = 0; b < 3; ++b)
+                for (int i = 0; i < cn; ++i)
                 {
-                    float peak = std::max (std::abs (bL[b]), std::abs (bR[b]));
-                    if (useScHpf)
-                        peak = std::abs (ttmScHpf[(size_t) b].processMonoCh (0.5f * (bL[b] + bR[b]), 0));
+                    const float inL = lp[i], inR = rp[i];
+                    blockPeak = std::max (blockPeak, std::max (std::abs (inL), std::abs (inR)));
 
-                    const float levelDb = fastToDb (peak);
-                    const float targetDown = reductionForKnee (levelDb, thresholdDb, ratio, activeKneeDb);
-                    const float targetUp   = staticTtmUpwardDb (levelDb, thresholdDb, ratio);
+                    const float bL[3] { lowL[i], midL[i], highL[i] };
+                    const float bR[3] { lowR[i], midR[i], highR[i] };
+                    float sumL = 0.0f, sumR = 0.0f;
 
-                    const float cd = targetDown > ttmDownGr[(size_t) b] ? ttmAttack : release;
-                    ttmDownGr[(size_t) b] = cd * ttmDownGr[(size_t) b] + (1.0f - cd) * targetDown;
+                    for (int b = 0; b < 3; ++b)
+                    {
+                        float peak = std::max (std::abs (bL[b]), std::abs (bR[b]));
+                        if (useScHpf)
+                            peak = std::abs (ttmScHpf[(size_t) b].processMonoCh (0.5f * (bL[b] + bR[b]), 0));
 
-                    const float cu = targetUp > ttmUpBoost[(size_t) b] ? ttmUpAttack : ttmUpRelease;
-                    ttmUpBoost[(size_t) b] = cu * ttmUpBoost[(size_t) b] + (1.0f - cu) * targetUp;
+                        const float levelDb = fastToDb (peak);
+                        const float targetDown = (levelDb <= downFloorDb) ? 0.0f
+                                               : reductionForKnee (levelDb, thresholdDb, ratio, activeKneeDb);
+                        const float targetUp   = (levelDb >= thresholdDb || levelDb <= -68.0f) ? 0.0f
+                                               : staticTtmUpwardDb (levelDb, thresholdDb, ratio);
 
-                    const float bandMod = ttmUpBoost[(size_t) b] - ttmDownGr[(size_t) b];
-                    const float g = fastToGain (makeup + bandMod);
-                    sumL += bL[b] * g;
-                    sumR += bR[b] * g;
-                    maxDownGr = std::max (maxDownGr, ttmDownGr[(size_t) b]);
-                    lastBandNet[(size_t) b] = bandMod;
+                        const float cd = targetDown > ttmDownGr[(size_t) b] ? ttmAttack : release;
+                        ttmDownGr[(size_t) b] = cd * ttmDownGr[(size_t) b] + (1.0f - cd) * targetDown;
+
+                        const float cu = targetUp > ttmUpBoost[(size_t) b] ? ttmUpAttack : ttmUpRelease;
+                        ttmUpBoost[(size_t) b] = cu * ttmUpBoost[(size_t) b] + (1.0f - cu) * targetUp;
+
+                        const float bandMod = ttmUpBoost[(size_t) b] - ttmDownGr[(size_t) b];
+                        const float g = fastToGain (makeup + bandMod);
+                        sumL += bL[b] * g;
+                        sumR += bR[b] * g;
+                        maxDownGr = std::max (maxDownGr, ttmDownGr[(size_t) b]);
+                        lastBandNet[(size_t) b] = bandMod;
+                    }
+
+                    float srcL = inL, srcR = inR;
+                    if (laSamples > 0)
+                    {
+                        laBuf[0][(size_t) laPos] = inL;
+                        laBuf[1][(size_t) laPos] = inR;
+                        const int rIdx = (laPos - laSamples + kMaxLookahead) & (kMaxLookahead - 1);
+                        srcL = laBuf[0][(size_t) rIdx];
+                        srcR = laBuf[1][(size_t) rIdx];
+                        laPos = (laPos + 1) & (kMaxLookahead - 1);
+                    }
+
+                    lp[i] = srcL + wetMix * (sumL - srcL);
+                    rp[i] = srcR + wetMix * (sumR - srcR);
                 }
-
-                float srcL = inL, srcR = inR;
-                if (laSamples > 0)
-                {
-                    laBuf[0][(size_t) laPos] = inL;
-                    laBuf[1][(size_t) laPos] = inR;
-                    const int rIdx = (laPos - laSamples + kMaxLookahead) & (kMaxLookahead - 1);
-                    srcL = laBuf[0][(size_t) rIdx];
-                    srcR = laBuf[1][(size_t) rIdx];
-                    laPos = (laPos + 1) & (kMaxLookahead - 1);
-                }
-
-                l[i] = srcL + wetMix * (sumL - srcL);
-                r[i] = srcR + wetMix * (sumR - srcR);
             }
 
             ttmBandDb = lastBandNet;

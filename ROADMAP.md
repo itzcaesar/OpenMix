@@ -119,8 +119,7 @@ Built-in so the basics work without third-party plugins:
       marks that plugin as bad) plus a `KnownPluginList` cache and a blacklist
 - [x] Load plugins asynchronously with a "loading..." state on the slot
 - [x] Per-slot bypass, drag to reorder slots, 6 slots per strip, wet/dry mix per slot
-- [x] **Latency compensation**: read `getLatencySamples()` and delay the other strips so
-      sends that reach the same bus stay aligned
+- [x] **Latency compensation**: read `getLatencySamples()` and align strips paired in the same `Link group` (`1–4`) on a shared active bus without delaying independent game/app strips
 - [x] Plugin presets: save and load per slot, A/B compare
 - [x] Optional VST2 hosting, opt-in only (`-DOPENMIX_ENABLE_VST2=ON -DVST2_SDK_DIR=...`): JUCE_PLUGINHOST_VST on, PluginScanner scans VST + VST3, same slots/presets/latency handling. OFF by default and off in CI; the SDK is never in the repo. Only usable if you already own the old SDK / licence: Steinberg stopped issuing new VST2 licences in Oct 2018, so this cannot be shipped in a release build for new developers.
 - [x] **Crash-safe plugin loading**: before a plugin is loaded into the mixer, it is started
@@ -191,6 +190,7 @@ drivers per bus. Full architecture and engineering checklist:
 - [x] Bus groups: Hardware (A1-A4) and Virtual (B1-B4) with group labels and a divider; custom bus names (group stays slot-based); "+ Bus" asks for the group, then an optional name
 - [x] Limiter gain-reduction meter per bus; MON key for the monitor bus
 - [x] Bottom status bar: LIVE/OFFLINE pill, engine CPU%, scan/recording/locked badges, clickable Web Remote service chip, right-aligned audio device capsule
+- [x] Real-time SSE2 SIMD & multi-core audio engine optimization pass: zero-syscall `AudioWorkerPool` Dekker wakeups + `_mm_pause()` spin-wait across Pro-Suite strips/buses, permanent worker `FTZ/DAZ` denormal flushing, quiescent silent-strip & silent-bus fast-paths, lock-free idle `Soundboard` fast-exit, 4-phase stereo SSE2 `TruePeakDetector`, 4-wide XMM `Reverb` comb banks, 64-sample SSE2 `TTM` crossovers, `__m128d` `KWeighting`, and 8-wide SSE2 `AudioSafety`
 - [x] Crash handler + log file; "safe mode" start that skips plugins
 - [x] Installer (Inno Setup, built by CI for tags); app and installer signed by CI once a certificate is added (docs/SIGNING.md). Driver signing still open
 - [x] Update check (opt-in, GitHub releases)

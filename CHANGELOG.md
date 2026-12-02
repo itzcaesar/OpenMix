@@ -4,6 +4,23 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.11] - 2026-12-02
+
+### Changed
+
+- **Main Audio Engine & Multi-Core Worker-Pool Optimizations (`1.95x–5.29x` faster callbacks at `128` samples / `48 kHz`):**
+  - **Zero-Syscall `AudioWorkerPool` Handshake & Broadened Pro-Suite Parallelism (`MixerEngine`):** replaced per-wave `ResetEvent` and unconditional `SetEvent` kernel syscalls with an auto-reset `doneEvent` and `seq_cst` Dekker sleep handshake (`workerAsleep` / `mainWaiting`), keeping Strip -> Bus wave barriers purely in user-mode spin windows on low-latency ASIO/WASAPI callbacks; broadened parallel worker dispatch (`heavyStrips` / `heavyBuses`) across active Pro-Suite processors (`EQ`, `Comp`, `Gate`, `DeEss`, `Reverb`, `Limiter`, `LoudnessNormaliser`, `Binaural`) in addition to VST3 inserts and neural denoisers; and permanently enabled `juce::ScopedNoDenormals` (`FTZ/DAZ` in per-thread `MXCSR`) inside every worker thread.
+  - **Quiescent Silent-Bus Fast-Path & Bus Summing Fast-Paths (`MixerEngine`):** idle buses with no active strip, soundboard, bus-feed, or talkback signal enter a quiescent fast-path after `2.5 s` of output silence with instant first-sample wake; active buses clear only active `busBuffer` slots, skip silent sources, bypass `std::pow` at `0 dB`, use direct SIMD `addFrom` when send gains are settled, and guard `busEqWasOn` zero-telemetry atomic stores.
+  - **Lock-Free Idle `Soundboard`, `ChannelStrip` & `VoicePad` Fast-Paths:** added a relaxed read-only idle fast-exit in `Soundboard` (`hasActivePads` / `hasActivePreview`) eliminating 33 `LOCK XCHG` operations, 66 UI atomic stores, and 2 stereo buffer clears per callback when idle; switched `ChannelStrip` to `DcBlocker::processStereo`, reused pre-fader peak magnitude when mute/fader are settled, skipped `std::exp`/`std::pow` in idle Ducking, and guarded `eqWasOn`/`compWasOn` zero-telemetry stores; added settled SSE2 `Biquad::processBlockStereo` fast-paths for `VoicePad` (`Voice` without echo and `Color` at `mix = 1`) and guarded `advanceGlide` behind `params.gliding`.
+- **SSE2 SIMD Vectorization Across Built-In DSP (`TruePeak`, `Reverb`, `Dynamics`, `Loudness`, `Metering`, `AudioSafety`):**
+  - **4-Phase Joint Stereo SSE2 `TruePeakDetector` & Modulo-Free Limiter (`TruePeak.h`):** vectorized 12-tap polyphase FIR inter-sample peak detection (`push` and joint stereo `pushStereo`) using a 32-float mirrored history ring and 13 4-lane coefficient vectors (`_mm_loadu_ps`) evaluating all 8 Left/Right interpolated phases simultaneously in SSE2, and replaced per-sample signed `%` divisions in `TruePeakLimiter::process` with wrap counters (`3.62x` faster).
+  - **4-Wide XMM Comb-Bank `Reverb` (`Reverb.h`):** grouped all 16 parallel Freeverb damped comb filters (`8 L + 8 R`) into four 4-wide `__m128` XMM register banks processed in 64-sample L1-resident chunks, vectorized the post-tail `Brightness` shelf via `Biquad::processBlockStereo`, and hoisted denormal/NaN checks out of per-sample branches (`1.57x` faster).
+  - **SSE2 `TTM` Crossovers, `__m128d` `KWeighting`, `RmsMeter` & 8-Wide `AudioSafety`:** upgraded `Compressor::processTtm` (`Dynamics.h`) to run all 9 Linkwitz-Riley LR4 (`90 Hz / 2.5 kHz`) crossover biquads in 64-sample aligned SSE2 stereo blocks and fast-skip inactive threshold regions; added 2-channel IEEE-754 `double` SSE2 (`__m128d`) `KWeighting::processBlockSumSq` (`Loudness.h`) and SSE2 `blockMeanSquare` + `sqrt`-free `RmsMeter::push` (`Metering.h`); and added 8-wide SSE2 branchless `containsNonFinite`, 2-lane SSE2 `DcBlocker::processStereo`, and a read-only SSE2 unity fast-scan in `SafetyLimiter::process` (`AudioSafety.h`, `7.15x` faster).
+
+### Fixed
+
+- **9-Strip Parallel `AudioWorkerPool` Work-Queue Bounds (`MixerEngine.h`):** expanded `AudioWorkerPool::items` from `std::array<int, 8>` to `std::array<int, 16>` with explicit bounds checking so running all 9 strips (`8` regular strips + `Virtual Cable`) in parallel never writes past the end of the work queue, backed by new SSE2 DSP parity tests (`CoreTests`, prime-length `139`-sample blocks) and 9-strip parallel + quiescent-bus wake regression tests (`AppTests`).
+
 ## [0.2.10] - 2026-12-02
 
 ### Added

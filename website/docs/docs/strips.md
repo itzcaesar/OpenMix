@@ -188,9 +188,11 @@ insert chains.
   call buses are never affected by solo. Solo listens after the fader
   (AFL) by default; **Mixer > Solo before the fader (PFL)** makes it
   listen before the fader, so you can check a strip that is faded down.
-- **LATENCY** shows this strip's own processing delay (noise removal plus
-  plugins). Every strip is delayed to match the slowest one, so sends
-  stay aligned.
+- **LATENCY** shows this strip's own processing delay (noise removal,
+  lookahead processors and plugins). Strips paired in the same **Link group**
+  (`1–4`) on a shared active bus are automatically delayed to match the slowest
+  linked strip so multi-mic or stereo pairs stay phase-aligned, while unlinked
+  game/music strips are never delayed by another strip's denoiser.
 - The **name plate** along the bottom, in the strip's colour. Double-click
   it, or press Enter or F2, to rename.
 

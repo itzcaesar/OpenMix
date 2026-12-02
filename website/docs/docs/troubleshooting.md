@@ -1,6 +1,6 @@
 # Troubleshooting & known limits
 
-## Known limits (v0.2.10)
+## Known limits (v0.2.11)
 
 Read these before using OpenMix live. They are honest limits, not bugs
 to work around silently.
@@ -18,9 +18,10 @@ to work around silently.
   cost of two device callback blocks of latency and an extra plugin
   instance in memory. Plugin editors and state calls remain in OpenMix in
   both modes.
-- **The phone / WebSocket remote has no password:** anyone on the same
-  network can control the mixer while it is on. Only enable it on a
-  network you trust. (Browser requests from other websites are refused.)
+- **The phone / WebSocket remote uses unencrypted LAN HTTP:** enable the
+  optional **6-digit Pairing PIN** in **Settings > Phone Remote** (automatically
+  embedded in the QR code URL) when on shared Wi-Fi, and only enable the remote
+  on networks you trust. (Cross-origin browser requests are always refused.)
 - VST3 plugins have to start on the UI thread (a VST3 rule), so a slow
   plugin can pause the window briefly while it opens; its slot shows
   "Loading..." meanwhile.
@@ -88,17 +89,21 @@ does not come back, re-pick it in the strip or bus source/output menu.
 
 - **Audio thread & workers:** no allocation, no blocking locks, no I/O;
   session autosave writes serialize on a background thread. Every UI change is
-  an atomic, smoothed per sample, and denormals are flushed. Strips and
+  an atomic, smoothed per sample, and `FTZ/DAZ` denormal flushing is permanently
+  enabled on both the main callback and all worker threads. Strips and
   independent bus waves run in parallel on high-priority `"Pro Audio"` workers
-  when multiple heavy chains or denoisers are active.
+  with zero-syscall Dekker wakeups + `_mm_pause()` spin-waiting across active
+  Pro-Suite chains, VST3 inserts and denoisers, while silent strips and buses
+  enter quiescent fast-paths with instant first-sample wake.
 - **Safety limiter** on every bus protects ears, speakers and apps fed by
-  virtual buses.
+  virtual buses (with an 8-wide SSE2 non-finite guard and unity fast-scan).
 - **NaN/Inf guard** on every plugin, and a last guard on every strip.
-- **DC blocker** (5 Hz) on every input; click-free plugin bypass and
-  enable.
-- **Latency compensation:** every strip is delayed to match the slowest
-  one (plugins and noise removal), and a bypassed plugin keeps its
-  latency, so strips that meet on a bus stay in time.
+- **DC blocker** (5 Hz, 2-lane SSE2 stereo) on every input; click-free plugin
+  bypass and enable.
+- **Latency compensation:** strips assigned to the same **Link group** (`1–4`)
+  that feed a shared active bus are automatically aligned to the slowest member
+  (plugins and noise removal, keeping latency constant while bypassed), while
+  unlinked game/app strips run without inheriting another strip's lookahead delay.
 - **Reconnects by itself:** extra devices, app captures and loopbacks
   come back after unplugging, stalls or Windows audio changes.
 - **Safe start:** if a plugin crashes OpenMix while a session loads, the

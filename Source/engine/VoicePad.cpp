@@ -269,15 +269,18 @@ void VoicePadProcessor::updateBinauralFilters (float lat, float fbk) noexcept
 
 void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSamples) noexcept
 {
-    if (numSamples > 0 && fs > 0.0)
+    if (numSamples <= 0 || fs <= 0.0)
+        return;
+
+    if (params.gliding.load (std::memory_order_relaxed))
         params.advanceGlide ((double) numSamples / fs);
 
     auto* L = stereo.getWritePointer (0);
     auto* R = stereo.getWritePointer (1);
 
     // 1. Voice (Voicemeeter Banana Voice Color Panel: 3-band EQ + low-passed slapback echo)
-    smVoiceX.setTargetValue (params.modeX[VoicePadParams::Voice].load());
-    smVoiceY.setTargetValue (toUnitY (params.modeY[VoicePadParams::Voice].load()));
+    smVoiceX.setTargetValue (params.modeX[VoicePadParams::Voice].load (std::memory_order_relaxed));
+    smVoiceY.setTargetValue (toUnitY (params.modeY[VoicePadParams::Voice].load (std::memory_order_relaxed)));
     const bool voiceBypass = std::abs (smVoiceX.getCurrentValue()) < 1.0e-4f
                           && smVoiceY.getCurrentValue() < 1.0e-4f
                           && ! smVoiceX.isSmoothing() && ! smVoiceY.isSmoothing()
@@ -285,41 +288,67 @@ void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSample
     if (! voiceBypass && ! voiceEchoBuf.empty())
     {
         const auto delaySize = (int) voiceEchoBuf.size();
-        for (int i = 0; i < numSamples; ++i)
+        // Fast SSE2 block path when settled and slapback echo is off (y01 <= 0.5)
+        if (! smVoiceX.isSmoothing() && ! smVoiceY.isSmoothing()
+            && smVoiceY.getCurrentValue() <= 0.5f && voiceEchoCurDelay == 0)
         {
-            const float x = smVoiceX.getNextValue();
-            const float y01 = smVoiceY.getNextValue();
+            updateVoiceFilters (smVoiceX.getCurrentValue(), smVoiceY.getCurrentValue());
+            voiceLow.processBlockStereo (L, R, numSamples);
+            voiceMid.processBlockStereo (L, R, numSamples);
+            voiceHigh.processBlockStereo (L, R, numSamples);
 
-            if ((i & 31) == 0)
-                updateVoiceFilters (x, y01);
-
-            float eqL = L[i], eqR = R[i];
-            voiceLow.processStereo (eqL, eqR);
-            voiceMid.processStereo (eqL, eqR);
-            voiceHigh.processStereo (eqL, eqR);
-
-            const bool echoOn = (y01 > 0.5f);
-            const float wet = echoOn ? (y01 - 0.5f) * 0.9f : 0.0f;
-            const int targetDelay = echoOn
-                                  ? juce::jlimit (0, delaySize - 1, (int) (fs * (y01 * 0.04f)))
-                                  : 0;
-
-            const float mono = 0.5f * (eqL + eqR);
-            voiceEchoLp = 0.5f * mono + 0.5f * voiceEchoLp;
-            voiceEchoBuf[(size_t) voiceWritePos] = voiceEchoLp;
-
-            const int readPos = (voiceWritePos - voiceEchoCurDelay + delaySize) % delaySize;
-            const float delayed = voiceEchoBuf[(size_t) readPos];
-
-            voiceWritePos = (voiceWritePos + 1) % delaySize;
-            if ((voiceEchoSlewTick++ & 7) == 0)
+            // Keep echo history warm in case user drags Y > 0.5 later
+            float lp = voiceEchoLp;
+            int wp = voiceWritePos;
+            float* eb = voiceEchoBuf.data();
+            for (int i = 0; i < numSamples; ++i)
             {
-                if (voiceEchoCurDelay < targetDelay)      ++voiceEchoCurDelay;
-                else if (voiceEchoCurDelay > targetDelay) --voiceEchoCurDelay;
+                lp = 0.25f * (L[i] + R[i]) + 0.5f * lp;
+                eb[wp] = lp;
+                if (++wp >= delaySize) wp = 0;
             }
+            voiceEchoLp = std::abs (lp) < 1.0e-18f ? 0.0f : lp;
+            voiceWritePos = wp;
+        }
+        else
+        {
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const float x = smVoiceX.getNextValue();
+                const float y01 = smVoiceY.getNextValue();
 
-            L[i] = eqL + wet * delayed;
-            R[i] = eqR + wet * delayed;
+                if ((i & 31) == 0)
+                    updateVoiceFilters (x, y01);
+
+                float eqL = L[i], eqR = R[i];
+                voiceLow.processStereo (eqL, eqR);
+                voiceMid.processStereo (eqL, eqR);
+                voiceHigh.processStereo (eqL, eqR);
+
+                const bool echoOn = (y01 > 0.5f);
+                const float wet = echoOn ? (y01 - 0.5f) * 0.9f : 0.0f;
+                const int targetDelay = echoOn
+                                      ? juce::jlimit (0, delaySize - 1, (int) (fs * (y01 * 0.04f)))
+                                      : 0;
+
+                const float mono = 0.5f * (eqL + eqR);
+                voiceEchoLp = 0.5f * mono + 0.5f * voiceEchoLp;
+                voiceEchoBuf[(size_t) voiceWritePos] = voiceEchoLp;
+
+                int readPos = voiceWritePos - voiceEchoCurDelay;
+                if (readPos < 0) readPos += delaySize;
+                const float delayed = voiceEchoBuf[(size_t) readPos];
+
+                if (++voiceWritePos >= delaySize) voiceWritePos = 0;
+                if ((voiceEchoSlewTick++ & 7) == 0)
+                {
+                    if (voiceEchoCurDelay < targetDelay)      ++voiceEchoCurDelay;
+                    else if (voiceEchoCurDelay > targetDelay) --voiceEchoCurDelay;
+                }
+
+                L[i] = eqL + wet * delayed;
+                R[i] = eqR + wet * delayed;
+            }
         }
     }
     else
@@ -329,26 +358,38 @@ void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSample
     }
 
     // 2. Color (4-corner voice character EQ; transparent when at home)
-    smColorX.setTargetValue (params.modeX[VoicePadParams::Color].load());
-    smColorY.setTargetValue (toUnitY (params.modeY[VoicePadParams::Color].load()));
+    smColorX.setTargetValue (params.modeX[VoicePadParams::Color].load (std::memory_order_relaxed));
+    smColorY.setTargetValue (toUnitY (params.modeY[VoicePadParams::Color].load (std::memory_order_relaxed)));
     smColorMix.setTargetValue (params.isModeActive (VoicePadParams::Color) ? 1.0f : 0.0f);
     if (smColorMix.getCurrentValue() > 1.0e-5f || smColorMix.isSmoothing())
     {
-        for (int i = 0; i < numSamples; ++i)
+        if (! smColorX.isSmoothing() && ! smColorY.isSmoothing()
+            && ! smColorMix.isSmoothing() && smColorMix.getCurrentValue() >= 0.9999f)
         {
-            const float x = smColorX.getNextValue();
-            const float y01 = smColorY.getNextValue();
-            const float mix = smColorMix.getNextValue();
-            if ((i & 31) == 0)
-                updateColorFilters (x, y01);
+            updateColorFilters (smColorX.getCurrentValue(), smColorY.getCurrentValue());
+            colorLow.processBlockStereo (L, R, numSamples);
+            colorMid.processBlockStereo (L, R, numSamples);
+            colorPres.processBlockStereo (L, R, numSamples);
+            colorHigh.processBlockStereo (L, R, numSamples);
+        }
+        else
+        {
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const float x = smColorX.getNextValue();
+                const float y01 = smColorY.getNextValue();
+                const float mix = smColorMix.getNextValue();
+                if ((i & 31) == 0)
+                    updateColorFilters (x, y01);
 
-            float eqL = L[i], eqR = R[i];
-            colorLow.processStereo (eqL, eqR);
-            colorMid.processStereo (eqL, eqR);
-            colorPres.processStereo (eqL, eqR);
-            colorHigh.processStereo (eqL, eqR);
-            L[i] += mix * (eqL - L[i]);
-            R[i] += mix * (eqR - R[i]);
+                float eqL = L[i], eqR = R[i];
+                colorLow.processStereo (eqL, eqR);
+                colorMid.processStereo (eqL, eqR);
+                colorPres.processStereo (eqL, eqR);
+                colorHigh.processStereo (eqL, eqR);
+                L[i] += mix * (eqL - L[i]);
+                R[i] += mix * (eqR - R[i]);
+            }
         }
     }
     else

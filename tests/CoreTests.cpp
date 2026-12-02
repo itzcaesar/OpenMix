@@ -1544,6 +1544,71 @@ int main()
         CHECK (! AudioSafety::containsNonFinite (rl.data(), block), "non-finite samples after live mode toggle");
     });
 
+    run ("SIMD DSP parity: SSE2 TruePeak, DcBlocker, KWeighting, blockMeanSquare, and NonFinite tail lanes", []
+    {
+        constexpr int N = 139;   // prime length exercises 8-wide, 4-wide, and scalar tail paths
+        std::vector<float> sigL (N), sigR (N);
+        for (int i = 0; i < N; ++i)
+        {
+            sigL[(size_t) i] = 0.6f * (float) std::sin (0.13 * i) - 0.12f;
+            sigR[(size_t) i] = 0.5f * (float) std::cos (0.29 * i) + 0.09f;
+        }
+
+        // 1. DcBlocker stereo SSE2 vs scalar channel-by-channel
+        {
+            AudioSafety::DcBlocker dcSse, dcRef;
+            dcSse.prepare (48000.0);
+            dcRef.prepare (48000.0);
+            auto l1 = sigL, r1 = sigR, l2 = sigL, r2 = sigR;
+            dcSse.processStereo (l1.data(), r1.data(), N);
+            dcRef.process (l2.data(), N, 0);
+            dcRef.process (r2.data(), N, 1);
+            float maxDiff = 0.0f;
+            for (int i = 0; i < N; ++i)
+                maxDiff = std::max ({ maxDiff, std::abs (l1[(size_t) i] - l2[(size_t) i]), std::abs (r1[(size_t) i] - r2[(size_t) i]) });
+            CHECK (maxDiff < 1.0e-6f, "DcBlocker::processStereo diverged from scalar (%g)", maxDiff);
+        }
+
+        // 2. KWeighting __m128d SSE2 block sum-of-squares vs scalar double
+        {
+            omx::KWeighting kwSse, kwRef;
+            kwSse.prepare (48000.0);
+            kwRef.prepare (48000.0);
+            const double sumSse = kwSse.processBlockSumSq (sigL.data(), sigR.data(), N);
+            double sumRef = 0.0;
+            for (int i = 0; i < N; ++i)
+            {
+                const double yl = kwRef.process (sigL[(size_t) i], 0);
+                const double yr = kwRef.process (sigR[(size_t) i], 1);
+                sumRef += yl * yl + yr * yr;
+            }
+            CHECK (std::abs (sumSse - sumRef) < 1.0e-10, "KWeighting::processBlockSumSq diverged (%g vs %g)", sumSse, sumRef);
+        }
+
+        // 3. TruePeakDetector::pushStereo vs individual push()
+        {
+            omx::TruePeakDetector dl1, dr1, dl2, dr2;
+            float maxDiff = 0.0f;
+            for (int i = 0; i < N; ++i)
+            {
+                const float pJoint = omx::TruePeakDetector::pushStereo (dl1, dr1, sigL[(size_t) i], sigR[(size_t) i]);
+                const float pIndiv = std::max (dl2.push (sigL[(size_t) i]), dr2.push (sigR[(size_t) i]));
+                maxDiff = std::max (maxDiff, std::abs (pJoint - pIndiv));
+            }
+            CHECK (maxDiff < 1.0e-6f, "TruePeakDetector::pushStereo diverged from push() (%g)", maxDiff);
+        }
+
+        // 4. containsNonFinite catches NaN/Inf at every vector lane & scalar tail index
+        CHECK (! AudioSafety::containsNonFinite (sigL.data(), N), "clean signal flagged non-finite");
+        for (int pos : { 0, 3, 4, 7, 8, 128, 136, 138 })
+        {
+            auto tmp = sigL;
+            tmp[(size_t) pos] = (pos & 1) ? std::numeric_limits<float>::quiet_NaN()
+                                          : -std::numeric_limits<float>::infinity();
+            CHECK (AudioSafety::containsNonFinite (tmp.data(), N), "missed non-finite sample at index %d", pos);
+        }
+    });
+
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);
     return failures == 0 ? 0 : 1;
 }

@@ -23,10 +23,12 @@ struct MixerEngine::AudioWorkerPool
     std::vector<std::thread> threads;
     std::array<HANDLE, maxWorkers> wakeEvents {};
     std::array<std::atomic<uint64_t>, maxWorkers> workerEpochs {};
+    std::array<std::atomic<bool>, maxWorkers> workerAsleep {};
     HANDLE doneEvent = nullptr;
 
     std::atomic<bool> stopFlag { false };
-    std::array<int, 8> items {};
+    std::atomic<bool> mainWaiting { false };
+    std::array<int, 16> items {};   // must hold >= max(kNumStrips=9, kNumBuses=8)
     std::atomic<int> itemCount { 0 };
     std::atomic<int> nextItem { 0 };
     std::atomic<int> remainingWorkers { 0 };
@@ -40,7 +42,7 @@ struct MixerEngine::AudioWorkerPool
         if (count <= 0)
             return;
 
-        doneEvent = CreateEventW (nullptr, TRUE, TRUE, nullptr);
+        doneEvent = CreateEventW (nullptr, FALSE, FALSE, nullptr);   // auto-reset: zero ResetEvent syscalls
         if (doneEvent == nullptr)
             return;
 
@@ -53,6 +55,7 @@ struct MixerEngine::AudioWorkerPool
 
             threads.emplace_back ([this, w]
             {
+                const juce::ScopedNoDenormals noDenormals;   // FTZ/DAZ on every worker thread's MXCSR
                 DWORD taskIndex = 0;
                 HANDLE mmcss = AvSetMmThreadCharacteristicsW (L"Pro Audio", &taskIndex);
                 uint64_t seenEpoch = 0;
@@ -62,19 +65,27 @@ struct MixerEngine::AudioWorkerPool
                     uint64_t cur = workerEpochs[(size_t) w].load (std::memory_order_acquire);
                     if (cur == seenEpoch)
                     {
-                        // Short user-mode spin (~50 us) avoids Win32 kernel scheduler wakeup jitter
-                        // during tight 64-sample ASIO callbacks while dropping to 0% CPU when idle.
-                        for (int spin = 0; spin < 1600; ++spin)
+                        // User-mode spin (~60-80 us) keeps workers warm across Strip -> Bus waves
+                        // and consecutive 64/128-sample low-latency callbacks without kernel syscalls,
+                        // then parks on wakeEvents[w] at 0% CPU when audio is idle or light.
+                        for (int spin = 0; spin < 2400; ++spin)
                         {
                             _mm_pause();
                             cur = workerEpochs[(size_t) w].load (std::memory_order_acquire);
                             if (cur != seenEpoch || stopFlag.load (std::memory_order_relaxed))
                                 break;
                         }
-                        if (cur == seenEpoch)
+                        if (cur == seenEpoch && ! stopFlag.load (std::memory_order_relaxed))
                         {
-                            WaitForSingleObject (wakeEvents[(size_t) w], INFINITE);
-                            continue;
+                            workerAsleep[(size_t) w].store (true, std::memory_order_seq_cst);
+                            cur = workerEpochs[(size_t) w].load (std::memory_order_seq_cst);
+                            if (cur == seenEpoch && ! stopFlag.load (std::memory_order_seq_cst))
+                            {
+                                WaitForSingleObject (wakeEvents[(size_t) w], INFINITE);
+                                workerAsleep[(size_t) w].store (false, std::memory_order_relaxed);
+                                continue;
+                            }
+                            workerAsleep[(size_t) w].store (false, std::memory_order_relaxed);
                         }
                     }
                     seenEpoch = cur;
@@ -92,8 +103,9 @@ struct MixerEngine::AudioWorkerPool
                         fn (ctx, items[(size_t) idx]);
                     }
 
-                    if (remainingWorkers.fetch_sub (1, std::memory_order_acq_rel) == 1)
-                        SetEvent (doneEvent);
+                    if (remainingWorkers.fetch_sub (1, std::memory_order_seq_cst) == 1)
+                        if (mainWaiting.load (std::memory_order_seq_cst))
+                            SetEvent (doneEvent);
                 }
 
                 if (mmcss != nullptr)
@@ -104,10 +116,10 @@ struct MixerEngine::AudioWorkerPool
 
     ~AudioWorkerPool()
     {
-        stopFlag.store (true, std::memory_order_release);
+        stopFlag.store (true, std::memory_order_seq_cst);
         for (size_t w = 0; w < threads.size(); ++w)
         {
-            workerEpochs[w].fetch_add (1, std::memory_order_release);
+            workerEpochs[w].fetch_add (1, std::memory_order_seq_cst);
             if (wakeEvents[w] != nullptr)
                 SetEvent (wakeEvents[w]);
         }
@@ -129,7 +141,7 @@ struct MixerEngine::AudioWorkerPool
         if (count <= 0)
             return;
 
-        if (! allowParallel || count <= 1 || threads.empty() || doneEvent == nullptr)
+        if (! allowParallel || count <= 1 || count > (int) items.size() || threads.empty() || doneEvent == nullptr)
         {
             for (int i = 0; i < count; ++i)
                 fn (ctx, taskList[i]);
@@ -144,13 +156,13 @@ struct MixerEngine::AudioWorkerPool
         taskCtx = ctx;
         itemCount.store (count, std::memory_order_release);
         nextItem.store (0, std::memory_order_release);
-        ResetEvent (doneEvent);
         remainingWorkers.store (numWoken, std::memory_order_release);
 
         for (int w = 0; w < numWoken; ++w)
         {
-            workerEpochs[(size_t) w].fetch_add (1, std::memory_order_release);
-            SetEvent (wakeEvents[(size_t) w]);
+            workerEpochs[(size_t) w].fetch_add (1, std::memory_order_seq_cst);
+            if (workerAsleep[(size_t) w].load (std::memory_order_seq_cst))
+                SetEvent (wakeEvents[(size_t) w]);
         }
 
         for (;;)
@@ -161,12 +173,17 @@ struct MixerEngine::AudioWorkerPool
             fn (ctx, items[(size_t) idx]);
         }
 
-        while (remainingWorkers.load (std::memory_order_acquire) > 0)
+        if (remainingWorkers.load (std::memory_order_acquire) > 0)
         {
-            for (int spin = 0; spin < 256 && remainingWorkers.load (std::memory_order_acquire) > 0; ++spin)
+            for (int spin = 0; spin < 2048 && remainingWorkers.load (std::memory_order_acquire) > 0; ++spin)
                 _mm_pause();
             if (remainingWorkers.load (std::memory_order_acquire) > 0)
-                WaitForSingleObject (doneEvent, INFINITE);
+            {
+                mainWaiting.store (true, std::memory_order_seq_cst);
+                while (remainingWorkers.load (std::memory_order_seq_cst) > 0)
+                    WaitForSingleObject (doneEvent, INFINITE);
+                mainWaiting.store (false, std::memory_order_relaxed);
+            }
         }
     }
 };
@@ -1345,6 +1362,9 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
         busCompMix[(size_t) b].setCurrentAndTargetValue (buses[(size_t) b].fx.compOn.load() ? 1.0f : 0.0f);
         buses[(size_t) b].inserts.prepare (sr, maxBlock);
         busPad[(size_t) b].prepare (sr, maxBlock);
+        busEqWasOn[(size_t) b] = false;
+        busSilentSamples[(size_t) b] = 0;
+        busOutSilent[(size_t) b] = false;
         for (auto& g : feedGain[(size_t) b])
         {
             g.reset (sr, 0.02);
@@ -1448,6 +1468,59 @@ void MixerEngine::processBusTask (int b, int n) noexcept
     auto* R = busBuffer.getWritePointer (b * 2 + 1);
     auto& dry = busDryBuffers[(size_t) b];
 
+    // Quiescent silent-bus fast-path: when a bus has received zero input for > 2.5 s (tails
+    // fully decayed), has no VST3 inserts, and isn't gliding VoicePad, advance smoothers cleanly
+    // and skip redundant EQ/Comp/VoicePad/Loudness/TruePeak/SafetyLimiter passes.
+    const double sr = currentSampleRate.load (std::memory_order_relaxed);
+    const int silentHold = juce::jmax (4096, (int) (sr * 2.5));
+    const float inPeak = juce::jmax (busBuffer.getMagnitude (b * 2, 0, n), busBuffer.getMagnitude (b * 2 + 1, 0, n));
+    if (inPeak <= 1.0e-7f)
+        busSilentSamples[(size_t) b] = juce::jmin (silentHold + 1, busSilentSamples[(size_t) b] + n);
+    else
+        busSilentSamples[(size_t) b] = 0;
+
+    if (busSilentSamples[(size_t) b] > silentHold
+        && bus.inserts.getNumPlugins() == 0
+        && ! bus.pad.gliding.load (std::memory_order_relaxed))
+    {
+        busEqMix[(size_t) b].setTargetValue (bus.fx.eqOn.load (std::memory_order_relaxed) ? 1.0f : 0.0f);
+        busEqMix[(size_t) b].skip (n);
+        busCompMix[(size_t) b].setTargetValue (bus.fx.compOn.load (std::memory_order_relaxed) ? 1.0f : 0.0f);
+        busCompMix[(size_t) b].skip (n);
+        busTpMix[(size_t) b].setTargetValue (bus.tpLimitOn.load (std::memory_order_relaxed) ? 1.0f : 0.0f);
+        busTpMix[(size_t) b].skip (n);
+        busGain[(size_t) b].setTargetValue (bus.mute.load (std::memory_order_relaxed) ? 0.0f : dbToGain (bus.faderDb.load (std::memory_order_relaxed)));
+        busGain[(size_t) b].skip (n);
+        const bool isMonitor = bus.monitor.load (std::memory_order_relaxed);
+        monitorDimGain[(size_t) b].setTargetValue (isMonitor && monitorDim.load (std::memory_order_relaxed) ? dbToGain (monitorDimDb.load (std::memory_order_relaxed)) : 1.0f);
+        monitorDimGain[(size_t) b].skip (n);
+        monitorMonoMix[(size_t) b].setTargetValue (isMonitor && monitorMono.load (std::memory_order_relaxed) ? 1.0f : 0.0f);
+        monitorMonoMix[(size_t) b].skip (n);
+        if (! bus.normOn.load (std::memory_order_relaxed) && std::abs (busNorm[(size_t) b].currentGain() - 1.0f) > 1.0e-5f)
+            bus.normGain.store (busNorm[(size_t) b].process (L, R, n, bus.normTargetLufs.load (std::memory_order_relaxed), false), std::memory_order_relaxed);
+
+        busBuffer.clear (b * 2, 0, n);
+        busBuffer.clear (b * 2 + 1, 0, n);
+        bus.fx.pushEqPreRta (L, R, n);
+        bus.fx.pushEqRta (L, R, n);
+        bus.rmsL.store (busRmsL[(size_t) b].push (L, n), std::memory_order_relaxed);
+        bus.rmsR.store (busRmsR[(size_t) b].push (R, n), std::memory_order_relaxed);
+
+        const auto scope = bus.analysisFifo.write (n);
+        if (scope.blockSize1 > 0)
+        {
+            bus.analysisBuffer.clear (0, scope.startIndex1, scope.blockSize1);
+            bus.analysisBuffer.clear (1, scope.startIndex1, scope.blockSize1);
+        }
+        if (scope.blockSize2 > 0)
+        {
+            bus.analysisBuffer.clear (0, scope.startIndex2, scope.blockSize2);
+            bus.analysisBuffer.clear (1, scope.startIndex2, scope.blockSize2);
+        }
+        busOutSilent[(size_t) b] = true;
+        return;
+    }
+
     // Bus processing (before the fader, so the fader stays a plain level control).
     // Switching EQ or compressor on/off crossfades with the dry signal over ~20 ms.
     auto runFaded = [&] (juce::SmoothedValue<float>& mix, bool on, auto&& process)
@@ -1474,17 +1547,23 @@ void MixerEngine::processBusTask (int b, int n) noexcept
 
     auto& eq = busEq[(size_t) b];
     bus.fx.pushEqPreRta (L, R, n);
-    if (bus.fx.eqOn.load() && busEqMix[(size_t) b].getCurrentValue() == 0.0f)
+    const bool eqOn = bus.fx.eqOn.load (std::memory_order_relaxed);
+    if (eqOn && busEqMix[(size_t) b].getCurrentValue() == 0.0f)
         eq.reset();   // starting from off: no stale filter state
-    runFaded (busEqMix[(size_t) b], bus.fx.eqOn.load(), [&]
+    runFaded (busEqMix[(size_t) b], eqOn, [&]
     {
         bus.fx.syncToEq (eq);
         eq.process (L, R, n);
         bus.fx.publishEqTelemetry (eq);
     });
-    if (! bus.fx.eqOn.load())
+    if (eqOn)
+        busEqWasOn[(size_t) b] = true;
+    else if (busEqWasOn[(size_t) b])
+    {
         for (size_t k = 0; k < (size_t) omx::kEqBands; ++k)
             bus.fx.eqDynAppliedDb[k].store (0.0f, std::memory_order_relaxed);
+        busEqWasOn[(size_t) b] = false;
+    }
     bus.fx.pushEqRta (L, R, n);
 
     auto& comp = busComp[(size_t) b];
@@ -1596,8 +1675,9 @@ void MixerEngine::processBusTask (int b, int n) noexcept
 
     const float pl = busBuffer.getMagnitude (b * 2, 0, n);
     const float pr = busBuffer.getMagnitude (b * 2 + 1, 0, n);
-    if (pl > bus.peakL.load()) bus.peakL.store (pl);
-    if (pr > bus.peakR.load()) bus.peakR.store (pr);
+    if (pl > bus.peakL.load (std::memory_order_relaxed)) bus.peakL.store (pl, std::memory_order_relaxed);
+    if (pr > bus.peakR.load (std::memory_order_relaxed)) bus.peakR.store (pr, std::memory_order_relaxed);
+    busOutSilent[(size_t) b] = (pl == 0.0f && pr == 0.0f);
 
     // Analysis tap for the UI.
     {
@@ -1618,8 +1698,13 @@ void MixerEngine::processBusTask (int b, int n) noexcept
 void MixerEngine::processChunk (const float* const* inputs, int numInputs,
                                 float* const* outputs, int numOutputs, int offset, int n) noexcept
 {
-    const double sr = currentSampleRate.load();
-    busBuffer.clear (0, n);
+    const double sr = currentSampleRate.load (std::memory_order_relaxed);
+    for (int b = 0; b < kNumBuses; ++b)
+        if (buses[(size_t) b].active.load (std::memory_order_relaxed))
+        {
+            busBuffer.clear (b * 2, 0, n);
+            busBuffer.clear (b * 2 + 1, 0, n);
+        }
 
     const int talkStrip = talkbackStrip.load();
     const bool talking = talkbackOn.load() && juce::isPositiveAndBelow (talkStrip, kNumStrips);
@@ -1729,12 +1814,20 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
     int numActiveStrips = 0;
     int heavyStrips = 0;
     for (int s = 0; s < kNumStrips; ++s)
-        if (strips[(size_t) s]->active.load())
+    {
+        auto& st = *strips[(size_t) s];
+        if (st.active.load (std::memory_order_relaxed))
         {
             activeStrips[(size_t) numActiveStrips++] = s;
-            if (strips[(size_t) s]->inserts.getNumPlugins() > 0 || strips[(size_t) s]->fx.denoiseOn.load())
+            if (! st.isQuiescent()
+                && (st.inserts.getNumPlugins() > 0 || st.fx.denoiseOn.load (std::memory_order_relaxed)
+                    || st.fx.reverbOn.load (std::memory_order_relaxed) || st.fx.limiterOn.load (std::memory_order_relaxed)
+                    || st.fx.eqOn.load (std::memory_order_relaxed) || st.fx.compOn.load (std::memory_order_relaxed)
+                    || st.fx.gateOn.load (std::memory_order_relaxed) || st.fx.deessOn.load (std::memory_order_relaxed)
+                    || st.pad.isModeActive (VoicePadParams::Binaural)))
                 ++heavyStrips;
         }
+    }
 
     struct StripCtx
     {
@@ -1774,80 +1867,121 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
                 busBuffer.addFromWithRamp (b * 2 + 1, 0, talkBuffer.getReadPointer (1), n, startGain, endGain);
             }
 
+        const bool postSilent = strip.isOutputSilent();
+        const bool preSilent  = strip.isPreOutputSilent();
+
         for (int b = 0; b < kNumBuses; ++b)
         {
             auto& bus = buses[(size_t) b];
             auto& g = sendGain[(size_t) s][(size_t) b];
 
-            const bool soloing = anySolo && bus.monitor.load();
-            const bool soloed = strip.solo.load();
-            const bool on = bus.active.load()
-                && (soloing ? omx::stripAudibleOnMonitorBus (soloed, strip.soloSafe.load(), strip.busOn[b].load())
-                            : strip.busOn[b].load());
-            const float level = soloing ? (soloed ? 1.0f : juce::Decibels::decibelsToGain (strip.sendDb[b].load(), -60.0f))
-                                        : juce::Decibels::decibelsToGain (strip.sendDb[b].load(), -60.0f);
-            g.setTargetValue (on ? level : 0.0f);
+            const bool busActive = bus.active.load (std::memory_order_relaxed);
+            const bool soloing = anySolo && bus.monitor.load (std::memory_order_relaxed);
+            const bool soloed = strip.solo.load (std::memory_order_relaxed);
+            const bool on = busActive
+                && (soloing ? omx::stripAudibleOnMonitorBus (soloed, strip.soloSafe.load (std::memory_order_relaxed), strip.busOn[b].load (std::memory_order_relaxed))
+                            : strip.busOn[b].load (std::memory_order_relaxed));
 
-            if (! g.isSmoothing() && g.getTargetValue() == 0.0f)
+            float level = 0.0f;
+            if (on)
+            {
+                if (soloing && soloed)
+                {
+                    level = 1.0f;
+                }
+                else
+                {
+                    const float sd = strip.sendDb[b].load (std::memory_order_relaxed);
+                    level = (sd == 0.0f) ? 1.0f : dbToGain (sd);
+                }
+            }
+            g.setTargetValue (level);
+
+            const bool smoothing = g.isSmoothing();
+            if (! smoothing && level == 0.0f)
                 continue;
 
-            const auto& src = (soloing && soloed) ? (soloPreFader.load() ? preBuffer : stripBuffer)
-                              : (strip.sendPre[b].load() ? preBuffer : stripBuffer);
-            const float startGain = g.getCurrentValue();
-            g.skip (n);
-            const float endGain = g.getCurrentValue();
-            busBuffer.addFromWithRamp (b * 2,     0, src.getReadPointer (0), n, startGain, endGain);
-            busBuffer.addFromWithRamp (b * 2 + 1, 0, src.getReadPointer (1), n, startGain, endGain);
+            const bool usePre = (soloing && soloed) ? soloPreFader.load (std::memory_order_relaxed)
+                                                    : strip.sendPre[b].load (std::memory_order_relaxed);
+            const auto& src = usePre ? preBuffer : stripBuffer;
+            const bool srcSilent = usePre ? preSilent : postSilent;
+
+            if (smoothing)
+            {
+                const float startGain = g.getCurrentValue();
+                g.skip (n);
+                const float endGain = g.getCurrentValue();
+                if (! srcSilent)
+                {
+                    busBuffer.addFromWithRamp (b * 2,     0, src.getReadPointer (0), n, startGain, endGain);
+                    busBuffer.addFromWithRamp (b * 2 + 1, 0, src.getReadPointer (1), n, startGain, endGain);
+                }
+            }
+            else if (! srcSilent)
+            {
+                const float gainVal = g.getCurrentValue();
+                busBuffer.addFrom (b * 2,     0, src.getReadPointer (0), n, gainVal);
+                busBuffer.addFrom (b * 2 + 1, 0, src.getReadPointer (1), n, gainVal);
+            }
         }
     }
 
     // Soundboard: mixed into its buses like a strip, with smoothed sends.
-    soundBuffer.clear (0, n);
-    const bool soundPlaying = soundboard.render (soundBuffer.getWritePointer (0), soundBuffer.getWritePointer (1), n);
+    bool soundPlaying = false;
+    if (soundboard.hasActivePads())
+    {
+        soundBuffer.clear (0, n);
+        soundPlaying = soundboard.render (soundBuffer.getWritePointer (0), soundBuffer.getWritePointer (1), n);
+    }
     for (int b = 0; b < kNumBuses; ++b)
     {
         auto& g = soundSend[(size_t) b];
-        g.setTargetValue (soundPlaying && buses[(size_t) b].active.load() && soundboard.busOn[b].load() ? 1.0f : 0.0f);
+        g.setTargetValue (soundPlaying && buses[(size_t) b].active.load (std::memory_order_relaxed) && soundboard.busOn[b].load (std::memory_order_relaxed) ? 1.0f : 0.0f);
         if (! g.isSmoothing() && g.getTargetValue() == 0.0f)
             continue;
         const float startGain = g.getCurrentValue();
         g.skip (n);
         const float endGain = g.getCurrentValue();
-        busBuffer.addFromWithRamp (b * 2,     0, soundBuffer.getReadPointer (0), n, startGain, endGain);
-        busBuffer.addFromWithRamp (b * 2 + 1, 0, soundBuffer.getReadPointer (1), n, startGain, endGain);
+        if (soundPlaying)
+        {
+            busBuffer.addFromWithRamp (b * 2,     0, soundBuffer.getReadPointer (0), n, startGain, endGain);
+            busBuffer.addFromWithRamp (b * 2 + 1, 0, soundBuffer.getReadPointer (1), n, startGain, endGain);
+        }
     }
 
     // Soundboard browser preview: hardware monitor bus only (never sent to virtual B1..B4
-    // buses, and never bypassing muted/Off buses to raw device outputs). If the monitor
-    // bus is virtual, off, or muted, fall back to the first routable hardware bus (A1..A4).
-    soundBuffer.clear (0, n);
-    if (soundboard.renderPreview (soundBuffer.getWritePointer (0), soundBuffer.getWritePointer (1), n))
+    // buses, and never bypassing muted/Off buses to raw device outputs).
+    if (soundboard.hasActivePreview())
     {
-        auto busRoutable = [this] (int b) noexcept
+        soundBuffer.clear (0, n);
+        if (soundboard.renderPreview (soundBuffer.getWritePointer (0), soundBuffer.getWritePointer (1), n))
         {
-            return juce::isPositiveAndBelow (b, kNumBuses)
-                && ! isVirtualBus (b)
-                && buses[(size_t) b].active.load()
-                && ! buses[(size_t) b].mute.load()
-                && (BusTarget) buses[(size_t) b].target.load() != BusTarget::Off;
-        };
+            auto busRoutable = [this] (int b) noexcept
+            {
+                return juce::isPositiveAndBelow (b, kNumBuses)
+                    && ! isVirtualBus (b)
+                    && buses[(size_t) b].active.load (std::memory_order_relaxed)
+                    && ! buses[(size_t) b].mute.load (std::memory_order_relaxed)
+                    && (BusTarget) buses[(size_t) b].target.load (std::memory_order_relaxed) != BusTarget::Off;
+            };
 
-        int mon = getMonitorBus();
-        if (! busRoutable (mon))
-        {
-            mon = -1;
-            for (int b : kBusOrder)
-                if (busRoutable (b))
-                {
-                    mon = b;
-                    break;
-                }
-        }
+            int mon = getMonitorBus();
+            if (! busRoutable (mon))
+            {
+                mon = -1;
+                for (int b : kBusOrder)
+                    if (busRoutable (b))
+                    {
+                        mon = b;
+                        break;
+                    }
+            }
 
-        if (mon >= 0)
-        {
-            busBuffer.addFrom (mon * 2,     0, soundBuffer.getReadPointer (0), n);
-            busBuffer.addFrom (mon * 2 + 1, 0, soundBuffer.getReadPointer (1), n);
+            if (mon >= 0)
+            {
+                busBuffer.addFrom (mon * 2,     0, soundBuffer.getReadPointer (0), n);
+                busBuffer.addFrom (mon * 2 + 1, 0, soundBuffer.getReadPointer (1), n);
+            }
         }
     }
 
@@ -1869,10 +2003,17 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
         for (int b = 0; b < kNumBuses; ++b)
             if (! busDone[(size_t) b] && pending[(size_t) b] <= 0)
             {
-                if (buses[(size_t) b].active.load())
+                if (buses[(size_t) b].active.load (std::memory_order_relaxed))
                 {
                     wave[(size_t) waveCount++] = b;
-                    if (buses[(size_t) b].inserts.getNumPlugins() > 0)
+                    const auto& busObj = buses[(size_t) b];
+                    if (busSilentSamples[(size_t) b] <= juce::jmax (4096, (int) (sr * 2.5))
+                        && (busObj.inserts.getNumPlugins() > 0
+                            || busObj.fx.eqOn.load (std::memory_order_relaxed)
+                            || busObj.fx.compOn.load (std::memory_order_relaxed)
+                            || busObj.tpLimitOn.load (std::memory_order_relaxed)
+                            || busObj.normOn.load (std::memory_order_relaxed)
+                            || busObj.pad.isModeActive (VoicePadParams::Binaural)))
                         ++heavyBuses;
                 }
                 else
@@ -1930,13 +2071,15 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
             if (const int vIdx = DriverBridge::virtualBusIndexForEngineSlot (b); vIdx >= 0)
                 driverBridge.writeVirtualBus (vIdx, busL, busR, n);
 
-            switch ((BusTarget) bus.target.load())
+            switch ((BusTarget) bus.target.load (std::memory_order_relaxed))
             {
                 case BusTarget::MainPair:
                 {
-                    const int altPair = monitorAltPair.load();
-                    const bool alt = bus.monitor.load() && monitorAlt.load() && altPair >= 0;
-                    const int outL = (alt ? altPair : bus.outputPair.load()) * 2, outR = outL + 1;
+                    if (busOutSilent[(size_t) b])
+                        break;
+                    const int altPair = monitorAltPair.load (std::memory_order_relaxed);
+                    const bool alt = bus.monitor.load (std::memory_order_relaxed) && monitorAlt.load (std::memory_order_relaxed) && altPair >= 0;
+                    const int outL = (alt ? altPair : bus.outputPair.load (std::memory_order_relaxed)) * 2, outR = outL + 1;
                     if (outL < 0 || outL >= numOutputs || outputs[outL] == nullptr)
                         break;
 
@@ -1978,14 +2121,27 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
                 auto& fg = feedGain[(size_t) b][(size_t) d];
                 const bool on = bus.feedOn[(size_t) d].load() && dst.active.load() && ! busDone[(size_t) d]
                              && ! (anySolo && dst.monitor.load());
-                fg.setTargetValue (on ? juce::Decibels::decibelsToGain (bus.feedDb[(size_t) d].load(), -60.0f) : 0.0f);
+                const float fd = bus.feedDb[(size_t) d].load (std::memory_order_relaxed);
+                fg.setTargetValue (on ? (fd == 0.0f ? 1.0f : dbToGain (fd)) : 0.0f);
                 if (busDone[(size_t) d] || (! fg.isSmoothing() && fg.getTargetValue() == 0.0f))
                     continue;
-                const float startGain = fg.getCurrentValue();
-                fg.skip (n);
-                const float endGain = fg.getCurrentValue();
-                busBuffer.addFromWithRamp (d * 2,     0, busL, n, startGain, endGain);
-                busBuffer.addFromWithRamp (d * 2 + 1, 0, busR, n, startGain, endGain);
+                if (fg.isSmoothing())
+                {
+                    const float startGain = fg.getCurrentValue();
+                    fg.skip (n);
+                    const float endGain = fg.getCurrentValue();
+                    if (! busOutSilent[(size_t) b])
+                    {
+                        busBuffer.addFromWithRamp (d * 2,     0, busL, n, startGain, endGain);
+                        busBuffer.addFromWithRamp (d * 2 + 1, 0, busR, n, startGain, endGain);
+                    }
+                }
+                else if (! busOutSilent[(size_t) b])
+                {
+                    const float gainVal = fg.getCurrentValue();
+                    busBuffer.addFrom (d * 2,     0, busL, n, gainVal);
+                    busBuffer.addFrom (d * 2 + 1, 0, busR, n, gainVal);
+                }
             }
         }
     }

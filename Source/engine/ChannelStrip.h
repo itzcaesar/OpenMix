@@ -348,6 +348,11 @@ public:
     void setExternalSource (std::unique_ptr<ExternalSource>);
     ExternalSource* getExternalSource() const noexcept { return external.get(); }
 
+    // Audio thread: true when the most recent process() block left out / preOut digitally silent.
+    bool isOutputSilent() const noexcept    { return lastOutputSilent.load (std::memory_order_relaxed); }
+    bool isPreOutputSilent() const noexcept { return lastPreOutputSilent.load (std::memory_order_relaxed); }
+    bool isQuiescent() const noexcept       { return quiescentFlag.load (std::memory_order_relaxed); }
+
     // Back to a fresh strip (used when the user removes it).
     void resetToDefaults();
 
@@ -440,6 +445,8 @@ private:
     omx::Compressor comp;
     omx::DeEsser deesser;
     omx::Reverb reverb;
+    bool eqWasOn = false;
+    bool compWasOn = false;
     bool reverbWasOn = false;
     omx::TruePeakLimiter stripLimiter;
     juce::SmoothedValue<float> limiterDriveGain;
@@ -453,4 +460,7 @@ private:
 
     double sampleRate = 48000.0;
     int silentInputSamples = 0;
+    std::atomic<bool> lastOutputSilent { false };
+    std::atomic<bool> lastPreOutputSilent { false };
+    std::atomic<bool> quiescentFlag { false };
 };

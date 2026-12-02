@@ -5,6 +5,20 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.11 (2026-12-02)
+
+Real-time audio engine and SSE2 SIMD DSP optimization pass (`1.95x` faster 4-strip
+streamer mix and `5.29x` faster 8-strip heavy Pro-Suite console at `128` samples
+/ `48 kHz`): zero-syscall `AudioWorkerPool` Dekker wakeups, permanent worker
+`FTZ/DAZ` denormal flushing, and broadened multi-core dispatch across all
+Pro-Suite processors; quiescent silent-bus fast-path with instant wake and
+lock-free idle `Soundboard` fast-exit; 4-phase joint stereo SSE2
+`TruePeakDetector` (`3.62x` faster), 4-wide `__m128` XMM comb-bank `Reverb`
+(`1.57x` faster), 64-sample SSE2 `TTM` LR4 crossovers, `__m128d` `KWeighting` &
+`blockMeanSquare`, and 8-wide SSE2 `AudioSafety` + `DcBlocker::processStereo`
+(`7.15x` faster); plus a 9-strip parallel `AudioWorkerPool` queue bounds fix and
+new SIMD parity & engine regression tests.
+
 ## 0.2.10 (2026-12-02)
 
 Low-latency secondary WASAPI (`IAudioClient3`, `>= 128` samples with automatic
