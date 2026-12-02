@@ -1324,6 +1324,7 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
 
     for (auto& buf : stripBuffers)  buf.setSize (2, maxBlock);
     for (auto& buf : preBuffers)    buf.setSize (2, maxBlock);
+    for (auto& buf : directBuffers) buf.setSize (2, maxBlock);
     for (auto& buf : sourceBuffers) buf.setSize (2, maxBlock);
     soundBuffer.setSize (2, maxBlock);
     soundboard.prepare (sr);
@@ -1445,10 +1446,11 @@ void MixerEngine::processStripTask (int s, const float* const* inputs, int numIn
             auto& srcBuf = sourceBuffers[(size_t) s];
             auto* l = srcBuf.getWritePointer (0);
             auto* r = srcBuf.getWritePointer (1);
-            if (strip.pullExternal (l, r, n, sr))
+            // A one-channel mic is processed once, not as two identical channels.
+            if (bool mono = false; strip.pullExternal (l, r, n, sr, mono))
             {
                 inL = l;
-                inR = r;
+                inR = mono ? l : r;
             }
             break;
         }
@@ -1458,7 +1460,8 @@ void MixerEngine::processStripTask (int s, const float* const* inputs, int numIn
     }
 
     const bool talker = s == talkStrip;
-    strip.process (inL, inR, stripBuffers[(size_t) s], preBuffers[(size_t) s], n, talker ? &talkBuffer : nullptr);
+    strip.process (inL, inR, stripBuffers[(size_t) s], preBuffers[(size_t) s], n, talker ? &talkBuffer : nullptr,
+                   strip.directMonitor.load (std::memory_order_relaxed) ? &directBuffers[(size_t) s] : nullptr);
 }
 
 void MixerEngine::processBusTask (int b, int n) noexcept
@@ -1903,8 +1906,10 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
 
             const bool usePre = (soloing && soloed) ? soloPreFader.load (std::memory_order_relaxed)
                                                     : strip.sendPre[b].load (std::memory_order_relaxed);
-            const auto& src = usePre ? preBuffer : stripBuffer;
-            const bool srcSilent = usePre ? preSilent : postSilent;
+            // Direct monitoring: the monitor bus takes the undelayed tap (written this block).
+            const bool direct = bus.monitor.load (std::memory_order_relaxed) && strip.directMonitor.load (std::memory_order_relaxed);
+            const auto& src = direct ? directBuffers[(size_t) s] : usePre ? preBuffer : stripBuffer;
+            const bool srcSilent = direct ? false : usePre ? preSilent : postSilent;
 
             if (smoothing)
             {

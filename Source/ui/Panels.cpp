@@ -64,45 +64,60 @@ std::atomic<bool>& processorOn (ProcessingParams& fx, Processor p)
 
 namespace
 {
-    constexpr char deepFilterModelUrl[] =
-        "https://raw.githubusercontent.com/Rikorose/DeepFilterNet/v0.5.6/models/DeepFilterNet3_onnx.tar.gz";
-    constexpr char deepFilterModelSha256[] = "c94d91f70911001c946e0fabb4aa9adc37045f45a03b56008cb0c8244cb63616";
-    constexpr juce::int64 deepFilterModelSize = 7983136;
+    // Pinned official archives (DeepFilterNet v0.5.6), indexed by variant: 0 = standard, 1 = low latency.
+    struct DeepFilterArchive { const char* file; const char* sha256; juce::int64 size; const char* label; omx::Denoiser::Model model; };
+    constexpr DeepFilterArchive deepFilterArchives[2] {
+        { "DeepFilterNet3_onnx.tar.gz", "c94d91f70911001c946e0fabb4aa9adc37045f45a03b56008cb0c8244cb63616", 7983136,
+          "DeepFilterNet 3", omx::Denoiser::Model::DeepFilterNet },
+        { "DeepFilterNet3_ll_onnx.tar.gz", "5998e58e8ba0e09bb76986ef97b84afa065a571ef282d4a1222f341e3251cf3a", 36359660,
+          "DeepFilterNet 3 (low latency)", omx::Denoiser::Model::DeepFilterNetLowLatency },
+    };
     std::atomic<bool> deepFilterModelDownloadClaimed { false };
 
-    juce::File deepFilterModelInstallPath()
+    juce::String deepFilterModelUrl (int variant)
     {
-        return AppSettings::getLogFolder().getChildFile ("Models").getChildFile ("DeepFilterNet3_onnx.tar.gz");
+        return juce::String ("https://raw.githubusercontent.com/Rikorose/DeepFilterNet/v0.5.6/models/") + deepFilterArchives[variant].file;
     }
 
-    bool isOfficialDeepFilterModelArchive (const juce::File& file)
+    juce::File deepFilterModelInstallPath (int variant)
     {
-        if (! file.existsAsFile() || file.getSize() != deepFilterModelSize)
-            return false;
+        return AppSettings::getLogFolder().getChildFile ("Models").getChildFile (deepFilterArchives[variant].file);
+    }
 
-        return juce::SHA256 (file).toHexString().equalsIgnoreCase (deepFilterModelSha256);
+    // Which pinned archive this file is, or -1.
+    int officialDeepFilterArchiveVariant (const juce::File& file)
+    {
+        if (! file.existsAsFile())
+            return -1;
+        for (int v = 0; v < 2; ++v)
+            if (file.getSize() == deepFilterArchives[v].size
+                && juce::SHA256 (file).toHexString().equalsIgnoreCase (deepFilterArchives[v].sha256))
+                return v;
+        return -1;
     }
 
     enum class ModelInstallResult { installed, invalidArchive, fileError };
 
-    ModelInstallResult installDeepFilterModelArchive (const juce::File& source)
+    // Installs either pinned archive; variantOut says which one it was.
+    ModelInstallResult installDeepFilterModelArchive (const juce::File& source, int& variantOut)
     {
-        const auto folder = deepFilterModelInstallPath().getParentDirectory();
+        const auto folder = deepFilterModelInstallPath (0).getParentDirectory();
         if (! folder.createDirectory())
             return ModelInstallResult::fileError;
 
-        const auto staging = folder.getChildFile ("DeepFilterNet3_onnx.tar.gz.installing");
+        const auto staging = folder.getChildFile ("DeepFilterNet3.tar.gz.installing");
         staging.deleteFile();
         if (! source.copyFileTo (staging))
             return ModelInstallResult::fileError;
 
-        if (! isOfficialDeepFilterModelArchive (staging))
+        variantOut = officialDeepFilterArchiveVariant (staging);
+        if (variantOut < 0)
         {
             staging.deleteFile();
             return ModelInstallResult::invalidArchive;
         }
 
-        if (! staging.replaceFileIn (deepFilterModelInstallPath()))
+        if (! staging.replaceFileIn (deepFilterModelInstallPath (variantOut)))
         {
             staging.deleteFile();
             return ModelInstallResult::fileError;
@@ -373,9 +388,12 @@ ProcessorPanel::ProcessorPanel (MixerEngine& e, ProcessingParams& params, Proces
     {
         denoiseModel.addItem ("RNNoise", (int) omx::Denoiser::Model::RNNoise + 1);
         denoiseModel.addItem ("DeepFilterNet 3", (int) omx::Denoiser::Model::DeepFilterNet + 1);
-        denoiseModel.setSelectedId (juce::jlimit (0, 1, fx.denoiseModel.load()) + 1, juce::dontSendNotification);
+        denoiseModel.addItem ("DeepFilterNet 3 (low latency)", (int) omx::Denoiser::Model::DeepFilterNetLowLatency + 1);
+        denoiseModel.setSelectedId (juce::jlimit (0, omx::Denoiser::numModels - 1, fx.denoiseModel.load()) + 1, juce::dontSendNotification);
         denoiseModel.setTitle ("Noise removal model");
-        denoiseModel.setTooltip ("RNNoise is lightweight. DeepFilterNet 3 gives higher quality at higher CPU and latency.");
+        denoiseModel.setTooltip ("RNNoise: lightweight, 20 ms. DeepFilterNet 3: best quality, about 43 ms. "
+                                 "DeepFilterNet 3 (low latency): near the same quality, about 23 ms. "
+                                 "DeepFilterNet figures are for 128-sample buffers; larger buffers add up to 7 ms.");
         denoiseModel.onChange = [this]
         {
             fx.denoiseModel.store (denoiseModel.getSelectedId() - 1);
@@ -386,7 +404,7 @@ ProcessorPanel::ProcessorPanel (MixerEngine& e, ProcessingParams& params, Proces
         addAndMakeVisible (denoiseModel);
 
         getDeepFilterModelButton.setButtonText ("Download");
-        getDeepFilterModelButton.setTooltip ("Download and install the pinned official DeepFilterNet 3 model.");
+        getDeepFilterModelButton.setTooltip ("Download and install the pinned official model for the DeepFilterNet option selected above.");
         getDeepFilterModelButton.setTitle ("Download DeepFilterNet 3 model");
         getDeepFilterModelButton.onClick = [this]
         {
@@ -403,7 +421,7 @@ ProcessorPanel::ProcessorPanel (MixerEngine& e, ProcessingParams& params, Proces
         addAndMakeVisible (deepFilterModelProgressBar);
         deepFilterModelProgressBar.setVisible (false);
 
-        installDeepFilterModelButton.setTooltip ("Install a downloaded DeepFilterNet3_onnx.tar.gz model archive.");
+        installDeepFilterModelButton.setTooltip ("Install a downloaded DeepFilterNet3_onnx.tar.gz or DeepFilterNet3_ll_onnx.tar.gz model archive.");
         installDeepFilterModelButton.setTitle ("Install DeepFilterNet 3 model archive");
         installDeepFilterModelButton.onClick = [this]
         {
@@ -417,20 +435,22 @@ ProcessorPanel::ProcessorPanel (MixerEngine& e, ProcessingParams& params, Proces
                     if (safe == nullptr || chooser.getResult() == juce::File())
                         return;
 
-                    const auto result = installDeepFilterModelArchive (chooser.getResult());
+                    int variant = 0;
+                    const auto result = installDeepFilterModelArchive (chooser.getResult(), variant);
                     if (result != ModelInstallResult::installed)
                     {
                         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
                             "Model not installed",
                             result == ModelInstallResult::invalidArchive
-                                ? "This file doesn't match the pinned official DeepFilterNet 3 model archive."
+                                ? "This file doesn't match either pinned official DeepFilterNet 3 model archive."
                                 : "OpenMix couldn't copy the model archive into its Models folder.");
                         return;
                     }
 
                     omx::Denoiser::refreshDeepFilterNetAvailability();
                     safe->repaintVisual();
-                    safe->setHelp ("DeepFilterNet 3 model installed. Select DeepFilterNet 3 above; it loads on a worker thread.");
+                    safe->setHelp (juce::String (deepFilterArchives[variant].label)
+                                   + " model installed. Select it above; it loads on a worker thread.");
                     if (safe->onChange) safe->onChange();
                 });
         };
@@ -679,8 +699,8 @@ void ProcessorPanel::rebuildUi (bool simple)
                 setVisual (std::make_unique<SimpleDenoiseVisual> (fx, onVisualEdit), 146);
                 addKnob ({ "Amount", 0, 100, 1, " %", fx.denoiseAmount, 0.0, 100.0 });
                 setMeter (nullptr, {});
-                setHelp ("RNNoise is lightweight. DeepFilterNet 3 gives higher quality with more CPU and about 100 ms latency. "
-                         "Download installs the verified official model. Install... imports a local copy. Amount blends processed audio with delayed dry audio.");
+                setHelp ("RNNoise is lightweight (20 ms). DeepFilterNet 3 gives higher quality with more CPU (about 43 ms); "
+                         "the low latency version cuts that to about 23 ms. Download installs the verified official model for the selected option. Install... imports a local copy. Amount blends processed audio with delayed dry audio.");
                 height = 430;
                 break;
 
@@ -769,7 +789,7 @@ void ProcessorPanel::rebuildUi (bool simple)
             case Processor::Denoise:
                 width = 580;
                 setVisual (std::make_unique<ProDenoiseVisual> (fx, onVisualEdit), 250);
-                setHelp ("RNNoise is lightweight; DeepFilterNet 3 gives higher quality with ~100 ms latency. Drag Suppression bar/pill or choose a preset.");
+                setHelp ("RNNoise is lightweight (20 ms); DeepFilterNet 3 gives higher quality (about 43 ms, low latency version about 23 ms). Drag Suppression bar/pill or choose a preset.");
                 height = 416;
                 break;
 
@@ -876,7 +896,8 @@ void ProcessorPanel::startDeepFilterModelDownload()
     }
 
     ownsDeepFilterDownloadSlot = true;
-    const auto folder = deepFilterModelInstallPath().getParentDirectory();
+    deepFilterDownloadVariant = denoiseModel.getSelectedId() - 1 == (int) omx::Denoiser::Model::DeepFilterNetLowLatency ? 1 : 0;
+    const auto folder = deepFilterModelInstallPath (deepFilterDownloadVariant).getParentDirectory();
     if (! folder.createDirectory())
     {
         deepFilterModelDownloadClaimed.store (false, std::memory_order_release);
@@ -886,7 +907,7 @@ void ProcessorPanel::startDeepFilterModelDownload()
         return;
     }
 
-    deepFilterDownloadFile = folder.getChildFile ("DeepFilterNet3_onnx.tar.gz.download");
+    deepFilterDownloadFile = folder.getChildFile (juce::String (deepFilterArchives[deepFilterDownloadVariant].file) + ".download");
     if (! deepFilterDownloadFile.deleteFile() && deepFilterDownloadFile.existsAsFile())
     {
         deepFilterModelDownloadClaimed.store (false, std::memory_order_release);
@@ -899,7 +920,7 @@ void ProcessorPanel::startDeepFilterModelDownload()
     const auto generation = deepFilterDownloadGeneration.fetch_add (1, std::memory_order_acq_rel) + 1;
     juce::ignoreUnused (generation);
     deepFilterDownloadBytes.store (0, std::memory_order_relaxed);
-    deepFilterDownloadTotal.store (deepFilterModelSize, std::memory_order_relaxed);
+    deepFilterDownloadTotal.store (deepFilterArchives[deepFilterDownloadVariant].size, std::memory_order_relaxed);
     deepFilterModelProgressValue = 0.0;
     deepFilterLastProgressPercent = -1;
     deepFilterDownloadActive = true;
@@ -907,17 +928,18 @@ void ProcessorPanel::startDeepFilterModelDownload()
     getDeepFilterModelButton.setButtonText ("Cancel");
     getDeepFilterModelButton.setTooltip ("Cancel the model download. The installed model will be kept.");
     getDeepFilterModelButton.setTitle ("Cancel DeepFilterNet 3 model download");
-    setHelp ("Downloading the pinned DeepFilterNet 3 model. Cancel keeps the currently installed model.");
+    setHelp ("Downloading the pinned " + juce::String (deepFilterArchives[deepFilterDownloadVariant].label)
+             + " model. Cancel keeps the currently installed model.");
 
     const auto options = juce::URL::DownloadTaskOptions().withListener (this);
-    deepFilterDownloadTask = juce::URL (deepFilterModelUrl).downloadToFile (deepFilterDownloadFile, options);
+    deepFilterDownloadTask = juce::URL (deepFilterModelUrl (deepFilterDownloadVariant)).downloadToFile (deepFilterDownloadFile, options);
     if (deepFilterDownloadTask == nullptr)
     {
         deepFilterDownloadActive = false;
         deepFilterDownloadFile.deleteFile();
         deepFilterModelProgressBar.setVisible (false);
         getDeepFilterModelButton.setButtonText ("Download");
-        getDeepFilterModelButton.setTooltip ("Download and install the pinned official DeepFilterNet 3 model.");
+        getDeepFilterModelButton.setTooltip ("Download and install the pinned official model for the DeepFilterNet option selected above.");
         getDeepFilterModelButton.setTitle ("Download DeepFilterNet 3 model");
         deepFilterModelDownloadClaimed.store (false, std::memory_order_release);
         ownsDeepFilterDownloadSlot = false;
@@ -938,7 +960,7 @@ void ProcessorPanel::cancelDeepFilterModelDownload()
     deepFilterModelProgressValue = 0.0;
     deepFilterModelProgressBar.setVisible (false);
     getDeepFilterModelButton.setButtonText ("Download");
-    getDeepFilterModelButton.setTooltip ("Download and install the pinned official DeepFilterNet 3 model.");
+    getDeepFilterModelButton.setTooltip ("Download and install the pinned official model for the DeepFilterNet option selected above.");
     getDeepFilterModelButton.setTitle ("Download DeepFilterNet 3 model");
     setHelp ("Model download cancelled. The previous model, if installed, is unchanged.");
 
@@ -960,12 +982,15 @@ void ProcessorPanel::finishDeepFilterModelDownload (std::uint64_t generation, bo
     deepFilterModelProgressValue = success && statusCode == 200 ? 1.0 : 0.0;
     deepFilterModelProgressBar.setVisible (false);
     getDeepFilterModelButton.setButtonText ("Download");
-    getDeepFilterModelButton.setTooltip ("Download and install the pinned official DeepFilterNet 3 model.");
+    getDeepFilterModelButton.setTooltip ("Download and install the pinned official model for the DeepFilterNet option selected above.");
     getDeepFilterModelButton.setTitle ("Download DeepFilterNet 3 model");
 
-    const auto result = success && statusCode == 200 && file.getSize() == deepFilterModelSize
-                      ? installDeepFilterModelArchive (file)
-                      : ModelInstallResult::invalidArchive;
+    int variant = deepFilterDownloadVariant;
+    auto result = success && statusCode == 200 && file.getSize() == deepFilterArchives[deepFilterDownloadVariant].size
+                ? installDeepFilterModelArchive (file, variant)
+                : ModelInstallResult::invalidArchive;
+    if (result == ModelInstallResult::installed && variant != deepFilterDownloadVariant)
+        result = ModelInstallResult::invalidArchive;   // can't happen with a matching size and hash
     file.deleteFile();
 
     if (ownsDeepFilterDownloadSlot)
@@ -977,8 +1002,8 @@ void ProcessorPanel::finishDeepFilterModelDownload (std::uint64_t generation, bo
     if (result == ModelInstallResult::installed)
     {
         omx::Denoiser::refreshDeepFilterNetAvailability();
-        denoiseModel.setSelectedId ((int) omx::Denoiser::Model::DeepFilterNet + 1, juce::sendNotification);
-        setHelp ("DeepFilterNet 3 is installed and selected. Turn Noise removal on to use it.");
+        denoiseModel.setSelectedId ((int) deepFilterArchives[variant].model + 1, juce::sendNotification);
+        setHelp (juce::String (deepFilterArchives[variant].label) + " is installed and selected. Turn Noise removal on to use it.");
         repaintVisual();
         return;
     }

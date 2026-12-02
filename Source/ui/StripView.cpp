@@ -427,6 +427,12 @@ void StripView::mouseExit (const juce::MouseEvent&)
 
 void StripView::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.eventComponent == this && latencyArea.contains (e.getPosition()))
+    {
+        showLatencyBreakdown();
+        return;
+    }
+
     if (e.eventComponent == this)
     {
         if (const int sec = sectionAt (e.getPosition()); sec != 0)
@@ -732,6 +738,53 @@ void StripView::openSendPanel (int b)
     juce::CallOutBox::launchAsynchronously (std::move (panel), top->getLocalArea (&key, key.getLocalBounds()), top);
 }
 
+// What the LATENCY readout is made of. Read-only list; the parts are the same ones the strip adds up.
+void StripView::showLatencyBreakdown()
+{
+    const double sr = engine.getSampleRate();
+    if (sr <= 0.0)
+        return;
+
+    const auto ms = [sr] (int samples) { return juce::String (1000.0 * samples / sr, 1) + " ms"; };
+    const auto lookahead = [sr] (float msValue) { return (int) std::lround (juce::jlimit (0.0f, 10.0f, msValue) * 0.001 * sr); };
+    auto& fx = strip.fx;
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Latency: " + displayName());
+    if (fx.denoiseOn.load())
+    {
+        const bool deep = fx.denoiseModel.load() != (int) omx::Denoiser::Model::RNNoise;
+        menu.addItem (-1, "Noise removal: " + juce::String (fx.denoiseLatencyMs.load()) + " ms"
+                          + (deep ? " (low latency model cuts this)" : ""), false);
+    }
+    if (fx.gateOn.load())
+        menu.addItem (-1, "Gate lookahead: " + ms (lookahead (fx.gateLookaheadMs.load())), false);
+    if (fx.compOn.load())
+        menu.addItem (-1, "Compressor lookahead: " + ms (lookahead (fx.compLookaheadMs.load())), false);
+    if (const int plug = strip.inserts.latencySamples.load(); plug > 0)
+        menu.addItem (-1, "Plugins: " + ms (plug), false);
+    if (fx.limiterOn.load())
+        menu.addItem (-1, "Limiter: " + ms (omx::TruePeakLimiter::latency), false);
+    menu.addItem (-1, "Strip total: " + ms (strip.latencySamples.load()), false);
+
+    if (const auto src = (SourceType) strip.sourceType.load(); src != SourceType::Main && src != SourceType::None)
+        menu.addItem (-1, "Source sync buffer: " + ms (strip.sourceDelaySamples.load()), false);
+
+    if (const int align = strip.alignDelay.load(); align > 0)
+        menu.addItem (-1, "Alignment and sync delay: " + ms (align), false);
+
+    if (auto* dev = engine.getDeviceManager().getCurrentAudioDevice())
+        menu.addItem (-1, "Main device: in " + ms (dev->getInputLatencyInSamples())
+                          + ", out " + ms (dev->getOutputLatencyInSamples())
+                          + ", buffer " + ms (dev->getCurrentBufferSizeSamples()), false);
+
+    menu.addSeparator();
+    menu.addItem (-1, strip.directMonitor.load() ? "Direct monitoring is on: the monitor bus skips the strip delay"
+                                                 : "Direct monitoring (strip menu) lets the monitor bus skip the strip delay", false);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this)
+                                                  .withTargetScreenArea (localAreaToGlobal (latencyArea)));
+}
+
 void StripView::showStripMenu()
 {
     juce::PopupMenu menu;
@@ -778,6 +831,11 @@ void StripView::showStripMenu()
     menu.addItem ("Automix (share level with other automix mics)", true, strip.automix.load(), [this]
     {
         strip.automix.store (! strip.automix.load());
+        Session::save (engine);
+    });
+    menu.addItem ("Direct monitoring (monitor bus hears the mic before processing)", true, strip.directMonitor.load(), [this]
+    {
+        strip.directMonitor.store (! strip.directMonitor.load());
         Session::save (engine);
     });
 

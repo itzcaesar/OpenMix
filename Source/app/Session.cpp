@@ -289,7 +289,7 @@ static void loadProcessing (const juce::XmlElement* e, ProcessingParams& fx)
     auto f = [e] (const char* name, double def) { return (float) e->getDoubleAttribute (name, def); };
     fx.denoiseOn.store (e->getBoolAttribute ("denoiseOn"));
     fx.denoiseAmount.store (f ("denoiseAmount", 1.0));
-    fx.denoiseModel.store (juce::jlimit (0, 1, e->getIntAttribute ("denoiseModel", 0)));
+    fx.denoiseModel.store (juce::jlimit (0, omx::Denoiser::numModels - 1, e->getIntAttribute ("denoiseModel", 0)));
     fx.gateOn.store (e->getBoolAttribute ("gateOn"));
     fx.gateThresholdDb.store (f ("gateThreshold", -50.0));
     fx.gateRangeDb.store (f ("gateRange", -40.0));
@@ -625,7 +625,7 @@ static bool loadStripPresetXml (const juce::XmlElement& e, juce::String& name, o
     {
         p.denoiseOn = fx->getBoolAttribute ("denoiseOn");
         p.denoiseAmount = (float) fx->getDoubleAttribute ("denoiseAmount", 1.0);
-        p.denoiseModel = juce::jlimit (0, 1, fx->getIntAttribute ("denoiseModel", 0));
+        p.denoiseModel = juce::jlimit (0, omx::Denoiser::numModels - 1, fx->getIntAttribute ("denoiseModel", 0));
         p.gateOn = fx->getBoolAttribute ("gateOn");
         p.gateThresholdDb = (float) fx->getDoubleAttribute ("gateThreshold", -50.0);
         p.gateRangeDb = (float) fx->getDoubleAttribute ("gateRange", -40.0);
@@ -795,6 +795,7 @@ static void writeStripSettings (juce::XmlElement& xs, ChannelStrip& strip)
     xs.setAttribute ("mono", strip.mono.load());
     xs.setAttribute ("invertPolarity", strip.invertPolarity.load());
     xs.setAttribute ("syncDelayMs", strip.syncDelayMs.load());
+    xs.setAttribute ("directMonitor", strip.directMonitor.load());
     xs.setAttribute ("automix", strip.automix.load());
     xs.setAttribute ("linkGroup", strip.linkGroup.load());
     writePadXml (xs, strip.pad);
@@ -823,6 +824,7 @@ static void readStripSettings (const juce::XmlElement& xs, ChannelStrip& strip, 
     strip.invertPolarity.store (xs.getBoolAttribute ("invertPolarity", false));
     strip.syncDelayMs.store ((float) juce::jlimit (0.0, (double) ChannelStrip::maxSyncDelayMs, xs.getDoubleAttribute ("syncDelayMs", 0.0)));
     strip.automix.store (xs.getBoolAttribute ("automix", false));
+    strip.directMonitor.store (xs.getBoolAttribute ("directMonitor", false));
     strip.linkGroup.store (juce::jlimit (0, ChannelStrip::numLinkGroups, xs.getIntAttribute ("linkGroup", 0)));
     readPadXml (xs, strip.pad);
 

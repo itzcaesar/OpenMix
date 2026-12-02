@@ -104,14 +104,16 @@ Built-in so the basics work without third-party plugins:
 - [x] RMS alongside peak on the meters (solid bar inside the peak ladder, on strips, buses and the soundboard)
 - [x] Loudness normalisation per bus: slow gain towards -14 / -16 / -23 LUFS, clamped to +/-12 dB, saved with the session and scenes
 - [x] Built-in neural-network denoise: RNNoise (light, 10 ms frames, any sample rate)
-- [x] DeepFilterNet 3 as a "high quality" option (more CPU, adds latency; external model archive)
+- [x] DeepFilterNet 3 as a "high quality" option (more CPU, adds latency; external model archive), plus the
+      low-latency DeepFilterNet 3 model (no lookahead) and a sub-frame worker lead (about 43 ms / 23 ms at 128 samples)
 - [x] Built-in pitch correction & voice changer (`Pitch Correction` built-in plugin: FFT-YIN + TD-PSOLA with phase-aligned `Mix`; `Voice Changer` built-in plugin: AM Radio, Megaphone, Walkie-Talkie, Telephone, Intercom, Lo-Fi Bitcrush)
 - [x] Replay buffer: keep the last 30-120 s of one bus in RAM, save on Ctrl+Shift+S
 - [x] Soundboard: 32 pads across 4 pages (WAV/MP3/FLAC/Ogg/AIFF + MediaFoundation M4A/AAC), keys 1-8, own volume and bus sends, plus built-in Myinstants browser & local cache
 - [x] Spectrum analyzer per bus (FFT on a UI-side FIFO copy, never on the audio thread)
 - [x] Per-strip HPF/LPF (20 Hz-1 kHz / 1-20 kHz) with on/off, before the EQ; saved in sessions and strip presets
 - [x] Per-strip presets: save/recall a strip's sound under a name (missing plugins skipped on recall)
-- [x] Solo-safe per strip (in the strip menu); latency compensation, with no per-strip latency readout on the desk
+- [x] Solo-safe per strip (in the strip menu); latency compensation, a per-strip `LATENCY` readout with a
+      click-for-breakdown menu, and per-strip direct monitoring (the monitor bus hears the mic before processing)
 
 ## Phase 5 - Plugin hosting hardening  *(~2 weeks)*
 
@@ -133,7 +135,7 @@ Built-in so the basics work without third-party plugins:
 
 - [x] **Color mode**: X/Y blend between 4 corner EQ presets (Warm, Bright, Radio, Close)
 - [x] **Space mode** (stereo): pan + distance with early reflections
-- [x] **Binaural 5.1/7.1 surround positioning (`3D 7.1` mode)**: virtual 7.1 speaker stage with Woodworth spherical-head ITD, head-shadow ILD, front/rear pinna concha filtering, and HRTF early-stage convolution (`juce::dsp::Convolution`)
+- [x] **Binaural 5.1/7.1 surround positioning (`3D 7.1` mode)**: virtual 7.1 speaker stage with Woodworth spherical-head ITD, head-shadow ILD, front/rear pinna concha filtering, and a sparse pinna + early-reflection stage run as direct taps (same output as the old convolution at about 1/14 of the CPU)
 - [x] **Snapshots (`S1–S4`) + Pad automation**: store and recall all 5 XY modes with smooth audio-thread glide (`Instant`–`4.0 s`), global desktop hotkeys (`RecallPadSnapshot`), and phone/WebSocket triggers
 
 ## Phase 7 - Own virtual audio driver  *(~1-2 months, kernel work)*

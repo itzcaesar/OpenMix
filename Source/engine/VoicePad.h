@@ -256,8 +256,8 @@ struct VoicePadParams
 //                the puck blends between them (transparent at home).
 // Space mode:    X = pan, Y = distance (quieter, darker, more short room reflections; transparent at home).
 // Binaural mode: 5.1/7.1 virtual surround stage (Front LCR at bottom, Side Ls/Rs at middle, Rear Lrs/Rrs at top)
-//                with spherical-head ITD, head-shadow ILD, front/rear pinna concha cues, and HRTF room convolution
-//                via juce::dsp::Convolution (transparent at home).
+//                with spherical-head ITD, head-shadow ILD, front/rear pinna concha cues, and a sparse pinna +
+//                early-reflection stage run as direct taps (transparent at home).
 class VoicePadProcessor
 {
 public:
@@ -272,6 +272,7 @@ private:
     void updateColorFilters (float x, float y01) noexcept;
     void updateSpaceFilter (float y01) noexcept;
     void updateBinauralFilters (float lat, float fbk) noexcept;
+    void processBinauralStage (float* l, float* r, int numSamples) noexcept;
 
     VoicePadParams& params;
     double fs = 48000.0;
@@ -307,9 +308,16 @@ private:
     Biquad binShadowL, binShadowR, binPinnaNotch, binPinnaRim;
     std::vector<float> binDelayBuf;
     int binWritePos = 0;
-    std::shared_ptr<juce::dsp::ConvolutionMessageQueue> binConvQueue;
-    std::unique_ptr<juce::dsp::Convolution> binConv;
     juce::AudioBuffer<float> binConvBuf;
+    // Pinna + early-reflection stage: a few delayed taps, the reflections through a 1-pole low-pass.
+    struct BinTap { int delay; float gainL, gainR; bool room; };
+    std::array<BinTap, 11> binTaps {};
+    int binNumTaps = 0;
+    std::vector<float> binStageL, binStageR;
+    int binStagePos = 0;
+    float binRoomCoeff = 0.0f, binRoomLpL = 0.0f, binRoomLpR = 0.0f;
+    // ITD/ILD for the last lateral position (they only change while the puck moves).
+    float binCacheLat = 99.0f, binAbsSin = 0.0f, binItd = 0.0f, binIldL = 1.0f, binIldR = 1.0f;
 };
 
 class VoicePadComponent : public juce::Component, public juce::SettableTooltipClient, private juce::Timer

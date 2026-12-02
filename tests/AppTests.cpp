@@ -299,11 +299,15 @@ int main (int argc, char** argv)
         a.syncDelayMs.store (120.0f);
         a.automix.store (true);
         a.linkGroup.store (2);
+        a.directMonitor.store (true);
+        a.fx.denoiseModel.store ((int) omx::Denoiser::Model::DeepFilterNetLowLatency);
         auto copied = Session::copyStrip (engine, 0);
         engine.addStrip();
         Session::pasteStrip (*copied, engine, 1);
         auto& b = engine.getStrip (1);
         CHECK (b.syncDelayMs.load() == 120.0f && b.automix.load() && b.linkGroup.load() == 2, "strip settings lost in copy");
+        CHECK (b.directMonitor.load(), "direct monitoring lost in copy");
+        CHECK (b.fx.denoiseModel.load() == (int) omx::Denoiser::Model::DeepFilterNetLowLatency, "low latency model lost in copy");
 
         const auto xml = juce::parseXML (R"(<OpenMixSession version="2" talkbackStrip="1" monitorAltPair="1" monitorDimDb="-30">
             <Strip index="0" active="1" syncDelayMs="5000" linkGroup="9"/>
@@ -1088,6 +1092,35 @@ int main (int argc, char** argv)
         CHECK (setup.outputDeviceName.isEmpty() && setup.inputDeviceName.isEmpty(),
                "fresh start should keep output and input at <none>, got out='%s' in='%s'",
                setup.outputDeviceName.toRawUTF8(), setup.inputDeviceName.toRawUTF8());
+    });
+
+    run ("Direct monitoring tap skips processing delay but follows mute", []
+    {
+        MixerEngine engine;
+        auto& strip = engine.getStrip (0);
+        strip.prepare (48000.0, 256);
+        strip.fx.limiterOn.store (true);
+        strip.fx.gateOn.store (true);
+        strip.fx.gateThresholdDb.store (-80.0f);
+        strip.fx.gateLookaheadMs.store (5.0f);
+
+        std::vector<float> in (256, 0.0f);
+        juce::AudioBuffer<float> out (2, 256), preOut (2, 256), direct (2, 256);
+        for (int blk = 0; blk < 4; ++blk)   // settle smoothers
+            strip.process (in.data(), in.data(), out, preOut, 256, nullptr, &direct);
+        in[10] = 0.5f;
+        strip.process (in.data(), in.data(), out, preOut, 256, nullptr, &direct);
+        CHECK (strip.latencySamples.load() > 0, "processing should add latency here");
+        CHECK (std::abs (direct.getSample (0, 10) - 0.5f) < 1.0e-4f, "direct tap delayed or scaled (%f)", direct.getSample (0, 10));
+        CHECK (std::abs (out.getSample (0, 10)) < 0.25f, "processed path should be delayed");
+
+        strip.mute.store (true);
+        in[10] = 0.0f;
+        for (int blk = 0; blk < 8; ++blk)
+            strip.process (in.data(), in.data(), out, preOut, 256, nullptr, &direct);
+        in[10] = 0.5f;
+        strip.process (in.data(), in.data(), out, preOut, 256, nullptr, &direct);
+        CHECK (direct.getMagnitude (0, 0, 256) < 1.0e-6f, "muted strip leaked through the direct tap");
     });
 
     run ("Strip Reverb & Limiter: DSP processing, GR meter, latency, presets & session persistence", []

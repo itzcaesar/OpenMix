@@ -70,13 +70,18 @@ A/B compare, Undo/Redo and clickable/wheelable/type-editable parameter pills),
 or use the **`Simple`** toggle in the panel header to switch live to the classic
 compact rotary-knob view. Space switches a key on or off without opening it.
 
-- **NR** noise removal offers two choices. **RNNoise** is lightweight and
+- **NR** noise removal offers three choices. **RNNoise** is lightweight and
   adds about 20 ms at 48 kHz; other sample rates add about 1 ms for
   resampling. **DeepFilterNet 3** is higher quality, uses more CPU and runs
-  on a background thread started on demand with a 40 ms (4-frame) worker lead
-  plus model lookahead. Other strips are delayed to match. Its model is
-  not bundled: use **Download** in the NR panel for the verified official
-  model, or **Install...** to import a local archive. OpenMix stores it in
+  on a background thread started on demand. At 48 kHz with 128-sample
+  buffers it adds about 43 ms: one 10 ms frame, 3 ms for the background
+  thread, and 30 ms of model lookahead. Larger audio buffers give the thread
+  more time (up to 10 ms), and if your CPU falls behind the delay grows by
+  10 ms steps (up to 20 ms more). **DeepFilterNet 3 (low latency)** has no
+  lookahead, so it adds about 23 ms for nearly the same quality. Linked
+  strips are delayed to match. The models are not bundled: pick one, then use
+  **Download** in the NR panel for the verified official model, or
+  **Install...** to import a local archive. OpenMix stores them in
   `%APPDATA%\OpenMix\Models`.
 - **Gate** turns the strip down while it's quiet, with Attack (`0.1–100 ms`),
   Hold (`0–500 ms`), Release (`10–1000 ms`), **Hysteresis** (`0–18 dB`),
@@ -192,7 +197,8 @@ insert chains.
   lookahead processors and plugins). Strips paired in the same **Link group**
   (`1–4`) on a shared active bus are automatically delayed to match the slowest
   linked strip so multi-mic or stereo pairs stay phase-aligned, while unlinked
-  game/music strips are never delayed by another strip's denoiser.
+  game/music strips are never delayed by another strip's denoiser. Click
+  the readout for a breakdown of where the delay comes from.
 - The **name plate** along the bottom, in the strip's colour. Double-click
   it, or press Enter or F2, to rename.
 
@@ -225,6 +231,14 @@ they are.
 for example to line a mic up with a webcam or capture card that runs
 behind it. It adds to the plugin latency alignment, so strips that meet on
 a bus stay in time.
+
+## Direct monitoring
+
+**Direct monitoring** in the three-dot menu lets the monitor bus hear the
+mic straight after its input gain, before noise removal, processing and
+plugins, so you hear yourself with no added delay. Every other bus (your
+stream, call or recording) still gets the processed sound. Mute and the
+fader still apply to it.
 
 ## Automix
 

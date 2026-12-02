@@ -15,10 +15,10 @@ void ChannelStrip::prepare (double newSampleRate, int maxBlockSize)
     sampleRate = newSampleRate;
     dcBlocker.prepare (sampleRate);
 
-    denoiser.prepare (sampleRate);
+    denoiser.prepare (sampleRate, maxBlockSize);
     rmsMeterL.prepare (sampleRate);
     rmsMeterR.prepare (sampleRate);
-    const auto denoiseModel = (omx::Denoiser::Model) juce::jlimit (0, 1, fx.denoiseModel.load());
+    const auto denoiseModel = (omx::Denoiser::Model) juce::jlimit (0, omx::Denoiser::numModels - 1, fx.denoiseModel.load());
     fx.denoiseUnavailable.store (! denoiser.isAvailable (denoiseModel));
     fx.denoiseLoading.store (false);
     fx.denoiseLatencyMs.store ((int) std::lround (1000.0 * denoiser.getLatency (denoiseModel) / sampleRate));
@@ -86,6 +86,7 @@ void ChannelStrip::resetToDefaults()
     mono.store (false);
     invertPolarity.store (false);
     syncDelayMs.store (0.0f);
+    directMonitor.store (false);
     automix.store (false);
     linkGroup.store (0);
     for (int b = 0; b < kNumBuses; ++b)
@@ -239,7 +240,7 @@ int ChannelStrip::loadPreset (const omx::StripPreset& p, juce::AudioPluginFormat
     soloSafe.store (p.soloSafe);
 
     fx.denoiseOn.store (p.denoiseOn);       fx.denoiseAmount.store (juce::jlimit (0.0f, 1.0f, p.denoiseAmount));
-    fx.denoiseModel.store (juce::jlimit (0, 1, p.denoiseModel));
+    fx.denoiseModel.store (juce::jlimit (0, omx::Denoiser::numModels - 1, p.denoiseModel));
     fx.gateOn.store (p.gateOn);             fx.gateThresholdDb.store (p.gateThresholdDb); fx.gateRangeDb.store (p.gateRangeDb);
     fx.gateAttackMs.store (juce::jlimit (0.1f, 100.0f, p.gateAttackMs));
     fx.gateHoldMs.store (juce::jlimit (0.0f, 500.0f, p.gateHoldMs));
@@ -385,13 +386,15 @@ void ChannelStrip::setExternalSource (std::unique_ptr<ExternalSource> source)
     // `source` now holds the old one; it stops its device/thread here, outside the lock.
 }
 
-bool ChannelStrip::pullExternal (float* l, float* r, int numSamples, double rate) noexcept
+bool ChannelStrip::pullExternal (float* l, float* r, int numSamples, double rate, bool& monoSource) noexcept
 {
     const juce::ScopedTryLock sl (sourceLock);
     if (! sl.isLocked() || external == nullptr)
         return false;
 
     external->bridge.read (l, r, numSamples, rate);
+    monoSource = external->bridge.isMono();
+    sourceDelaySamples.store ((int) external->bridge.getDelayFrames(), std::memory_order_relaxed);
     return true;
 }
 
@@ -400,7 +403,8 @@ bool ChannelStrip::pullExternal (float* l, float* r, int numSamples, double rate
 
 void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffer<float>& out,
                             juce::AudioBuffer<float>& preOut, int numSamples,
-                            juce::AudioBuffer<float>* preMuteOut) noexcept
+                            juce::AudioBuffer<float>* preMuteOut,
+                            juce::AudioBuffer<float>* directOut) noexcept
 {
     auto* L = out.getWritePointer (0);
     auto* R = out.getWritePointer (1);
@@ -459,6 +463,12 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
         out.clear (0, numSamples);
     }
 
+    if (directOut != nullptr)   // direct monitoring tap: before any processing that adds delay
+    {
+        directOut->copyFrom (0, 0, out, 0, 0, numSamples);
+        directOut->copyFrom (1, 0, out, 1, 0, numSamples);
+    }
+
     // 2. Built-in processing (with silent-strip quiescent fast-path after tails decay)
     const int silentHoldSamples = juce::jmax (4096, (int) (sampleRate * 2.5));
     if (rawBlockPeak <= 1.0e-7f)
@@ -468,7 +478,7 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
 
     int latency = 0;
 
-    const auto denoiseModel = (omx::Denoiser::Model) juce::jlimit (0, 1, fx.denoiseModel.load());
+    const auto denoiseModel = (omx::Denoiser::Model) juce::jlimit (0, omx::Denoiser::numModels - 1, fx.denoiseModel.load());
     const bool denoiseAvailable = denoiser.isAvailable (denoiseModel);
     fx.denoiseUnavailable.store (! denoiseAvailable);
     fx.denoiseLatencyMs.store ((int) std::lround (1000.0 * denoiser.getLatency (denoiseModel) / sampleRate));
@@ -507,6 +517,8 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
         preOut.clear (0, numSamples);
         if (preMuteOut != nullptr)
             preMuteOut->clear (0, numSamples);
+        if (directOut != nullptr)
+            directOut->clear (0, numSamples);
         fx.pushEqPreRta (L, R, numSamples);
         fx.pushEqRta (L, R, numSamples);
 
@@ -531,7 +543,7 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
     {
         fx.voiceProbability.store (denoiser.process (L, R, numSamples, fx.denoiseAmount.load(),
                                                     monoSource || mono.load(), denoiseModel));
-        fx.denoiseLoading.store (denoiseModel == omx::Denoiser::Model::DeepFilterNet && ! denoiser.isDeepFilterNetReady());
+        fx.denoiseLoading.store (omx::Denoiser::isDeepFilter (denoiseModel) && ! denoiser.isDeepFilterNetReady());
         latency += denoiser.getLatency (denoiseModel);
     }
     else
@@ -790,6 +802,7 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
     }
 
     // 7. Mute (applies to pre- and post-fader sends), then the pre-fader tap, then the fader
+    const float directGainStart = muteGain.getCurrentValue() * faderGain.getCurrentValue();
     muteGain.setTargetValue (mute.load (std::memory_order_relaxed) ? 0.0f : 1.0f);
     const bool muteSmoothing = muteGain.isSmoothing();
     bool preSilent = (prePeak == 0.0f);
@@ -838,6 +851,9 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
         }
     }
     lastOutputSilent.store (pl == 0.0f && pr == 0.0f, std::memory_order_relaxed);
+
+    if (directOut != nullptr)   // the direct tap follows the same mute and fader
+        directOut->applyGainRamp (0, numSamples, directGainStart, muteGain.getCurrentValue() * faderGain.getCurrentValue());
 
     // 8. Meters (post-fader; peak hold and decay are done by the UI)
     if (pl > peakL.load (std::memory_order_relaxed)) peakL.store (pl, std::memory_order_relaxed);

@@ -91,6 +91,7 @@ private:
     void forOtherSelected (const std::function<void (StripView&)>&);
     void forLinked (const std::function<void (StripView&)>&);   // selected strips plus this strip's link group
     void showSyncDelayDialog();
+    void showLatencyBreakdown();
     void copyStrip();
     void pasteStrip();
     StripKey& paintKey (int kind) { return kind == 0 ? muteButton : kind == 1 ? soloButton : safeButton; }

@@ -4,6 +4,42 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.12] - 2026-12-03
+
+### Added
+
+- **DeepFilterNet 3 (low latency) Noise Removal Model (`Denoiser`, NR panel):** a third model option
+  using the official `DeepFilterNet3_ll_onnx.tar.gz` (v0.5.6, SHA-256 pinned). It has no lookahead,
+  so it adds about `23 ms` instead of `43 ms` at `128` samples / `48 kHz`. **Download** fetches the
+  archive for whichever DeepFilterNet option is selected, **Install...** recognises either official
+  archive, and both models can be installed side by side.
+- **Per-Strip Direct Monitoring (`ChannelStrip`, `MixerEngine`):** in the strip's three-dot menu. The
+  monitor bus hears the mic straight after its input gain, before noise removal, processing, plugins
+  and alignment, while every other bus (stream, call, recording) still gets the processed sound. Mute
+  and the fader still apply. Saved with sessions and strip copies.
+- **Latency Breakdown (`StripView`):** click a strip's `LATENCY` readout for its noise removal,
+  gate/compressor lookahead, plugins (including pitch correction), limiter, device/app source sync
+  buffer, alignment and sync delay, and the main device's input, output and buffer delay.
+
+### Changed
+
+- **DeepFilterNet `27 ms` Lower Latency at `48 kHz` (`Denoiser`):** finished frames are now played one
+  audio block after the background worker gets them (at least `3 ms`) instead of a whole extra frame
+  later, so DeepFilterNet 3 drops from `70 ms` to about `43 ms` at `128` samples (larger buffers give
+  the worker up to `10 ms`). If the worker falls behind once settled, the delay grows by `10 ms` at a
+  time (up to `20 ms` more) and stays there. Verified live-paced: the delay reported for latency
+  compensation matches the audio exactly, with no missed frames.
+- **Mono Device Sources Processed Once (`ClockBridge`, `MixerEngine`):** a one-channel mic added as a
+  device source was duplicated to stereo and every processor (noise removal most of all) ran twice;
+  it now runs once, roughly halving that strip's CPU.
+- **`3D 7.1` Binaural `14x` Less CPU (`VoicePad`):** the `24 ms` pinna + early-reflection stage is now
+  run as its 11 direct taps (with the room taps' 1-pole low-pass) instead of a `juce::dsp::Convolution`,
+  and the ITD/ILD maths only reruns while the puck moves (`55 µs` to `4 µs` per `128`-sample block; the
+  output matches the old version to float rounding).
+- **Device/App Sync Buffer Settles Lower (`ClockBridge`):** in low-latency mode the jitter margin now
+  shrinks to `2 ms` (was `3.3 ms`) and never shrinks back to a margin that already dropped out, so a
+  jittery device settles instead of glitching every few seconds.
+
 ## [0.2.11] - 2026-12-02
 
 ### Changed
