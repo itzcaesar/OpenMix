@@ -6,6 +6,7 @@
 #endif
 
 #include <windows.h>
+#include <tlhelp32.h>
 #include <mmreg.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
@@ -66,6 +67,63 @@ namespace
         return a.size() == b.size()
             && std::equal (a.begin(), a.end(), b.begin(),
                            [] (wchar_t x, wchar_t y) { return std::towlower (x) == std::towlower (y); });
+    }
+
+    struct ProcEntry
+    {
+        uint32_t pid = 0;
+        uint32_t parentPid = 0;
+        std::wstring exeName;
+    };
+
+    std::vector<ProcEntry> snapshotProcesses()
+    {
+        std::vector<ProcEntry> out;
+        HANDLE snap = CreateToolhelp32Snapshot (TH32CS_SNAPPROCESS, 0);
+        if (snap == INVALID_HANDLE_VALUE)
+            return out;
+
+        PROCESSENTRY32W pe {};
+        pe.dwSize = sizeof (pe);
+        if (Process32FirstW (snap, &pe))
+        {
+            do
+            {
+                ProcEntry e;
+                e.pid = (uint32_t) pe.th32ProcessID;
+                e.parentPid = (uint32_t) pe.th32ParentProcessID;
+                e.exeName = pe.szExeFile;
+                out.push_back (std::move (e));
+            }
+            while (Process32NextW (snap, &pe));
+        }
+        CloseHandle (snap);
+        return out;
+    }
+
+    uint32_t findRootPidSameExe (uint32_t startPid, const std::wstring& exeName)
+    {
+        if (startPid == 0)
+            return 0;
+
+        const auto procs = snapshotProcesses();
+        const uint32_t self = (uint32_t) GetCurrentProcessId();
+        uint32_t cur = startPid;
+
+        for (int hop = 0; hop < 16; ++hop)
+        {
+            const auto it = std::find_if (procs.begin(), procs.end(), [cur] (const ProcEntry& p) { return p.pid == cur; });
+            if (it == procs.end() || it->parentPid == 0 || it->parentPid == cur || it->parentPid == self)
+                break;
+
+            const uint32_t parentPid = it->parentPid;
+            const auto pit = std::find_if (procs.begin(), procs.end(), [parentPid] (const ProcEntry& p) { return p.pid == parentPid; });
+            if (pit == procs.end() || ! equalsIgnoreCase (pit->exeName, exeName) || ! isProcessAlive (parentPid))
+                break;
+
+            cur = parentPid;
+        }
+        return cur;
     }
 
     class ActivationHandler
@@ -186,11 +244,34 @@ uint32_t findAudioAppByExe (const std::wstring& exeName)
         if (equalsIgnoreCase (app.exeName, exeName))
         {
             if (app.active)
-                return app.pid;
+            {
+                best = app.pid;
+                break;
+            }
             if (best == 0)
                 best = app.pid;
         }
-    return best;
+    return best != 0 ? findRootPidSameExe (best, exeName) : 0;
+}
+
+std::vector<uint32_t> findAllPidsForExe (const std::wstring& exeName)
+{
+    std::vector<uint32_t> pids;
+    if (exeName.empty())
+        return pids;
+
+    const uint32_t self = (uint32_t) GetCurrentProcessId();
+    for (const auto& p : snapshotProcesses())
+        if (p.pid != 0 && p.pid != self && equalsIgnoreCase (p.exeName, exeName) && isProcessAlive (p.pid))
+            pids.push_back (p.pid);
+
+    for (const auto& app : listAudioApps())
+        if (app.pid != 0 && app.pid != self && equalsIgnoreCase (app.exeName, exeName) && isProcessAlive (app.pid))
+            pids.push_back (app.pid);
+
+    std::sort (pids.begin(), pids.end());
+    pids.erase (std::unique (pids.begin(), pids.end()), pids.end());
+    return pids;
 }
 
 bool isProcessAlive (uint32_t pid)
@@ -282,7 +363,8 @@ struct AppCapture::Impl
         return device->Activate (__uuidof (IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**> (client.GetAddressOf()));
     }
 
-    void run (uint32_t pid, std::wstring endpointId, ClockBridge* target, std::promise<std::string> ready)
+    void run (uint32_t pid, bool excludeSelf, std::wstring endpointId, ClockBridge* target,
+              bool lowLatency, std::promise<std::string> ready)
     {
         ComScope com;
         const bool deviceMode = ! endpointId.empty();
@@ -296,11 +378,13 @@ struct AppCapture::Impl
         }
         else
         {
-        // 1. Activate a process-loopback audio client for the target process tree.
+        // 1. Activate a process-loopback audio client (either include target process tree, or exclude OpenMix itself).
         AUDIOCLIENT_ACTIVATION_PARAMS params {};
         params.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
-        params.ProcessLoopbackParams.TargetProcessId = pid;
-        params.ProcessLoopbackParams.ProcessLoopbackMode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
+        params.ProcessLoopbackParams.TargetProcessId = excludeSelf ? GetCurrentProcessId() : pid;
+        params.ProcessLoopbackParams.ProcessLoopbackMode = excludeSelf
+            ? PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE
+            : PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
 
         PROPVARIANT pv {};
         pv.vt = VT_BLOB;
@@ -338,7 +422,7 @@ struct AppCapture::Impl
                           | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
         double captureRate = AppCapture::sampleRate;
         int channels = 2;
-        const REFERENCE_TIME bufferDuration = 400000;   // 40 ms capture capacity prevents Windows loopback drops
+        const REFERENCE_TIME bufferDuration = lowLatency ? 200000 : 400000;   // 20 ms low-latency / 40 ms conservative ring capacity
 
         bool isFloat = true;
         hr = client->Initialize (AUDCLNT_SHAREMODE_SHARED, flags, bufferDuration, 0, &fmt, nullptr);
@@ -396,10 +480,10 @@ struct AppCapture::Impl
         const size_t minScratch = (size_t) std::max (4096.0, captureRate * 0.08);
         std::vector<float> left (minScratch, 0.0f), right (minScratch, 0.0f);
 
-        // Pre-seed 15 ms of silence so ClockBridge has initial headroom if the captured app
-        // delays its first loopback event on startup.
+        // Pre-seed minimal silence so ClockBridge has initial headroom without excess delay.
         {
-            const int seedFrames = std::clamp ((int) std::llround (captureRate * 0.015), 64, (int) left.size());
+            const double seedSec = lowLatency ? 0.004 : 0.015;
+            const int seedFrames = std::clamp ((int) std::llround (captureRate * seedSec), 64, (int) left.size());
             const float* silent[2] { left.data(), right.data() };
             target->write (silent, 2, seedFrames, captureRate);
         }
@@ -416,14 +500,14 @@ struct AppCapture::Impl
             if (wakeTimer != nullptr)
             {
                 LARGE_INTEGER due {};
-                due.QuadPart = -100000LL;   // 10 ms high-resolution wait
+                due.QuadPart = lowLatency ? -50000LL : -100000LL;   // 5 ms low-latency / 10 ms standard high-resolution wait
                 SetWaitableTimer (wakeTimer, &due, 0, nullptr, nullptr, FALSE);
                 HANDLE handles[2] { event, wakeTimer };
-                WaitForMultipleObjects (2, handles, FALSE, 15);
+                WaitForMultipleObjects (2, handles, FALSE, lowLatency ? 10 : 15);
             }
             else
             {
-                WaitForSingleObject (event, 10);
+                WaitForSingleObject (event, lowLatency ? 6 : 10);
             }
 
             if (stopRequested.load() || failed.load())
@@ -529,17 +613,23 @@ bool AppCapture::hasFailed() const noexcept
     return impl->failed.load();
 }
 
-bool AppCapture::start (uint32_t pid, ClockBridge& target, std::string& error)
+bool AppCapture::start (uint32_t pid, ClockBridge& target, std::string& error, bool lowLatency)
 {
-    return launch (pid, {}, target, error);
+    return launch (pid, false, {}, target, lowLatency, error);
 }
 
-bool AppCapture::startDevice (const std::wstring& endpointId, ClockBridge& target, std::string& error)
+bool AppCapture::startDesktopExcludeSelf (ClockBridge& target, std::string& error, bool lowLatency)
 {
-    return launch (0, endpointId, target, error);
+    return launch (0, true, {}, target, lowLatency, error);
 }
 
-bool AppCapture::launch (uint32_t pid, const std::wstring& endpointId, ClockBridge& target, std::string& error)
+bool AppCapture::startDevice (const std::wstring& endpointId, ClockBridge& target, std::string& error, bool lowLatency)
+{
+    return launch (0, false, endpointId, target, lowLatency, error);
+}
+
+bool AppCapture::launch (uint32_t pid, bool excludeSelf, const std::wstring& endpointId,
+                         ClockBridge& target, bool lowLatency, std::string& error)
 {
     stop();
     impl->stopRequested = false;
@@ -547,9 +637,9 @@ bool AppCapture::launch (uint32_t pid, const std::wstring& endpointId, ClockBrid
 
     std::promise<std::string> ready;
     auto result = ready.get_future();
-    impl->thread = std::thread ([this, pid, endpointId, &target, p = std::move (ready)]() mutable
+    impl->thread = std::thread ([this, pid, excludeSelf, endpointId, &target, lowLatency, p = std::move (ready)]() mutable
     {
-        impl->run (pid, endpointId, &target, std::move (p));
+        impl->run (pid, excludeSelf, endpointId, &target, lowLatency, std::move (p));
     });
 
     error = result.get();

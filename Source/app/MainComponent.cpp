@@ -354,11 +354,43 @@ void ConsoleContent::resized()
             return "ASIO";
         if (rawType.containsIgnoreCase ("Exclusive"))
             return "WASAPI EXCL";
+        if (rawType.containsIgnoreCase ("Low Latency"))
+            return "WASAPI LL";
         if (rawType.containsIgnoreCase ("Windows Audio") || rawType.containsIgnoreCase ("WASAPI"))
             return "WASAPI";
         if (rawType.containsIgnoreCase ("DirectSound"))
             return "DSOUND";
         return rawType.toUpperCase();
+    }
+
+    juce::String shortDriverButtonLabel (const juce::String& rawType)
+    {
+        if (rawType.containsIgnoreCase ("ASIO"))
+            return "ASIO";
+        if (rawType.containsIgnoreCase ("Exclusive"))
+            return "WASAPI Excl";
+        if (rawType.containsIgnoreCase ("Low Latency"))
+            return "WASAPI Low-Lat";
+        if (rawType.containsIgnoreCase ("Windows Audio") || rawType.containsIgnoreCase ("WASAPI"))
+            return "WASAPI Shared";
+        if (rawType.containsIgnoreCase ("DirectSound"))
+            return "DirectSound";
+        return rawType;
+    }
+
+    juce::String driverButtonTooltip (const juce::String& rawType)
+    {
+        if (rawType.containsIgnoreCase ("ASIO"))
+            return "Native ASIO (~1-3 ms): lowest hardware latency when your audio interface provides an ASIO driver.";
+        if (rawType.containsIgnoreCase ("Exclusive"))
+            return "WASAPI Exclusive (~1.3-4 ms, like VoiceMeeter WDM/KS): direct hardware buffer, takes exclusive control of the output device.";
+        if (rawType.containsIgnoreCase ("Low Latency"))
+            return "WASAPI Low Latency (~2.7-5 ms via IAudioClient3): sub-10 ms shared mode while letting other apps use the same output.";
+        if (rawType.containsIgnoreCase ("Windows Audio") || rawType.containsIgnoreCase ("WASAPI"))
+            return "Standard Windows Audio shared mode (~10 ms floor enforced by Windows audio engine).";
+        if (rawType.containsIgnoreCase ("DirectSound"))
+            return "Legacy DirectSound (~30-60 ms): compatibility fallback only.";
+        return rawType;
     }
 }
 
@@ -834,6 +866,7 @@ MainComponent::MainComponent()
     applyTheme();
 
     engine.setPluginSandboxEnabled (AppSettings::get().pluginSandboxEnabled());
+    engine.setLowLatencyExternalIo (AppSettings::get().lowLatencyExternalIo());
     engine.start (session != nullptr ? session->getChildByName ("DEVICESETUP") : nullptr);
 
     // Crash guard: this marker exists only while plugins are being restored. If it's still
@@ -1283,20 +1316,27 @@ private:
         const auto currentType = dm.getCurrentAudioDeviceType();
         for (auto* t : dm.getAvailableDeviceTypes())
         {
-            auto btn = std::make_unique<juce::TextButton> (t->getTypeName());
-            makeLamp (*btn, "key");
-            btn->setToggleState (t->getTypeName() == currentType, juce::dontSendNotification);
             const auto typeName = t->getTypeName();
+            auto btn = std::make_unique<juce::TextButton> (shortDriverButtonLabel (typeName));
+            makeLamp (*btn, "key");
+            btn->setTooltip (driverButtonTooltip (typeName));
+            btn->setToggleState (typeName == currentType, juce::dontSendNotification);
             btn->onClick = [this, typeName]
             {
                 lastError.clear();
+                const auto prevOut = dm.getAudioDeviceSetup().outputDeviceName;
                 dm.setCurrentAudioDeviceType (typeName, false);
+                juce::StringArray newOutputs;
                 if (auto* dt = dm.getCurrentDeviceTypeObject())
+                {
                     dt->scanForDevices();
+                    newOutputs = dt->getDeviceNames (false);
+                }
                 auto s = dm.getAudioDeviceSetup();
-                s.outputDeviceName.clear();
+                s.outputDeviceName = newOutputs.contains (prevOut) ? prevOut : juce::String();
                 s.inputDeviceName.clear();
-                dm.setAudioDeviceSetup (s, false);
+                s.bufferSize = 0;   // let the newly selected driver pick its native default/low-latency buffer
+                lastError = dm.setAudioDeviceSetup (s, true);
                 rebuildFromDevice();
             };
             content.addAndMakeVisible (*btn);
@@ -1487,8 +1527,8 @@ private:
         g.fillRect (tipCard.getX() + 1, tipCard.getY() + 6, 3, tipCard.getHeight() - 12);
         g.setFont (Theme::ui (12.5f));
         g.setColour (t.textDim);
-        g.drawFittedText ("Select your ASIO or Windows output device below. Pick mics per strip under "
-                          "Input -> Windows input device so each audio device keeps its own clock.",
+        g.drawFittedText ("Use ASIO, WASAPI Low-Lat, or WASAPI Excl for sub-10 ms latency (standard WASAPI Shared "
+                          "has a 10 ms Windows floor). Pick mics per strip under Input -> Windows input device.",
                           tipCard.reduced (14, 8), juce::Justification::centredLeft, 3);
 
         if (! errorCard.isEmpty())
@@ -1846,7 +1886,8 @@ void MainComponent::updateStatus()
     {
         const double sr = device->getCurrentSampleRate();
         const int bs = device->getCurrentBufferSizeSamples();
-        const double latencyMs = sr > 0 ? 1000.0 * (bs + device->getInputLatencyInSamples() + device->getOutputLatencyInSamples()) / sr : 0.0;
+        const int reportedLatSamples = device->getInputLatencyInSamples() + device->getOutputLatencyInSamples();
+        const double latencyMs = sr > 0.0 ? 1000.0 * (reportedLatSamples > 0 ? reportedLatSamples : bs) / sr : 0.0;
         const int devDropouts = juce::jmax (0, device->getXRunCount());
         const int linkDropouts = engine.getLinkDropouts();
         const int dropouts = devDropouts + linkDropouts;

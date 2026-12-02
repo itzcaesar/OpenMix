@@ -916,24 +916,47 @@ void StripView::updateSourceButton()
             break;
 
         case SourceType::App:
-            caption = "APP";
-            problem = strip.getExternalSource() == nullptr;
-            text = strip.sourceAppExe.upToLastOccurrenceOf (".", false, true) + (problem ? " (not running)" : "");
+        {
+            const bool missing = strip.getExternalSource() == nullptr;
+            const bool unisolated = ! missing && engine.isStripAppUnisolatedOnHardware (index);
+            caption = unisolated ? "APP 2X" : "APP";
+            problem = missing || unisolated;
+            text = strip.sourceAppExe.upToLastOccurrenceOf (".", false, true) + (missing ? " (not running)" : "");
             break;
+        }
 
         case SourceType::Loopback:
             caption = "LOOP";
             problem = strip.getExternalSource() == nullptr;
             text = strip.loopbackName + (problem ? " (unavailable)" : "");
             break;
+
+        case SourceType::Desktop:
+            caption = "DESKTOP";
+            problem = strip.getExternalSource() == nullptr;
+            text = problem ? "All apps (unavailable)" : "All other apps";
+            break;
     }
 
     sourceButton.setContent (caption, text, problem);
     sourceButton.setTitle (displayName() + " source: " + text);
-    if (isReservedVirtualStrip (index))
-        sourceButton.setTooltip ("Workaround #1 input reserved for a virtual audio cable (only until OpenMix can afford EV driver signing for Phase 7).");
-    else
-        sourceButton.setTooltip ({});
+    if ((SourceType) strip.sourceType.load() == SourceType::Desktop && strip.getExternalSource() != nullptr)
+    {
+        sourceButton.setTooltip ("Captures all Windows desktop apps while excluding OpenMix itself (zero virtual cable needed, no feedback loop). "
+                                 "Turn off A1 on this strip if you already hear desktop apps directly on your Windows speakers and only send Desktop to B1 (OBS / Discord).");
+    }
+    else if (isReservedVirtualStrip (index))
+    {
+        sourceButton.setTooltip ("Workaround #1 input reserved for a virtual audio cable (or zero-cable Desktop exclude-self capture) until EV driver signing.");
+    }
+    else if ((SourceType) strip.sourceType.load() == SourceType::App && strip.getExternalSource() != nullptr)
+    {
+        if (engine.isStripAppUnisolatedOnHardware (index))
+            sourceButton.setTooltip ("Windows still plays " + text + " directly to your speakers, so this strip's Fader & Mute won't silence the direct copy. "
+                                     "Click -> Isolate app's own output -> choose an unused output (e.g. a free Virtual Cable or unused monitor), or turn off A1 if only routing to B1.");
+        else if (strip.appOutputDeviceId.isNotEmpty())
+            sourceButton.setTooltip ("Capturing " + text + " (direct Windows output isolated to " + strip.appOutputDeviceName + " so Fader, Mute & Processing control this strip cleanly).");
+    }
 }
 
 void StripView::showSourceMenu()
@@ -947,6 +970,13 @@ void StripView::showSourceMenu()
         menu.addItem ("No input", true, current == SourceType::None, [this]
         {
             engine.setStripSourceNone (index);
+            updateSourceButton();
+        });
+        menu.addItem ("All desktop audio (except OpenMix - no cable needed)", true, current == SourceType::Desktop, [this]
+        {
+            juce::String error;
+            if (! engine.setStripSourceDesktop (index, error))
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't capture desktop audio", error);
             updateSourceButton();
         });
 
@@ -1042,7 +1072,28 @@ void StripView::showSourceMenu()
     menu.addSubMenu ("Windows input device", devices);
 
     juce::PopupMenu apps;
-    const auto running = listAudioApps();
+    apps.addItem ("All desktop audio (except OpenMix - no cable needed)", true, current == SourceType::Desktop, [this]
+    {
+        juce::String error;
+        if (! engine.setStripSourceDesktop (index, error))
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't capture desktop audio", error);
+        updateSourceButton();
+    });
+    apps.addSeparator();
+
+    const auto rawRunning = listAudioApps();
+    std::vector<AudioApp> running;
+    for (const auto& a : rawRunning)
+    {
+        auto it = std::find_if (running.begin(), running.end(), [&] (const AudioApp& e)
+        {
+            return _wcsicmp (e.exeName.c_str(), a.exeName.c_str()) == 0;
+        });
+        if (it != running.end())
+            it->active = it->active || a.active;
+        else
+            running.push_back (a);
+    }
     if (running.empty())
         apps.addItem ("No apps are playing sound. Start one, then open this menu again.", false, false, nullptr);
 
@@ -1080,21 +1131,26 @@ void StripView::showSourceMenu()
     }
     menu.addSubMenu ("Windows output (loopback)", loops);
 
-    // Where the captured app's own sound goes, so it isn't heard twice.
+    // Where the captured app's own sound goes, so it isn't heard twice and Fader/Mute control it.
     if (current == SourceType::App)
     {
         juce::PopupMenu route;
-        route.addItem ("Leave it on its usual output", true, strip.appOutputDeviceId.isEmpty(), [this]
+        route.addItem ("Leave on Windows default (plays twice if routed to A1)", true, strip.appOutputDeviceId.isEmpty(), [this]
         {
             juce::String error;
             engine.setStripAppOutput (index, {}, {}, error);
             updateSourceButton();
         });
-        route.addSectionHeader ("Send its own output to (pick one you don't listen to)");
+        route.addSectionHeader ("Isolate direct output to an unused device (so Fader & Mute control it)");
         for (const auto& d : listRenderDevices())
         {
             const juce::String id (d.id.c_str()), name (d.name.c_str());
-            route.addItem (name, true, strip.appOutputDeviceId == id, [this, id, name]
+            const bool usedByOpenMix = own.contains (name);
+            const bool capturedElsewhere = engine.isRenderDeviceCapturedOnOtherStrip (index, id, name);
+            const auto label = usedByOpenMix    ? (name + "  (OpenMix outputs here: won't isolate)")
+                             : capturedElsewhere ? (name + "  (captured on another strip: would mix there)")
+                                                 : name;
+            route.addItem (label, ! usedByOpenMix, strip.appOutputDeviceId == id, [this, id, name]
             {
                 juce::String error;
                 if (! engine.setStripAppOutput (index, id, name, error))
@@ -1103,7 +1159,7 @@ void StripView::showSourceMenu()
                 updateSourceButton();
             });
         }
-        menu.addSubMenu ("App's own output", route);
+        menu.addSubMenu ("Isolate app's own output", route);
     }
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (sourceButton).withMinimumWidth (sourceButton.getWidth()));

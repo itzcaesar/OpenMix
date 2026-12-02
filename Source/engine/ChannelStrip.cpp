@@ -73,6 +73,8 @@ void ChannelStrip::resetToDefaults()
     loopbackName.clear();
     appOutputDeviceId.clear();
     appOutputDeviceName.clear();
+    appOutputAutoAssigned = false;
+    redirectedPids.clear();
     sourceType.store ((int) SourceType::Main);
     inputChannel.store (-1);
     inputChannelRight.store (-1);

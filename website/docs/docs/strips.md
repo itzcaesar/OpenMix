@@ -22,13 +22,16 @@ Under it, the **source** picker:
 
 - **Main device:** one channel (spread to stereo) or a **stereo pair**.
 - **Windows input device:** any other mic or capture device, alongside
-  the main device.
-- **Application audio:** one app's sound, using Windows' per-process
-  loopback. If the app isn't playing or quits, the picker says
-  "(not running)" and the strip reconnects when it starts again.
-  **App's own output** (in the same menu) moves the app's direct sound to
-  a device you don't listen to, so you only hear it through OpenMix; it
-  goes back to normal when the strip's source changes or OpenMix quits.
+  the main device (opened with `IAudioClient3` low-latency WASAPI and a tight
+  `~3.3–5 ms` `ClockBridge` by default for 2.4 GHz wireless and USB mics).
+- **Application audio:** either **All desktop audio (except OpenMix - no cable
+  needed)** (`PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE`, zero feedback)
+  or one app's sound using Windows' per-process tree loopback. If the app isn't
+  playing or quits, the picker says "(not running)" and reconnects automatically.
+  **Isolate app's own output** moves all audio subprocesses of that app to an
+  unused device (auto-picking a free Virtual Cable when available, or warning
+  with **`APP 2X`** if direct Windows audio still reaches your speakers) so the
+  strip Fader, Mute and Processing control it cleanly.
 - **Windows output (loopback):** everything one output device plays,
   without a virtual cable. Devices OpenMix itself plays into are greyed
   out, because capturing them would feed the sound back into itself.

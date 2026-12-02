@@ -193,6 +193,7 @@ public:
     void setStripSourceMain (int strip, int channel, int rightChannel = -1);   // rightChannel >= 0: stereo pair
     bool setStripSourceDevice (int strip, const juce::String& deviceName, juce::String& error);
     bool setStripSourceApp (int strip, const juce::String& exeName, juce::String& error);
+    bool setStripSourceDesktop (int strip, juce::String& error);
     bool setStripSourceLoopback (int strip, const juce::String& endpointId, const juce::String& name, juce::String& error);
 
     // Output devices OpenMix itself plays into (main device and bus devices). Capturing one of
@@ -201,6 +202,9 @@ public:
 
     // Where a captured app's own output goes, so it isn't heard twice ("" = leave it alone).
     bool setStripAppOutput (int strip, const juce::String& deviceId, const juce::String& deviceName, juce::String& error);
+    bool isRenderDeviceCapturedOnOtherStrip (int forStrip, const juce::String& deviceId, const juce::String& deviceName) const;
+    bool findUnusedVirtualCableForAppIsolation (int forStrip, juce::String& deviceId, juce::String& deviceName) const;
+    bool isStripAppUnisolatedOnHardware (int strip) const noexcept;
     void undoAppRedirect (int strip);        // puts the app back on the Windows default output
     void undoAllAppRedirects();              // on shutdown
 
@@ -240,6 +244,8 @@ public:
     double getSampleRate() const noexcept { return currentSampleRate.load(); }
     int getMaxBlockSize() const noexcept { return maxBlockSizeAtomic.load (std::memory_order_relaxed); }
     void setPluginSandboxEnabled (bool enabled);
+    void setLowLatencyExternalIo (bool enabled);
+    bool isLowLatencyExternalIo() const noexcept { return lowLatencyExternal.load (std::memory_order_relaxed); }
 
     // Message thread diagnostics: dropouts on extra devices / app captures since start.
     int getLinkDropouts() const;
@@ -249,6 +255,11 @@ public:
     // True when the main device takes input and output from two different Windows devices.
     // JUCE doesn't correct clock drift between those, which causes periodic crackles.
     bool mainDeviceHasSplitClocks() const;
+
+    // Headless / test audio-graph execution without requiring a physical audio device.
+    void prepareOffline (double sampleRate, int maxBlockSize);
+    void processOfflineBlock (const float* const* inputs, int numInputs,
+                              float* const* outputs, int numOutputs, int numSamples);
 
 private:
     void audioDeviceIOCallbackWithContext (const float* const* inputs, int numInputs,
@@ -261,11 +272,14 @@ private:
                        float* const* outputs, int numOutputs, int offset, int numSamples) noexcept;
 
     juce::AudioIODeviceType* getWindowsAudioType();
+    juce::AudioIODeviceType* getWindowsLowLatencyAudioType();
 
     juce::AudioDeviceManager deviceManager;
     juce::AudioPluginFormatManager formatManager;
     std::unique_ptr<PluginScanner> scanner;   // after formatManager: stops before it goes away
-    std::unique_ptr<juce::AudioIODeviceType> windowsType;   // our own WASAPI type for extra devices
+    std::unique_ptr<juce::AudioIODeviceType> windowsType;         // shared WASAPI fallback for extra devices
+    std::unique_ptr<juce::AudioIODeviceType> windowsLowLatType;   // IAudioClient3 low-latency WASAPI for extra devices
+    std::atomic<bool> lowLatencyExternal { true };
 
     std::array<std::unique_ptr<ChannelStrip>, kNumStrips> strips;
     std::array<Bus, kNumBuses> buses;

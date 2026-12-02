@@ -92,6 +92,11 @@ public:
     bool pluginProbeEnabled() const           { return props->getBoolValue ("pluginProbeEnabled", true); }
     void setPluginProbeEnabled (bool b)       { props->setValue ("pluginProbeEnabled", b); props->saveIfNeeded(); }
 
+    // Low-latency WASAPI IAudioClient3 + tight ClockBridge headroom for secondary Windows devices
+    // (2.4 GHz wireless dongles, USB mics, bus outputs) and process/desktop capture. On by default.
+    bool lowLatencyExternalIo() const         { return props->getBoolValue ("lowLatencyExternalIo", true); }
+    void setLowLatencyExternalIo (bool b)     { props->setValue ("lowLatencyExternalIo", b); props->saveIfNeeded(); }
+
     // Out-of-process plugin audio sandbox: isolates plugin audio crashes at the cost of
     // +2 audio blocks of latency per chain and duplicate plugin instances. Off by default
     // for zero-IPC-latency in-process hosting.

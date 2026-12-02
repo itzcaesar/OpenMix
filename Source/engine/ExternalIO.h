@@ -30,12 +30,15 @@ struct CallbackWatchdog
     std::atomic<juce::uint32> lastBeatMs { juce::Time::getMillisecondCounter() };
 };
 
-// A Windows (WASAPI shared) input device used by one strip. Captures its first two channels.
+// A Windows (WASAPI IAudioClient3 low-latency or shared fallback) input device used by one strip.
 class DeviceInputSource : public ExternalSource, private juce::AudioIODeviceCallback
 {
 public:
-    static std::unique_ptr<DeviceInputSource> open (juce::AudioIODeviceType&, const juce::String& deviceName,
-                                                    double preferredRate, juce::String& error);
+    static std::unique_ptr<DeviceInputSource> open (juce::AudioIODeviceType* lowLatType,
+                                                    juce::AudioIODeviceType& sharedType,
+                                                    const juce::String& deviceName,
+                                                    double preferredRate, bool lowLatency,
+                                                    juce::String& error);
     ~DeviceInputSource() override;
 
     bool isHealthy() const override;
@@ -58,7 +61,7 @@ private:
 class AppLoopbackSource : public ExternalSource
 {
 public:
-    static std::unique_ptr<AppLoopbackSource> open (uint32_t pid, juce::String& error);
+    static std::unique_ptr<AppLoopbackSource> open (uint32_t pid, bool lowLatency, juce::String& error);
     ~AppLoopbackSource() override { capture.stop(); }
 
     uint32_t getPid() const noexcept { return pid; }
@@ -70,11 +73,25 @@ private:
     uint32_t pid = 0;
 };
 
+// All desktop apps except OpenMix itself, via PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE.
+class DesktopLoopbackSource : public ExternalSource
+{
+public:
+    static std::unique_ptr<DesktopLoopbackSource> open (bool lowLatency, juce::String& error);
+    ~DesktopLoopbackSource() override { capture.stop(); }
+
+    bool isHealthy() const override { return ! capture.hasFailed(); }
+
+private:
+    DesktopLoopbackSource() = default;
+    AppCapture capture;
+};
+
 // Everything one Windows output device plays (WASAPI device loopback), no virtual cable needed.
 class DeviceLoopbackSource : public ExternalSource
 {
 public:
-    static std::unique_ptr<DeviceLoopbackSource> open (const juce::String& endpointId, juce::String& error);
+    static std::unique_ptr<DeviceLoopbackSource> open (const juce::String& endpointId, bool lowLatency, juce::String& error);
     ~DeviceLoopbackSource() override { capture.stop(); }
 
     bool isHealthy() const override { return ! capture.hasFailed(); }
@@ -84,12 +101,15 @@ private:
     AppCapture capture;
 };
 
-// A Windows (WASAPI shared) output device fed by one bus.
+// A Windows (WASAPI IAudioClient3 low-latency or shared fallback) output device fed by one bus.
 class DeviceOutputSink : private juce::AudioIODeviceCallback
 {
 public:
-    static std::unique_ptr<DeviceOutputSink> open (juce::AudioIODeviceType&, const juce::String& deviceName,
-                                                   double preferredRate, juce::String& error);
+    static std::unique_ptr<DeviceOutputSink> open (juce::AudioIODeviceType* lowLatType,
+                                                   juce::AudioIODeviceType& sharedType,
+                                                   const juce::String& deviceName,
+                                                   double preferredRate, bool lowLatency,
+                                                   juce::String& error);
     ~DeviceOutputSink() override;
 
     bool isHealthy() const;

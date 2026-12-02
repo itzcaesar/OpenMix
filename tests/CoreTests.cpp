@@ -1492,6 +1492,58 @@ int main()
         }
     });
 
+    run ("ClockBridge: low-latency IAudioClient3 128-sample mode stays xrun-free and switches cleanly", []
+    {
+        ClockBridge bridge (1 << 15, true);
+        CHECK (bridge.isLowLatency(), "lowLatency constructor flag not set");
+
+        constexpr int block = 128;
+        std::vector<float> wl (block), wr (block), rl (block), rr (block);
+        Lcg rng;
+        double writerSched = 0.0, readerSched = 0.0, nextWriter = 0.0, nextReader = 0.0, phase = 0.0;
+        const double writerActual = 48000.0 * (1.0 + 200e-6);
+        int uWarmup = -1;
+
+        while (std::min (nextWriter, nextReader) < 60.0)
+        {
+            if (nextWriter <= nextReader)
+            {
+                for (int i = 0; i < block; ++i)
+                {
+                    wl[(size_t) i] = wr[(size_t) i] = (float) std::sin (phase);
+                    phase += 2.0 * std::numbers::pi * 1000.0 / writerActual;
+                }
+                const float* chans[2] { wl.data(), wr.data() };
+                bridge.write (chans, 2, block, 48000.0);
+                writerSched += block / writerActual;
+                nextWriter = writerSched + rng.next() * 0.0005;   // +/-0.5 ms USB/2.4GHz isochronous jitter
+            }
+            else
+            {
+                bridge.read (rl.data(), rr.data(), block, 48000.0);
+                if (nextReader >= 1.0 && uWarmup < 0)
+                    uWarmup = bridge.underruns.load();
+                readerSched += block / 48000.0;
+                nextReader = readerSched + rng.next() * 0.0005;
+            }
+        }
+
+        const int uAfter = bridge.underruns.load() - std::max (0, uWarmup);
+        CHECK (uAfter == 0 && bridge.overruns.load() == 0,
+               "low-latency 128-smp bridge had %d underruns, %d overruns", uAfter, bridge.overruns.load());
+
+        // Live toggle between low-latency and conservative mode re-primes safely without NaNs
+        bridge.setLowLatency (false);
+        CHECK (! bridge.isLowLatency(), "setLowLatency(false) failed");
+        const float* chans[2] { wl.data(), wr.data() };
+        for (int i = 0; i < 24; ++i)
+        {
+            bridge.write (chans, 2, block, 48000.0);
+            bridge.read (rl.data(), rr.data(), block, 48000.0);
+        }
+        CHECK (! AudioSafety::containsNonFinite (rl.data(), block), "non-finite samples after live mode toggle");
+    });
+
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);
     return failures == 0 ? 0 : 1;
 }

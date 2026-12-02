@@ -42,11 +42,12 @@ inline float dbToGain (float db) noexcept { return db <= -60.0f ? 0.0f : juce::D
 // Where a strip's audio comes from.
 enum class SourceType : int
 {
-    None   = 0,
-    Main   = 1,   // a channel (or stereo pair) of the main (ASIO/WASAPI) device
-    Device = 2,   // a second Windows input device
-    App    = 3,   // one application's audio (process loopback)
-    Loopback = 4  // everything a Windows output device plays (device loopback)
+    None     = 0,
+    Main     = 1,   // a channel (or stereo pair) of the main (ASIO/WASAPI) device
+    Device   = 2,   // a second Windows input device
+    App      = 3,   // one application's audio (process loopback)
+    Loopback = 4,   // everything a Windows output device plays (device loopback)
+    Desktop  = 5    // all desktop apps except OpenMix itself (exclude-self process loopback)
 };
 
 // Settings of the built-in processors. Written by the UI, read by the audio thread.
@@ -364,7 +365,8 @@ public:
     juce::String loopbackId, loopbackName;   // for SourceType::Loopback (endpoint ID, friendly name)
     juce::String appOutputDeviceId;     // where the captured app's own output goes ("" = leave it)
     juce::String appOutputDeviceName;
-    uint32_t redirectedPid = 0;         // the app process OpenMix rerouted (to undo it later)
+    bool appOutputAutoAssigned = false; // true when OpenMix auto-picked an unused virtual cable
+    std::vector<uint32_t> redirectedPids; // all app processes OpenMix rerouted (to undo later)
 
     std::atomic<int> sourceType { (int) SourceType::Main };
 

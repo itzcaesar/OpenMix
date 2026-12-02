@@ -18,11 +18,24 @@
 class ClockBridge
 {
 public:
-    explicit ClockBridge (int capacityPow2 = 1 << 15)
-        : capacity ((uint64_t) capacityPow2), mask ((uint64_t) capacityPow2 - 1)
+    explicit ClockBridge (int capacityPow2 = 1 << 15, bool lowLatency = false)
+        : capacity ((uint64_t) capacityPow2), mask ((uint64_t) capacityPow2 - 1),
+          lowLatencyRequested (lowLatency), activeLowLatency (lowLatency),
+          margin (lowLatency ? kLowLatInitMargin : kInitMargin)
     {
         for (auto& b : buf)
             b.assign ((size_t) capacityPow2, 0.0f);
+    }
+
+    // Any thread: switches between tight low-latency headroom (~4-5 ms, ideal for 2.4 GHz
+    // wireless / USB IAudioClient3 devices) and conservative shared-mode headroom (~10-20 ms).
+    void setLowLatency (bool enabled) noexcept
+    {
+        lowLatencyRequested.store (enabled, std::memory_order_relaxed);
+    }
+    bool isLowLatency() const noexcept
+    {
+        return lowLatencyRequested.load (std::memory_order_relaxed);
     }
 
     // Writer thread. numChannels 1 (duplicated to both sides) or 2+ (first two used).
@@ -64,6 +77,15 @@ public:
         if (wr <= 0.0 || rate <= 0.0)
             return silence (outL, outR, numFrames);
 
+        const bool wantLowLat = lowLatencyRequested.load (std::memory_order_relaxed);
+        if (wantLowLat != activeLowLatency)
+        {
+            activeLowLatency = wantLowLat;
+            margin = wantLowLat ? kLowLatInitMargin : kInitMargin;
+            primed = false;
+        }
+        const double minMargin = activeLowLatency ? kLowLatMinMargin : kMinMargin;
+
         const double step = wr / rate;
         readerBlock = std::max (readerBlock, numFrames);
 
@@ -94,17 +116,17 @@ public:
         if (fill < numFrames * step * 1.01 + 12.0)   // + the sinc's look-ahead
         {
             underruns.fetch_add (1, std::memory_order_relaxed);
-            margin = std::min (margin + std::max (256.0, readerBlock * step), 8192.0);
+            margin = std::min (margin + std::max (activeLowLatency ? 160.0 : 256.0, readerBlock * step), 8192.0);
             framesSinceUnderrun = 0;
             primed = false;
             return silence (outL, outR, numFrames);
         }
 
-        // After 8 s without trouble, gently give back extra jitter margin down to kMinMargin (10 ms @ 48 kHz).
+        // After 8 s without trouble, gently give back extra jitter margin down to minMargin.
         framesSinceUnderrun += numFrames;
-        if (framesSinceUnderrun > (int64_t) (rate * 8.0) && margin > kMinMargin)
+        if (framesSinceUnderrun > (int64_t) (rate * 8.0) && margin > minMargin)
         {
-            margin = std::max (kMinMargin, margin - 64.0);
+            margin = std::max (minMargin, margin - 64.0);
             framesSinceUnderrun = 0;
         }
 
@@ -157,14 +179,19 @@ private:
     std::atomic<uint64_t> readFloor { 0 };
     std::atomic<double> writerRate { 0.0 };
     std::atomic<int> writerBlock { 0 };
+    std::atomic<bool> lowLatencyRequested { false };
 
     // Reader-only state
     omx::SincTable sinc;
     double designedStep = 1.0;
     double readPos = 0.0;
     double avgFill = 0.0;
-    static constexpr double kMinMargin = 480.0;
-    double margin = 960.0;   // ~20 ms @ 48 kHz: absorbs shared-mode WASAPI burst pulls & timer jitter
+    static constexpr double kInitMargin       = 960.0;   // ~20 ms @ 48 kHz conservative shared WASAPI
+    static constexpr double kMinMargin        = 480.0;   // ~10 ms @ 48 kHz
+    static constexpr double kLowLatInitMargin = 240.0;   //  ~5.0 ms @ 48 kHz low-latency mode
+    static constexpr double kLowLatMinMargin  = 160.0;   //  ~3.3 ms @ 48 kHz
+    bool activeLowLatency = false;
+    double margin = kInitMargin;
     int readerBlock = 0;
     bool primed = false;
     int64_t framesSinceUnderrun = 0;

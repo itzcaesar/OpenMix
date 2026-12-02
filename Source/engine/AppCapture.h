@@ -21,8 +21,13 @@ struct AudioApp
 // Apps that have an audio session on any active output device, sorted by name.
 std::vector<AudioApp> listAudioApps();
 
-// Finds the audio-session process for an exe name (case-insensitive); 0 if not running.
+// Finds the root audio-session process for an exe name (case-insensitive) so process-tree
+// loopback captures all child audio processes; 0 if not running.
 uint32_t findAudioAppByExe (const std::wstring& exeName);
+
+// Returns all live PIDs matching `exeName` (case-insensitive, excluding OpenMix itself),
+// used so per-app endpoint redirection silences child audio utility processes too.
+std::vector<uint32_t> findAllPidsForExe (const std::wstring& exeName);
 
 bool isProcessAlive (uint32_t pid);
 
@@ -45,6 +50,8 @@ std::vector<RenderDevice> listRenderDevices();
 // the interface behind it is undocumented, so this returns false with an error rather than
 // guessing if the running Windows build doesn't offer it.
 bool setAppOutputDevice (uint32_t pid, const std::wstring& deviceId, std::string& error);
+bool setAppOutputDevices (const std::vector<uint32_t>& pids, const std::wstring& deviceId,
+                          std::vector<uint32_t>& appliedPids, std::string& error);
 
 class AppCapture
 {
@@ -56,10 +63,14 @@ public:
 
     // Starts capturing everything `pid` (and its child processes) plays, pushing stereo
     // 48 kHz float audio into `target`. Returns false and fills `error` on failure.
-    bool start (uint32_t pid, ClockBridge& target, std::string& error);
+    bool start (uint32_t pid, ClockBridge& target, std::string& error, bool lowLatency = false);
+
+    // Captures all desktop audio on the PC except OpenMix's own process tree
+    // (PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE, zero virtual cable needed).
+    bool startDesktopExcludeSelf (ClockBridge& target, std::string& error, bool lowLatency = false);
 
     // Starts capturing everything the output device `endpointId` plays (WASAPI loopback).
-    bool startDevice (const std::wstring& endpointId, ClockBridge& target, std::string& error);
+    bool startDevice (const std::wstring& endpointId, ClockBridge& target, std::string& error, bool lowLatency = false);
 
     void stop();
 
@@ -67,7 +78,8 @@ public:
     bool hasFailed() const noexcept;
 
 private:
-    bool launch (uint32_t pid, const std::wstring& endpointId, ClockBridge& target, std::string& error);
+    bool launch (uint32_t pid, bool excludeSelf, const std::wstring& endpointId,
+                 ClockBridge& target, bool lowLatency, std::string& error);
     struct Impl;
     std::unique_ptr<Impl> impl;
 };

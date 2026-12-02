@@ -21,7 +21,7 @@ stands:
 | Built-in neural-network denoise, no plugin needed | 4 | RNNoise and DeepFilterNet 3 done |
 | Built-in pitch correction and voice changer (formant shift, robot, radio) | 4 | Pitch Correction & Voice Changer (Radio/Megaphone/Walkie/Phone/Intercom/Lo-Fi) done |
 | **Per-app routing**: Spotify, a game or Discord on its own strip without changing the Windows default device | 3 | Done |
-| Capture what any output device plays, no virtual cable | 3 | Done |
+| Capture what any output device plays, no virtual cable | 3 | Done (device loopback + zero-cable Desktop exclude-self process loopback) |
 | Auto-ducking (music dips when you talk), with any strip as the sidechain | 4 | Done |
 | Soundboard with hotkeys | 4 | Done (global hotkeys, waveform trim/fade/pitch editor, Myinstants browser) |
 | Multitrack recording plus a **replay buffer** ("save the last 60 s") | 4 | Done (WAV + lossless FLAC, 3.8 GB WAV rollover, disk guard, wait-free replay) |
@@ -63,8 +63,8 @@ VoiceMeeter's key feature is that every bus can go to a different device: A1 to
 headphones, A2 to speakers, B1 to a virtual cable for Discord.
 
 - [x] **Master device** (usually ASIO or the A1 device) drives the mix clock
-- [x] **Secondary devices**: one `AudioIODevice` each (WASAPI shared), joined to the engine
-      through lock-free ring buffers (`ClockBridge`)
+- [x] **Secondary devices**: one `AudioIODevice` each (`WASAPI IAudioClient3` low-latency with automatic shared fallback), joined to the engine
+      through lock-free ring buffers (`ClockBridge` with tight ~3.3–5 ms wireless/USB mode)
 - [x] **Drift correction**: the bridge measures how full each FIFO is and adjusts its
       resampler ratio by a few ppm (tested at +/-200 ppm with jitter in the core tests)
 - [x] Sample-rate conversion when a device runs at 44.1k and the master at 48k
