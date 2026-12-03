@@ -1905,6 +1905,11 @@ void MainComponent::updateStatus()
         if (dropouts > 0)
         {
             const auto bridgeInfo = engine.getDropoutBreakdown();
+            if (dropouts != lastLoggedDropouts)   // a timestamped trail for diagnosing link dropouts
+                juce::Logger::writeToLog (juce::Time::getCurrentTime().toString (false, true, true, true) + " dropouts "
+                                          + juce::String (dropouts) + " (device: " + juce::String (devDropouts)
+                                          + ", links: " + engine.getDropoutBreakdown (true) + ")");
+            lastLoggedDropouts = dropouts;
             statusSegments.add (juce::String (dropouts) + (dropouts == 1 ? " xrun" : " xruns")
                                 + " (device: " + juce::String (devDropouts)
                                 + (bridgeInfo.isNotEmpty() ? ", links: " + bridgeInfo : juce::String()) + ")");

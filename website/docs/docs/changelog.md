@@ -5,6 +5,17 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.13 (2026-12-04)
+
+Steadier virtual cable outputs. A bus playing into a Virtual Audio Cable (VAC)
+no longer keeps dropping out when the cable's clock runs off `48 kHz` (VAC ran
+`1.1`-`1.5%` fast once Discord listened): OpenMix measures the real speed,
+follows it as it wanders, and keeps it when the cable resets. Sync buffers stay
+at the size they grew to after a dropout instead of dropping out again. The
+xruns tooltip shows each bus output's buffer and block sizes, and `openmix.log`
+records every dropout with both sides' measured rates. Running the app tests
+no longer replaces your saved session.
+
 ## 0.2.12 (2026-12-03)
 
 Latency reduction pass. DeepFilterNet 3 noise removal is `27 ms` faster at

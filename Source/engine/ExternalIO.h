@@ -109,7 +109,7 @@ public:
                                                    juce::AudioIODeviceType& sharedType,
                                                    const juce::String& deviceName,
                                                    double preferredRate, bool lowLatency,
-                                                   juce::String& error);
+                                                   juce::String& error, double seedRatio = 1.0);
     ~DeviceOutputSink() override;
 
     bool isHealthy() const;

@@ -1547,6 +1547,94 @@ int main()
         CHECK (bridge.getDelayFrames() > 2 * block, "delay should cover both blocks, got %.0f", bridge.getDelayFrames());
     });
 
+    run ("ClockBridge: rare long writer stalls (10 ms HDMI main device) settle within a few underruns", []
+    {
+        ClockBridge bridge (1 << 15, true);
+        constexpr int wBlock = 480, rBlock = 128;
+        std::vector<float> wl (wBlock, 0.1f), wr (wBlock, 0.1f), rl (rBlock), rr (rBlock);
+        Lcg rng;
+        double writerSched = 0.0, readerSched = 0.0, nextWriter = 0.0, nextReader = 0.0, nextStall = 5.0;
+        int uHalf = -1;
+        while (std::min (nextWriter, nextReader) < 300.0)
+        {
+            if (nextWriter <= nextReader)
+            {
+                const float* chans[2] { wl.data(), wr.data() };
+                bridge.write (chans, 2, wBlock, 48000.0);
+                writerSched += wBlock / 48000.0;
+                nextWriter = writerSched + rng.next() * 0.001;
+                if (writerSched >= nextStall)   // a callback ~12 ms late, then it catches up
+                {
+                    nextWriter = writerSched + 0.012;
+                    nextStall += 7.0;
+                }
+            }
+            else
+            {
+                bridge.read (rl.data(), rr.data(), rBlock, 48000.0);
+                if (nextReader >= 150.0 && uHalf < 0)
+                    uHalf = bridge.underruns.load();
+                readerSched += rBlock / 48000.0;
+                nextReader = readerSched + rng.next() * 0.0005;
+            }
+        }
+        const int total = bridge.underruns.load(), late = total - uHalf;
+        CHECK (late == 0, "still underrunning after 150 s: %d late, %d total", late, total);
+        CHECK (total <= 6, "took %d underruns to settle", total);
+    });
+
+    run ("ClockBridge: a VAC cable running 1.1-1.5% fast (wandering and wobbling) is followed, not underrun", []
+    {
+        constexpr int wBlock = 480, rBlock = 128;
+        // Runs a 480-in / 128-out link for `seconds`; the reader's clock goes from skew0 to skew1.
+        // Returns {underruns + overruns after settleAt, total underruns}.
+        auto simulate = [] (ClockBridge& bridge, double seconds, double settleAt, double skew0, double skew1)
+        {
+            std::vector<float> wl (wBlock, 0.1f), wr (wBlock, 0.1f), rl (rBlock), rr (rBlock);
+            Lcg rng;
+            double writerSched = 0.0, readerSched = 0.0, nextWriter = 0.0, nextReader = 0.0;
+            int settled = -1;
+            while (std::min (nextWriter, nextReader) < seconds)
+            {
+                if (nextWriter <= nextReader)
+                {
+                    const float* chans[2] { wl.data(), wr.data() };
+                    bridge.write (chans, 2, wBlock, 48000.0);
+                    writerSched += wBlock / 48000.0;
+                    nextWriter = writerSched + rng.next() * 0.001;
+                }
+                else
+                {
+                    bridge.read (rl.data(), rr.data(), rBlock, 48000.0);
+                    if (nextReader >= settleAt && settled < 0)
+                        settled = bridge.underruns.load() + bridge.overruns.load();
+                    const double skew = skew0 + (skew1 - skew0) * readerSched / seconds
+                                      + 0.0025 * std::sin (readerSched * 0.314);   // VAC wobbles ~0.25% (20 s period)
+                    readerSched += rBlock / (48000.0 * skew);
+                    nextReader = readerSched + rng.next() * 0.0005;
+                }
+            }
+            return std::pair<int, int> { bridge.underruns.load() + bridge.overruns.load() - settled,
+                                         bridge.underruns.load() };
+        };
+
+        for (const auto [skew0, skew1] : { std::pair { 1.011, 1.015 }, std::pair { 0.989, 0.985 } })
+        {
+            ClockBridge bridge (1 << 15, true);
+            const auto [late, total] = simulate (bridge, 120.0, 15.0, skew0, skew1);
+            CHECK (late == 0, "skew %.3f->%.3f: %d dropouts after 15 s (%d underruns total)", skew0, skew1, late, total);
+            CHECK (total <= 4, "skew %.3f->%.3f: %d underruns before locking on", skew0, skew1, total);
+            CHECK (bridge.getDelayMs() < 25.0f, "skew %.3f->%.3f: buffer grew to %.1f ms", skew0, skew1,
+                   bridge.getDelayMs());
+
+            // The device resets (an app started listening): the new bridge starts from the learned ratio.
+            ClockBridge reopened (1 << 15, true);
+            reopened.seedRateRatio (bridge.getAppliedRatio());
+            const auto [lateR, totalR] = simulate (reopened, 30.0, 0.0, skew1, skew1);
+            CHECK (totalR == 0 && lateR == 0, "skew %.3f: reopened bridge dropped out %d times", skew1, totalR);
+        }
+    });
+
     run ("ClockBridge: low-latency IAudioClient3 128-sample mode stays xrun-free and switches cleanly", []
     {
         ClockBridge bridge (1 << 15, true);

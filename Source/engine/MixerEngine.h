@@ -64,6 +64,10 @@ struct Bus
     juce::String deviceName;                    // for BusTarget::Device (message thread only)
     std::unique_ptr<DeviceOutputSink> sink;
     juce::CriticalSection sinkLock;
+    // Clock ratio the last sink learned, and its device (message thread only): a reopened sink
+    // on the same device starts from it instead of dropping out while it relearns.
+    double learnedRatio = 1.0;
+    juce::String learnedRatioDevice;
 
     // A virtual (B) bus placed in a free hardware slot once B1-B4 are taken
     // (message thread only). Named B5, B6... and shown after B4. Hardware buses
@@ -249,7 +253,7 @@ public:
 
     // Message thread diagnostics: dropouts on extra devices / app captures since start.
     int getLinkDropouts() const;
-    juce::String getDropoutBreakdown() const;
+    juce::String getDropoutBreakdown (bool withRates = false) const;
     void resetDropoutCounters();
 
     // True when the main device takes input and output from two different Windows devices.
@@ -262,6 +266,7 @@ public:
                               float* const* outputs, int numOutputs, int numSamples);
 
 private:
+    void rememberSinkRatio (Bus& bus, const DeviceOutputSink* sink);
     void audioDeviceIOCallbackWithContext (const float* const* inputs, int numInputs,
                                            float* const* outputs, int numOutputs,
                                            int numSamples, const juce::AudioIODeviceCallbackContext&) override;

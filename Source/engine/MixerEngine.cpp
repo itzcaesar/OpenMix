@@ -1164,6 +1164,7 @@ void MixerEngine::reopenExternalDevices()
             const juce::ScopedLock sl (bus.sinkLock);
             std::swap (dead, bus.sink);
         }
+        rememberSinkRatio (bus, dead.get());
     }
     maintainSources();
 }
@@ -1178,6 +1179,15 @@ void MixerEngine::setBusOff (int b)
         const juce::ScopedLock sl (bus.sinkLock);
         std::swap (old, bus.sink);
     }
+    rememberSinkRatio (bus, old.get());
+}
+
+void MixerEngine::rememberSinkRatio (Bus& bus, const DeviceOutputSink* sink)
+{
+    if (sink == nullptr)
+        return;
+    bus.learnedRatio = sink->bridge.getAppliedRatio();
+    bus.learnedRatioDevice = bus.deviceName;
 }
 
 void MixerEngine::setBusMainPair (int b, int pair)
@@ -1199,6 +1209,9 @@ bool MixerEngine::setBusDevice (int b, const juce::String& name, juce::String& e
 {
     setBusOff (b);
     auto& bus = getBus (b);
+    // Reopening the same device (it reset, e.g. an app started listening to a cable): start
+    // from the clock ratio it learned, so the new sink doesn't drop out relearning it.
+    const double seedRatio = bus.learnedRatioDevice == name ? bus.learnedRatio : 1.0;
     bus.deviceName = name;
     // Stays a device bus even if opening fails (unplugged): maintainSources() reconnects it,
     // and the session keeps the choice. The audio thread skips a missing sink.
@@ -1216,7 +1229,7 @@ bool MixerEngine::setBusDevice (int b, const juce::String& name, juce::String& e
     auto* llType = lowLat ? getWindowsLowLatencyAudioType() : nullptr;
     if (llType != nullptr)
         llType->scanForDevices();
-    auto sink = DeviceOutputSink::open (llType, *type, name, getSampleRate(), lowLat, error);
+    auto sink = DeviceOutputSink::open (llType, *type, name, getSampleRate(), lowLat, error, seedRatio);
     if (sink == nullptr)
         return false;
 
@@ -1241,7 +1254,7 @@ int MixerEngine::getLinkDropouts() const
     return total;
 }
 
-juce::String MixerEngine::getDropoutBreakdown() const
+juce::String MixerEngine::getDropoutBreakdown (bool withRates) const
 {
     juce::StringArray parts;
     for (int i = 0; i < kNumStrips; ++i)
@@ -1258,10 +1271,19 @@ juce::String MixerEngine::getDropoutBreakdown() const
     {
         if (buses[(size_t) b].sink != nullptr)
         {
-            const int u = buses[(size_t) b].sink->bridge.underruns.load();
-            const int o = buses[(size_t) b].sink->bridge.overruns.load();
+            const auto& br = buses[(size_t) b].sink->bridge;
+            const int u = br.underruns.load();
+            const int o = br.overruns.load();
             if (u + o > 0)
-                parts.add (getBusName (b) + ": " + juce::String (u) + "u/" + juce::String (o) + "o");
+                parts.add (getBusName (b) + ": " + juce::String (u) + "u/" + juce::String (o) + "o (buffer "
+                           + juce::String (br.getDelayMs(), 1) + " ms, blocks " + juce::String (br.getWriterBlock())
+                           + " in / " + juce::String (br.getReaderBlock()) + " out"
+                           + (withRates ? ", rates " + juce::String (br.measuredWriterRate(), 1) + " in / "
+                                              + juce::String (br.measuredReaderRate(), 1) + " out, ratio "
+                                              + juce::String (br.getMeasuredRatio(), 5) + " applied "
+                                              + juce::String (br.getAppliedRatio(), 5)
+                                        : juce::String())
+                           + ")");
         }
     }
     return parts.joinIntoString (", ");

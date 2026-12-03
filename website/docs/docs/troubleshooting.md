@@ -22,7 +22,7 @@ Click a strip's **LATENCY** readout to see where its delay comes from, then:
 - Use small device buffers (ASIO, or `WASAPI Low-Lat`): the main device
   line in the breakdown shows its input, output and buffer delay.
 
-## Known limits (v0.2.12)
+## Known limits (v0.2.13)
 
 Read these before using OpenMix live. They are honest limits, not bugs
 to work around silently.
@@ -56,6 +56,22 @@ to work around silently.
   unusual Windows build it can report that it's unavailable.
 
 ## Common problems
+
+### The status bar counts xruns
+
+Hover the xruns count in the status bar. It splits the count into the main
+device and each extra device, app capture or bus output ("links"), with a bus
+output's sync buffer and block sizes. **Setup > Restart audio engine** resets
+the count. `%APPDATA%\OpenMix\openmix.log` also records every dropout with a
+timestamp and the measured sample rate on both sides of that link.
+
+- **A few dropouts right after a start or restart** are normal: each link
+  grows its buffer until it stops dropping out.
+- **A bus output into a Virtual Audio Cable keeps dropping out:** set VAC's
+  **Ms per int** to 1, or move that bus to a VB-Audio cable (see
+  [Setups & best practices](setups.md#where-to-get-cables)).
+- **Device dropouts on the main device:** use a smaller buffer only if the
+  device keeps up; otherwise go one size up.
 
 ### Crackling when input and output are different devices
 
