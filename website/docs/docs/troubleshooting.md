@@ -16,7 +16,8 @@ Click a strip's **LATENCY** readout to see where its delay comes from, then:
 - **Gate and compressor lookahead** add up to 10 ms each; set them to 0
   if you don't need them.
 - **Device and app sources** go through a small sync buffer. Keep
-  **Low-latency external devices** on in Settings (the default); the buffer
+  **Low-latency mode for extra devices & app capture** on in **Settings >
+  Audio & Recording** (the default); the buffer
   settles at the smallest size your device handles without dropouts.
 - Use small device buffers (ASIO, or `WASAPI Low-Lat`): the main device
   line in the breakdown shows its input, output and buffer delay.

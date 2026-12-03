@@ -18,7 +18,9 @@ user-mode DAWs and Phase 7 driver testing), or **Not connected** (internal
 only, which still feeds recording and the replay buffer). Each bus can use a
 different device: A1 headphones, A2 speakers, B1 a virtual cable for Discord or
 OBS. Extra devices run on their own clocks; OpenMix resamples them and corrects
-the drift, which adds about 10–25 ms on those devices only.
+the drift, which adds a few ms on those devices only (about 4–5 ms in the default
+low-latency mode, 10–25 ms with it off). How many cables you need and complete
+setups for calls and streaming: [Setups & best practices](setups.md).
 
 !!! note "Adding buses vs. drivers"
     Output buses are software mixing buses inside OpenMix: adding or

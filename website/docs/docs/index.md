@@ -25,6 +25,7 @@ written in C++20 with JUCE 9 and licensed under the GNU AGPLv3.
 5. Bus **B1** is for apps that need a microphone: point it at a virtual
    cable (for example VB-Audio's "CABLE Input"), then pick the cable's
    other end ("CABLE Output") as the microphone in Discord or OBS.
+   [Setups & best practices](setups.md) shows how many cables you need.
 6. On each strip, the **SENDS** keys decide where it goes and the knobs
    beside them how loud: mic on A1 and B1, music on A1 only (or on B1 too,
    if the call should hear it).
@@ -36,6 +37,7 @@ Everything is saved automatically.
 | You want to | Read |
 |---|---|
 | Install it, build it, make a first mix | [Getting started](getting-started.md) |
+| Know how many virtual cables you need, set up Discord, OBS or a podcast | [Setups & best practices](setups.md) |
 | Pick sources, clean up a voice, set sends | [Strips & voice processing](strips.md) |
 | Route to headphones, OBS and Discord | [Buses & outputs](buses.md) |
 | Use Pitch Correction, Voice Changer & VST3 plugins | [Plugins](plugins.md) |
