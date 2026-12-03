@@ -64,6 +64,45 @@ int main (int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI juceInit;
     std::printf ("OpenMix app tests\n");
 
+    // Some tests save through Session/AppSettings, which write the real user files in
+    // %APPDATA%\OpenMix. Snapshot them now and put them back on exit, so running the tests
+    // never replaces the user's mixer setup. A snapshot left by a killed run is kept aside as
+    // *.testbak-old, never restored: the user may have saved newer settings since.
+    struct UserDataGuard
+    {
+        juce::File dir = AppSettings::getLogFolder();
+        juce::StringArray names { "session.xml", "session-pending.xml", "session-backup.xml", "settings.xml" };
+
+        void restore()
+        {
+            for (auto& n : names)
+            {
+                const auto f = dir.getChildFile (n), bak = dir.getChildFile (n + ".testbak"),
+                           absent = dir.getChildFile (n + ".testabsent");
+                if (bak.existsAsFile())       { bak.copyFileTo (f); bak.deleteFile(); }
+                else if (absent.existsAsFile()) { f.deleteFile(); absent.deleteFile(); }
+            }
+        }
+        UserDataGuard()
+        {
+            dir.createDirectory();
+            for (auto& n : names)
+            {
+                const auto bak = dir.getChildFile (n + ".testbak");
+                if (bak.existsAsFile())
+                    bak.moveFileTo (dir.getChildFile (n + ".testbak-old"));
+                dir.getChildFile (n + ".testabsent").deleteFile();
+            }
+            for (auto& n : names)
+            {
+                const auto f = dir.getChildFile (n);
+                if (f.existsAsFile()) f.copyFileTo (dir.getChildFile (n + ".testbak"));
+                else                  dir.getChildFile (n + ".testabsent").create();
+            }
+        }
+        ~UserDataGuard() { restore(); }
+    } userDataGuard;
+
     run ("VoicePadParams: each mode saves and restores its own circle position", []
     {
         VoicePadParams pad;

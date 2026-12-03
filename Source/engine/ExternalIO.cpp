@@ -159,10 +159,11 @@ std::unique_ptr<DeviceOutputSink> DeviceOutputSink::open (juce::AudioIODeviceTyp
                                                           juce::AudioIODeviceType& sharedType,
                                                           const juce::String& name,
                                                           double preferredRate, bool lowLatency,
-                                                          juce::String& error)
+                                                          juce::String& error, double seedRatio)
 {
     std::unique_ptr<DeviceOutputSink> sink (new DeviceOutputSink());
     sink->bridge.setLowLatency (lowLatency);
+    sink->bridge.seedRateRatio (seedRatio);
     sink->device = openWindowsDevice (lowLatType, sharedType, name, {}, preferredRate, lowLatency, error);
     if (sink->device == nullptr)
         return {};

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -45,6 +46,8 @@ public:
             return;
 
         writerRate.store (rate, std::memory_order_relaxed);
+        if (writerT0.load (std::memory_order_relaxed) == 0.0)
+            writerT0.store (nowMs(), std::memory_order_relaxed);
         if (numFrames > writerBlock.load (std::memory_order_relaxed))
             writerBlock.store (numFrames, std::memory_order_relaxed);   // largest block seen
 
@@ -77,6 +80,9 @@ public:
     {
         const double wr = writerRate.load (std::memory_order_relaxed);
         const uint64_t w = written.load (std::memory_order_acquire);
+        if (readerT0.load (std::memory_order_relaxed) == 0.0)
+            readerT0.store (nowMs(), std::memory_order_relaxed);
+        readerFrames.fetch_add ((uint64_t) numFrames, std::memory_order_relaxed);
 
         if (wr <= 0.0 || rate <= 0.0)
             return silence (outL, outR, numFrames);
@@ -93,6 +99,7 @@ public:
 
         const double step = wr / rate;
         readerBlock = std::max (readerBlock, numFrames);
+        trackRateRatio (w, step, rate);
 
         // Anti-alias cutoff follows the conversion ratio (only recomputed when it changes).
         if (std::abs (step - designedStep) > 0.01)
@@ -105,6 +112,8 @@ public:
         // widens the safety margin, so a jittery device settles on a margin that works.
         const double target = writerBlock.load (std::memory_order_relaxed) + readerBlock * step + margin;
         delayFrames.store ((float) (target / step), std::memory_order_relaxed);
+        delayMs.store ((float) (1000.0 * target / wr), std::memory_order_relaxed);
+        readerBlockSeen.store (readerBlock, std::memory_order_relaxed);
         double fill = (double) w - readPos;
 
         if (! primed)
@@ -122,8 +131,8 @@ public:
         if (fill < numFrames * step * 1.01 + 12.0)   // + the sinc's look-ahead
         {
             underruns.fetch_add (1, std::memory_order_relaxed);
-            marginFloor = std::max (marginFloor, margin + 32.0);   // this margin failed: don't come back to it
             margin = std::min (margin + std::max (activeLowLatency ? 160.0 : 256.0, readerBlock * step), 8192.0);
+            marginFloor = std::max (marginFloor, margin);   // smaller margins failed: never shrink back below this one
             framesSinceUnderrun = 0;
             primed = false;
             return silence (outL, outR, numFrames);
@@ -146,9 +155,13 @@ public:
         }
 
         // Slow, gentle correction: real clock drift is well under 0.1%, so a small, smoothed
-        // nudge keeps the fill steady without audible pitch wobble.
+        // nudge keeps the fill steady without audible pitch wobble. A clock too far off for it
+        // (rateRatio, e.g. a timer-driven VAC cable) is scaled out first.
         avgFill += 0.002 * (fill - avgFill);
-        const double correction = std::clamp (1.0 + (avgFill - target) * 1.0e-5, 0.997, 1.003);
+        // A drifting VAC clock also wobbles: once locked, a wider and firmer nudge follows it.
+        const double nudge = ratioLocked ? 0.01 : 0.003;
+        const double gain = ratioLocked ? 2.0e-5 : 1.0e-5;
+        const double correction = rateRatio * std::clamp (1.0 + (avgFill - target) * gain, 1.0 - nudge, 1.0 + nudge);
         const double s = step * correction;
 
         for (int i = 0; i < numFrames; ++i)
@@ -176,8 +189,25 @@ public:
 
     // Diagnostics
     std::atomic<int> underruns { 0 }, overruns { 0 };
+    float getDelayMs() const noexcept { return delayMs.load (std::memory_order_relaxed); }
+    int getWriterBlock() const noexcept { return writerBlock.load (std::memory_order_relaxed); }
+    float getMeasuredRatio() const noexcept { return ratioSeen.load (std::memory_order_relaxed); }
+    float getAppliedRatio() const noexcept { return appliedRatio.load (std::memory_order_relaxed); }
+    int getReaderBlock() const noexcept { return readerBlockSeen.load (std::memory_order_relaxed); }
+    // Samples per wall-clock second each side has really moved since it started (0 until 1 s).
+    double measuredWriterRate() const noexcept { return measured ((double) written.load(), writerT0.load()); }
+    double measuredReaderRate() const noexcept { return measured ((double) readerFrames.load(), readerT0.load()); }
 
 private:
+    static double nowMs() noexcept
+    {
+        return std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+    static double measured (double frames, double t0) noexcept
+    {
+        const double secs = (nowMs() - t0) / 1000.0;
+        return t0 > 0.0 && secs >= 1.0 ? frames / secs : 0.0;
+    }
     static void silence (float* l, float* r, int n) noexcept
     {
         std::fill (l, l + n, 0.0f);
@@ -193,7 +223,11 @@ private:
     std::atomic<int> writerBlock { 0 };
     std::atomic<bool> lowLatencyRequested { false };
     std::atomic<bool> monoWriter { false };
-    std::atomic<float> delayFrames { 0.0f };
+    std::atomic<float> delayFrames { 0.0f }, delayMs { 0.0f };
+    std::atomic<int> readerBlockSeen { 0 };
+    std::atomic<float> ratioSeen { 0.0f }, appliedRatio { 1.0f };
+    std::atomic<double> writerT0 { 0.0 }, readerT0 { 0.0 };
+    std::atomic<uint64_t> readerFrames { 0 };
 
     // Reader-only state
     omx::SincTable sinc;
@@ -206,7 +240,77 @@ private:
     static constexpr double kLowLatMinMargin  = 96.0;    //  ~2.0 ms @ 48 kHz
     bool activeLowLatency = false;
     double margin = kInitMargin;
-    double marginFloor = 0.0;   // just above the largest margin that underran
+    double marginFloor = 0.0;   // the margin after the last underrun: shrinking stops here
+    // Writer-vs-reader clock ratio, measured over windows of samples each side moved (the first
+    // second is skipped: startup bursts). Used only once it's past what the nudge covers, so
+    // hardware links never see its measurement noise (about 0.25% on a 4 s window), and then
+    // kept following it, since a timer-driven VAC cable's speed wanders while apps attach.
+    double rateRatio = 1.0;
+    bool ratioAnchored = false, ratioLocked = false;
+    uint64_t anchorWritten = 0, anchorRead = 0;
+
+    void trackRateRatio (uint64_t w, double step, double rate) noexcept
+    {
+        const uint64_t r = readerFrames.load (std::memory_order_relaxed);
+        if (! ratioAnchored)
+        {
+            if ((double) r >= rate)
+            {
+                anchorWritten = w;
+                anchorRead = r;
+                ratioAnchored = true;
+            }
+            return;
+        }
+        const double span = (double) (r - anchorRead);
+        if (span < rate * 2.0)
+            return;
+
+        const double measured = (double) (w - anchorWritten) / span / step;
+        const double off = std::abs (measured - 1.0);
+        if (! ratioLocked)
+        {
+            // A big offset shows after 2 s; a small one needs a 4 s window to rise above the noise.
+            const bool clearlyOff = off > 0.008 || (span >= rate * 4.0 && off > 0.004);
+            if (clearlyOff && off < 0.03)
+            {
+                ratioLocked = true;
+                rateRatio = measured;
+                margin = activeLowLatency ? kLowLatInitMargin : kInitMargin;   // earlier underruns were the drift
+                marginFloor = 0.0;
+            }
+            else if (span < rate * 4.0)
+            {
+                return;   // keep widening this window
+            }
+        }
+        else if (span < rate * 8.0)
+        {
+            return;   // once locked, longer windows: half the measurement noise
+        }
+        else
+        {
+            rateRatio = std::clamp (rateRatio + 0.5 * (measured - rateRatio), 0.97, 1.03);
+        }
+        anchorWritten = w;
+        anchorRead = r;
+        ratioSeen.store ((float) measured, std::memory_order_relaxed);
+        appliedRatio.store ((float) rateRatio, std::memory_order_relaxed);
+    }
+
+public:
+    // Before the reader starts: carry a ratio learned by an earlier bridge on the same device.
+    void seedRateRatio (double ratio) noexcept
+    {
+        if (std::abs (ratio - 1.0) > 0.003 && std::abs (ratio - 1.0) < 0.03)
+        {
+            rateRatio = ratio;
+            ratioLocked = true;
+            appliedRatio.store ((float) ratio, std::memory_order_relaxed);
+        }
+    }
+
+private:
     int readerBlock = 0;
     bool primed = false;
     int64_t framesSinceUnderrun = 0;

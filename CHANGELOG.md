@@ -4,6 +4,33 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.13] - 2026-12-04
+
+### Fixed
+
+- **Virtual Cable Outputs No Longer Keep Dropping Out (`ClockBridge`):** a bus playing into a Virtual
+  Audio Cable (VAC) dropped out every few seconds, and its sync buffer kept growing (past `90 ms`)
+  without helping. VAC's timer-driven clock ran `1.1`-`1.5%` faster than `48 kHz` once an app such as
+  Discord listened, far past the `0.3%` the drift correction covers. The bridge now counts how many
+  samples each side really moved over a few seconds, scales a clock that is clearly off out of the
+  resampling (a big offset locks in about `3 s`), and keeps following it as it wanders, with a firmer
+  `1%` nudge for a clock found off. Hardware links keep the old `0.3%` behaviour.
+- **Reopened Bus Outputs Keep Their Learned Clock (`MixerEngine`):** when a cable resets (for example
+  when Discord's mic test starts listening) and OpenMix reopens the output, the new output starts from
+  the clock ratio the old one learned instead of dropping out while relearning it.
+- **Sync Buffers Settle After a Dropout (`ClockBridge`):** after a dropout the buffer now stays at the
+  size it grew to. It used to shrink back to `0.7 ms` above the size that failed and drop out again
+  every few seconds while it slowly climbed.
+- **Running the App Tests No Longer Replaces Your Session (`tests`):** the rig bundle import test saved
+  through the real `%APPDATA%\OpenMix\session.xml`. The test runner now snapshots `session.xml` and
+  `settings.xml` first and puts them back when it finishes.
+
+### Added
+
+- **Dropout Details (status bar, `openmix.log`):** the xruns tooltip now shows each bus output's sync
+  buffer and block sizes, and every new dropout is written to `openmix.log` with a timestamp, both
+  sides' measured sample rates and the clock ratio in use.
+
 ## [0.2.12] - 2026-12-03
 
 ### Added

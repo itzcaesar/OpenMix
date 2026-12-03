@@ -257,6 +257,7 @@ private:
     juce::Component::SafePointer<juce::DialogWindow> soundboardBrowserWindow;
 
     juce::StringArray statusSegments;
+    int lastLoggedDropouts = 0;
     juce::Rectangle<int> headerArea, bannerArea;
     int transportDividerX = 0;
     bool showBanner = false;

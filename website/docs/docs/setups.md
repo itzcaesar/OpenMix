@@ -46,10 +46,26 @@ Rules of thumb:
 - **VB-Audio Cable A+B** and **C+D** (donationware) add two more each.
 - Other virtual cables (VAC, Hi-Fi Cable) work the same way.
 
+**Use VB-Audio cables for B buses** (anything Discord, OBS or a game listens
+to). A VB cable follows the pace OpenMix plays into it, so there is nothing to
+drift. **Virtual Audio Cable (VAC)** runs its own timer instead, and its speed
+can be more than 1% off 48 kHz once an app listens. OpenMix measures that and
+follows it, but expect a few dropouts each time it starts. VAC is fine for
+jobs where that doesn't matter, such as a loopback you capture on a strip or
+the spare output for [app isolation](#hear-apps-only-through-openmix). If a
+B bus does go into VAC:
+
+- In the **VAC Control Panel**, set **Ms per int** to **1** for that cable. At
+  the default it wakes up less often than OpenMix sends audio, and its own log
+  warns *"Ms per int must be less than 1 ms"*.
+- VAC only changes it while nothing has the cable open: quit OpenMix and the
+  apps using it from their tray icons, click **Restart Audio Service**, then
+  **Set**.
+
 OpenMix lists a device as a cable when its name contains **cable**,
-**VB-Audio**, **VoiceMeeter** or **virtual**. If you rename a cable in
-Windows, keep one of those words in the name (for example "Call Cable"),
-or it shows up under ordinary outputs instead.
+**VB-Audio**, **VoiceMeeter** or **virtual**. Windows adds the driver's name in
+brackets (for example "Call (Virtual Audio Cable)"), so you can rename a VB or
+VAC cable to anything.
 
 ## Setting up a cable
 
