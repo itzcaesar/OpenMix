@@ -72,7 +72,9 @@ ctest --test-dir build -C Release
 
 See [Quick start](index.md#quick-start-mic-to-discord-music-to-your-headphones)
 on the home page: mic on Input 1, an app on Input 2, A1 to your headphones,
-B1 to a virtual cable for Discord or OBS.
+B1 to a virtual cable for Discord or OBS. For how many cables you need and
+complete setups (calls, streaming with OBS, podcasts), see
+[Setups & best practices](setups.md).
 
 ## Windows and audio setup
 
