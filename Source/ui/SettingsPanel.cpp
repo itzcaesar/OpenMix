@@ -1484,6 +1484,12 @@ void SettingsPanel::updatePhoneLinkUi()
     wsUrlBox.applyColourToAllText (enabled ? Theme::p().text : Theme::p().textDim);
     wsUrlBox.setCaretPosition (0);
     wsUrlBox.setTooltip (enabled ? primary : ("Enable above to serve " + primary));
+    const bool blocked = enabled && RemoteServer::getFirewallStatus() != RemoteServer::FirewallStatus::allowed;
+    if (blocked != phoneFirewallBlocked)
+    {
+        phoneFirewallBlocked = blocked;
+        resized();   // the note under the link says why phones can't connect
+    }
     wsPinBox.setEnabled (pinOn);
     regenPinButton.setEnabled (pinOn);
     copyPhoneUrlButton.setEnabled (enabled);
@@ -2026,8 +2032,9 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                     wsUrlBox.setBounds (lr);
                     wsUrlBox.setCaretPosition (0);
 
-                    notes.push_back ({ noteRow.withTrimmedLeft (28),
-                                       "Scan the QR code on your phone to open (and auto-pair when PIN protection is enabled) over LAN Wi-Fi." });
+                    notes.push_back ({ noteRow.withTrimmedLeft (28), phoneFirewallBlocked
+                                       ? "Windows Firewall will block phones. Click QR / Open... and choose Allow through firewall."
+                                       : "Scan the QR code on your phone to open (and auto-pair when PIN protection is enabled) over LAN Wi-Fi." });
                 }
                 c.finish();
             }

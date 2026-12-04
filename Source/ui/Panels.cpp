@@ -174,11 +174,36 @@ void showSectionPresetMenu (juce::Component& anchor, const juce::String& folder,
                 return;
             dir.createDirectory();
             const auto file = dir.getChildFile (name + ".omxsection");
-            if (! save()->writeTo (file))
-                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Preset not saved",
-                                                        "Couldn't write " + file.getFullPathName());
+            auto write = [file, xml = std::shared_ptr<juce::XmlElement> (save())]
+            {
+                if (! xml->writeTo (file))
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Preset not saved",
+                                                            "Couldn't write " + file.getFullPathName());
+            };
+            if (! file.existsAsFile())
+                return write();
+            juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                              .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                                              .withTitle ("Replace preset?")
+                                              .withMessage ("A preset named \"" + name + "\" already exists. Replace it with these settings?")
+                                              .withButton ("Replace", 1)
+                                              .withButton ("Cancel", 0)
+                                              .withAssociatedComponent (safe.getComponent()),
+                                          [write] (int ok) { if (ok != 0) write(); });
         }), true);
     });
+    if (! files.isEmpty())
+    {
+        juce::PopupMenu del;
+        for (const auto& f : files)
+            del.addItem (f.getFileNameWithoutExtension(), [f]
+            {
+                if (! f.moveToTrash())
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Preset not deleted",
+                                                            "Couldn't move " + f.getFullPathName() + " to the Recycle Bin.");
+            });
+        menu.addSubMenu ("Delete preset (to Recycle Bin)", del);
+    }
     menu.addItem ("Open presets folder", [dir]
     {
         dir.createDirectory();
@@ -568,10 +593,10 @@ ProcessorPanel::ProcessorPanel (MixerEngine& e, ProcessingParams& params, Proces
 void ProcessorPanel::showPresets()
 {
     showSectionPresetMenu (presetsButton, processorName (kind),
-        [this] { return Session::saveProcessorPreset (fx, (int) kind); },
+        [this] { return Session::saveProcessorPreset (fx, (int) kind, stripIndex >= 0); },
         [this] (const juce::XmlElement& xml)
         {
-            if (! Session::loadProcessorPreset (xml, fx, (int) kind))
+            if (! Session::loadProcessorPreset (xml, fx, (int) kind, stripIndex >= 0))
                 return false;
             onButton.setToggleState (processorOn (fx, kind).load(), juce::dontSendNotification);
             if (kind == Processor::Denoise)
@@ -1419,15 +1444,23 @@ PhoneRemotePanel::PhoneRemotePanel (const juce::StringArray& urlsIn, bool runnin
     firewallButton.setTooltip ("Adds a Windows Firewall rule so phones on your network can reach OpenMix. Windows asks for admin.");
     firewallButton.onClick = [this]
     {
-        const bool ok = RemoteServer::allowThroughFirewall();
+        RemoteServer::allowThroughFirewall();
+        const auto now = RemoteServer::getFirewallStatus();
+        const bool ok = now == RemoteServer::FirewallStatus::allowed;
         firewallButton.setButtonText (ok ? "Firewall allows OpenMix now" : "Not changed (admin declined?)");
-        if (! ok)
-            return;
-        hintLabel.setText ("Allowed. Reload the page on your phone. Still nothing? Check the phone is on the same network "
-                           "(guest Wi-Fi and VPNs block it).", juce::dontSendNotification);
+        firewallButton.setEnabled (! ok);
+        if (ok)
+            hintLabel.setText ("Allowed. Reload the page on your phone. Still nothing? Check the phone is on the same network "
+                               "(guest Wi-Fi and VPNs block it).", juce::dontSendNotification);
     };
     addChildComponent (firewallButton);
-    firewallButton.setVisible (serverRunning);
+    // Only offer it when Windows Firewall would actually stop a phone (unknown: offer it anyway).
+    const auto fw = serverRunning ? RemoteServer::getFirewallStatus() : RemoteServer::FirewallStatus::allowed;
+    firewallButton.setVisible (fw != RemoteServer::FirewallStatus::allowed);
+    if (fw == RemoteServer::FirewallStatus::blocked)
+        firewallButton.setButtonText ("Windows Firewall blocks phones: Allow OpenMix");
+    else if (fw == RemoteServer::FirewallStatus::noRule)
+        firewallButton.setButtonText ("Phones can't connect yet: Allow through firewall");
 
     hintLabel.setFont (Theme::ui (11.5f));
     hintLabel.setColour (juce::Label::textColourId, serverRunning ? Theme::p().textDim : Theme::p().mute);
@@ -1438,7 +1471,7 @@ PhoneRemotePanel::PhoneRemotePanel (const juce::StringArray& urlsIn, bool runnin
     addAndMakeVisible (hintLabel);
 
     rebuildQr();
-    setSize (310, 316 + (urls.size() > 1 ? 30 : 0) + (openSettings != nullptr ? 30 : 0) + (serverRunning ? 30 : 0));
+    setSize (310, 316 + (urls.size() > 1 ? 30 : 0) + (openSettings != nullptr ? 30 : 0) + (firewallButton.isVisible() ? 30 : 0));
 }
 
 juce::String PhoneRemotePanel::selectedUrl() const

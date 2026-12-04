@@ -44,6 +44,11 @@ public:
     // can't reach the server on a Public network. Returns false if declined or netsh failed.
     static bool allowThroughFirewall();
 
+    // Whether Windows Firewall lets phones reach this exe on the active network (message thread;
+    // reads the rule list, a few ms). unknown if the firewall API can't be read.
+    enum class FirewallStatus { allowed, noRule, blocked, unknown };
+    static FirewallStatus getFirewallStatus();
+
     // Called from the UI timer: sends the state to every WebSocket client when the
     // mix changed, wherever it changed (desktop UI, OSC, MIDI, hotkeys, another phone).
     void broadcastStateIfChanged();

@@ -27,23 +27,23 @@ the scannable QR code and URL switcher anytime.
 
 Phone Remote 2.0 adapts automatically to 1-column phones and 2-column tablets/landscape:
 
-- **Header & Transport:** live connection indicator, active **Scene** pill,
-  engine **CPU%** readout, PIN lock modal, and one-tap **Talk** (momentary hold),
-  **Dim**, **Mono**, **Record**, and **Replay** keys.
-- **Mixer:** each channel ends in its coloured name plate like the desk, Peak + Clip meters, tabular dB
-  readouts (tap readout to reset to `0.0 dB`), `-0.5 / +0.5 dB` fine nudge
-  buttons, faders, input gain, mute, solo, collapsible 10-slot strip FX drawer
-  (`HPF`, `LPF`, `NR`, `Gate`, `EQ`, `Comp`, `DS`, `Duck`, `Rev`, `Lim`), and
-  bus `EQ`, `Comp`, `Norm`, and `-1 dBTP` keys.
+- **Header & Transport:** live connection indicator, engine **CPU%** readout,
+  PIN lock dialog, and **Talkback** (tap to talk, tap again to stop), **Dim**,
+  **Mono**, **Alt spk**, **Record**, and **Save replay** keys.
+- **Mixer:** each channel ends in its coloured name plate like the desk, a level
+  meter, tabular dB readouts (tap a readout to reset to `0.0 dB`), `-`/`+` fine
+  nudge buttons, faders, mute, solo, mono, polarity invert, a collapsible strip FX drawer with input gain and the
+  10 keys (`HPF`, `LPF`, `NR`, `Gate`, `EQ`, `Comp`, `DS`, `Duck`, `Rev`, `Lim`),
+  and bus `EQ`, `Comp`, `Norm`, and `TP` (`-1 dBTP`) keys.
 - **Sends & Pad:** per-bus send switches and dB sliders, interactive 5-mode XY
   VoicePad (`Voice`, `Pan`, `Color`, `Space`, `3D 7.1` with virtual 7.1 speaker
   ring, corner labels and live coordinate readout) for any strip or bus, plus
-  **Snapshots (`S1`–`S4`)** with **Save** / **Clear** arming and **Glide**
-  timing (`Instant`–`4.0 s`).
-- **Soundboard:** pages `A–D`, mode badges (`1x`, `Restart`, `Loop`, `Hold` with
+  **Snapshots (`S1`-`S4`)** with **Save** / **Clear** arming and **Glide**
+  timing (`Instant`-`4 s`).
+- **Soundboard:** pages `A-D`, mode badges (`1x`, `Restart`, `Loop`, `Hold` with
   real press-and-hold touch release), live playback progress bars, volume, and
   `Stop all`.
-- **Scenes:** active-highlighted scene cards for instant one-tap recall.
+- **Scenes:** one-tap recall, with the active scene highlighted.
 
 The same port exposes the HTTP/WebSocket API (pass header `X-OpenMix-Pin: <PIN>`
 or query `?pin=<PIN>` when PIN auth is enabled):

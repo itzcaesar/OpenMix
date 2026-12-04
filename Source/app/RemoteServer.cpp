@@ -13,6 +13,9 @@
  #include <ws2tcpip.h>
  #include <iphlpapi.h>
  #include <shellapi.h>
+ #include <netfw.h>
+ #pragma comment (lib, "ole32.lib")
+ #pragma comment (lib, "oleaut32.lib")
 #endif
 
 // SHA-1, for the WebSocket handshake (RFC 6455). JUCE 9 no longer ships a
@@ -94,7 +97,10 @@ namespace
         int sent = 0;
         while (sent < totalBytes)
         {
-            if (! s.isConnected() || s.waitUntilReady (false, 5000) != 1)
+            // No waitUntilReady here: it only try-locks the socket's read lock, which the client's own
+            // thread holds while it waits in read(), so every broadcast to an idle WebSocket failed.
+            // A stalled client is bounded by the send timeout set at accept instead.
+            if (! s.isConnected())
                 return false;
             const int n = s.write (p + sent, totalBytes - sent);
             if (n <= 0)
@@ -245,6 +251,87 @@ juce::String RemoteServer::getPrimaryUrl (int portNumber)
 {
     const auto urls = getReachableUrls (portNumber);
     return urls.isEmpty() ? ("http://localhost:" + juce::String (portNumber) + "/") : urls[0];
+}
+
+RemoteServer::FirewallStatus RemoteServer::getFirewallStatus()
+{
+   #ifdef _WIN32
+    // Reads Windows Firewall through its COM API: is the firewall on for the active network, and
+    // do enabled inbound rules for this exe allow it (a Block rule always wins, as in Windows)?
+    const auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName();
+    const HRESULT init = CoInitializeEx (nullptr, COINIT_APARTMENTTHREADED);
+    const bool uninit = SUCCEEDED (init);
+    FirewallStatus result = FirewallStatus::unknown;
+    {
+        INetFwPolicy2* policy = nullptr;
+        if (SUCCEEDED (CoCreateInstance (__uuidof (NetFwPolicy2), nullptr, CLSCTX_INPROC_SERVER,
+                                         __uuidof (INetFwPolicy2), (void**) &policy)) && policy != nullptr)
+        {
+            long profiles = 0;
+            policy->get_CurrentProfileTypes (&profiles);
+            bool anyOn = false;
+            for (long bit : { (long) NET_FW_PROFILE2_DOMAIN, (long) NET_FW_PROFILE2_PRIVATE, (long) NET_FW_PROFILE2_PUBLIC })
+            {
+                VARIANT_BOOL on = VARIANT_FALSE;
+                if ((profiles & bit) != 0 && SUCCEEDED (policy->get_FirewallEnabled ((NET_FW_PROFILE_TYPE2) bit, &on)) && on == VARIANT_TRUE)
+                    anyOn = true;
+            }
+
+            bool allow = false, block = false;
+            INetFwRules* rules = nullptr;
+            if (anyOn && SUCCEEDED (policy->get_Rules (&rules)) && rules != nullptr)
+            {
+                IUnknown* unk = nullptr;
+                IEnumVARIANT* it = nullptr;
+                if (SUCCEEDED (rules->get__NewEnum (&unk)) && unk != nullptr
+                    && SUCCEEDED (unk->QueryInterface (__uuidof (IEnumVARIANT), (void**) &it)) && it != nullptr)
+                {
+                    VARIANT v;
+                    VariantInit (&v);
+                    while (it->Next (1, &v, nullptr) == S_OK)
+                    {
+                        INetFwRule* rule = nullptr;
+                        if (v.vt == VT_DISPATCH && v.pdispVal != nullptr
+                            && SUCCEEDED (v.pdispVal->QueryInterface (__uuidof (INetFwRule), (void**) &rule)) && rule != nullptr)
+                        {
+                            BSTR app = nullptr;
+                            VARIANT_BOOL enabled = VARIANT_FALSE;
+                            NET_FW_RULE_DIRECTION dir = NET_FW_RULE_DIR_OUT;
+                            NET_FW_ACTION action = NET_FW_ACTION_BLOCK;
+                            long ruleProfiles = 0;
+                            rule->get_ApplicationName (&app);
+                            rule->get_Enabled (&enabled);
+                            rule->get_Direction (&dir);
+                            rule->get_Action (&action);
+                            rule->get_Profiles (&ruleProfiles);
+                            if (app != nullptr && enabled == VARIANT_TRUE && dir == NET_FW_RULE_DIR_IN
+                                && (ruleProfiles & profiles) != 0 && exe.equalsIgnoreCase (juce::String (app)))
+                                (action == NET_FW_ACTION_ALLOW ? allow : block) = true;
+                            if (app != nullptr)
+                                SysFreeString (app);
+                            rule->Release();
+                        }
+                        VariantClear (&v);
+                    }
+                    it->Release();
+                }
+                if (unk != nullptr)
+                    unk->Release();
+                rules->Release();
+            }
+            result = ! anyOn ? FirewallStatus::allowed
+                   : block   ? FirewallStatus::blocked
+                   : allow   ? FirewallStatus::allowed
+                             : FirewallStatus::noRule;
+            policy->Release();
+        }
+    }
+    if (uninit)
+        CoUninitialize();
+    return result;
+   #else
+    return FirewallStatus::allowed;
+   #endif
 }
 
 bool RemoteServer::allowThroughFirewall()
@@ -420,6 +507,10 @@ void RemoteServer::listenLoop()
             juce::Thread::sleep (50);
             continue;
         }
+       #ifdef _WIN32
+        const DWORD sendTimeoutMs = 5000;   // a phone that stops reading can't block the UI thread's broadcast
+        setsockopt ((SOCKET) raw->getRawSocketHandle(), SOL_SOCKET, SO_SNDTIMEO, (const char*) &sendTimeoutMs, sizeof (sendTimeoutMs));
+       #endif
         auto client = std::make_shared<Client>();
         client->socket.reset (raw);
         {

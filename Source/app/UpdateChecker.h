@@ -70,6 +70,11 @@ public:
     // Writes the portable-swap helper script and launches it (detached) or launches setup.exe.
     static bool launchDownloadedUpdate (const juce::File& downloadedFile, bool isInstaller, juce::String& error);
 
+    // Writes `in` to `target` and closes the file before returning, so it can be run straight away.
+    // Fails (with `error` set) on a read/write error or a file under 100 KB.
+    static bool saveDownload (juce::InputStream& in, const juce::File& target, const std::function<bool()>& shouldStop,
+                              const std::function<void (juce::int64)>& onBytes, juce::String& error);
+
 private:
     void run() override;
 

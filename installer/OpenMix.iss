@@ -64,6 +64,8 @@ Filename: "{sys}\regsvr32.exe"; Parameters: "/s ""{app}\OpenMixASIO.dll"""; Verb
 ; Phone remote: allow inbound connections, or phones can't reach it on a Public network.
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""OpenMix Remote"""; Check: IsAdminInstallMode; Flags: runhidden waituntilterminated
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""OpenMix Remote"" dir=in action=allow program=""{app}\OpenMix.exe"" enable=yes profile=any"; Check: IsAdminInstallMode; Flags: runhidden waituntilterminated
+; Per-user installs can't add the rule silently: offer it (UAC prompt). The app's QR popup offers it too.
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""OpenMix Remote"" dir=in action=allow program=""{app}\OpenMix.exe"" enable=yes profile=any"; Verb: "runas"; Description: "Let phones reach the Phone remote (Windows Firewall, asks for admin)"; Check: not IsAdminInstallMode; Flags: shellexec runhidden waituntilterminated postinstall skipifsilent unchecked
 Filename: "{app}\OpenMix.exe"; Description: "Open OpenMix now"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]

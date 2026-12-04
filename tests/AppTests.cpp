@@ -25,6 +25,12 @@
 #include "creator/MediaDecode.h"
 #include "creator/MyinstantsClient.h"
 
+#ifdef _WIN32
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+#endif
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -102,6 +108,34 @@ int main (int argc, char** argv)
         }
         ~UserDataGuard() { restore(); }
     } userDataGuard;
+
+    // Manual check of the phone page against a real server: AppTests --serve-remote <seconds> [pin].
+    // Serves a default mixer on 127.0.0.1:18970 for a while and exits cleanly (settings restored).
+    if (argc >= 3 && juce::String (argv[1]) == "--serve-remote")
+    {
+        auto& settings = AppSettings::get();
+        const juce::String pin = argc >= 4 ? argv[3] : "";
+        settings.setWsRequirePin (pin.isNotEmpty());
+        settings.setWsPin (pin);
+        auto engine = std::make_unique<MixerEngine>();   // too big for main's stack frame
+        RemoteServer server (*engine);
+        juce::String err;
+        if (! server.start (18970, err))
+        {
+            std::printf ("serve-remote: %s\n", err.toRawUTF8());
+            return 1;
+        }
+        std::printf ("serve-remote: http://127.0.0.1:18970/ for %s s\n", argv[2]);
+        std::fflush (stdout);
+        const auto until = juce::Time::getMillisecondCounter() + (juce::uint32) juce::String (argv[2]).getIntValue() * 1000;
+        while (juce::Time::getMillisecondCounter() < until)
+        {
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            server.broadcastStateIfChanged();
+        }
+        server.stop();
+        return 0;
+    }
 
     run ("VoicePadParams: each mode saves and restores its own circle position", []
     {
@@ -519,6 +553,11 @@ int main (int argc, char** argv)
         const auto eq = Session::saveProcessorPreset (a, 2);      // Processor::Eq carries HPF/LPF
         CHECK (Session::loadProcessorPreset (*eq, b, 2) && b.hpfOn.load() && b.hpfHz.load() == 150.0f
                && b.eqDb[2].load() == 4.0f, "EQ with filters");
+        ProcessingParams bus;
+        const auto busEq = Session::saveProcessorPreset (a, 2, false);
+        CHECK (! busEq->hasAttribute ("hpfOn") && busEq->getNumAttributes() > 1, "bus EQ presets leave the filters out");
+        CHECK (Session::loadProcessorPreset (*eq, bus, 2, false) && ! bus.hpfOn.load() && bus.eqDb[2].load() == 4.0f,
+               "a strip EQ preset on a bus skips the filters");
 
         const auto duck = Session::saveProcessorPreset (a, 5);
         CHECK (Session::loadProcessorPreset (*duck, b, 5) && b.duckSource.load() == 5, "duck source is not in presets");
@@ -1087,6 +1126,33 @@ int main (int argc, char** argv)
         CHECK (parsed["buses"][0]["pad"]["mode"].toString() == juce::String ((int) VoicePadParams::Space),
                "bus pad missing from remoteStateJson");
         CHECK (parsed["strips"][0]["sends"].isArray(), "strip sends missing from remoteStateJson");
+    });
+
+    run ("UpdateInstaller: a saved download is closed and can be run", []
+    {
+        // Regression: the installer was launched while still open for writing, so Windows
+        // refused to start it ("Could not start the installer").
+        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("OpenMixUpdateTest");
+        dir.createDirectory();
+        const auto target = dir.getChildFile ("probe.exe");
+        juce::MemoryBlock data (200 * 1024, true);
+        juce::MemoryInputStream in (data, false);
+        juce::String err;
+        juce::int64 last = 0;
+        CHECK (UpdateInstaller::saveDownload (in, target, {}, [&] (juce::int64 n) { last = n; }, err), "saved: %s", err.toRawUTF8());
+        CHECK (last == 200 * 1024 && target.getSize() == 200 * 1024, "all bytes written");
+       #ifdef _WIN32
+        // Exclusive open (no sharing) only succeeds if no handle is left open, as CreateProcess needs.
+        auto h = CreateFileW (target.getFullPathName().toWideCharPointer(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK (h != INVALID_HANDLE_VALUE, "file is still open after saveDownload");
+        if (h != INVALID_HANDLE_VALUE)
+            CloseHandle (h);
+       #endif
+
+        juce::MemoryBlock tiny (1000, true);
+        juce::MemoryInputStream tinyIn (tiny, false);
+        CHECK (! UpdateInstaller::saveDownload (tinyIn, target, {}, {}, err) && err.contains ("incomplete"), "tiny file refused");
+        dir.deleteRecursively();
     });
 
     run ("UpdateChecker: parses GitHub releases and filters untrusted download URLs", []
@@ -2326,6 +2392,58 @@ int main (int argc, char** argv)
 
         settings.setWsRequirePin (prevReq);
         settings.setWsPin (prevPin);
+    });
+
+    run ("RemoteServer: a WebSocket phone keeps getting state after the first push", []
+    {
+        auto& settings = AppSettings::get();
+        const bool prevReq = settings.wsRequirePin();
+        settings.setWsRequirePin (false);
+        auto engine = std::make_unique<MixerEngine>();
+        RemoteServer server (*engine);
+        juce::String err;
+        int port = 0;
+        for (int p = 18961; p <= 18969 && port == 0; ++p)
+            if (server.start (p, err)) port = p;
+        CHECK (port != 0, "bind: %s", err.toRawUTF8());
+
+        juce::StreamingSocket ws;
+        CHECK (port != 0 && ws.connect ("127.0.0.1", port, 1500), "connect");
+        const juce::String req = "GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                                 "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+        ws.write (req.toRawUTF8(), (int) req.getNumBytesAsUTF8());
+
+        // Reads everything that arrives within ms and counts state frames (text frames are small JSON, unmasked).
+        auto countStates = [&ws] (int ms)
+        {
+            juce::MemoryBlock got;
+            char buf[16384];
+            const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) ms;
+            while (juce::Time::getMillisecondCounter() < end)
+                if (ws.waitUntilReady (true, 50) == 1)
+                {
+                    const int n = ws.read (buf, sizeof (buf), false);
+                    if (n <= 0) break;
+                    got.append (buf, (size_t) n);
+                }
+            const auto text = got.toString();
+            const juce::String tag ("\"type\":\"state\"");
+            return (text.length() - text.replace (tag, "").length()) / tag.length();
+        };
+        CHECK (countStates (600) >= 1, "the first state push after the handshake");
+
+        engine->getStrip (0).faderDb.store (-9.0f);
+        engine->externalChanges.fetch_add (1);
+        for (int i = 0; i < 6; ++i)
+        {
+            server.broadcastStateIfChanged();
+            juce::Thread::sleep (30);
+        }
+        CHECK (countStates (600) >= 1, "a mix change reaches the connected phone");
+
+        ws.close();
+        server.stop();
+        settings.setWsRequirePin (prevReq);
     });
 
     run ("PluginScanner: custom scan folders persist, deduplicate, guard roots, and reset to defaults", []

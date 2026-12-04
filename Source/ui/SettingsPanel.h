@@ -166,6 +166,7 @@ private:
     // --- Tab 4: Phone Remote ---
     juce::ToggleButton wsEnabled { "Enable Phone / Browser Remote & WebSocket API" };
     juce::ToggleButton wsRequirePin { "Require 6-digit Pairing PIN (auto-embedded in QR link)" };
+    bool phoneFirewallBlocked = false;   // Windows Firewall would stop phones reaching the remote
     juce::TextEditor wsPort, wsPinBox, wsUrlBox;
     juce::TextButton regenPinButton { "New PIN" };
     juce::TextButton copyPhoneUrlButton { "Copy link" }, qrPhoneButton { "QR / Open..." };
