@@ -281,6 +281,7 @@ void BusView::updateKeys()
 void BusView::openVoicePad()
 {
     auto padView = std::make_unique<VoicePadComponent> (bus.pad, "Bus " + busName());
+    enableVoicePadPresets (*padView, bus.pad);
     padView->setSize (VoicePadComponent::preferredWidth, VoicePadComponent::preferredHeight);
     auto* top = getTopLevelComponent();
     juce::CallOutBox::launchAsynchronously (std::move (padView), top->getLocalArea (&padButton, padButton.getLocalBounds()), top);

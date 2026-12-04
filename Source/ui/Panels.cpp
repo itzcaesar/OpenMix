@@ -7,6 +7,8 @@
 #include "dsp/Biquad.h"
 #include "dsp/Dynamics.h"
 #include "app/AppSettings.h"
+#include "app/Session.h"
+#include "app/RemoteServer.h"
 #include <juce_cryptography/juce_cryptography.h>
 
 #include <array>
@@ -130,6 +132,76 @@ namespace
 
 //==============================================================================
 // PanelBase
+
+void showSectionPresetMenu (juce::Component& anchor, const juce::String& folder,
+                            std::function<std::unique_ptr<juce::XmlElement>()> save,
+                            std::function<bool (const juce::XmlElement&)> load)
+{
+    const auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+                         .getChildFile ("OpenMix Presets").getChildFile (folder);
+    juce::Component::SafePointer<juce::Component> safe (&anchor);
+
+    juce::PopupMenu menu;
+    auto files = dir.findChildFiles (juce::File::findFiles, false, "*.omxsection");
+    files.sort();
+    for (const auto& f : files)
+        menu.addItem (f.getFileNameWithoutExtension(), [safe, f, load]
+        {
+            if (safe == nullptr)
+                return;
+            auto xml = juce::parseXML (f);
+            if (xml == nullptr || ! load (*xml))
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Preset not loaded",
+                                                        f.getFileName() + " isn't a preset for this section.");
+        });
+    if (files.isEmpty())
+        menu.addItem ("No saved presets", false, false, nullptr);
+
+    menu.addSeparator();
+    menu.addItem ("Save preset...", [safe, dir, folder, save]
+    {
+        if (safe == nullptr)
+            return;
+        auto* w = new juce::AlertWindow ("Save " + folder + " preset", "Saves only these " + folder + " settings under a name.",
+                                         juce::MessageBoxIconType::NoIcon, safe.getComponent());
+        w->addTextEditor ("name", folder + " preset", "Preset name");
+        w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, dir, save, w] (int result)
+        {
+            const auto name = juce::File::createLegalFileName (w->getTextEditorContents ("name").trim());
+            if (safe == nullptr || result != 1 || name.isEmpty())
+                return;
+            dir.createDirectory();
+            const auto file = dir.getChildFile (name + ".omxsection");
+            if (! save()->writeTo (file))
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Preset not saved",
+                                                        "Couldn't write " + file.getFullPathName());
+        }), true);
+    });
+    menu.addItem ("Open presets folder", [dir]
+    {
+        dir.createDirectory();
+        dir.startAsProcess();
+    });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&anchor).withDeletionCheck (anchor));
+}
+
+void enableVoicePadPresets (VoicePadComponent& view, VoicePadParams& pad)
+{
+    view.onPresets = [&view, &pad] (juce::Component& anchor)   // the view owns the button, so it outlives the menu
+    {
+        showSectionPresetMenu (anchor, "Voice Pad",
+            [&pad] { return Session::saveVoicePadPreset (pad); },
+            [&view, &pad] (const juce::XmlElement& xml)
+            {
+                if (! Session::loadVoicePadPreset (xml, pad))
+                    return false;
+                view.refreshFromParams();
+                return true;
+            });
+    };
+}
 
 PanelBase::PanelBase (const juce::String& t, std::atomic<bool>* flag) : title (t), onFlag (flag)
 {
@@ -483,8 +555,31 @@ ProcessorPanel::ProcessorPanel (MixerEngine& e, ProcessingParams& params, Proces
         addAndMakeVisible (duckSource);
     }
 
+    makeButtonVariant (presetsButton, "subtle");
+    presetsButton.setTitle (processorName (p) + " presets");
+    presetsButton.setTooltip ("Save these " + processorName (p) + " settings as a preset, or load one.");
+    presetsButton.onClick = [this] { showPresets(); };
+    addAndMakeVisible (presetsButton);
+
     enableModeToggle (simpleUi, [this] (bool nextSimple) { setSimpleMode (nextSimple, true); });
     rebuildUi (simpleUi);
+}
+
+void ProcessorPanel::showPresets()
+{
+    showSectionPresetMenu (presetsButton, processorName (kind),
+        [this] { return Session::saveProcessorPreset (fx, (int) kind); },
+        [this] (const juce::XmlElement& xml)
+        {
+            if (! Session::loadProcessorPreset (xml, fx, (int) kind))
+                return false;
+            onButton.setToggleState (processorOn (fx, kind).load(), juce::dontSendNotification);
+            if (kind == Processor::Denoise)
+                denoiseModel.setSelectedId (fx.denoiseModel.load() + 1, juce::dontSendNotification);
+            rebuildUi (simpleUi);
+            if (onChange) onChange();
+            return true;
+        });
 }
 
 void ProcessorPanel::setSimpleMode (bool simple, bool persistSetting)
@@ -1080,6 +1175,13 @@ void ProcessorPanel::syncFromVisual()
         onChange();
 }
 
+void ProcessorPanel::resized()
+{
+    PanelBase::resized();
+    const auto mode = modeButton.getBounds();   // header row: [title][Presets][Simple][On]
+    presetsButton.setBounds (mode.withX (mode.getX() - 6 - 68).withWidth (68));
+}
+
 void ProcessorPanel::layoutExtra (juce::Rectangle<int>& r)
 {
     if (kind == Processor::Denoise)
@@ -1313,6 +1415,20 @@ PhoneRemotePanel::PhoneRemotePanel (const juce::StringArray& urlsIn, bool runnin
     addChildComponent (settingsButton);
     settingsButton.setVisible (openSettings != nullptr);
 
+    makeClickable (firewallButton);
+    firewallButton.setTooltip ("Adds a Windows Firewall rule so phones on your network can reach OpenMix. Windows asks for admin.");
+    firewallButton.onClick = [this]
+    {
+        const bool ok = RemoteServer::allowThroughFirewall();
+        firewallButton.setButtonText (ok ? "Firewall allows OpenMix now" : "Not changed (admin declined?)");
+        if (! ok)
+            return;
+        hintLabel.setText ("Allowed. Reload the page on your phone. Still nothing? Check the phone is on the same network "
+                           "(guest Wi-Fi and VPNs block it).", juce::dontSendNotification);
+    };
+    addChildComponent (firewallButton);
+    firewallButton.setVisible (serverRunning);
+
     hintLabel.setFont (Theme::ui (11.5f));
     hintLabel.setColour (juce::Label::textColourId, serverRunning ? Theme::p().textDim : Theme::p().mute);
     hintLabel.setText (serverRunning
@@ -1322,7 +1438,7 @@ PhoneRemotePanel::PhoneRemotePanel (const juce::StringArray& urlsIn, bool runnin
     addAndMakeVisible (hintLabel);
 
     rebuildQr();
-    setSize (310, 316 + (urls.size() > 1 ? 30 : 0) + (openSettings != nullptr ? 30 : 0));
+    setSize (310, 316 + (urls.size() > 1 ? 30 : 0) + (openSettings != nullptr ? 30 : 0) + (serverRunning ? 30 : 0));
 }
 
 juce::String PhoneRemotePanel::selectedUrl() const
@@ -1372,6 +1488,12 @@ void PhoneRemotePanel::resized()
     copyButton.setBounds (row.removeFromLeft (bw));
     row.removeFromLeft (8);
     openButton.setBounds (row);
+
+    if (firewallButton.isVisible())
+    {
+        r.removeFromTop (6);
+        firewallButton.setBounds (r.removeFromTop (24));
+    }
 
     if (settingsButton.isVisible())
     {

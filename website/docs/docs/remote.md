@@ -11,6 +11,12 @@ or tablet on your local network (off by default).
     immediately). Cross-origin browser requests from other websites are always
     refused, so an open tab cannot reach the mixer through `localhost`.
 
+!!! tip "Phone can't open the link?"
+    Windows Firewall blocks it on networks marked **Public**. The installer adds an
+    `OpenMix Remote` allow rule; on older installs click **Phone can't connect? Allow
+    through firewall** in the QR popup (Windows asks for admin once). Also check the
+    phone is on the same network as the PC: guest Wi-Fi and phone VPNs keep them apart.
+
 ## Phone / browser UI and WebSocket API
 
 Open **Settings > Phone Remote** (`TCP port 8080` unless you change it).
@@ -24,7 +30,7 @@ Phone Remote 2.0 adapts automatically to 1-column phones and 2-column tablets/la
 - **Header & Transport:** live connection indicator, active **Scene** pill,
   engine **CPU%** readout, PIN lock modal, and one-tap **Talk** (momentary hold),
   **Dim**, **Mono**, **Record**, and **Replay** keys.
-- **Mixer:** channel tape color bars, dual RMS + Peak + Clip meters, tabular dB
+- **Mixer:** each channel ends in its coloured name plate like the desk, Peak + Clip meters, tabular dB
   readouts (tap readout to reset to `0.0 dB`), `-0.5 / +0.5 dB` fine nudge
   buttons, faders, input gain, mute, solo, collapsible 10-slot strip FX drawer
   (`HPF`, `LPF`, `NR`, `Gate`, `EQ`, `Comp`, `DS`, `Duck`, `Rev`, `Lim`), and

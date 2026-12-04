@@ -170,8 +170,8 @@ public:
     int meterPeakHoldMode() const             { return juce::jlimit (0, 3, props->getIntValue ("meterPeakHoldMode", 1)); }
     void setMeterPeakHoldMode (int m)         { props->setValue ("meterPeakHoldMode", juce::jlimit (0, 3, m)); props->saveIfNeeded(); }
 
-    // Warn when an unmuted hardware input sends digital silence for 10 seconds.
-    bool silenceAlertEnabled() const          { return props->getBoolValue ("silenceAlertEnabled", true); }
+    // Warn when an unmuted hardware input sends digital silence for 10 seconds (off by default).
+    bool silenceAlertEnabled() const          { return props->getBoolValue ("silenceAlertEnabled", false); }
     void setSilenceAlertEnabled (bool b)      { props->setValue ("silenceAlertEnabled", b); props->saveIfNeeded(); }
 
     // Ask for confirmation before removing a strip or bus.

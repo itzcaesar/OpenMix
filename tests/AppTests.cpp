@@ -503,6 +503,35 @@ int main (int argc, char** argv)
         CHECK (Session::copyStrip (engine, kNumStrips) == nullptr, "bad index");
     });
 
+    run ("section presets change only their own section", []
+    {
+        ProcessingParams a, b;
+        a.compOn.store (true); a.compRatio.store (6.0f); a.hpfOn.store (true); a.hpfHz.store (150.0f);
+        a.eqDb[2].store (4.0f); a.duckSource.store (3); a.gateOn.store (true);
+        b.duckSource.store (5);
+
+        const auto comp = Session::saveProcessorPreset (a, 3);   // Processor::Comp
+        CHECK (Session::loadProcessorPreset (*comp, b, 3), "loads into the same section");
+        CHECK (b.compOn.load() && b.compRatio.load() == 6.0f, "compressor settings");
+        CHECK (! b.gateOn.load() && ! b.hpfOn.load() && b.eqDb[2].load() == 0.0f, "other sections untouched");
+        CHECK (! Session::loadProcessorPreset (*comp, b, 1), "a compressor preset is refused by the gate");
+
+        const auto eq = Session::saveProcessorPreset (a, 2);      // Processor::Eq carries HPF/LPF
+        CHECK (Session::loadProcessorPreset (*eq, b, 2) && b.hpfOn.load() && b.hpfHz.load() == 150.0f
+               && b.eqDb[2].load() == 4.0f, "EQ with filters");
+
+        const auto duck = Session::saveProcessorPreset (a, 5);
+        CHECK (Session::loadProcessorPreset (*duck, b, 5) && b.duckSource.load() == 5, "duck source is not in presets");
+
+        VoicePadParams p, q;
+        p.setModeAndSync (VoicePadParams::Pan);
+        p.setPosition (0.5f, 0.25f);
+        const auto pad = Session::saveVoicePadPreset (p);
+        CHECK (Session::loadVoicePadPreset (*pad, q) && q.mode.load() == VoicePadParams::Pan
+               && q.x.load() == 0.5f && q.y.load() == 0.25f, "voice pad");
+        CHECK (! Session::loadVoicePadPreset (*comp, q), "a processor preset is refused by the voice pad");
+    });
+
     run ("MixHistory: undo, redo, a new change drops redo, settle keeps it", []
     {
         MixHistory h;

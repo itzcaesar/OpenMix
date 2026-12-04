@@ -345,6 +345,9 @@ public:
 
     void refreshFromParams();
 
+    // Shows the Presets button when set; called with the button to anchor a menu on.
+    std::function<void (juce::Component& anchor)> onPresets;
+
 private:
     juce::Rectangle<float> padArea() const;
     juce::Rectangle<float> travelArea() const;
@@ -362,7 +365,7 @@ private:
     juce::String ownerTitle;
     juce::TextButton voiceButton { "Voice" }, panButton { "Pan" }, colorButton { "Color" },
                      spaceButton { "Space" }, binauralButton { "3D 7.1" };
-    juce::TextButton resetModeButton { "Reset" }, resetAllButton { "Reset all" };
+    juce::TextButton resetModeButton { "Reset" }, resetAllButton { "Reset all" }, presetsButton { "Presets" };
     std::array<juce::TextButton, VoicePadParams::numSnapshots> snapButtons;
     juce::ComboBox glideBox;
     juce::Rectangle<int> titleRowArea, padBoundsArea, readoutRowArea, snapshotRowArea;

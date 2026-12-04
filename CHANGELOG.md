@@ -4,6 +4,34 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.14] - 2026-12-04
+
+### Fixed
+
+- **Phone Remote Blocked by Windows Firewall (installer, QR popup):** the installed `OpenMix.exe` had
+  no firewall rule, so on a network marked **Public** Windows dropped every connection from a phone.
+  The installer now adds an `OpenMix Remote` inbound allow rule (removed on uninstall), and the QR
+  popup has **Phone can't connect? Allow through firewall**, which replaces any rule for the exe
+  (including a Block rule left by a dismissed Windows prompt) with one allow rule after a UAC prompt.
+
+### Added
+
+- **Presets for Every Processor and the Voice Pad (`Session`, processor panels, Voice Pad):** a
+  **Presets** button on Noise removal, Gate, EQ (with HPF/LPF), Compressor, De-esser, Ducking, Reverb,
+  Limiter and the Voice Pad, on strips and buses. Presets are files in
+  `Documents\OpenMix Presets\<section>`, load through the same clamps as a session file, change only
+  their own section, and never re-point Ducking's source strip.
+
+### Changed
+
+- **Phone Remote Page Rebuilt (`RemotePage.h`):** same theme tokens as the desktop app, following the
+  phone's light or dark setting; each channel ends in its coloured name plate; section tabs at the
+  bottom; 44 px touch targets; loading, empty and offline states (the offline banner says what to
+  check); pinch-zoom allowed again; visible focus ring, named controls, and keyboard control of the
+  Voice Pad. All command paths are unchanged.
+- **No-Input Warning Off by Default (`AppSettings`):** the 10-second digital-silence warning now
+  starts off. Anyone who turned it on keeps it on.
+
 ## [0.2.13] - 2026-12-04
 
 ### Fixed

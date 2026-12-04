@@ -61,10 +61,14 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 [Run]
 Filename: "{sys}\regsvr32.exe"; Parameters: "/s ""{app}\OpenMixASIO.dll"""; Tasks: registerasio; Check: IsAdminInstallMode; Flags: runhidden waituntilterminated
 Filename: "{sys}\regsvr32.exe"; Parameters: "/s ""{app}\OpenMixASIO.dll"""; Verb: "runas"; Tasks: registerasio_user; Check: not IsAdminInstallMode; Flags: shellexec waituntilterminated skipifsilent
+; Phone remote: allow inbound connections, or phones can't reach it on a Public network.
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""OpenMix Remote"""; Check: IsAdminInstallMode; Flags: runhidden waituntilterminated
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""OpenMix Remote"" dir=in action=allow program=""{app}\OpenMix.exe"" enable=yes profile=any"; Check: IsAdminInstallMode; Flags: runhidden waituntilterminated
 Filename: "{app}\OpenMix.exe"; Description: "Open OpenMix now"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{sys}\regsvr32.exe"; Parameters: "/u /s ""{app}\OpenMixASIO.dll"""; Check: IsAdminInstallMode; RunOnceId: "UnregOpenMixASIO"; Flags: runhidden waituntilterminated
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""OpenMix Remote"""; Check: IsAdminInstallMode; RunOnceId: "DelOpenMixFirewall"; Flags: runhidden waituntilterminated
 
 ; App rerouting is undone by OpenMix itself (when a strip's source changes and when OpenMix
 ; quits), so it never clears per-app settings the user made in Windows.
