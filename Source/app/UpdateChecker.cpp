@@ -378,8 +378,10 @@ void UpdateInstaller::run()
     }
 
     const juce::int64 total = expected > 0 ? expected : in->getTotalLength();
-    juce::FileOutputStream out (targetFile);
-    if (! out.openedOk())
+    // Heap-owned so it can be closed before launching: Windows won't run an .exe that is still
+    // open for writing (sharing violation), which made every installer update fail to start.
+    auto out = std::make_unique<juce::FileOutputStream> (targetFile);
+    if (! out->openedOk())
     {
         fail ("Could not create temporary file: " + targetFile.getFullPathName());
         return;
@@ -400,7 +402,7 @@ void UpdateInstaller::run()
         if (n == 0)
             break;
 
-        if (! out.write (buf, (size_t) n))
+        if (! out->write (buf, (size_t) n))
         {
             fail ("Disk write failed while saving update.");
             return;
@@ -423,7 +425,16 @@ void UpdateInstaller::run()
         }
     }
 
-    out.flush();
+    out->flush();
+    const bool writeOk = out->getStatus().wasOk();
+    out.reset();   // close the file before it is verified and run
+
+    if (! writeOk)
+    {
+        targetFile.deleteFile();
+        fail ("Disk write failed while saving update.");
+        return;
+    }
 
     if (threadShouldExit())
     {

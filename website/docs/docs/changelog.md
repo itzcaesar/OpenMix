@@ -5,6 +5,13 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.15 (2026-12-04)
+
+The in-app updater works again. It used to download the installer and then say
+"Could not start the installer", because the file was still open when it tried
+to run it. Install this version by hand once (from 0.2.14 or earlier); later
+updates work from inside OpenMix.
+
 ## 0.2.14 (2026-12-04)
 
 A phone remote that works out of the box. The installer adds a Windows Firewall
