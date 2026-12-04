@@ -39,8 +39,8 @@ namespace Session
 
     // Section presets: one built-in processor (Processor enum order, EQ includes HPF/LPF) or the
     // voice pad. Load returns false when the XML is not a preset for that section; other sections stay as they are.
-    std::unique_ptr<juce::XmlElement> saveProcessorPreset (const ProcessingParams&, int processor);
-    bool loadProcessorPreset (const juce::XmlElement&, ProcessingParams&, int processor);
+    std::unique_ptr<juce::XmlElement> saveProcessorPreset (const ProcessingParams&, int processor, bool withFilters = true);
+    bool loadProcessorPreset (const juce::XmlElement&, ProcessingParams&, int processor, bool withFilters = true);
     std::unique_ptr<juce::XmlElement> saveVoicePadPreset (const VoicePadParams&);
     bool loadVoicePadPreset (const juce::XmlElement&, VoicePadParams&);
 

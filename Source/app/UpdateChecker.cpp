@@ -327,6 +327,55 @@ bool UpdateInstaller::launchDownloadedUpdate (const juce::File& downloadedFile, 
     return true;
 }
 
+bool UpdateInstaller::saveDownload (juce::InputStream& in, const juce::File& target,
+                                    const std::function<bool()>& shouldStop,
+                                    const std::function<void (juce::int64)>& onBytes, juce::String& error)
+{
+    // The stream is closed before this returns: Windows won't run an .exe that is still open
+    // for writing (sharing violation), which made every installer update fail to start.
+    juce::FileOutputStream out (target);
+    if (! out.openedOk())
+    {
+        error = "Could not create temporary file: " + target.getFullPathName();
+        return false;
+    }
+
+    char buf[32768];
+    juce::int64 received = 0;
+    while (! (shouldStop && shouldStop()))
+    {
+        const int n = in.read (buf, (int) sizeof (buf));
+        if (n < 0)
+        {
+            error = "Network error while downloading update.";
+            return false;
+        }
+        if (n == 0)
+            break;
+        if (! out.write (buf, (size_t) n))
+        {
+            error = "Disk write failed while saving update.";
+            return false;
+        }
+        received += n;
+        if (onBytes)
+            onBytes (received);
+    }
+
+    out.flush();
+    if (out.getStatus().failed())
+    {
+        error = "Disk write failed while saving update.";
+        return false;
+    }
+    if (received < 100 * 1024)
+    {
+        error = "Downloaded update file was incomplete.";
+        return false;
+    }
+    return true;
+}
+
 void UpdateInstaller::run()
 {
     const auto guard = alive;
@@ -378,74 +427,35 @@ void UpdateInstaller::run()
     }
 
     const juce::int64 total = expected > 0 ? expected : in->getTotalLength();
-    // Heap-owned so it can be closed before launching: Windows won't run an .exe that is still
-    // open for writing (sharing violation), which made every installer update fail to start.
-    auto out = std::make_unique<juce::FileOutputStream> (targetFile);
-    if (! out->openedOk())
-    {
-        fail ("Could not create temporary file: " + targetFile.getFullPathName());
-        return;
-    }
-
-    char buf[32768];
-    juce::int64 received = 0;
     juce::uint32 lastUiMs = 0;
-
-    while (! threadShouldExit())
-    {
-        const int n = in->read (buf, (int) sizeof (buf));
-        if (n < 0)
+    juce::String saveErr;
+    const bool saved = saveDownload (*in, targetFile, [this] { return threadShouldExit(); },
+        [&] (juce::int64 got)
         {
-            fail ("Network error while downloading update.");
-            return;
-        }
-        if (n == 0)
-            break;
-
-        if (! out->write (buf, (size_t) n))
-        {
-            fail ("Disk write failed while saving update.");
-            return;
-        }
-        received += n;
-
-        const auto now = juce::Time::getMillisecondCounter();
-        if (now - lastUiMs >= 80 || received == total)
-        {
+            const auto now = juce::Time::getMillisecondCounter();
+            if (now - lastUiMs < 80 && got != total)
+                return;
             lastUiMs = now;
-            const double p = total > 0 ? juce::jlimit (0.0, 1.0, (double) received / (double) total) : -1.0;
+            const double p = total > 0 ? juce::jlimit (0.0, 1.0, (double) got / (double) total) : -1.0;
             const auto status = total > 0
-                ? ("Downloading " + fileNm + " (" + formatMegabytes (received) + " / " + formatMegabytes (total) + ")...")
-                : ("Downloading " + fileNm + " (" + formatMegabytes (received) + ")...");
-            juce::MessageManager::callAsync ([this, guard, p, received, total, status]
+                ? ("Downloading " + fileNm + " (" + formatMegabytes (got) + " / " + formatMegabytes (total) + ")...")
+                : ("Downloading " + fileNm + " (" + formatMegabytes (got) + ")...");
+            juce::MessageManager::callAsync ([this, guard, p, got, total, status]
             {
                 if (guard->load() && onProgress)
-                    onProgress (p, received, total, status);
+                    onProgress (p, got, total, status);
             });
-        }
-    }
-
-    out->flush();
-    const bool writeOk = out->getStatus().wasOk();
-    out.reset();   // close the file before it is verified and run
-
-    if (! writeOk)
-    {
-        targetFile.deleteFile();
-        fail ("Disk write failed while saving update.");
-        return;
-    }
+        }, saveErr);
 
     if (threadShouldExit())
     {
         targetFile.deleteFile();
         return;
     }
-
-    if (received < 100 * 1024)
+    if (! saved)
     {
         targetFile.deleteFile();
-        fail ("Downloaded update file was incomplete.");
+        fail (saveErr);
         return;
     }
 

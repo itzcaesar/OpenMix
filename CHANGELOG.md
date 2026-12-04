@@ -4,6 +4,36 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.16] - 2026-12-04
+
+### Fixed
+
+- **Phone Remote Stopped Updating After It Connected (`RemoteServer`):** every state push to a
+  connected phone failed, because the send waited on a lock the phone's own connection thread holds
+  while it listens. The page stops polling once its WebSocket is up, so meters, and anything changed
+  on the desktop, froze on the phone until it reconnected. Pushes now go straight out, with a 5 second
+  send timeout so a phone that stops reading can't stall the app.
+- **Firewall Prompt Only When Needed (QR popup, Settings, installer):** OpenMix now reads the Windows
+  Firewall rules for its own exe. The QR popup shows **Allow through firewall** only when phones would
+  be blocked (no rule, or a Block rule), and Settings > Remote says so next to the phone link.
+  Per-user installs offer the rule as an optional last step of setup (asks for admin); portable copies
+  use the QR popup button.
+
+### Added
+
+- **Preset Delete and Replace Check:** the Presets menu has **Delete preset**, which moves the file to
+  the Recycle Bin, and saving under a name that exists asks before replacing it.
+- **Release Notes From the Changelog:** CI now writes each GitHub release description from this file
+  (`tools/release-notes.ps1`), and `tools/set-version.ps1` moves the version across the docs and build
+  files in one step.
+
+### Changed
+
+- **Bus EQ Presets Leave Out HPF/LPF:** buses have no filters, so EQ presets saved on a bus don't store
+  them, and a strip EQ preset loaded on a bus doesn't set them.
+- **Phone Remote Docs Match the Page:** Talkback is a tap on, tap off key, and there is no scene pill
+  in the header.
+
 ## [0.2.15] - 2026-12-04
 
 ### Fixed

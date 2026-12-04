@@ -5,6 +5,14 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.16 (2026-12-04)
+
+The phone remote stays live. Once a phone connected, OpenMix's updates to it
+failed, so meters and changes made on the desktop froze on the phone; they now
+arrive as they happen. The **Allow through firewall** button shows only when
+Windows would block phones, presets can be deleted (to the Recycle Bin) and ask
+before being replaced, and bus EQ presets leave out the strip-only HPF/LPF.
+
 ## 0.2.15 (2026-12-04)
 
 The in-app updater works again. It used to download the installer and then say

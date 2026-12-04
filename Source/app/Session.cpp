@@ -371,16 +371,17 @@ static void loadProcessing (const juce::XmlElement* e, ProcessingParams& fx)
 // goes through the same clamps as a session file.
 static constexpr const char* kSectionNames[] { "denoise", "gate", "eq", "comp", "deess", "duck", "reverb", "limiter" };
 
-static bool inProcessorSection (const juce::String& attr, int processor)
+// withFilters: EQ presets carry the strip HPF/LPF; buses have none.
+static bool inProcessorSection (const juce::String& attr, int processor, bool withFilters)
 {
     if (attr == "duckSource")
         return false;   // routing, not sound: a preset never re-points ducking (or makes a strip duck under itself)
-    if (processor == 2 && (attr.startsWith ("hpf") || attr.startsWith ("lpf")))
-        return true;
+    if (attr.startsWith ("hpf") || attr.startsWith ("lpf"))
+        return processor == 2 && withFilters;
     return attr.startsWith (kSectionNames[processor]);
 }
 
-std::unique_ptr<juce::XmlElement> Session::saveProcessorPreset (const ProcessingParams& fx, int processor)
+std::unique_ptr<juce::XmlElement> Session::saveProcessorPreset (const ProcessingParams& fx, int processor, bool withFilters)
 {
     jassert (juce::isPositiveAndBelow (processor, (int) std::size (kSectionNames)));
     juce::XmlElement all ("All");
@@ -389,12 +390,12 @@ std::unique_ptr<juce::XmlElement> Session::saveProcessorPreset (const Processing
     auto out = std::make_unique<juce::XmlElement> ("OpenMixSectionPreset");
     out->setAttribute ("section", kSectionNames[processor]);
     for (int i = 0; i < e.getNumAttributes(); ++i)
-        if (inProcessorSection (e.getAttributeName (i), processor))
+        if (inProcessorSection (e.getAttributeName (i), processor, withFilters))
             out->setAttribute (e.getAttributeName (i), e.getAttributeValue (i));
     return out;
 }
 
-bool Session::loadProcessorPreset (const juce::XmlElement& preset, ProcessingParams& fx, int processor)
+bool Session::loadProcessorPreset (const juce::XmlElement& preset, ProcessingParams& fx, int processor, bool withFilters)
 {
     if (! juce::isPositiveAndBelow (processor, (int) std::size (kSectionNames)) || ! preset.hasTagName ("OpenMixSectionPreset")
         || preset.getStringAttribute ("section") != kSectionNames[processor])
@@ -404,7 +405,7 @@ bool Session::loadProcessorPreset (const juce::XmlElement& preset, ProcessingPar
     saveProcessing (all, fx);   // start from the current settings so other sections round-trip unchanged
     auto* e = all.getFirstChildElement();
     for (int i = 0; i < preset.getNumAttributes(); ++i)
-        if (inProcessorSection (preset.getAttributeName (i), processor))
+        if (inProcessorSection (preset.getAttributeName (i), processor, withFilters))
             e->setAttribute (preset.getAttributeName (i), preset.getAttributeValue (i));
     loadProcessing (e, fx);
     return true;
