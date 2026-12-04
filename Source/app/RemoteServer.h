@@ -40,6 +40,10 @@ public:
     static juce::StringArray getReachableUrls (int port);
     static juce::String getPrimaryUrl (int port);
 
+    // Adds an inbound Windows Firewall allow rule for this exe (UAC prompt). Without it a phone
+    // can't reach the server on a Public network. Returns false if declined or netsh failed.
+    static bool allowThroughFirewall();
+
     // Called from the UI timer: sends the state to every WebSocket client when the
     // mix changed, wherever it changed (desktop UI, OSC, MIDI, hotkeys, another phone).
     void broadcastStateIfChanged();

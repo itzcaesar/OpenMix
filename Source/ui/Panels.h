@@ -15,6 +15,13 @@ juce::String processorShortName (Processor);   // label on the strip key, e.g. "
 juce::String processorName (Processor);        // full name, e.g. "Noise removal"
 std::atomic<bool>& processorOn (ProcessingParams&, Processor);
 
+// Presets menu for one section (a processor or the voice pad), shown under `anchor`. Presets are
+// files in Documents/OpenMix Presets/<folder>; `load` returns false when a file isn't for this section.
+void showSectionPresetMenu (juce::Component& anchor, const juce::String& folder,
+                            std::function<std::unique_ptr<juce::XmlElement>()> save,
+                            std::function<bool (const juce::XmlElement&)> load);
+void enableVoicePadPresets (VoicePadComponent&, VoicePadParams&);   // Presets button on a voice pad view
+
 // Base: title, On lamp, optional interactive visual + overview card, optional
 // extra controls, rotary knobs, optional meter, and help text.
 class PanelBase : public juce::Component, private juce::Timer
@@ -98,8 +105,10 @@ private:
     void selectEqBand (int band);
     void syncEqKnobs();
     void layoutExtra (juce::Rectangle<int>&) override;
+    void resized() override;
     void tick() override;
     void syncFromVisual();
+    void showPresets();
     void progress (juce::URL::DownloadTask*, juce::int64 bytesDownloaded, juce::int64 totalLength) override;
     void finished (juce::URL::DownloadTask*, bool success) override;
     void startDeepFilterModelDownload();
@@ -112,6 +121,7 @@ private:
     int stripIndex;
     bool simpleUi = false;
     bool simpleEqReady = false;
+    juce::TextButton presetsButton { "Presets" };
     int eqBand = omx::kEqLegacyMid;
     std::array<juce::TextButton, omx::kEqLegacyBands> eqBandKeys;
     DbSlider eqGainKnob, eqFreqKnob, eqQKnob;
@@ -178,6 +188,7 @@ private:
     juce::TextButton copyButton { "Copy link" };
     juce::TextButton openButton { "Open in browser" };
     juce::TextButton settingsButton { "Remote settings..." };
+    juce::TextButton firewallButton { "Phone can't connect? Allow through firewall" };
     juce::Label hintLabel;
 
     struct QrCanvas;

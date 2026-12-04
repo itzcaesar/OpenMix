@@ -12,7 +12,7 @@ Download the latest release straight from the
 [GitHub Releases page](https://github.com/itzcaesar/OpenMix/releases/latest)
 (or browse all versions on [Releases](https://github.com/itzcaesar/OpenMix/releases)):
 
-- `OpenMix-0.2.13-setup.exe`: the Windows 64-bit installer (Windows 10 2004 or later, with optional `OpenMixASIO.dll` DAW registration).
+- `OpenMix-0.2.14-setup.exe`: the Windows 64-bit installer (Windows 10 2004 or later, with optional `OpenMixASIO.dll` DAW registration).
 - `OpenMix-windows-x64.zip`: the portable app (`OpenMix.exe`, `df.dll`, `OpenMixASIO.dll`, `README.md`, and licences).
 
 Builds are not code-signed yet, so Windows SmartScreen may say "Windows
@@ -173,7 +173,7 @@ these settings across your **Playback** and **Recording** devices:
   **Low-latency secondary WASAPI & wireless/USB bridge** (`IAudioClient3` +
   tight `~3.3–5 ms` `ClockBridge` headroom), one-click **OpenMixASIO.dll**
   virtual ASIO driver registration/unregistration, auto-restart engine,
-  10-second digital-silence input warning, multitrack recording target, **WAV**
+  optional 10-second digital-silence input warning (off by default), multitrack recording target, **WAV**
   (`16/24-bit` PCM or `32-bit float`, auto-split at `~3.8 GB`) or lossless
   **FLAC** (`16/24-bit`) format with `1 GB` / `128 MB` free-disk protection,
   custom recordings folder, and replay buffer length/bus.

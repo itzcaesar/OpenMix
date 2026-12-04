@@ -3,6 +3,8 @@
 #include <JuceHeader.h>
 
 class MixerEngine;
+struct ProcessingParams;
+struct VoicePadParams;
 
 // Saves and restores the whole mixer (device, strips, plugins + their state, buses)
 // to %APPDATA%\OpenMix\session.xml.
@@ -34,6 +36,13 @@ namespace Session
     // with their state. Not its source, mute or solo.
     std::unique_ptr<juce::XmlElement> copyStrip (MixerEngine&, int strip);
     void pasteStrip (const juce::XmlElement&, MixerEngine&, int strip);
+
+    // Section presets: one built-in processor (Processor enum order, EQ includes HPF/LPF) or the
+    // voice pad. Load returns false when the XML is not a preset for that section; other sections stay as they are.
+    std::unique_ptr<juce::XmlElement> saveProcessorPreset (const ProcessingParams&, int processor);
+    bool loadProcessorPreset (const juce::XmlElement&, ProcessingParams&, int processor);
+    std::unique_ptr<juce::XmlElement> saveVoicePadPreset (const VoicePadParams&);
+    bool loadVoicePadPreset (const juce::XmlElement&, VoicePadParams&);
 
     // Portable single-file Rig Bundle (.openmix ZIP archive): packs session.xml (strips, buses,
     // scenes + autoAppExe, strip presets, soundboard pad settings), global hotkeys, and optional

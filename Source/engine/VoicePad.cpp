@@ -660,6 +660,12 @@ VoicePadComponent::VoicePadComponent (VoicePadParams& p, const juce::String& own
     };
     addAndMakeVisible (resetAllButton);
 
+    makeButtonVariant (presetsButton, "subtle");
+    presetsButton.setTitle ("Voice Pad presets");
+    presetsButton.setTooltip ("Save this Voice Pad (all modes, snapshots and glide) as a preset, or load one.");
+    presetsButton.onClick = [this] { if (onPresets) onPresets (presetsButton); };
+    addAndMakeVisible (presetsButton);
+
     for (int s = 0; s < VoicePadParams::numSnapshots; ++s)
     {
         auto& sb = snapButtons[(size_t) s];
@@ -825,6 +831,8 @@ void VoicePadComponent::resized()
         resetAllButton.setBounds  (header.removeFromRight (66).reduced (0, 1));
         header.removeFromRight (6);
         resetModeButton.setBounds (header.removeFromRight (52).reduced (0, 1));
+        header.removeFromRight (6);
+        presetsButton.setBounds (header.removeFromRight (60).reduced (0, 1));
     }
     r.removeFromTop (8);
 
@@ -996,7 +1004,7 @@ void VoicePadComponent::paint (juce::Graphics& g)
 
     // Header title
     {
-        auto titleLeft = titleRowArea.withTrimmedRight (128);
+        auto titleLeft = titleRowArea.withTrimmedRight (194);
         g.setFont (Theme::ui (11.0f, true).withExtraKerningFactor (0.05f));
         g.setColour (t.textFaint);
         const int badgeW = juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), "VOICE PAD") + 4;

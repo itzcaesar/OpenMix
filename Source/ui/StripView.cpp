@@ -1425,6 +1425,7 @@ void StripView::resized()
 void StripView::openVoicePad()
 {
     auto padView = std::make_unique<VoicePadComponent> (strip.pad, displayName());
+    enableVoicePadPresets (*padView, strip.pad);
     padView->setSize (VoicePadComponent::preferredWidth, VoicePadComponent::preferredHeight);
     auto* top = popupParent();
     juce::CallOutBox::launchAsynchronously (std::move (padView), top->getLocalArea (&padButton, padButton.getLocalBounds()), top);

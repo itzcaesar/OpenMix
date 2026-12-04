@@ -5,6 +5,15 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.14 (2026-12-04)
+
+A phone remote that works out of the box. The installer adds a Windows Firewall
+rule so phones on a **Public** network can reach OpenMix, and older installs get
+an **Allow through firewall** button in the QR popup. The remote page is rebuilt
+with the desk's colours and name plates, light and dark themes, bottom tabs and
+an offline banner. Every processor and the Voice Pad can save and load presets,
+and the no-input warning starts off.
+
 ## 0.2.13 (2026-12-04)
 
 Steadier virtual cable outputs. A bus playing into a Virtual Audio Cable (VAC)

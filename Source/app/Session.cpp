@@ -367,6 +367,65 @@ static void loadProcessing (const juce::XmlElement* e, ProcessingParams& fx)
     fx.limiterAudition.store (false);
 }
 
+// Section presets reuse the session's Processing / pad attributes, so loading
+// goes through the same clamps as a session file.
+static constexpr const char* kSectionNames[] { "denoise", "gate", "eq", "comp", "deess", "duck", "reverb", "limiter" };
+
+static bool inProcessorSection (const juce::String& attr, int processor)
+{
+    if (attr == "duckSource")
+        return false;   // routing, not sound: a preset never re-points ducking (or makes a strip duck under itself)
+    if (processor == 2 && (attr.startsWith ("hpf") || attr.startsWith ("lpf")))
+        return true;
+    return attr.startsWith (kSectionNames[processor]);
+}
+
+std::unique_ptr<juce::XmlElement> Session::saveProcessorPreset (const ProcessingParams& fx, int processor)
+{
+    jassert (juce::isPositiveAndBelow (processor, (int) std::size (kSectionNames)));
+    juce::XmlElement all ("All");
+    saveProcessing (all, fx);
+    const auto& e = *all.getFirstChildElement();
+    auto out = std::make_unique<juce::XmlElement> ("OpenMixSectionPreset");
+    out->setAttribute ("section", kSectionNames[processor]);
+    for (int i = 0; i < e.getNumAttributes(); ++i)
+        if (inProcessorSection (e.getAttributeName (i), processor))
+            out->setAttribute (e.getAttributeName (i), e.getAttributeValue (i));
+    return out;
+}
+
+bool Session::loadProcessorPreset (const juce::XmlElement& preset, ProcessingParams& fx, int processor)
+{
+    if (! juce::isPositiveAndBelow (processor, (int) std::size (kSectionNames)) || ! preset.hasTagName ("OpenMixSectionPreset")
+        || preset.getStringAttribute ("section") != kSectionNames[processor])
+        return false;
+
+    juce::XmlElement all ("All");
+    saveProcessing (all, fx);   // start from the current settings so other sections round-trip unchanged
+    auto* e = all.getFirstChildElement();
+    for (int i = 0; i < preset.getNumAttributes(); ++i)
+        if (inProcessorSection (preset.getAttributeName (i), processor))
+            e->setAttribute (preset.getAttributeName (i), preset.getAttributeValue (i));
+    loadProcessing (e, fx);
+    return true;
+}
+
+std::unique_ptr<juce::XmlElement> Session::saveVoicePadPreset (const VoicePadParams& pad)
+{
+    auto out = std::make_unique<juce::XmlElement> ("OpenMixSectionPreset");
+    out->setAttribute ("section", "voicepad");
+    writePadXml (*out, pad);
+    return out;
+}
+
+bool Session::loadVoicePadPreset (const juce::XmlElement& preset, VoicePadParams& pad)
+{
+    if (! preset.hasTagName ("OpenMixSectionPreset") || preset.getStringAttribute ("section") != "voicepad")
+        return false;
+    readPadXml (preset, pad);
+    return true;
+}
+
 // Plugin state copies for Session::save (message thread only).
 struct CachedPluginState
 {
