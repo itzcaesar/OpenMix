@@ -4,6 +4,17 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.15] - 2026-12-04
+
+### Fixed
+
+- **In-App Updater Couldn't Start the Installer (`UpdateInstaller`):** the downloaded setup file was
+  still open for writing when the updater tried to run it, and Windows refuses to start an `.exe` in
+  that state, so every installer update ended with "Could not start the installer". The file is now
+  closed as soon as the download finishes, before it is checked and launched, and a failed disk write
+  is reported instead of launching a partial file. Updating from 0.2.14 or earlier still needs one
+  manual install of this version; updates after that work from inside the app.
+
 ## [0.2.14] - 2026-12-04
 
 ### Fixed
