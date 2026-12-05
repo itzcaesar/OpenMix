@@ -212,6 +212,7 @@ private:
     void giveAppAStrip (const juce::String& exe);
     std::unique_ptr<juce::OpenGLContext> gl;   // GPU rendering (Setup > GPU rendering)
     void setGpuRendering (bool on);
+    void parentHierarchyChanged() override;
     int toastedDropouts = 0;
     juce::uint32 lastDropoutToastMs = 0;
     bool stepStripSelection (int direction);   // keyboard mixing: Left / Right

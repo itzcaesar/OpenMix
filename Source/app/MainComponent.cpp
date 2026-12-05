@@ -3050,7 +3050,9 @@ void MainComponent::setGpuRendering (bool on)
         gl = std::make_unique<juce::OpenGLContext>();
         gl->setComponentPaintingEnabled (true);
         gl->setContinuousRepainting (false);
-        gl->attachTo (*this);
+        // On the window, not this component: call-out boxes (voice pad, EQ, sends) are children of
+        // the window and would sit behind this component's GL surface, unseen but still modal.
+        gl->attachTo (*getTopLevelComponent());
     }
     else
     {
@@ -3059,6 +3061,16 @@ void MainComponent::setGpuRendering (bool on)
     }
     AppSettings::get().setFloatingValue ("gpu", on ? "1" : "0");
     repaint();
+}
+
+void MainComponent::parentHierarchyChanged()
+{
+    // Added to the window after the constructor attached GPU rendering to this component: move it.
+    if (gl != nullptr && gl->getTargetComponent() != getTopLevelComponent())
+    {
+        gl->detach();
+        gl->attachTo (*getTopLevelComponent());
+    }
 }
 
 void MainComponent::moveScene (int from, int to)
