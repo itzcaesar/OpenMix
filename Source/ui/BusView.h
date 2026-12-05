@@ -52,6 +52,8 @@ public:
     void setCollapsedMask (int mask, bool notify = true);
     void toggleSection (SectionBit s, bool allBuses = false);
     int requiredBayTop() const;
+    static bool isFolded() noexcept { return Theme::isDeskFolded(); }
+    static int foldedWidth() { return 66; }   // the same as a folded strip
 
     void refreshDevice();
     void refreshFromBus();

@@ -123,6 +123,8 @@ public:
     // Compact mode: narrower strips and buses, tighter gaps, shorter plugin rows.
     bool compactMode() const                  { return props->getBoolValue ("compactMode", false); }
     void setCompactMode (bool b)              { props->setValue ("compactMode", b); props->saveIfNeeded(); }
+    bool deskFolded() const                   { return props->getBoolValue ("deskFolded", false); }
+    void setDeskFolded (bool b)               { props->setValue ("deskFolded", b); props->saveIfNeeded(); }
 
     // Recorder: 0 = every bus, 1 = every strip, 2 = buses and strips (one file each)
     int recordWhat() const                    { return juce::jlimit (0, 2, props->getIntValue ("recordWhat", 0)); }

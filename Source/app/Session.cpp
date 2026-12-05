@@ -851,6 +851,8 @@ static void writeStripSettings (juce::XmlElement& xs, ChannelStrip& strip)
     xs.setAttribute ("note", strip.note);
     xs.setAttribute ("colour", strip.colour);
     xs.setAttribute ("icon", strip.icon);
+    if (strip.sectionLabel.isNotEmpty())
+        xs.setAttribute ("section", strip.sectionLabel);
     xs.setAttribute ("gain", strip.gainDb.load());
     xs.setAttribute ("fader", strip.faderDb.load());
     xs.setAttribute ("soloSafe", strip.soloSafe.load());
@@ -861,6 +863,8 @@ static void writeStripSettings (juce::XmlElement& xs, ChannelStrip& strip)
     xs.setAttribute ("automix", strip.automix.load());
     xs.setAttribute ("linkGroup", strip.linkGroup.load());
     xs.setAttribute ("padEnabled", strip.padEnabled.load());
+    if (strip.locked.load())
+        xs.setAttribute ("locked", true);
     writePadXml (xs, strip.pad);
 
     for (int b = 0; b < kNumBuses; ++b)
@@ -873,6 +877,12 @@ static void writeStripSettings (juce::XmlElement& xs, ChannelStrip& strip)
 
     saveProcessing (xs, strip.fx);
     saveChain (xs, strip.inserts);
+    if (strip.processingOther != nullptr)
+    {
+        auto* ab = xs.createNewChildElement ("ProcessingAB");
+        ab->setAttribute ("playingB", strip.processingIsB);
+        ab->addChildElement (new juce::XmlElement (*strip.processingOther));
+    }
 }
 
 static void readStripSettings (const juce::XmlElement& xs, ChannelStrip& strip, MixerEngine& engine, bool loadPlugins)
@@ -885,6 +895,7 @@ static void readStripSettings (const juce::XmlElement& xs, ChannelStrip& strip, 
                          ? rawCol : 0;
     }
     strip.icon = juce::jlimit (0, StripIcons::count - 1, xs.getIntAttribute ("icon", 0));
+    strip.sectionLabel = xs.getStringAttribute ("section");
     strip.gainDb.store ((float) xs.getDoubleAttribute ("gain", 0.0));
     strip.faderDb.store ((float) xs.getDoubleAttribute ("fader", 0.0));
     strip.soloSafe.store (xs.getBoolAttribute ("soloSafe", false));
@@ -895,6 +906,7 @@ static void readStripSettings (const juce::XmlElement& xs, ChannelStrip& strip, 
     strip.directMonitor.store (xs.getBoolAttribute ("directMonitor", false));
     strip.linkGroup.store (juce::jlimit (0, ChannelStrip::numLinkGroups, xs.getIntAttribute ("linkGroup", 0)));
     strip.padEnabled.store (xs.getBoolAttribute ("padEnabled", true));
+    strip.locked.store (xs.getBoolAttribute ("locked", false));
     readPadXml (xs, strip.pad);
 
     for (int b = 0; b < kNumBuses; ++b)
@@ -906,6 +918,13 @@ static void readStripSettings (const juce::XmlElement& xs, ChannelStrip& strip, 
     }
 
     loadProcessing (xs.getChildByName ("Processing"), strip.fx);
+    strip.processingOther.reset();
+    strip.processingIsB = false;
+    if (auto* ab = xs.getChildByName ("ProcessingAB"); ab != nullptr && ab->getChildByName ("AB") != nullptr)
+    {
+        strip.processingOther = std::make_unique<juce::XmlElement> (*ab->getChildByName ("AB"));
+        strip.processingIsB = ab->getBoolAttribute ("playingB", false);
+    }
     if (loadPlugins)
         loadChain (xs, strip.inserts, engine);
 }
@@ -920,13 +939,28 @@ std::unique_ptr<juce::XmlElement> Session::copyStrip (MixerEngine& engine, int s
     return xs;
 }
 
+void Session::swapProcessingAB (ChannelStrip& strip)
+{
+    juce::XmlElement playing ("AB");
+    saveProcessing (playing, strip.fx);
+    if (strip.processingOther != nullptr)
+        loadProcessing (strip.processingOther->getChildByName ("Processing"), strip.fx);
+    strip.processingOther = std::make_unique<juce::XmlElement> (playing);
+    strip.processingIsB = ! strip.processingIsB;
+}
+
 void Session::pasteStrip (const juce::XmlElement& xs, MixerEngine& engine, int s)
 {
     if (! juce::isPositiveAndBelow (s, kNumStrips))
         return;
     auto& strip = engine.getStrip (s);
     strip.inserts.removeAllPlugins();
+    // The desk section and lock belong to the strip's place on the desk, not to what is pasted.
+    const auto keepSection = strip.sectionLabel;
+    const bool keepLocked = strip.locked.load();
     readStripSettings (xs, strip, engine, true);
+    strip.sectionLabel = keepSection;
+    strip.locked.store (keepLocked);
 
     // Copied from a strip that ducked under this one: a strip can't duck under itself.
     if (strip.fx.duckSource.load() == s)
@@ -1213,6 +1247,7 @@ std::unique_ptr<juce::XmlElement> Session::captureLayout (MixerEngine& engine, c
 {
     auto root = std::make_unique<juce::XmlElement> ("OpenMixLayout");
     writeDeskOrder (*root, engine);
+    root->setAttribute ("folded", Theme::isDeskFolded());
     for (int s = 0; s < kNumStrips; ++s)
     {
         auto* x = root->createNewChildElement ("Strip");
@@ -1220,6 +1255,7 @@ std::unique_ptr<juce::XmlElement> Session::captureLayout (MixerEngine& engine, c
         x->setAttribute ("colour", engine.getStrip (s).colour);
         x->setAttribute ("icon", engine.getStrip (s).icon);
         x->setAttribute ("sections", stripMasks[s]);
+        x->setAttribute ("deskSection", engine.getStrip (s).sectionLabel);
     }
     for (int b = 0; b < kNumBuses; ++b)
     {
@@ -1247,6 +1283,7 @@ bool Session::applyLayout (const juce::XmlElement& root, MixerEngine& engine, ju
             strip.colour = x->getIntAttribute ("colour", strip.colour);
             strip.icon = juce::jlimit (0, StripIcons::count - 1, x->getIntAttribute ("icon", strip.icon));
             stripMasks.set (s, x->getIntAttribute ("sections", stripMasks[s]));
+            strip.sectionLabel = x->getStringAttribute ("deskSection", strip.sectionLabel);
         }
     for (auto* x : root.getChildWithTagNameIterator ("Bus"))
         if (const int b = x->getIntAttribute ("index", -1); juce::isPositiveAndBelow (b, kNumBuses))
@@ -1374,6 +1411,8 @@ std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine
                 e->setAttribute ("autoAppExe", scene.autoAppExe);
             if (scene.recall != RecallAll)
                 e->setAttribute ("recall", scene.recall);
+            if (scene.fadeMs >= 0)
+                e->setAttribute ("fadeMs", scene.fadeMs);
             e->addChildElement (new juce::XmlElement (*scene.state));
         }
     }
@@ -1531,7 +1570,8 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
                 engine.scenes.push_back ({ e->getStringAttribute ("name", "Scene"),
                                            std::make_unique<juce::XmlElement> (*state),
                                            e->getStringAttribute ("autoAppExe"),
-                                           e->getIntAttribute ("recall", RecallAll) & RecallAll });
+                                           e->getIntAttribute ("recall", RecallAll) & RecallAll,
+                                           juce::jlimit (-1, 60000, e->getIntAttribute ("fadeMs", -1)) });
         engine.currentScene = juce::jlimit (-1, (int) engine.scenes.size() - 1, xs->getIntAttribute ("current", -1));
     }
 

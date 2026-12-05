@@ -40,6 +40,9 @@ public:
     static bool isNewer (const juce::String& candidate, const juce::String& current);
     static bool isTrustedReleaseUrl (const juce::String& url);
     static UpdateReleaseInfo parseReleaseJson (const juce::String& jsonText);
+    // Fallback when the API refuses (403/429: its 60-an-hour limit per IP is shared on VPNs and
+    // NATs): the newest entry of github.com/.../releases.atom, with the asset URLs CI always uses.
+    static UpdateReleaseInfo parseReleaseAtom (const juce::String& atomText);
 
     // True when OpenMix sits alongside Inno Setup's unins000.exe.
     static bool isInstalledViaSetup();

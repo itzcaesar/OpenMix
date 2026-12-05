@@ -344,6 +344,8 @@ function syncStrip(parent,st){
   fb.textContent=n?'FX '+n:'FX';fb.classList.toggle('on',n>0);fb.setAttribute('aria-expanded',open?'true':'false');
   el.querySelector('.fx').hidden=!open||!!st.hideProcessing;
   fb.hidden=!!st.hideProcessing;
+  const chb=el.querySelector('.chb');chb.inert=!!st.locked;chb.style.opacity=st.locked?'0.5':'';
+  el.setAttribute('aria-label',st.name+(st.locked?' (locked on the desk)':''));
 }
 function syncBus(parent,bs){
   const key='b_'+bs.name,base='/openmix/bus/'+bs.name;
@@ -465,10 +467,10 @@ function renderPad(){
   }
   sel.value=selTarget;
   const cur=curTarget(),isStrip=selTarget.startsWith('strip:');
-  const showSends=!!(cur&&isStrip&&cur.sends&&!cur.hideSends);
+  const showSends=!!(cur&&isStrip&&cur.sends&&!cur.hideSends&&!cur.locked);
   $('sendsBox').hidden=!showSends;
-  const padOn=!!(cur&&cur.pad&&cur.padEnabled!==false);
-  $('padBox').hidden=!padOn;$('padOff').hidden=!(cur&&cur.padEnabled===false);
+  const padOn=!!(cur&&cur.pad&&cur.padEnabled!==false&&!cur.locked);
+  $('padBox').hidden=!padOn;$('padOff').hidden=!(cur&&(cur.padEnabled===false||cur.locked));$('padOff').textContent=cur&&cur.locked?'This channel is locked on the desk.':'The voice pad is switched off on this channel.';
   if(showSends){
     const list=$('sends');
     syncList(list,cur.sends,sn=>'snd_'+selTarget+'_'+sn.bus,(div,sn)=>{

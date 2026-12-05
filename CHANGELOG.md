@@ -4,6 +4,33 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.23] - 2026-12-05
+
+### Added
+
+- **Fold the Desk:** a **Fold** key in the menu bar (also **View > Fold the desk** and Ctrl+Shift+F) folds
+  every strip and bus to its fader, meter, name plate and mute key. Press it again to unfold. Desk
+  layouts keep it.
+- **Lock a Strip:** from the strip's menu. Its controls are greyed and ignore the mouse, the phone and
+  OSC; selected or linked strips and paint-drags skip it. Hotkeys and scenes still change it.
+- **Desk Sections:** **Start a desk section here...** in a strip's menu puts a label (Mics, Apps) above the
+  strips with a divider before that strip. It moves with the strip; layouts keep it.
+- **Spill a Fader Group:** **Mixer > Spill a fader group**, or the **Spill** key in Fader groups, shows only
+  that group's strips.
+- **Fade per Scene:** each scene can have its own fade time, from Off to 10 s, or use the default.
+- **A/B Compare:** an A/B key in each strip's Processing header swaps between two processing setups.
+  Right-click it to copy one side onto the other. Both are saved.
+
+### Changed
+
+- **Folding is a desk-wide mode,** replacing the per-strip fold. Buses fold too.
+- **The phone greys out a locked strip** and won't move it.
+
+### Fixed
+
+- **Update check fails with HTTP 403:** when GitHub's API limit is hit (60 checks an hour per network,
+  shared on VPNs and routers), the check now reads the public releases feed instead.
+
 ## [0.2.22] - 2026-12-05
 
 ### Changed

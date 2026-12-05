@@ -27,6 +27,7 @@ public:
 
     // Shows active strips/buses only; call after adding or removing one.
     void relayout();
+    int spillGroup = 0;   // > 0: only that fader group's strips are shown (Mixer > Spill a fader group)
 
     // The Mixer menu's "Add strip" / "Add bus" (same as the + buttons).
     void addStrip()  { addStripButton.triggerClick(); }
@@ -230,6 +231,9 @@ private:
     MenuDotsButton recordMenuButton;
     juce::TextButton replayButton { "Save replay" };
     StripKey soundboardButton { "Soundboard" };
+    StripKey foldButton { "Fold" };   // desk-wide fold mode
+    void setDeskFolded (bool);
+    void setSpillGroup (int group);   // 0 = every strip
     ChipButton sceneButton;
     juce::TextButton scenePrevButton { "<" }, sceneNextButton { ">" }, sceneStoreButton { "Store" }, sceneNewButton { "New" };
     juce::TextButton mixerMenuButton { "Mixer" }, viewMenuButton { "View" }, setupMenuButton { "Setup" };

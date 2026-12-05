@@ -672,6 +672,62 @@ int main (int argc, char** argv)
         strip.release();
     });
 
+    run ("Strip lock, desk sections, per-scene fade and A/B processing", []
+    {
+        auto enginePtr = std::make_unique<MixerEngine>();
+        auto& engine = *enginePtr;
+        engine.getStrip (0).active.store (true);
+        engine.getStrip (1).active.store (true);
+
+        // A locked strip ignores the phone and OSC, and the phone is told.
+        auto& a = engine.getStrip (0);
+        a.locked.store (true);
+        const auto before = remoteStateJson (engine, false);
+        CHECK (! applyRemoteCommand (engine, "/openmix/strip/1/fader", -20.0f) && a.faderDb.load() == 0.0f,
+               "a locked strip should ignore remote faders");
+        CHECK (before.contains ("\"locked\": true") || before.contains ("\"locked\":true"), "the phone should see the lock");
+        a.locked.store (false);
+        CHECK (remoteStateJson (engine, false) != before, "unlocking should change the phone state (pushed at once)");
+        CHECK (applyRemoteCommand (engine, "/openmix/strip/1/fader", -20.0f) && a.faderDb.load() == -20.0f, "unlocked strip should follow");
+        a.locked.store (true);
+
+        // A/B: the first swap makes B a copy of A; each side keeps its own settings.
+        a.fx.compOn.store (true);
+        Session::swapProcessingAB (a);
+        CHECK (a.processingIsB && a.fx.compOn.load(), "B should start as a copy of A");
+        a.fx.compOn.store (false);
+        Session::swapProcessingAB (a);
+        CHECK (! a.processingIsB && a.fx.compOn.load(), "back on A, the compressor should be on again");
+        Session::swapProcessingAB (a);
+        CHECK (a.processingIsB && ! a.fx.compOn.load(), "B should keep its own compressor setting");
+
+        a.sectionLabel = "Mics";
+        engine.scenes.push_back ({ "Live", Session::captureScene (engine), {}, Session::RecallAll, 2000 });
+        const auto xml = Session::createSessionXml (engine, false);
+        auto freshPtr = std::make_unique<MixerEngine>();
+        auto& fresh = *freshPtr;
+        Session::apply (*xml, fresh, false);
+        auto& f = fresh.getStrip (0);
+        CHECK (f.locked.load() && f.sectionLabel == "Mics", "lock or desk section not saved");
+        CHECK (f.processingIsB && ! f.fx.compOn.load() && f.processingOther != nullptr, "A/B state not saved");
+        Session::swapProcessingAB (f);
+        CHECK (f.fx.compOn.load(), "the saved A side should come back");
+        CHECK (fresh.scenes.size() == 1 && fresh.scenes[0].fadeMs == 2000, "scene fade time not saved");
+
+        // Pasting onto a strip keeps that strip's section and lock.
+        auto copy = Session::copyStrip (engine, 1);
+        Session::pasteStrip (*copy, engine, 0);
+        CHECK (a.sectionLabel == "Mics" && a.locked.load(), "paste should keep the section and lock");
+
+        // Layouts carry desk sections.
+        juce::Array<int> sm, bm;
+        sm.resize (kNumStrips); bm.resize (kNumBuses);
+        const auto layout = Session::captureLayout (engine, sm, bm);
+        engine.getStrip (0).sectionLabel.clear();
+        Session::applyLayout (*layout, engine, sm, bm);
+        CHECK (engine.getStrip (0).sectionLabel == "Mics", "layout should restore desk sections");
+    });
+
     run ("Notes, scene recall filters and the phone following the voice pad switch", []
     {
         auto enginePtr = std::make_unique<MixerEngine>();
@@ -1385,6 +1441,25 @@ int main (int argc, char** argv)
         CHECK (info.installerName == "OpenMix-0.2.3-setup.exe" && info.installerBytes == 12345678, "installer mismatch");
         CHECK (info.zipName == "OpenMix-windows-x64.zip" && info.zipBytes == 9876543, "zip mismatch");
         CHECK (! UpdateChecker::isTrustedReleaseUrl ("https://evil.example.com/bad-setup.exe"), "untrusted URL accepted");
+
+        // Releases feed fallback (API rate limit): newest entry, assets at the CI names.
+        const char* atom = R"(<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <updated>2026-12-05T10:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/itzcaesar/OpenMix/releases/tag/v0.2.23"/>
+    <title>v0.2.23</title>
+    <content type="html">&lt;h3&gt;Added&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;Lock a strip &amp;amp; more&lt;/li&gt;&lt;/ul&gt;</content>
+  </entry>
+  <entry><link rel="alternate" href="https://github.com/itzcaesar/OpenMix/releases/tag/v0.2.22"/></entry>
+</feed>)";
+        const auto feed = UpdateChecker::parseReleaseAtom (atom);
+        CHECK (feed.isValid() && feed.version == "v0.2.23" && feed.publishedAt == "2026-12-05", "feed version/date mismatch");
+        CHECK (feed.installerUrl == "https://github.com/itzcaesar/OpenMix/releases/download/v0.2.23/OpenMix-0.2.23-setup.exe"
+               && feed.zipUrl.endsWith ("/v0.2.23/OpenMix-windows-x64.zip"), "feed asset URLs wrong");
+        CHECK (feed.notes.contains ("Lock a strip & more") && ! feed.notes.contains ("<"), "feed notes not plain text: %s", feed.notes.toRawUTF8());
+        CHECK (! UpdateChecker::parseReleaseAtom ("<feed><entry><link href=\"https://evil.example.com/releases/tag/v9\"/></entry></feed>").isValid(),
+               "a feed pointing elsewhere must be refused");
     });
 
     run ("QrCode: encodes phone remote URL with valid finders and timing patterns", []
