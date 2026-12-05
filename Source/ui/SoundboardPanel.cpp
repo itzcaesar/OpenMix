@@ -633,6 +633,47 @@ namespace
 
         void mouseDown (const juce::MouseEvent& e) override
         {
+            if (e.mods.isPopupMenu() && (waveArea.toFloat().expanded (6.0f, 0.0f).contains (e.position)
+                                         || timeReadoutArea.toFloat().contains (e.position)))
+            {
+                const float d0 = std::abs (e.position.x - secToX (trimStart));
+                const float d1 = std::abs (e.position.x - secToX (trimEnd));
+                const bool editStart = waveArea.toFloat().expanded (6.0f, 0.0f).contains (e.position)
+                                     ? (d0 <= d1)
+                                     : (e.position.x < (float) timeReadoutArea.getCentreX());
+                juce::Component::SafePointer<PadTrimEditor> safe (this);
+                showCustomValuePopup (
+                    this, localAreaToGlobal (juce::Rectangle<int> ((int) e.position.x - 10, (int) e.position.y - 10, 20, 20)),
+                    editStart ? "Trim start (seconds)" : "Trim end (seconds)",
+                    juce::String (editStart ? trimStart : trimEnd, 2) + " s",
+                    "0.00 .. " + juce::String (duration, 2) + " s",
+                    [safe, editStart] (const juce::String& txt)
+                    {
+                        if (safe == nullptr) return;
+                        const double sec = txt.trim().getDoubleValue();
+                        const double minGap = std::min (0.02, safe->duration * 0.02);
+                        if (editStart)
+                            safe->trimStart = juce::jlimit (0.0, safe->trimEnd - minGap, sec);
+                        else
+                            safe->trimEnd = juce::jlimit (safe->trimStart + minGap, safe->duration, sec);
+                        safe->board.setPadTrim (safe->index, safe->trimStart,
+                                                safe->trimEnd >= safe->duration - 1.0e-3 ? 0.0 : safe->trimEnd);
+                        safe->notify();
+                        safe->repaint();
+                    },
+                    [safe, editStart]
+                    {
+                        if (safe == nullptr) return;
+                        if (editStart) safe->trimStart = 0.0;
+                        else           safe->trimEnd = safe->duration;
+                        safe->board.setPadTrim (safe->index, safe->trimStart,
+                                                safe->trimEnd >= safe->duration - 1.0e-3 ? 0.0 : safe->trimEnd);
+                        safe->notify();
+                        safe->repaint();
+                    });
+                return;
+            }
+
             if (! waveArea.toFloat().expanded (6.0f, 0.0f).contains (e.position))
                 return;
             const float d0 = std::abs (e.position.x - secToX (trimStart));

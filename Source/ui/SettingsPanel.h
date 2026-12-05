@@ -49,6 +49,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
 
 private:
     class NavButton;
@@ -96,6 +97,10 @@ private:
     void updateStartupSessionUi();
     void updateRecordingsFolderUi();
     void refreshReplayBuses();
+    void syncCustomComboValues();
+    void showCustomSceneFadePopup();
+    void showCustomMonitorDimPopup();
+    void showCustomReplaySecondsPopup();
     void updateAsioDriverUi();
     void runAsioRegsvr (bool unregister);
 

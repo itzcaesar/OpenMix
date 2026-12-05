@@ -55,6 +55,9 @@ public:
 private:
     void showTargetMenu();
     void showBusMenu();
+    void showCustomNormTargetPopup();
+    void showCustomTpCeilingPopup();
+    void showCustomDimLevelPopup();
     juce::PopupMenu monitorMenu();   // dim, mono, alt speakers (the monitor bus only)
     void renameBus();
     void openProcessorPanel (Processor);
@@ -72,7 +75,7 @@ private:
     Bus& bus;
     const int index;
 
-    TapeLabel tape { false };
+    TapeLabel tape { true };
     MenuDotsButton menuButton;
     ChipButton targetButton;
     StripKey muteButton { "M" }, monButton { "MON" };

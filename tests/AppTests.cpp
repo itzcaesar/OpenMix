@@ -508,6 +508,28 @@ int main (int argc, char** argv)
                "OSC / MIDI should reach a borrowed bus by its B name and its slot name");
     });
 
+    run ("Strip order: moving a strip shifts the rest, and the order survives a session round trip", []
+    {
+        MixerEngine engine;
+        engine.moveStrip (0, 2);   // 0 1 2 3 -> 1 2 0 3
+        CHECK (engine.stripOrder[0] == 1 && engine.stripOrder[1] == 2 && engine.stripOrder[2] == 0 && engine.stripOrder[3] == 3,
+               "moving right should shift the strips between left");
+        engine.moveStrip (3, 2);   // 1 2 0 3 -> 1 3 2 0
+        CHECK (engine.stripOrder[1] == 3 && engine.stripOrder[2] == 2 && engine.stripOrder[3] == 0,
+               "moving left should shift the strips between right");
+        engine.moveStrip (kVirtualCableStrip, 0);   // the virtual cable strip is pinned
+        CHECK (engine.stripOrder[0] == 1, "the virtual cable strip should not join the order");
+
+        const auto xml = Session::createSessionXml (engine, false);
+        MixerEngine fresh;
+        Session::apply (*xml, fresh, false);
+        CHECK (fresh.stripOrder == engine.stripOrder, "strip order not loaded");
+
+        const auto bad = juce::parseXML (R"(<OpenMixSession version="2" stripOrder="1,1,2,3,4,5,6,7"/>)");
+        Session::apply (*bad, fresh, false);
+        CHECK (fresh.stripOrder[0] == 0 && fresh.stripOrder[7] == 7, "a broken order should fall back to the default");
+    });
+
     run ("Copy / paste strip: settings come along, source and mute stay, no self-ducking", []
     {
         MixerEngine engine;
@@ -3008,6 +3030,117 @@ int main (int argc, char** argv)
         for (int pass = 0; pass < 4; ++pass)
             fillSineAndRun();
         CHECK (! AudioSafety::containsNonFinite (out0L.data(), N), "9-strip parallel worker dispatch produced non-finite output");
+    });
+
+    run ("Strip & output bus colours, custom ARGB, 24 icons, WCAG contrast, session & remote sync", []
+    {
+        CHECK (Theme::numTapeColours == 26, "expected 26 preset tape colours, got %d", Theme::numTapeColours);
+        CHECK (StripIcons::count == 24, "expected 24 strip/bus icons, got %d", StripIcons::count);
+
+        // Verify WCAG >= 4.5:1 contrast on every preset tape colour and every default bus colour
+        auto wcagContrast = [] (juce::Colour a, juce::Colour b)
+        {
+            const double la = Theme::luminance (a), lb = Theme::luminance (b);
+            return (std::max (la, lb) + 0.05) / (std::min (la, lb) + 0.05);
+        };
+        for (int c = 0; c < Theme::numTapeColours; ++c)
+        {
+            const auto bg = Theme::tapeColour (c);
+            const auto fg = Theme::textOn (bg);
+            const double ratio = wcagContrast (bg, fg);
+            CHECK (ratio >= 4.5, "tapeColour[%d] (%s) WCAG contrast %.2f < 4.5", c, Theme::tapeColours[c].name, ratio);
+            CHECK (makeColourSwatchDrawable (bg) != nullptr, "swatch drawable failed for colour %d", c);
+        }
+        for (int b = 0; b < kNumBuses; ++b)
+        {
+            const auto bg = Theme::busBarColour (b, -1);
+            const double ratio = wcagContrast (bg, Theme::textOn (bg));
+            CHECK (ratio >= 4.5, "default bus colour[%d] WCAG contrast %.2f < 4.5", b, ratio);
+        }
+
+        // Verify custom ARGB colour packing (including pure white guard keeping -1 for bus Default)
+        const int customMint = Theme::packCustomTapeColour (juce::Colour (0xff12ab90));
+        CHECK (Theme::isCustomTapeColour (customMint), "customMint should be detected as custom colour");
+        CHECK (Theme::tapeColour (customMint) == juce::Colour (0xff12ab90), "customMint round-trip mismatch");
+        const int packedWhite = Theme::packCustomTapeColour (juce::Colours::white);
+        CHECK (packedWhite != -1 && Theme::isCustomTapeColour (packedWhite),
+               "pure white must not collide with -1 (Default bus colour)");
+
+        // Verify all 24 icons have unique names, render cleanly, and build menu drawables
+        juce::Image iconCanvas (juce::Image::ARGB, 32, 32, true);
+        juce::Graphics g (iconCanvas);
+        juce::StringArray seenNames;
+        for (int i = 0; i < StripIcons::count; ++i)
+        {
+            const juce::String nm (StripIcons::name (i));
+            CHECK (nm.isNotEmpty() && ! seenNames.contains (nm), "duplicate or empty icon name at %d", i);
+            seenNames.add (nm);
+            StripIcons::draw (g, i, { 2.0f, 2.0f, 28.0f, 28.0f }, juce::Colours::white);
+            if (i == 0)
+                CHECK (StripIcons::makeDrawable (i) == nullptr, "icon 0 (None) should have no drawable");
+            else
+                CHECK (StripIcons::makeDrawable (i) != nullptr, "icon %d drawable missing", i);
+        }
+
+        // Session & copy/paste round-trip for expanded strip/bus colours, custom ARGB, icons & custom tpCeilingDb
+        MixerEngine engA;
+        engA.getStrip (0).colour = 22;   // Lime (> old 8)
+        engA.getStrip (0).icon   = 20;   // Podcast (> old 9)
+        engA.getStrip (1).colour = customMint;
+        engA.getStrip (1).icon   = 18;   // Cable
+
+        engA.getBus (0).colour = 18;     // Rose on A1
+        engA.getBus (0).icon   = 10;     // Speaker on A1
+        engA.getBus (0).tpLimitOn.store (true);
+        engA.getBus (0).tpCeilingDb.store (-14.5f);
+        engA.getBus (3).colour = customMint;   // Custom ARGB on B1
+        engA.getBus (3).icon   = 11;           // Stream on B1
+
+        const auto copied = Session::copyStrip (engA, 0);
+        Session::pasteStrip (*copied, engA, 2);
+        CHECK (engA.getStrip (2).colour == 22 && engA.getStrip (2).icon == 20,
+               "pasteStrip lost expanded colour (%d) or icon (%d)", engA.getStrip (2).colour, engA.getStrip (2).icon);
+
+        const auto xml = Session::createSessionXml (engA);
+        CHECK (xml != nullptr, "createSessionXml returned null");
+
+        MixerEngine engB;
+        Session::apply (*xml, engB, false);
+        CHECK (engB.getStrip (0).colour == 22 && engB.getStrip (0).icon == 20,
+               "Session::apply failed on strip 0 expanded colour/icon");
+        CHECK (engB.getStrip (1).colour == customMint && engB.getStrip (1).icon == 18,
+               "Session::apply failed on strip 1 custom ARGB colour/icon");
+        CHECK (engB.getBus (0).colour == 18 && engB.getBus (0).icon == 10,
+               "Session::apply failed on bus A1 colour (%d) / icon (%d)", engB.getBus (0).colour, engB.getBus (0).icon);
+        CHECK (std::abs (engB.getBus (0).tpCeilingDb.load() - (-14.5f)) < 0.05f,
+               "Session::apply clamped custom tpCeilingDb (%f)", engB.getBus (0).tpCeilingDb.load());
+        CHECK (engB.getBus (3).colour == customMint && engB.getBus (3).icon == 11,
+               "Session::apply failed on bus B1 custom ARGB colour/icon");
+        CHECK (engB.getBus (1).colour == -1 && engB.getBus (1).icon == 0,
+               "untouched bus A2 should keep default colour (-1) and icon (0)");
+
+        // Remote JSON includes colourHex and icon for both strips and buses
+        const auto json = juce::JSON::parse (remoteStateJson (engB, false));
+        const auto* stripsArr = json.getProperty ("strips", {}).getArray();
+        const auto* busesArr  = json.getProperty ("buses", {}).getArray();
+        CHECK (stripsArr != nullptr && stripsArr->size() >= 2, "remote strips missing");
+        CHECK (busesArr != nullptr && busesArr->size() >= 2, "remote buses missing");
+        if (stripsArr != nullptr && stripsArr->size() >= 2)
+        {
+            CHECK ((*stripsArr)[0].getProperty ("icon", 0).equals (20), "remote strip 0 icon mismatch");
+            CHECK ((*stripsArr)[1].getProperty ("colourHex", "").toString().equalsIgnoreCase ("12ab90"),
+                   "remote strip 1 custom colourHex mismatch");
+        }
+        if (busesArr != nullptr && busesArr->size() >= 1)
+        {
+            CHECK ((*busesArr)[0].getProperty ("icon", 0).equals (10), "remote bus A1 icon mismatch");
+            CHECK ((*busesArr)[0].getProperty ("colourHex", "").toString().isNotEmpty(), "remote bus A1 colourHex empty");
+        }
+
+        // Removing a bus resets colour and icon back to defaults
+        engB.removeBus (3);
+        CHECK (engB.getBus (3).colour == -1 && engB.getBus (3).icon == 0,
+               "removeBus must reset bus colour (-1) and icon (0)");
     });
 
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);

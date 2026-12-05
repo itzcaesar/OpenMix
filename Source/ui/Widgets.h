@@ -8,6 +8,22 @@ void makeLamp (juce::TextButton&, const char* kind);      // "accent", "mute" or
 void makeButtonVariant (juce::Button&, const char* variant); // "primary", "danger" or "subtle"
 void makeClickable (juce::Component&);                    // pointing-hand cursor (R-39)
 
+// Pop-over to type an exact numeric value (Enter applies, Escape cancels, optional Reset restores default).
+void showCustomValuePopup (juce::Component* anchor,
+                           juce::Rectangle<int> targetScreenBounds,
+                           const juce::String& title,
+                           const juce::String& initialText,
+                           const juce::String& rangeHint,
+                           std::function<void (const juce::String&)> onApply,
+                           std::function<void()> onReset = {});
+
+// Pop-over colour wheel + hex/RGB selector for custom strip and bus name-plate colours.
+void showColourPickerPopup (juce::Component& anchor,
+                            juce::Colour initialColour,
+                            std::function<void (juce::Colour)> onColourChanged);
+
+std::unique_ptr<juce::Drawable> makeColourSwatchDrawable (juce::Colour colour);
+
 //==============================================================================
 // Stereo LED-ladder meter with peak hold and a latching clip lamp (click or Enter resets it).
 // The thin bar inside each ladder is the RMS level: peak shows transients, RMS shows how
@@ -50,9 +66,13 @@ class DbSlider : public juce::Slider
 public:
     using juce::Slider::Slider;
     bool keyPressed (const juce::KeyPress&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void showCustomValueEditor();
 
     // Keyboard steps (Shift = keyStep / 10) and the Home value. Defaults suit dB controls.
     double keyStep = 1.0, pageStep = 6.0, homeValue = 0.0;
+    juce::String customRangeHint;
+    std::function<void (const juce::String&)> onCustomText;
 };
 
 //==============================================================================
@@ -81,9 +101,10 @@ private:
 // Small line icons for the strips' name plates, drawn in code. 0 is "none".
 namespace StripIcons
 {
-    constexpr int count = 10;
+    constexpr int count = 24;
     const char* name (int icon);
     void draw (juce::Graphics&, int icon, juce::Rectangle<float> area, juce::Colour);
+    std::unique_ptr<juce::Drawable> makeDrawable (int icon);
 }
 
 class TapeLabel : public juce::Component, public juce::SettableTooltipClient
@@ -91,15 +112,18 @@ class TapeLabel : public juce::Component, public juce::SettableTooltipClient
 public:
     explicit TapeLabel (bool editable);
     void setText (const juce::String&);
-    void setTapeColour (int colourIndex)          { colourIndex_ = colourIndex; applyColours(); repaint(); }
-    void setBarColour (juce::Colour c)            { barOverride = c; applyColours(); repaint(); }   // buses: fixed colour
+    void setTapeColour (int colourIndex)          { barOverride = {}; colourIndex_ = colourIndex; applyColours(); repaint(); }
+    void setBarColour (juce::Colour c)            { barOverride = c; applyColours(); repaint(); }   // buses: custom or default colour
     void setIcon (int newIcon)                    { if (icon != newIcon) { icon = newIcon; resized(); repaint(); } }
     juce::String getText() const { return label.getText(); }
+    void showInlineEditor() { if (editable) label.showEditor(); }
     std::function<void (const juce::String&)> onRename;
+    std::function<void()> onContextMenu;
 
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+    void mouseDown (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void focusGained (FocusChangeType) override { repaint(); }
     void focusLost (FocusChangeType) override   { repaint(); }

@@ -30,6 +30,7 @@ public:
     static void clearSelection();
 
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
@@ -110,7 +111,7 @@ private:
     InsertRack inserts;
     std::array<StripKey, kNumBuses> sendButtons;
     std::array<DbSlider, kNumBuses> sendKnobs;
-    juce::TextButton padButton { "Voice pad" };
+    StripKey padButton { "Voice pad" };
     StripKey muteButton { "M" }, soloButton { "S" }, safeButton { "SAFE" };
     FaderSection faderSection;
 
@@ -128,6 +129,7 @@ private:
     int paintKind = -1;   // 0 mute, 1 solo, 2 safe; -1 not dragging a key
     bool paintValue = false, painting = false;
     juce::Point<int> lastPaintAt;
+    bool reordering = false;   // dragging the name plate to move the strip
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StripView)
 };

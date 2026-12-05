@@ -2,6 +2,7 @@
 #include "app/AppSettings.h"
 #include "engine/MixerEngine.h"
 #include "ui/Theme.h"
+#include "ui/Widgets.h"
 
 #include <algorithm>
 #include <array>
@@ -875,8 +876,12 @@ static void writeStripSettings (juce::XmlElement& xs, ChannelStrip& strip)
 static void readStripSettings (const juce::XmlElement& xs, ChannelStrip& strip, MixerEngine& engine, bool loadPlugins)
 {
     strip.name = xs.getStringAttribute ("name");
-    strip.colour = xs.getIntAttribute ("colour", 0);
-    strip.icon = juce::jlimit (0, 9, xs.getIntAttribute ("icon", 0));
+    {
+        const int rawCol = xs.getIntAttribute ("colour", 0);
+        strip.colour = (Theme::isCustomTapeColour (rawCol) || juce::isPositiveAndBelow (rawCol, Theme::numTapeColours))
+                         ? rawCol : 0;
+    }
+    strip.icon = juce::jlimit (0, StripIcons::count - 1, xs.getIntAttribute ("icon", 0));
     strip.gainDb.store ((float) xs.getDoubleAttribute ("gain", 0.0));
     strip.faderDb.store ((float) xs.getDoubleAttribute ("fader", 0.0));
     strip.soloSafe.store (xs.getBoolAttribute ("soloSafe", false));
@@ -1151,6 +1156,12 @@ std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine
     root->setAttribute ("talkbackStrip", engine.talkbackStrip.load());
     root->setAttribute ("monitorAltPair", engine.monitorAltPair.load());
     root->setAttribute ("monitorDimDb", engine.monitorDimDb.load());
+    {
+        juce::StringArray order;
+        for (int s : engine.stripOrder)
+            order.add (juce::String (s));
+        root->setAttribute ("stripOrder", order.joinIntoString (","));
+    }
 
     if (auto device = engine.getDeviceManager().createStateXml())
         root->addChildElement (device.release());
@@ -1184,6 +1195,8 @@ std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine
         auto* xb = root->createNewChildElement ("Bus");
         xb->setAttribute ("name", kBusNames[b]);
         xb->setAttribute ("customName", bus.customName);   // "" = default name; group stays slot-based
+        xb->setAttribute ("colour", bus.colour);
+        xb->setAttribute ("icon", bus.icon);
         xb->setAttribute ("borrowed", bus.borrowed);        // a B bus in a free hardware slot
         xb->setAttribute ("active", bus.active.load());
         xb->setAttribute ("monitor", bus.monitor.load());
@@ -1287,6 +1300,23 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
     engine.monitorAltPair.store (juce::jmax (-1, root.getIntAttribute ("monitorAltPair", -1)));
     engine.monitorDimDb.store ((float) juce::jlimit (-60.0, -6.0, root.getDoubleAttribute ("monitorDimDb", -20.0)));
 
+    // Strip order: kept only when it names every user strip once, otherwise the default order.
+    {
+        const auto tokens = juce::StringArray::fromTokens (root.getStringAttribute ("stripOrder"), ",", "");
+        std::array<int, kNumUserStrips> order {};
+        std::array<bool, kNumUserStrips> seen {};
+        bool ok = tokens.size() == kNumUserStrips;
+        for (int i = 0; ok && i < kNumUserStrips; ++i)
+        {
+            const int s = tokens[i].getIntValue();
+            ok = juce::isPositiveAndBelow (s, kNumUserStrips) && ! seen[(size_t) s];
+            if (ok)
+                seen[(size_t) s] = true, order[(size_t) i] = s;
+        }
+        for (int i = 0; i < kNumUserStrips; ++i)
+            engine.stripOrder[(size_t) i] = ok ? order[(size_t) i] : i;
+    }
+
     // Only strips present in the file are active (version 1 files list exactly the 3 defaults).
     for (int s = 0; s < kNumStrips; ++s)
         engine.getStrip (s).active.store (false);
@@ -1336,6 +1366,12 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
         auto& bus = engine.getBus (b);
         bus.active.store (xb->getBoolAttribute ("active", true));
         bus.customName = xb->getStringAttribute ("customName");
+        {
+            const int rawCol = xb->getIntAttribute ("colour", -1);
+            bus.colour = (rawCol == -1 || Theme::isCustomTapeColour (rawCol) || juce::isPositiveAndBelow (rawCol, Theme::numTapeColours))
+                           ? rawCol : -1;
+        }
+        bus.icon = juce::jlimit (0, StripIcons::count - 1, xb->getIntAttribute ("icon", 0));
         bus.borrowed = bus.active.load() && xb->getBoolAttribute ("borrowed", false) && ! omx::isVirtualBusSlot (b);
         bus.monitor.store (xb->getBoolAttribute ("monitor", false));
         anyMonitor = anyMonitor || bus.monitor.load();
@@ -1343,7 +1379,7 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
         bus.mute.store (xb->getBoolAttribute ("mute", false));
         bus.normOn.store (xb->getBoolAttribute ("normOn", false));
         bus.tpLimitOn.store (xb->getBoolAttribute ("tpLimit", false));
-        bus.tpCeilingDb.store ((float) juce::jlimit (-6.0, 0.0, xb->getDoubleAttribute ("tpCeiling", -1.0)));
+        bus.tpCeilingDb.store ((float) juce::jlimit (-24.0, -0.1, xb->getDoubleAttribute ("tpCeiling", -1.0)));
         engine.talkbackBus[(size_t) b].store (xb->getBoolAttribute ("talkback", false));
         bus.normTargetLufs.store ((float) xb->getDoubleAttribute ("normTarget", -14.0));
         readPadXml (*xb, bus.pad);

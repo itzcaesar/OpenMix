@@ -697,6 +697,8 @@ void MixerEngine::removeBus (int b)
     talkbackBus[(size_t) b].store (false);
     bus.inserts.removeAllPlugins();
     bus.customName.clear();
+    bus.colour = -1;
+    bus.icon = 0;
     bus.borrowed = false;
     bus.fx.eqOn.store (false);   bus.fx.resetEq();
     bus.fx.compOn.store (false); bus.fx.compThresholdDb.store (-18.0f); bus.fx.compRatio.store (3.0f);
@@ -888,6 +890,20 @@ std::array<int, kNumBuses> MixerEngine::getBusDisplayOrder() const
             order[n++] = b;
     jassert (n == order.size());
     return order;
+}
+
+static_assert (kNumUserStrips == 8, "update MixerEngine::stripOrder's initial order");
+
+void MixerEngine::moveStrip (int strip, int toStrip)
+{
+    auto& o = stripOrder;
+    const auto from = std::find (o.begin(), o.end(), strip), to = std::find (o.begin(), o.end(), toStrip);
+    if (from == o.end() || to == o.end() || from == to)
+        return;
+    if (from < to)
+        std::rotate (from, from + 1, to + 1);
+    else
+        std::rotate (to, from, from + 1);
 }
 
 void MixerEngine::setBusName (int bus, const juce::String& name)
@@ -1673,7 +1689,7 @@ void MixerEngine::processBusTask (int b, int n) noexcept
         tp.reset();
     runFaded (busTpMix[(size_t) b], bus.tpLimitOn.load(), [&]
     {
-        const float gr = tp.process (L, R, n, juce::Decibels::decibelsToGain (juce::jlimit (-6.0f, 0.0f, bus.tpCeilingDb.load())));
+        const float gr = tp.process (L, R, n, juce::Decibels::decibelsToGain (juce::jlimit (-24.0f, 0.0f, bus.tpCeilingDb.load())));
         if (gr < bus.limiterGain.load())
             bus.limiterGain.store (gr);
     });

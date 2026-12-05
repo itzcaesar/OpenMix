@@ -4,6 +4,21 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.17] - 2026-12-05
+
+### Added
+
+- **Drag Strips to Reorder:** drag an input strip's name plate sideways to move it. The other strips
+  shift as you drag, and the order is saved in the session. The Virtual Cable strip stays pinned on the
+  left. Shift-click range selection follows the order on screen.
+- **Name Plate Colours and Icons for Buses:** the bus menu has **Colour** and **Icon**, like strips.
+  There are now 26 preset colours (each with readable text) plus a custom colour picker, and 24 icons.
+  Bus names, colours and icons are kept by undo and show on the phone remote.
+- **Type Exact Values:** right-click a knob or a handle on the processor graphs (EQ, compressor, gate,
+  de-esser, ducking, reverb, limiter, noise removal, filters) to type a value. Settings lists (snapshot
+  glide, scene crossfade, monitor dim, replay length), the bus loudness target, monitor dim, true-peak
+  ceiling, replay buffer and soundboard trim get a **Custom...** entry.
+
 ## [0.2.16] - 2026-12-04
 
 ### Fixed

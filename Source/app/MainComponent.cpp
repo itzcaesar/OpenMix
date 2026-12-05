@@ -306,7 +306,7 @@ void ConsoleContent::resized()
         }
     }
 
-    for (int s = 0; s < kNumUserStrips; ++s)
+    for (int s : engine.stripOrder)
     {
         if (! strips[(size_t) s]->isVisible())
             continue;
@@ -2146,6 +2146,9 @@ uint64_t fastMixHash (const MixerEngine& engine) noexcept
         if (! bus.active.load())
             continue;
         hashCombine (h, (uint64_t) bus.monitor.load());
+        hashString (h, bus.customName);
+        hashCombine (h, (uint64_t) bus.colour);
+        hashCombine (h, (uint64_t) bus.icon);
         hashFloat (h, bus.faderDb.load());
         hashCombine (h, (uint64_t) bus.mute.load());
         hashCombine (h, (uint64_t) bus.normOn.load());
@@ -2540,13 +2543,36 @@ void MainComponent::showRecordMenu()
     menu.addSubMenu ("Recording format", fmtMenu);
 
     menu.addSectionHeader ("Replay buffer (save the last seconds on demand)");
+    const int curReplaySec = settings.replaySeconds();
+    const bool customReplaySec = curReplaySec > 0 && curReplaySec != 30 && curReplaySec != 60 && curReplaySec != 120;
     for (int secs : { 0, 30, 60, 120 })
         menu.addItem (secs == 0 ? juce::String ("Off") : "Keep the last " + juce::String (secs) + " seconds", true,
-                      settings.replaySeconds() == secs, [this, secs]
+                      curReplaySec == secs, [this, secs]
         {
             AppSettings::get().setReplaySeconds (secs);
             applyReplaySettings();
         });
+    menu.addItem (customReplaySec ? ("Custom (" + juce::String (curReplaySec) + " s)...") : juce::String ("Custom duration..."),
+                  true, customReplaySec, [this]
+    {
+        const int cur = AppSettings::get().replaySeconds();
+        juce::Component::SafePointer<MainComponent> safe (this);
+        showCustomValuePopup (&recordMenuButton, recordMenuButton.getScreenBounds(),
+                              "Replay buffer (seconds)", juce::String (cur > 0 ? cur : 60), "0 .. 600 s",
+                              [safe] (const juce::String& txt)
+                              {
+                                  if (safe == nullptr) return;
+                                  const int sec = txt.equalsIgnoreCase ("off") ? 0 : juce::jlimit (0, 600, txt.getIntValue());
+                                  AppSettings::get().setReplaySeconds (sec);
+                                  safe->applyReplaySettings();
+                              },
+                              [safe]
+                              {
+                                  if (safe == nullptr) return;
+                                  AppSettings::get().setReplaySeconds (60);
+                                  safe->applyReplaySettings();
+                              });
+    });
 
     juce::PopupMenu source;
     for (int b : engine.getBusDisplayOrder())
@@ -3035,6 +3061,13 @@ juce::String MainComponent::captureMixText (const juce::Array<int>& fullStrips)
         x->setAttribute ("colour", strip.colour);
         x->setAttribute ("icon", strip.icon);
     }
+    for (auto* x : xml->getChildWithTagNameIterator ("Bus"))
+    {
+        const auto& bus = engine.getBus (x->getIntAttribute ("index"));
+        x->setAttribute ("customName", bus.customName);
+        x->setAttribute ("colour", bus.colour);
+        x->setAttribute ("icon", bus.icon);
+    }
     auto text = xml->toString (juce::XmlElement::TextFormat().singleLine().withoutHeader());
     if (! fullStrips.isEmpty())
     {
@@ -3109,7 +3142,15 @@ void MainComponent::undoMix (bool redo)
         strip.colour = x->getIntAttribute ("colour", strip.colour);
         strip.icon = juce::jlimit (0, StripIcons::count - 1, x->getIntAttribute ("icon", strip.icon));
     }
+    for (auto* x : xml->getChildWithTagNameIterator ("Bus"))
+    {
+        auto& bus = engine.getBus (juce::jlimit (0, kNumBuses - 1, x->getIntAttribute ("index")));
+        bus.customName = x->getStringAttribute ("customName", bus.customName);
+        bus.colour = x->getIntAttribute ("colour", bus.colour);
+        bus.icon = juce::jlimit (0, StripIcons::count - 1, x->getIntAttribute ("icon", bus.icon));
+    }
     for (auto& s : console->strips) if (s->isVisible()) s->refreshFromStrip();
+    for (auto& b : console->buses)  if (b->isVisible()) b->refreshFromBus();
     history.settle (captureMixText());
     showNote (redo ? "Redo" : "Undo");
 }

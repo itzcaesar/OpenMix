@@ -1,5 +1,6 @@
 #include "ui/OpenMixLookAndFeel.h"
 #include "ui/Theme.h"
+#include "ui/Widgets.h"
 
 OpenMixLookAndFeel::OpenMixLookAndFeel()
 {
@@ -770,20 +771,25 @@ void OpenMixLookAndFeel::drawPopupMenuItem (juce::Graphics& g, const juce::Recta
                   : (textColour != nullptr ? *textColour : t.text).withMultipliedAlpha (isActive ? 1.0f : 0.45f);
 
     auto r = area.reduced (10, 0);
-    auto iconArea = r.removeFromLeft (18).toFloat();
-    if (icon != nullptr)
-    {
-        icon->drawWithin (g, iconArea, juce::RectanglePlacement::centred | juce::RectanglePlacement::onlyReduceInSize, 1.0f);
-    }
-    else if (isTicked)
+    auto tickArea = r.removeFromLeft (18).toFloat();
+    if (isTicked)
     {
         juce::Path tick;
-        const float cx = iconArea.getCentreX(), cy = iconArea.getCentreY();
+        const float cx = tickArea.getCentreX(), cy = tickArea.getCentreY();
         tick.startNewSubPath (cx - 4.0f, cy);
         tick.lineTo (cx - 1.0f, cy + 3.0f);
         tick.lineTo (cx + 4.5f, cy - 3.5f);
         g.setColour (isHighlighted && isActive ? t.onAccent : t.accent);
         g.strokePath (tick, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+
+    if (icon != nullptr)
+    {
+        auto swatchArea = (isTicked ? r.removeFromLeft (20).toFloat() : tickArea);
+        if (isTicked)
+            r.removeFromLeft (2);
+        icon->drawWithin (g, swatchArea.withSizeKeepingCentre (15.0f, 15.0f),
+                          juce::RectanglePlacement::centred, isActive ? 1.0f : 0.45f);
     }
 
     if (hasSubMenu)
@@ -822,7 +828,7 @@ void OpenMixLookAndFeel::getIdealPopupMenuItemSize (const juce::String& text, bo
 
     const auto font = getPopupMenuFont();
     idealHeight = standardMenuItemHeight > 0 ? juce::jmax (24, standardMenuItemHeight) : 26;
-    idealWidth = juce::GlyphArrangement::getStringWidthInt (font, text) + 52;
+    idealWidth = juce::GlyphArrangement::getStringWidthInt (font, text) + 68;
 }
 
 //==============================================================================
@@ -959,11 +965,49 @@ void OpenMixLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int 
 
 juce::Label* OpenMixLookAndFeel::createSliderTextBox (juce::Slider& slider)
 {
-    auto* label = LookAndFeel_V4::createSliderTextBox (slider);
+    class SliderValueLabel final : public juce::Label
+    {
+    public:
+        explicit SliderValueLabel (juce::Slider& owner) : ownerSlider (owner) {}
+
+        void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override {}
+
+        std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override
+        {
+            return createIgnoredAccessibilityHandler (*this);
+        }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (e.mods.isPopupMenu())
+            {
+                if (! ownerSlider.isEnabled())
+                    return;
+                if (auto* db = dynamic_cast<DbSlider*> (&ownerSlider))
+                    db->showCustomValueEditor();
+                else if (isEditableOnSingleClick() || isEditableOnDoubleClick())
+                    showEditor();
+                return;
+            }
+            juce::Label::mouseDown (e);
+        }
+
+    private:
+        juce::Slider& ownerSlider;
+    };
+
+    auto* label = new SliderValueLabel (slider);
+    label->setJustificationType (juce::Justification::centred);
+    label->setKeyboardType (juce::TextInputTarget::decimalKeyboard);
     label->setFont (Theme::mono (12.0f));
-    label->setColour (juce::Label::textColourId, Theme::p().text);
+    label->setColour (juce::Label::textColourId, slider.findColour (juce::Slider::textBoxTextColourId).isTransparent()
+                                                     ? Theme::p().text : Theme::p().text);
     label->setColour (juce::Label::backgroundColourId, juce::Colours::transparentBlack);
     label->setColour (juce::Label::outlineColourId, juce::Colours::transparentBlack);
+    label->setColour (juce::TextEditor::textColourId, Theme::p().text);
+    label->setColour (juce::TextEditor::backgroundColourId, Theme::p().selBg);
+    label->setColour (juce::TextEditor::outlineColourId, Theme::p().focus);
+    label->setColour (juce::TextEditor::highlightColourId, Theme::p().text.withAlpha (0.25f));
     return label;
 }
 

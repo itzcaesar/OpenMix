@@ -52,10 +52,13 @@ StripView::StripView (MixerEngine& e, int i)
     sourceButton.onClick = [this] { showSourceMenu(); };
     addAndMakeVisible (sourceButton);
 
-    // Input gain, -24..+24 dB. Double-click or Home resets to 0 dB.
+    // Input gain, -24..+24 dB. Double-click or Home resets to 0 dB; right-click sets a custom value.
     setupKnob (gainKnob, -24.0, 24.0, 0.0, 0.0);
     gainKnob.getProperties().set ("bipolar", true);
-    gainKnob.setTooltip ("Input gain. Drag, scroll or use the arrow keys. Double-click or Home for 0 dB.");
+    gainKnob.customRangeHint = "-24 .. +24 dB";
+    gainKnob.textFromValueFunction = [] (double v) { return dbText (v) + " dB"; };
+    gainKnob.valueFromTextFunction = [] (const juce::String& s) { return s.trim().trimCharactersAtStart ("+ ").getDoubleValue(); };
+    gainKnob.setTooltip ("Input gain. Drag, scroll, right-click to type a value, or double-click / Home for 0 dB.");
     gainKnob.onValueChange = [this]
     {
         const float before = strip.gainDb.load();
@@ -71,7 +74,16 @@ StripView::StripView (MixerEngine& e, int i)
     // High-pass: all the way left is off. Low-pass: all the way right is off.
     setupKnob (hpfKnob, 20.0, 1000.0, 120.0, 20.0);
     hpfKnob.keyStep = 10.0; hpfKnob.pageStep = 100.0;
-    hpfKnob.setTooltip ("High-pass filter: cuts rumble below this frequency. All the way left is off. Double-click for off.");
+    hpfKnob.customRangeHint = "20 .. 1000 Hz (off)";
+    hpfKnob.textFromValueFunction = [] (double v) { return v <= 20.5 ? juce::String ("off") : hzText (v) + " Hz"; };
+    hpfKnob.valueFromTextFunction = [] (const juce::String& s)
+    {
+        const auto t = s.trim();
+        if (t.equalsIgnoreCase ("off")) return 20.0;
+        const double v = t.getDoubleValue();
+        return t.containsIgnoreCase ("k") ? v * 1000.0 : v;
+    };
+    hpfKnob.setTooltip ("High-pass filter: cuts rumble below this frequency. Right-click to type a value, double-click for off.");
     hpfKnob.onValueChange = [this]
     {
         const double v = hpfKnob.getValue();
@@ -85,7 +97,16 @@ StripView::StripView (MixerEngine& e, int i)
 
     setupKnob (lpfKnob, 1000.0, 20000.0, 6000.0, 20000.0);
     lpfKnob.keyStep = 500.0; lpfKnob.pageStep = 2000.0;
-    lpfKnob.setTooltip ("Low-pass filter: cuts hiss above this frequency. All the way right is off. Double-click for off.");
+    lpfKnob.customRangeHint = "1k .. 20k Hz (off)";
+    lpfKnob.textFromValueFunction = [] (double v) { return v >= 19990.0 ? juce::String ("off") : hzText (v) + " Hz"; };
+    lpfKnob.valueFromTextFunction = [] (const juce::String& s)
+    {
+        const auto t = s.trim();
+        if (t.equalsIgnoreCase ("off")) return 20000.0;
+        const double v = t.getDoubleValue();
+        return (t.containsIgnoreCase ("k") || (v > 0.0 && v < 100.0)) ? v * 1000.0 : v;
+    };
+    lpfKnob.setTooltip ("Low-pass filter: cuts hiss above this frequency. Right-click to type a value, double-click for off.");
     lpfKnob.onValueChange = [this]
     {
         const double v = lpfKnob.getValue();
@@ -142,6 +163,7 @@ StripView::StripView (MixerEngine& e, int i)
         key.setButtonText (processorShortName (proc));
         makeLamp (key, "key");
         key.onClick = [this, k] { openProcessorPanel (k); };
+        key.onSecondary = [this, k] { openProcessorPanel (k); };
         key.onSpace = [this, proc]
         {
             auto& flag = processorOn (strip.fx, proc);
@@ -170,11 +192,17 @@ StripView::StripView (MixerEngine& e, int i)
 
         auto& knob = sendKnobs[(size_t) b];
         setupKnob (knob, -60.0, 12.0, -12.0, 0.0);
+        knob.customRangeHint = "-60 .. +12 dB";
+        knob.textFromValueFunction = [] (double v) { return dbText (v) + " dB"; };
+        knob.valueFromTextFunction = [] (const juce::String& s)
+        {
+            return s.trim().startsWithIgnoreCase ("-inf") ? -60.0 : s.trim().trimCharactersAtStart ("+ ").getDoubleValue();
+        };
         knob.onValueChange = [this, b]
         {
             const double v = sendKnobs[(size_t) b].getValue();
             strip.sendDb[b].store ((float) v);
-            sendKnobs[(size_t) b].setTooltip ("Send level " + dbText (v) + " dB. Double-click or Home for 0 dB.");
+            sendKnobs[(size_t) b].setTooltip ("Send level " + dbText (v) + " dB. Right-click to type a value, double-click for 0 dB.");
             forOtherSelected ([b, v] (StripView& o) { o.sendKnobs[(size_t) b].setValue (v, juce::sendNotificationSync); });
         };
         addChildComponent (knob);
@@ -183,6 +211,7 @@ StripView::StripView (MixerEngine& e, int i)
     makeLamp (padButton, "key");
     padButton.setTooltip ("Voice pad: tone and echo, pan, colour, space and 3D 7.1 binaural on one XY pad.");
     padButton.onClick = [this] { openVoicePad(); };
+    padButton.onSecondary = [this] { openVoicePad(); };
     addAndMakeVisible (padButton);
 
     makeLamp (muteButton, "mutekey");
@@ -234,9 +263,13 @@ StripView::StripView (MixerEngine& e, int i)
                                                             : "Input " + juce::String (index + 1);
         strip.name = text == defName ? juce::String() : text;
         refreshFromStrip();
+        Session::save (engine);
     };
+    tape.onContextMenu = [this] { showStripMenu(); };
     addAndMakeVisible (tape);
-    tape.addMouseListener (this, true);   // clicking the name plate selects the strip
+    tape.addMouseListener (this, true);   // clicking the name plate selects the strip; dragging it sideways moves the strip
+    if (index < kNumUserStrips)
+        tape.setTooltip ("Drag sideways to move the strip. Double-click to rename.");
 
     refreshFromStrip();
 }
@@ -269,10 +302,13 @@ void StripView::select (const juce::ModifierKeys& mods)
 {
     if (mods.isShiftDown() && selectAnchor >= 0)
     {
-        const int lo = juce::jmin (selectAnchor, index), hi = juce::jmax (selectAnchor, index);
+        // By position on the desk, since strips can be reordered.
+        auto* anchor = allStrips[(size_t) selectAnchor];
+        const int ax = anchor != nullptr ? anchor->getX() : getX();
+        const int lo = juce::jmin (ax, getX()), hi = juce::jmax (ax, getX());
         for (auto* v : allStrips)
             if (v != nullptr)
-                v->setSelected (v->isVisible() && v->index >= lo && v->index <= hi);
+                v->setSelected (v->isVisible() && v->getX() >= lo && v->getX() <= hi);
         return;
     }
     selectAnchor = index;
@@ -315,24 +351,28 @@ void StripView::forLinked (const std::function<void (StripView&)>& fn)
 
 void StripView::showSyncDelayDialog()
 {
-    auto* w = new juce::AlertWindow ("Sync delay for " + displayName(),
-                                     "Delays this strip so it lines up with video, for example a camera that "
-                                     "runs behind the mic. 0 to " + juce::String ((int) ChannelStrip::maxSyncDelayMs) + " ms.",
-                                     juce::MessageBoxIconType::NoIcon, this);
-    w->addTextEditor ("ms", juce::String (juce::roundToInt (strip.syncDelayMs.load())), "Milliseconds");
-    w->getTextEditor ("ms")->setInputRestrictions (4, "0123456789");
-    w->addButton ("Set", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-
+    const auto anchorRect = ! latencyArea.isEmpty() ? localAreaToGlobal (latencyArea) : menuButton.getScreenBounds();
     juce::Component::SafePointer<StripView> safe (this);
-    w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w] (int result)
-    {
-        if (safe == nullptr || result != 1)
-            return;
-        const float ms = juce::jlimit (0.0f, ChannelStrip::maxSyncDelayMs, w->getTextEditorContents ("ms").getFloatValue());
-        safe->strip.syncDelayMs.store (ms);
-        Session::save (safe->engine);
-    }), true);
+    showCustomValuePopup (
+        this, anchorRect,
+        displayName() + " sync delay",
+        juce::String (strip.syncDelayMs.load(), 1) + " ms",
+        "0 .. " + juce::String ((int) ChannelStrip::maxSyncDelayMs) + " ms",
+        [safe] (const juce::String& txt)
+        {
+            if (safe == nullptr)
+                return;
+            const float ms = juce::jlimit (0.0f, ChannelStrip::maxSyncDelayMs, txt.trim().getFloatValue());
+            safe->strip.syncDelayMs.store (ms);
+            Session::save (safe->engine);
+        },
+        [safe]
+        {
+            if (safe == nullptr)
+                return;
+            safe->strip.syncDelayMs.store (0.0f);
+            Session::save (safe->engine);
+        });
 }
 
 int StripView::sectionAt (juce::Point<int> p) const
@@ -427,6 +467,23 @@ void StripView::mouseExit (const juce::MouseEvent&)
 
 void StripView::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.eventComponent == this && e.mods.isPopupMenu())
+    {
+        if (! isSectionCollapsed (SecTrim))
+        {
+            if (gainLabel.contains (e.getPosition())) { gainKnob.showCustomValueEditor(); return; }
+            if (hpfLabel.contains  (e.getPosition())) { hpfKnob.showCustomValueEditor();  return; }
+            if (lpfLabel.contains  (e.getPosition())) { lpfKnob.showCustomValueEditor();  return; }
+        }
+        if (latencyArea.contains (e.getPosition()))
+        {
+            showSyncDelayDialog();
+            return;
+        }
+        showStripMenu();
+        return;
+    }
+
     if (e.eventComponent == this && latencyArea.contains (e.getPosition()))
     {
         showLatencyBreakdown();
@@ -452,12 +509,45 @@ void StripView::mouseDown (const juce::MouseEvent& e)
             return;
         }
     paintKind = -1;
-    if (e.eventComponent == this || e.eventComponent == &tape || tape.isParentOf (e.eventComponent))
+    if (! e.mods.isPopupMenu() && (e.eventComponent == this || e.eventComponent == &tape || tape.isParentOf (e.eventComponent)))
         select (e.mods);
+}
+
+void StripView::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (e.eventComponent == this && ! e.mods.isPopupMenu() && ! isSectionCollapsed (SecTrim))
+    {
+        if (gainLabel.contains (e.getPosition())) { gainKnob.showCustomValueEditor(); return; }
+        if (hpfLabel.contains  (e.getPosition())) { hpfKnob.showCustomValueEditor();  return; }
+        if (lpfLabel.contains  (e.getPosition())) { lpfKnob.showCustomValueEditor();  return; }
+    }
 }
 
 void StripView::mouseDrag (const juce::MouseEvent& e)
 {
+    // Dragging the name plate sideways moves this strip; it takes the place of the strip under the cursor.
+    const bool onTape = e.eventComponent == &tape || tape.isParentOf (e.eventComponent);
+    if (! reordering && paintKind < 0 && onTape && index < kNumUserStrips && e.mods.isLeftButtonDown()
+        && std::abs (e.getDistanceFromDragStartX()) > 6)
+    {
+        reordering = true;
+        tape.setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+    }
+    if (reordering)
+    {
+        const int x = e.getScreenX();
+        for (int s = 0; s < kNumUserStrips; ++s)
+            if (auto* v = allStrips[(size_t) s]; v != nullptr && v != this && v->isVisible()
+                                                  && v->getScreenBounds().getHorizontalRange().contains (x))
+            {
+                engine.moveStrip (index, s);
+                if (auto* p = getParentComponent())
+                    p->resized();
+                break;
+            }
+        return;
+    }
+
     if (paintKind < 0)
         return;
     const auto at = e.getScreenPosition();
@@ -484,6 +574,12 @@ void StripView::mouseDrag (const juce::MouseEvent& e)
 
 void StripView::mouseUp (const juce::MouseEvent&)
 {
+    if (reordering)
+    {
+        reordering = false;
+        tape.setMouseCursor (juce::MouseCursor::NormalCursor);
+        Session::save (engine);
+    }
     // Released back on the first key: its own click toggled it again, so set it back.
     if (paintKind >= 0 && painting && paintKey (paintKind).getToggleState() != paintValue)
         paintKey (paintKind).setToggleState (paintValue, juce::sendNotification);
@@ -779,6 +875,7 @@ void StripView::showLatencyBreakdown()
                           + ", buffer " + ms (dev->getCurrentBufferSizeSamples()), false);
 
     menu.addSeparator();
+    menu.addItem ("Set sync delay...", [this] { showSyncDelayDialog(); });
     menu.addItem (-1, strip.directMonitor.load() ? "Direct monitoring is on: the monitor bus skips the strip delay"
                                                  : "Direct monitoring (strip menu) lets the monitor bus skip the strip delay", false);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this)
@@ -788,25 +885,65 @@ void StripView::showLatencyBreakdown()
 void StripView::showStripMenu()
 {
     juce::PopupMenu menu;
-    menu.addItem ("Rename", [this] { tape.keyPressed (juce::KeyPress (juce::KeyPress::F2Key)); });
+    menu.addItem ("Rename", [this] { tape.showInlineEditor(); });
 
     juce::PopupMenu colours;
     for (int c = 0; c < Theme::numTapeColours; ++c)
-        colours.addItem (Theme::tapeColours[c].name, true, strip.colour == c, [this, c]
+    {
+        juce::PopupMenu::Item item (Theme::tapeColours[c].name);
+        item.isTicked = (strip.colour == c);
+        item.image = makeColourSwatchDrawable (Theme::tapeColour (c));
+        item.action = [this, c]
         {
             strip.colour = c;
             refreshFromStrip();
-        });
+            forOtherSelected ([c] (StripView& o) { o.strip.colour = c; o.refreshFromStrip(); });
+            Session::save (engine);
+        };
+        colours.addItem (std::move (item));
+    }
+    colours.addSeparator();
+    {
+        const bool isCustom = Theme::isCustomTapeColour (strip.colour);
+        juce::PopupMenu::Item customItem (isCustom
+                                              ? ("Custom (#" + Theme::tapeColour (strip.colour).toDisplayString (false).toUpperCase() + ")...")
+                                              : juce::String ("Custom colour..."));
+        customItem.isTicked = isCustom;
+        if (isCustom)
+            customItem.image = makeColourSwatchDrawable (Theme::tapeColour (strip.colour));
+        customItem.action = [this]
+        {
+            juce::Component::SafePointer<StripView> safe (this);
+            showColourPickerPopup (tape, Theme::tapeColour (strip.colour), [safe] (juce::Colour picked)
+            {
+                if (safe == nullptr)
+                    return;
+                const int packed = Theme::packCustomTapeColour (picked);
+                safe->strip.colour = packed;
+                safe->refreshFromStrip();
+                safe->forOtherSelected ([packed] (StripView& o) { o.strip.colour = packed; o.refreshFromStrip(); });
+                Session::save (safe->engine);
+            });
+        };
+        colours.addItem (std::move (customItem));
+    }
     menu.addSubMenu ("Colour", colours);
 
     juce::PopupMenu icons;
     for (int i = 0; i < StripIcons::count; ++i)
-        icons.addItem (StripIcons::name (i), true, strip.icon == i, [this, i]
+    {
+        juce::PopupMenu::Item item (StripIcons::name (i));
+        item.isTicked = (strip.icon == i);
+        item.image = StripIcons::makeDrawable (i);
+        item.action = [this, i]
         {
             strip.icon = i;
             refreshFromStrip();
+            forOtherSelected ([i] (StripView& o) { o.strip.icon = i; o.refreshFromStrip(); });
             Session::save (engine);
-        });
+        };
+        icons.addItem (std::move (item));
+    }
     menu.addSubMenu ("Icon", icons);
 
     menu.addSeparator();

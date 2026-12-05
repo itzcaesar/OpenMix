@@ -592,18 +592,21 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
 
     static constexpr int kFadeChoicesMs[] { 0, 250, 500, 1000, 2000, 5000 };
     const char* const kFadeLabels[] { "Instant (0 s)", "0.25 s", "0.5 s", "1.0 s", "2.0 s", "5.0 s" };
-    int fadeSel = 1;
     for (int i = 0; i < 6; ++i)
-    {
         sceneFadeBox.addItem (kFadeLabels[i], i + 1);
-        if (s.sceneFadeMs() == kFadeChoicesMs[i])
-            fadeSel = i + 1;
-    }
-    sceneFadeBox.setSelectedId (fadeSel, juce::dontSendNotification);
+    sceneFadeBox.addItem ("Custom...", 7);
     sceneFadeBox.setTitle ("Scene crossfade time");
+    sceneFadeBox.setTooltip ("Smooth crossfade time when switching scenes. Right-click or choose Custom for any duration.");
     makeClickable (sceneFadeBox);
+    sceneFadeBox.addMouseListener (this, true);
     sceneFadeBox.onChange = [this]
     {
+        if (sceneFadeBox.getSelectedId() == 7)
+        {
+            syncCustomComboValues();
+            showCustomSceneFadePopup();
+            return;
+        }
         const int idx = sceneFadeBox.getSelectedId() - 1;
         if (juce::isPositiveAndBelow (idx, 6))
             AppSettings::get().setSceneFadeMs (kFadeChoicesMs[idx]);
@@ -638,18 +641,21 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
     };
 
     static constexpr float kDimDbChoices[] { -10.0f, -15.0f, -20.0f, -30.0f, -40.0f };
-    int dimSel = 3;
     for (int i = 0; i < 5; ++i)
-    {
         monitorDimBox.addItem (juce::String ((int) kDimDbChoices[i]) + " dB", i + 1);
-        if (std::abs (engine.monitorDimDb.load() - kDimDbChoices[i]) < 0.5f)
-            dimSel = i + 1;
-    }
-    monitorDimBox.setSelectedId (dimSel, juce::dontSendNotification);
+    monitorDimBox.addItem ("Custom...", 6);
     monitorDimBox.setTitle ("Monitor dim attenuation");
+    monitorDimBox.setTooltip ("Attenuation applied when Monitor Dim is active. Right-click or choose Custom for any dB level.");
     makeClickable (monitorDimBox);
+    monitorDimBox.addMouseListener (this, true);
     monitorDimBox.onChange = [this]
     {
+        if (monitorDimBox.getSelectedId() == 6)
+        {
+            syncCustomComboValues();
+            showCustomMonitorDimPopup();
+            return;
+        }
         const int idx = monitorDimBox.getSelectedId() - 1;
         if (juce::isPositiveAndBelow (idx, 5))
         {
@@ -798,18 +804,21 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
 
     static constexpr int kReplayChoicesSec[] { 0, 15, 30, 60, 120, 300 };
     const char* const kReplayLabels[] { "Off", "Last 15 seconds", "Last 30 seconds", "Last 60 seconds", "Last 2 minutes", "Last 5 minutes" };
-    int replaySel = 1;
     for (int i = 0; i < 6; ++i)
-    {
         replaySecondsBox.addItem (kReplayLabels[i], i + 1);
-        if (s.replaySeconds() == kReplayChoicesSec[i])
-            replaySel = i + 1;
-    }
-    replaySecondsBox.setSelectedId (replaySel, juce::dontSendNotification);
+    replaySecondsBox.addItem ("Custom...", 7);
     replaySecondsBox.setTitle ("Instant replay duration");
+    replaySecondsBox.setTooltip ("Rolling replay buffer length. Right-click or choose Custom to set any duration in seconds.");
     makeClickable (replaySecondsBox);
+    replaySecondsBox.addMouseListener (this, true);
     replaySecondsBox.onChange = [this]
     {
+        if (replaySecondsBox.getSelectedId() == 7)
+        {
+            syncCustomComboValues();
+            showCustomReplaySecondsPopup();
+            return;
+        }
         const int idx = replaySecondsBox.getSelectedId() - 1;
         if (juce::isPositiveAndBelow (idx, 6))
         {
@@ -818,6 +827,7 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
         }
     };
     content.addChildComponent (replaySecondsBox);
+    syncCustomComboValues();
 
     replayBusBox.setTitle ("Replay source bus");
     makeClickable (replayBusBox);
@@ -1129,6 +1139,9 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
 
 SettingsPanel::~SettingsPanel()
 {
+    sceneFadeBox.removeMouseListener (this);
+    monitorDimBox.removeMouseListener (this);
+    replaySecondsBox.removeMouseListener (this);
     engine.getScanner().removeChangeListener (this);
     engine.getDeviceManager().removeChangeListener (this);
 }
@@ -1261,6 +1274,135 @@ void SettingsPanel::refreshReplayBuses()
         replayBusBox.addItem (engine.getBusName (b) + (active ? "" : " (inactive)"), b + 1);
     }
     replayBusBox.setSelectedId (saved + 1, juce::dontSendNotification);
+}
+
+void SettingsPanel::syncCustomComboValues()
+{
+    {
+        static constexpr int kFadeChoicesMs[] { 0, 250, 500, 1000, 2000, 5000 };
+        const int ms = AppSettings::get().sceneFadeMs();
+        int sel = -1;
+        for (int i = 0; i < 6; ++i)
+            if (ms == kFadeChoicesMs[i])
+                sel = i + 1;
+        if (sel > 0)
+            sceneFadeBox.setSelectedId (sel, juce::dontSendNotification);
+        else
+            sceneFadeBox.setText (juce::String (ms / 1000.0, 2) + " s", juce::dontSendNotification);
+    }
+    {
+        static constexpr float kDimDbChoices[] { -10.0f, -15.0f, -20.0f, -30.0f, -40.0f };
+        const float dim = engine.monitorDimDb.load();
+        int sel = -1;
+        for (int i = 0; i < 5; ++i)
+            if (std::abs (dim - kDimDbChoices[i]) < 0.05f)
+                sel = i + 1;
+        if (sel > 0)
+            monitorDimBox.setSelectedId (sel, juce::dontSendNotification);
+        else
+            monitorDimBox.setText (juce::String (dim, 1) + " dB", juce::dontSendNotification);
+    }
+    {
+        static constexpr int kReplayChoicesSec[] { 0, 15, 30, 60, 120, 300 };
+        const int sec = AppSettings::get().replaySeconds();
+        int sel = -1;
+        for (int i = 0; i < 6; ++i)
+            if (sec == kReplayChoicesSec[i])
+                sel = i + 1;
+        if (sel > 0)
+            replaySecondsBox.setSelectedId (sel, juce::dontSendNotification);
+        else
+            replaySecondsBox.setText ("Last " + juce::String (sec) + " seconds", juce::dontSendNotification);
+    }
+}
+
+void SettingsPanel::showCustomSceneFadePopup()
+{
+    juce::Component::SafePointer<SettingsPanel> safe (this);
+    showCustomValuePopup (
+        &sceneFadeBox, sceneFadeBox.getScreenBounds(),
+        "Scene crossfade time",
+        juce::String (AppSettings::get().sceneFadeMs() / 1000.0, 2) + " s",
+        "0.0 .. 30.0 s",
+        [safe] (const juce::String& txt)
+        {
+            if (safe == nullptr) return;
+            const auto t = txt.trim();
+            const double v = (t.equalsIgnoreCase ("instant") || t.equalsIgnoreCase ("off")) ? 0.0 : t.getDoubleValue();
+            const int ms = t.containsIgnoreCase ("ms") ? juce::roundToInt (v) : juce::roundToInt (v * 1000.0);
+            AppSettings::get().setSceneFadeMs (juce::jlimit (0, 30000, ms));
+            safe->syncCustomComboValues();
+        },
+        [safe]
+        {
+            if (safe == nullptr) return;
+            AppSettings::get().setSceneFadeMs (0);
+            safe->syncCustomComboValues();
+        });
+}
+
+void SettingsPanel::showCustomMonitorDimPopup()
+{
+    juce::Component::SafePointer<SettingsPanel> safe (this);
+    showCustomValuePopup (
+        &monitorDimBox, monitorDimBox.getScreenBounds(),
+        "Monitor dim attenuation",
+        juce::String (engine.monitorDimDb.load(), 1) + " dB",
+        "-60 .. -3 dB",
+        [safe] (const juce::String& txt)
+        {
+            if (safe == nullptr) return;
+            float db = txt.trim().getFloatValue();
+            if (db > 0.0f) db = -db;
+            safe->engine.monitorDimDb.store (juce::jlimit (-60.0f, -3.0f, db));
+            Session::save (safe->engine);
+            safe->syncCustomComboValues();
+        },
+        [safe]
+        {
+            if (safe == nullptr) return;
+            safe->engine.monitorDimDb.store (-20.0f);
+            Session::save (safe->engine);
+            safe->syncCustomComboValues();
+        });
+}
+
+void SettingsPanel::showCustomReplaySecondsPopup()
+{
+    juce::Component::SafePointer<SettingsPanel> safe (this);
+    showCustomValuePopup (
+        &replaySecondsBox, replaySecondsBox.getScreenBounds(),
+        "Instant replay duration",
+        juce::String (AppSettings::get().replaySeconds()) + " s",
+        "0 .. 600 s",
+        [safe] (const juce::String& txt)
+        {
+            if (safe == nullptr) return;
+            const auto t = txt.trim();
+            const int sec = t.equalsIgnoreCase ("off") ? 0 : juce::jlimit (0, 600, t.getIntValue());
+            AppSettings::get().setReplaySeconds (sec);
+            safe->syncCustomComboValues();
+            if (safe->cb.recordingChanged) safe->cb.recordingChanged();
+        },
+        [safe]
+        {
+            if (safe == nullptr) return;
+            AppSettings::get().setReplaySeconds (60);
+            safe->syncCustomComboValues();
+            if (safe->cb.recordingChanged) safe->cb.recordingChanged();
+        });
+}
+
+void SettingsPanel::mouseDown (const juce::MouseEvent& e)
+{
+    if (! e.mods.isPopupMenu())
+        return;
+    if (e.eventComponent == &sceneFadeBox || sceneFadeBox.isParentOf (e.eventComponent))
+        showCustomSceneFadePopup();
+    else if (e.eventComponent == &monitorDimBox || monitorDimBox.isParentOf (e.eventComponent))
+        showCustomMonitorDimPopup();
+    else if (e.eventComponent == &replaySecondsBox || replaySecondsBox.isParentOf (e.eventComponent))
+        showCustomReplaySecondsPopup();
 }
 
 void SettingsPanel::updateAudioSummary()

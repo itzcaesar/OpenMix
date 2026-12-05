@@ -1,4 +1,5 @@
 #include "app/RemoteCommands.h"
+#include "ui/Theme.h"
 
 bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
                          const RemoteCallbacks& cb)
@@ -234,6 +235,8 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters)
         o->setProperty ("index", s + 1);
         o->setProperty ("name", engine.getStripName (s));
         o->setProperty ("colour", strip.colour);
+        o->setProperty ("colourHex", Theme::tapeColour (strip.colour).toDisplayString (false));
+        o->setProperty ("icon", strip.icon);
         o->setProperty ("faderDb", (double) strip.faderDb.load());
         o->setProperty ("gainDb", (double) strip.gainDb.load());
         o->setProperty ("mute", strip.mute.load());
@@ -286,6 +289,9 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters)
         juce::DynamicObject::Ptr o = new juce::DynamicObject();
         o->setProperty ("name", juce::String (kBusNames[b]));
         o->setProperty ("displayName", engine.getBusName (b));
+        o->setProperty ("colour", bus.colour);
+        o->setProperty ("colourHex", Theme::busBarColour (b, bus.colour).toDisplayString (false));
+        o->setProperty ("icon", bus.icon);
         o->setProperty ("isVirtual", engine.isVirtualBus (b));
         o->setProperty ("faderDb", (double) bus.faderDb.load());
         o->setProperty ("mute", bus.mute.load());

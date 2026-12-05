@@ -97,24 +97,57 @@ namespace Theme
     inline bool isCompact()                  { return compactStorage(); }
     inline void setCompact (bool compact)    { compactStorage() = compact; }
 
-    // Name-plate colours a user can pick per channel (identification, see DESIGN.md). The
-    // plate is a solid bar; textOn() picks black or white text for contrast on each one.
+    // Name-plate colours a user can pick per channel or output bus (identification, see DESIGN.md).
+    // The plate is a solid bar; textOn() picks black or white text for >= 4.5:1 contrast on each one.
+    // Indices 0..8 preserve original session ordering; custom RGB colours pack as opaque 0xffRRGGBB (< -1).
     struct TapeColour { const char* name; juce::uint32 argb; };
     inline const TapeColour tapeColours[] {
-        { "Grey",   0xff55555d },
-        { "Teal",   0xff13808a },
-        { "Blue",   0xff2846c8 },
-        { "Purple", 0xff6a2ab8 },
-        { "Pink",   0xffc0287f },
-        { "Olive",  0xff7a7a1a },
-        { "Orange", 0xffb0561a },
-        { "Red",    0xffc42a2a },
-        { "Green",  0xff267f3c },
+        { "Grey",     0xff55555d },
+        { "Teal",     0xff13808a },
+        { "Blue",     0xff2846c8 },
+        { "Purple",   0xff6a2ab8 },
+        { "Pink",     0xffc0287f },
+        { "Olive",    0xff7a7a1a },
+        { "Orange",   0xffb0561a },
+        { "Red",      0xffc42a2a },
+        { "Green",    0xff267f3c },
+        { "Charcoal", 0xff2b2b33 },
+        { "Slate",    0xff3b506b },
+        { "Navy",     0xff1e3a8a },
+        { "Cyan",     0xff0e9fb8 },
+        { "Sky",      0xff4ab3f4 },
+        { "Indigo",   0xff4338ca },
+        { "Violet",   0xff8b2fc9 },
+        { "Lavender", 0xffb494f6 },
+        { "Magenta",  0xffa81c83 },
+        { "Rose",     0xfff46890 },
+        { "Crimson",  0xff8f1d2c },
+        { "Coral",    0xfff46d3b },
+        { "Amber",    0xffe8a317 },
+        { "Lime",     0xff6da817 },
+        { "Mint",     0xff1fb88a },
+        { "Brown",    0xff734626 },
+        { "Tape",     0xffe6dfcc },
     };
     constexpr int numTapeColours = (int) std::size (tapeColours);
 
+    inline bool isCustomTapeColour (int value) noexcept
+    {
+        return value < -1 && (((juce::uint32) value & 0xff000000u) == 0xff000000u);
+    }
+
+    inline int packCustomTapeColour (juce::Colour c) noexcept
+    {
+        juce::uint32 argb = c.withAlpha ((juce::uint8) 0xff).getARGB();
+        if (argb == 0xffffffffu)
+            argb = 0xfffffffeu;   // keep -1 reserved for "Default" on output buses
+        return (int) argb;
+    }
+
     inline juce::Colour tapeColour (int index)
     {
+        if (isCustomTapeColour (index))
+            return juce::Colour ((juce::uint32) index);
         return juce::Colour (tapeColours[juce::isPositiveAndBelow (index, numTapeColours) ? index : 0].argb);
     }
     inline juce::Colour nameBarColour (int index) { return tapeColour (index); }
@@ -135,15 +168,20 @@ namespace Theme
         return withWhite >= withBlack ? juce::Colours::white : juce::Colour (0xff141414);
     }
 
-    // Bus name bars: fixed saturated hues per slot, echoing the mockup
-    // (A1 dark gold, B1 red, B2 green). White text reads on all of them.
+    // Bus name bars: default saturated hues per slot, echoing the mockup
+    // (A1 dark gold, B1 red, B2 green). Users can override any bus with tapeColours or a custom colour.
     inline const juce::Colour busColours[] {
         juce::Colour (0xff7a6c12), juce::Colour (0xff8a6d1f), juce::Colour (0xff5f5610),
         juce::Colour (0xffc22e2e), juce::Colour (0xff1e7a4c), juce::Colour (0xff1e5f8a),
+        juce::Colour (0xff6f5c16), juce::Colour (0xff5c358a),
     };
     inline juce::Colour busColour (int index)
     {
         return busColours[(size_t) juce::jlimit (0, (int) std::size (busColours) - 1, index)];
+    }
+    inline juce::Colour busBarColour (int slotIndex, int colourChoice)
+    {
+        return colourChoice == -1 ? busColour (slotIndex) : tapeColour (colourChoice);
     }
 
     // Spacing scale and shapes
