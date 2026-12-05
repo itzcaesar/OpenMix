@@ -1112,6 +1112,15 @@ MainComponent::MainComponent()
     foldButton.setTooltip ("Fold every strip and bus down to its fader, meter, name and mute (Ctrl+Shift+F). Click again to unfold.");
     foldButton.onClick = [this] { setDeskFolded (! Theme::isDeskFolded()); };
     foldButton.setToggleState (Theme::isDeskFolded(), juce::dontSendNotification);
+
+    // Floating windows left open last time come back.
+    juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
+    {
+        if (safe == nullptr)
+            return;
+        if (AppSettings::get().floatingValue ("mini_open") == "1")   safe->setFloatingShown (FloatingMetersView::Kind::Mini, true);
+        if (AppSettings::get().floatingValue ("meters_open") == "1") safe->setFloatingShown (FloatingMetersView::Kind::BigMeters, true);
+    });
     addAndMakeVisible (foldButton);
     console->soundboard.onChanged = [this] { Session::save (engine); };
     console->soundboard.onOpenBrowser = [this] (int pad, int page) { showSoundboardBrowser (pad, page); };
@@ -2502,6 +2511,36 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 //==============================================================================
 // Creator tools
 
+void MainComponent::setFloatingShown (FloatingMetersView::Kind kind, bool show)
+{
+    auto& slot = kind == FloatingMetersView::Kind::Mini ? miniWindow : metersWindow;
+    if (! show)
+    {
+        if (slot != nullptr)
+            slot->closeButtonPressed();
+        return;
+    }
+    if (slot != nullptr)
+    {
+        slot->toFront (true);
+        return;
+    }
+    slot = std::make_unique<FloatingMetersWindow> (kind, engine, [this] (int b) -> std::shared_ptr<BusAnalysis>
+    {
+        return juce::isPositiveAndBelow (b, kNumBuses) ? console->buses[(size_t) b]->getAnalysis() : nullptr;
+    });
+    juce::Component::SafePointer<MainComponent> safe (this);
+    slot->onClosed = [safe, kind]
+    {
+        // Deleted after the close click has finished with the window.
+        juce::MessageManager::callAsync ([safe, kind]
+        {
+            if (safe != nullptr)
+                (kind == FloatingMetersView::Kind::Mini ? safe->miniWindow : safe->metersWindow).reset();
+        });
+    };
+}
+
 void MainComponent::setSpillGroup (int group)
 {
     console->spillGroup = juce::jlimit (0, ChannelStrip::numLinkGroups, group);
@@ -3515,6 +3554,11 @@ void MainComponent::showViewMenu()
     menu.addItem ("Dark theme", true, Theme::isDark(), [this] { toggleTheme(); });
     menu.addItem ("Fold the desk (Ctrl+Shift+F)", true, Theme::isDeskFolded(), [this] { setDeskFolded (! Theme::isDeskFolded()); });
     menu.addSeparator();
+    menu.addItem ("Mini window (mutes and meters, on top)", true, miniWindow != nullptr,
+                  [this] { setFloatingShown (FloatingMetersView::Kind::Mini, miniWindow == nullptr); });
+    menu.addItem ("Big meters window", true, metersWindow != nullptr,
+                  [this] { setFloatingShown (FloatingMetersView::Kind::BigMeters, metersWindow == nullptr); });
+    menu.addSeparator();
     {
         juce::PopupMenu secs;
         secs.addItem ("Expand all sections", [this]
@@ -3648,6 +3692,26 @@ void MainComponent::showSetupMenu()
     menu.addSubMenu ("Auto restart audio engine", autoRestart);
     menu.addSeparator();
     menu.addItem ("Load settings...", [this] { loadSettings(); });
+    {
+        // Session history: autosaved copies, newest first.
+        juce::PopupMenu history;
+        const auto now = juce::Time::getCurrentTime();
+        for (const auto& f : Session::getHistory (Session::getHistoryFolder()))
+        {
+            const auto when = Session::historyTime (f);
+            const int mins = (int) (now - when).inMinutes();
+            const juce::String ago = mins < 1 ? "just now" : mins < 60 ? juce::String (mins) + " min ago"
+                                   : mins < 48 * 60 ? juce::String (mins / 60) + " h ago" : juce::String (mins / (24 * 60)) + " days ago";
+            const auto label = when.formatted (when.toISO8601 (true).substring (0, 10) == now.toISO8601 (true).substring (0, 10)
+                                                   ? "Today %H:%M" : "%d %b %H:%M") + "  (" + ago + ")";
+            history.addItem (label, [this, f, label] { loadSessionFile (f, "the session from " + label); });
+        }
+        if (history.getNumItems() == 0)
+            history.addItem ("No saved copies yet (one every 5 minutes while you change things)", false, false, [] {});
+        history.addSeparator();
+        history.addItem ("Open the history folder", [] { Session::getHistoryFolder().createDirectory(); Session::getHistoryFolder().startAsProcess(); });
+        menu.addSubMenu ("Session history", history);
+    }
     menu.addItem ("Save settings...", [this] { saveSettings(); });
     juce::PopupMenu onStartup;
     const auto startup = settings.startupSessionFile();
@@ -3743,28 +3807,33 @@ void MainComponent::loadSettings()
         const auto file = fc.getResult();
         if (file == juce::File())
             return;
-        const auto xml = juce::parseXML (file);
-        if (xml == nullptr || ! xml->hasTagName ("OpenMixSession"))
-        {
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Not an OpenMix settings file",
-                                                    file.getFileName() + " isn't a file saved by OpenMix.");
-            return;
-        }
-        juce::Component::SafePointer<MainComponent> safe (this);
-        juce::AlertWindow::showAsync (
-            juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon).withTitle ("Load " + file.getFileName() + "?")
-                .withMessage ("OpenMix restarts to load it. Your current settings are kept as session-backup.xml next to the session file.")
-                .withButton ("Restart and load", 1).withButton ("Cancel", 0).withAssociatedComponent (this),
-            [safe, copy = std::make_shared<juce::XmlElement> (*xml)] (int result)
-            {
-                if (safe == nullptr || result != 1)
-                    return;
-                if (Session::queueForNextStart (copy.get()))
-                    safe->restartApp();
-                else
-                    safe->showNote ("Couldn't prepare the settings file");
-            });
+        loadSessionFile (file, file.getFileName());
     });
+}
+
+void MainComponent::loadSessionFile (const juce::File& file, const juce::String& what)
+{
+    const auto xml = juce::parseXML (file);
+    if (xml == nullptr || ! xml->hasTagName ("OpenMixSession"))
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Not an OpenMix settings file",
+                                                file.getFileName() + " isn't a file saved by OpenMix.");
+        return;
+    }
+    juce::Component::SafePointer<MainComponent> safe (this);
+    juce::AlertWindow::showAsync (
+        juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon).withTitle ("Load " + what + "?")
+            .withMessage ("OpenMix restarts to load it. Your current settings are kept as session-backup.xml next to the session file.")
+            .withButton ("Restart and load", 1).withButton ("Cancel", 0).withAssociatedComponent (this),
+        [safe, copy = std::make_shared<juce::XmlElement> (*xml)] (int result)
+        {
+            if (safe == nullptr || result != 1)
+                return;
+            if (Session::queueForNextStart (copy.get()))
+                safe->restartApp();
+            else
+                safe->showNote ("Couldn't prepare the settings file");
+        });
 }
 
 void MainComponent::saveSettings()

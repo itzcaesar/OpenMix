@@ -158,7 +158,7 @@ AnalyserPanel::AnalyserPanel (const juce::String& busName, std::shared_ptr<BusAn
     makeClickable (resetButton);
     addAndMakeVisible (resetButton);
 
-    setSize (580, 330);
+    setSize (580, 470);
     startTimerHz (30);
 }
 
@@ -248,6 +248,45 @@ void AnalyserPanel::paint (juce::Graphics& g)
         g.drawText (lufsText (value), cell, juce::Justification::centredLeft);
     }
 
+    // Loudness history: short-term LUFS over the last hour (newest on the right), with the
+    // streaming (-14) and broadcast (-23) targets marked.
+    {
+        auto area = historyArea;
+        Theme::drawLegend (g, "Short-term loudness, last hour", area.removeFromTop (16));
+        area.removeFromTop (2);
+        area.removeFromBottom (14);   // the time labels
+        const auto box = area.toFloat();
+        g.setColour (t.meterWell);
+        g.fillRoundedRectangle (box, Theme::controlRadius);
+        constexpr float lo = -40.0f, hi = -6.0f;
+        auto yFor = [&] (float lufs) { return box.getBottom() - box.getHeight() * juce::jlimit (0.0f, 1.0f, (lufs - lo) / (hi - lo)); };
+        g.setFont (Theme::mono (9.5f));
+        for (float target : { -14.0f, -23.0f })
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.10f));
+            g.drawHorizontalLine ((int) yFor (target), box.getX(), box.getRight());
+            g.setColour (t.textFaint);
+            g.drawText (juce::String ((int) target), juce::Rectangle<float> (box.getX() + 4, yFor (target) - 12, 30, 12), juce::Justification::centredLeft);
+        }
+        const auto& hist = analysis->lufsHistory;
+        const int slots = BusAnalysis::historySeconds * 1000 / BusAnalysis::historyStepMs;
+        const float dx = box.getWidth() / (float) (slots - 1);
+        juce::Path line;
+        bool pen = false;
+        for (size_t i = 0; i < hist.size(); ++i)
+        {
+            const float x = box.getRight() - dx * (float) (hist.size() - 1 - i);
+            if (hist[i] <= -99.0f) { pen = false; continue; }   // silent: a gap
+            if (! pen) { line.startNewSubPath (x, yFor (hist[i])); pen = true; }
+            else       line.lineTo (x, yFor (hist[i]));
+        }
+        g.setColour (t.meterLow);
+        g.strokePath (line, juce::PathStrokeType (1.5f));
+        g.setColour (t.textFaint);
+        g.drawText ("60 min ago", juce::Rectangle<float> (box.getX(), box.getBottom() + 1, 80, 13), juce::Justification::centredLeft);
+        g.drawText ("now", juce::Rectangle<float> (box.getRight() - 40, box.getBottom() + 1, 40, 13), juce::Justification::centredRight);
+    }
+
     // True peak since the reset (streaming asks for -1 dBTP or lower) and phase correlation.
     {
         auto cell = r.removeFromLeft (w);
@@ -274,6 +313,8 @@ void AnalyserPanel::resized()
     resetButton.setBounds (top.removeFromRight (140));
     titleArea = top;
     r.removeFromTop (Theme::s2);
+    historyArea = r.removeFromBottom (120);
+    r.removeFromBottom (Theme::s3);
     numbersArea = r.removeFromBottom (40);
     r.removeFromBottom (Theme::s3 + 14);
     plotArea = r;

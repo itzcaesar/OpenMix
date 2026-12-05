@@ -205,6 +205,9 @@ public:
     // Global hotkeys, as XML (GlobalHotkeys reads and writes it)
     juce::String hotkeysXml() const           { return props->getValue ("hotkeys"); }
     void setHotkeysXml (const juce::String& x) { props->setValue ("hotkeys", x); props->saveIfNeeded(); }
+    // Floating windows (Mini, Big meters): picked channels, window state, open at start, on top.
+    juce::String floatingValue (const juce::String& key) const { return props->getValue ("floating_" + key); }
+    void setFloatingValue (const juce::String& key, const juce::String& v) { props->setValue ("floating_" + key, v); props->saveIfNeeded(); }
 
     static juce::File getLogFolder()
     {

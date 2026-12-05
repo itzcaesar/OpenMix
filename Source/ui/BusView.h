@@ -55,6 +55,7 @@ public:
     static bool isFolded() noexcept { return Theme::isDeskFolded(); }
     static int foldedWidth() { return 66; }   // the same as a folded strip
 
+    std::shared_ptr<BusAnalysis> getAnalysis() const { return analysis; }   // loudness, for the meters window
     void refreshDevice();
     void refreshFromBus();
     void tick();

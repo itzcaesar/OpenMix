@@ -251,7 +251,31 @@ uint32_t findAudioAppByExe (const std::wstring& exeName)
             if (best == 0)
                 best = app.pid;
         }
-    return best != 0 ? findRootPidSameExe (best, exeName) : 0;
+    if (best != 0)
+        return findRootPidSameExe (best, exeName);
+
+    // No audio session yet: the app is quiet (after a restart, or a browser that closed its audio
+    // process when idle). Process-tree loopback still works on the app's main process and picks up
+    // the audio process it starts later, so attach to that rather than show the app as not running.
+    const auto procs = snapshotProcesses();
+    const uint32_t self = (uint32_t) GetCurrentProcessId();
+    uint32_t root = 0;
+    size_t rootChildren = 0;
+    for (const auto& p : procs)
+    {
+        if (p.pid == 0 || p.pid == self || ! equalsIgnoreCase (p.exeName, exeName))
+            continue;
+        const auto parent = std::find_if (procs.begin(), procs.end(), [&p] (const ProcEntry& q) { return q.pid == p.parentPid; });
+        if (parent != procs.end() && equalsIgnoreCase (parent->exeName, exeName))
+            continue;   // a child of the same app, not its main process
+        const auto children = (size_t) std::count_if (procs.begin(), procs.end(), [&p] (const ProcEntry& q) { return q.parentPid == p.pid; });
+        if (isProcessAlive (p.pid) && (root == 0 || children > rootChildren))
+        {
+            root = p.pid;
+            rootChildren = children;
+        }
+    }
+    return root;
 }
 
 std::vector<uint32_t> findAllPidsForExe (const std::wstring& exeName)
