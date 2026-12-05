@@ -859,6 +859,7 @@ static void writeStripSettings (juce::XmlElement& xs, ChannelStrip& strip)
     xs.setAttribute ("directMonitor", strip.directMonitor.load());
     xs.setAttribute ("automix", strip.automix.load());
     xs.setAttribute ("linkGroup", strip.linkGroup.load());
+    xs.setAttribute ("padEnabled", strip.padEnabled.load());
     writePadXml (xs, strip.pad);
 
     for (int b = 0; b < kNumBuses; ++b)
@@ -891,6 +892,7 @@ static void readStripSettings (const juce::XmlElement& xs, ChannelStrip& strip, 
     strip.automix.store (xs.getBoolAttribute ("automix", false));
     strip.directMonitor.store (xs.getBoolAttribute ("directMonitor", false));
     strip.linkGroup.store (juce::jlimit (0, ChannelStrip::numLinkGroups, xs.getIntAttribute ("linkGroup", 0)));
+    strip.padEnabled.store (xs.getBoolAttribute ("padEnabled", true));
     readPadXml (xs, strip.pad);
 
     for (int b = 0; b < kNumBuses; ++b)

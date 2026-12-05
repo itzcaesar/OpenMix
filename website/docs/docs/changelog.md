@@ -5,6 +5,14 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.20 (2026-12-05)
+
+Inputs renumber by their place on the desk, so after dragging a strip the
+headers read Input 1, 2, 3 from the left again (custom names stay). Each
+strip's menu has **Show on this strip**, which hides its Processing, Inserts or
+Sends, its Solo and SAFE keys or its latency readout, and can switch its voice
+pad off.
+
 ## 0.2.19 (2026-12-05)
 
 Fader groups: **Mixer > Fader groups...** gives each link group a master fader

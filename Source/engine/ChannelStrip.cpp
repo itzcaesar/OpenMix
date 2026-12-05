@@ -89,6 +89,7 @@ void ChannelStrip::resetToDefaults()
     directMonitor.store (false);
     automix.store (false);
     linkGroup.store (0);
+    padEnabled.store (true);
     for (int b = 0; b < kNumBuses; ++b)
     {
         busOn[b].store (b == 0);
@@ -670,8 +671,14 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
     // 3. VST3 / built-in inserts
     inserts.process (L, R, numSamples, latency);
 
-    // 4. VoicePad
-    padProcessor.process (out, numSamples);
+    // 4. VoicePad (unless turned off for this strip; it starts from a clean state when turned back on)
+    if (padEnabled.load (std::memory_order_relaxed))
+    {
+        if (! padWasEnabled)
+            padProcessor.reset();
+        padProcessor.process (out, numSamples);
+    }
+    padWasEnabled = padEnabled.load (std::memory_order_relaxed);
 
     // 4b. Built-in Reverb (runs post-inserts so pitch/dynamics track dry voice)
     const bool revOn = fx.reverbOn.load();

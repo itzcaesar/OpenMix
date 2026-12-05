@@ -797,7 +797,21 @@ juce::String MixerEngine::getStripName (int strip) const
     if (custom.isNotEmpty())
         return custom;
     return isReservedVirtualStrip (strip) ? juce::String ("Virtual Cable")
-                                          : "Input " + juce::String (strip + 1);
+                                          : "Input " + juce::String (getStripNumber (strip));
+}
+
+int MixerEngine::getStripNumber (int strip) const
+{
+    // Position among the active user strips, left to right, so the default names follow a reorder.
+    int n = 0;
+    for (int s : stripOrder)
+    {
+        if (strips[(size_t) s]->active.load() || s == strip)
+            ++n;
+        if (s == strip)
+            return n;
+    }
+    return strip + 1;   // the virtual cable strip, or an index out of range
 }
 
 int MixerEngine::getNumActiveBuses() const
