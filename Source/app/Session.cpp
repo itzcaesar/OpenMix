@@ -891,8 +891,7 @@ static void readStripSettings (const juce::XmlElement& xs, ChannelStrip& strip, 
     strip.note = xs.getStringAttribute ("note");
     {
         const int rawCol = xs.getIntAttribute ("colour", 0);
-        strip.colour = (Theme::isCustomTapeColour (rawCol) || juce::isPositiveAndBelow (rawCol, Theme::numTapeColours))
-                         ? rawCol : 0;
+        strip.colour = Theme::sanitizeStripColour (rawCol, 0);
     }
     strip.icon = juce::jlimit (0, StripIcons::count - 1, xs.getIntAttribute ("icon", 0));
     strip.sectionLabel = xs.getStringAttribute ("section");
@@ -1388,7 +1387,7 @@ bool Session::applyLayout (const juce::XmlElement& root, MixerEngine& engine, ju
         if (const int s = x->getIntAttribute ("index", -1); juce::isPositiveAndBelow (s, kNumStrips))
         {
             auto& strip = engine.getStrip (s);
-            strip.colour = x->getIntAttribute ("colour", strip.colour);
+            strip.colour = Theme::sanitizeStripColour (x->getIntAttribute ("colour", strip.colour), strip.colour);
             strip.icon = juce::jlimit (0, StripIcons::count - 1, x->getIntAttribute ("icon", strip.icon));
             stripMasks.set (s, x->getIntAttribute ("sections", stripMasks[s]));
             strip.sectionLabel = x->getStringAttribute ("deskSection", strip.sectionLabel);
@@ -1397,7 +1396,7 @@ bool Session::applyLayout (const juce::XmlElement& root, MixerEngine& engine, ju
         if (const int b = x->getIntAttribute ("index", -1); juce::isPositiveAndBelow (b, kNumBuses))
         {
             auto& bus = engine.getBus (b);
-            bus.colour = x->getIntAttribute ("colour", bus.colour);
+            bus.colour = Theme::sanitizeBusColour (x->getIntAttribute ("colour", bus.colour), bus.colour);
             bus.icon = juce::jlimit (0, StripIcons::count - 1, x->getIntAttribute ("icon", bus.icon));
             busMasks.set (b, x->getIntAttribute ("sections", busMasks[b]));
         }
@@ -1645,8 +1644,7 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
         bus.customName = xb->getStringAttribute ("customName");
         {
             const int rawCol = xb->getIntAttribute ("colour", -1);
-            bus.colour = (rawCol == -1 || Theme::isCustomTapeColour (rawCol) || juce::isPositiveAndBelow (rawCol, Theme::numTapeColours))
-                           ? rawCol : -1;
+            bus.colour = Theme::sanitizeBusColour (rawCol, -1);
         }
         bus.icon = juce::jlimit (0, StripIcons::count - 1, xb->getIntAttribute ("icon", 0));
         bus.padEnabled.store (xb->getBoolAttribute ("padEnabled", true));

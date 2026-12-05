@@ -205,6 +205,18 @@ void BusView::toggleSection (SectionBit s, bool allBusesFlag)
     before.slide();
 }
 
+int BusView::foldedWidth (MixerEngine& eng)
+{
+    int w = foldedWidth();
+    for (int b = 0; b < kNumBuses; ++b)
+    {
+        const auto& bus = eng.getBus (b);
+        if (bus.active.load())
+            w = juce::jmax (w, TapeLabel::requiredWidth (eng.getBusName (b), bus.icon));
+    }
+    return juce::jmin (w, maxWidth());
+}
+
 int BusView::requiredBayTop() const
 {
     if (isFolded())
@@ -1285,10 +1297,14 @@ void BusView::resized()
     {
         // Fold mode: the menu dots, the real fader and meter, the name plate and M key.
         for (auto* c : getChildren())
+        {
             c->setBounds ({});
+            if (c != &menuButton && c != &tape && c != &muteButton && c != &faderSection)
+                c->setVisible (false);
+        }
         outputLegend = limiterLegend = grHeadArea = grTrackArea = tpBadgeArea = limiterSectionArea = loudnessLegend
             = loudnessValueArea = processLegend = insertsLegend = latencyArea = spectrumLegend = {};
-        auto f = getLocalBounds().reduced (3);
+        auto f = getLocalBounds().reduced (4, 4);
         menuButton.setBounds (f.removeFromTop (16).removeFromRight (18));
         f.removeFromTop (3);
         muteButton.setBounds (f.removeFromBottom (keyH));
@@ -1313,6 +1329,7 @@ void BusView::resized()
         outputLegend = row.withTrimmedLeft (18);
     }
     r.removeFromTop (2);
+    targetButton.setVisible (true);
     targetButton.setBounds (r.removeFromTop (22));
     addDivider();
 

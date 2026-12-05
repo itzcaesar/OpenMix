@@ -213,10 +213,11 @@ void RoutingGrid::paint (juce::Graphics& g)
     g.setFont (Theme::ui (10.0f, true));
     for (int c = 0; c < (int) bs.size(); ++c)
     {
-        g.setColour (Theme::busBarColour (bs[(size_t) c], engine.getBus (bs[(size_t) c]).colour));
+        const auto bar = Theme::busBarColour (bs[(size_t) c], engine.getBus (bs[(size_t) c]).colour);
+        g.setColour (bar);
         auto head = cell (-1, c).reduced (2, 4);
         g.fillRoundedRectangle (head.toFloat(), 3.0f);
-        g.setColour (Theme::textOn (Theme::busBarColour (bs[(size_t) c], engine.getBus (bs[(size_t) c]).colour)));
+        g.setColour (Theme::textOn (bar));
         g.drawFittedText (engine.getBusName (bs[(size_t) c]), head.reduced (2, 0), juce::Justification::centred, 1, 0.6f);
     }
     for (int r = 0; r < (int) ss.size(); ++r)

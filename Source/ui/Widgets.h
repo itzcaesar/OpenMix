@@ -124,6 +124,7 @@ class TapeLabel : public juce::Component, public juce::SettableTooltipClient
 public:
     explicit TapeLabel (bool editable);
     void setText (const juce::String&);
+    static int requiredWidth (const juce::String& text, int icon = 0);
     void setTapeColour (int colourIndex)          { barOverride = {}; colourIndex_ = colourIndex; applyColours(); repaint(); }
     void setBarColour (juce::Colour c)            { barOverride = c; applyColours(); repaint(); }   // buses: custom or default colour
     void setIcon (int newIcon)                    { if (icon != newIcon) { icon = newIcon; resized(); repaint(); } }

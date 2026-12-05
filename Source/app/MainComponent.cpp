@@ -202,10 +202,11 @@ int ConsoleContent::minimumWidth() const
     const int nUser = engine.getNumActiveUserStrips();
     const int ns = juce::jmax (1, nUser + (hasVirtualStrip ? 1 : 0));
     const int inputGroupGap = (hasVirtualStrip && nUser > 0) ? groupGap() : 0;
-    int foldedSaving = 0;   // folded strips are narrower than the minimum, wide ones wider
+    const int foldedW = StripView::foldedWidth (engine);
+    int foldedSaving = 0;   // folded strips may differ from minWidth, wide ones are wider
     for (int s = 0; s < kNumStrips; ++s)
         if (engine.getStrip (s).active.load())
-            foldedSaving += StripView::minWidth() - strips[(size_t) s]->columnWidth (StripView::minWidth());
+            foldedSaving += StripView::minWidth() - strips[(size_t) s]->columnWidth (StripView::minWidth(), foldedW);
     const int nb = juce::jmax (1, engine.getNumActiveBuses());
     int nA = 0, nB = 0;
     for (int b = 0; b < kNumBuses; ++b)
@@ -214,7 +215,7 @@ int ConsoleContent::minimumWidth() const
     const int gap = (nA > 0 && nB > 0) ? groupGap() : 0;
     const int desk = ns * StripView::minWidth() - foldedSaving + (ns - 1) * stripGap() + inputGroupGap
                    + sectionGap()
-                   + juce::jmax (nb * (BusView::isFolded() ? BusView::foldedWidth() : BusView::minWidth()) + (nb - 1) * stripGap() + gap, 150);
+                   + juce::jmax (nb * (BusView::isFolded() ? BusView::foldedWidth (engine) : BusView::minWidth()) + (nb - 1) * stripGap() + gap, 150);
     return consolePad() * 2 + desk;
 }
 
@@ -289,13 +290,14 @@ void ConsoleContent::resized()
     const bool hasVirtualStrip = strips[(size_t) kVirtualCableStrip]->isVisible();
     // Folded and narrow strips have a fixed width; normal ones share the space with the buses,
     // wide ones take 1.5 shares (counted in half shares).
+    const int foldedW = StripView::foldedWidth (engine);
     int nUser = 0, fixedW = 0, flexHalves = 0;
     for (int s = 0; s < kNumStrips; ++s)
         if (auto& v = *strips[(size_t) s]; v.isVisible())
         {
             nUser += s < kNumUserStrips ? 1 : 0;
             if (v.isFolded() || v.isHidden (StripView::WidthNarrow))
-                fixedW += v.columnWidth (0);
+                fixedW += v.columnWidth (0, foldedW);
             else
                 flexHalves += v.isHidden (StripView::WidthWide) ? 3 : 2;
         }
@@ -317,12 +319,12 @@ void ConsoleContent::resized()
                     - (nb - 1) * stripGap() - busGroupGap - fixedW;
     const int unit = avail * 2 / (flexHalves + 2 * nb);
     const int stripW = juce::jlimit (StripView::minWidth(), StripView::maxWidth(), unit);
-    const auto widthOf = [&] (int s) { return strips[(size_t) s]->columnWidth (stripW); };
+    const auto widthOf = [&] (int s) { return strips[(size_t) s]->columnWidth (stripW, foldedW); };
     int flexW = 0;
     for (int s = 0; s < kNumStrips; ++s)
         if (auto& v = *strips[(size_t) s]; v.isVisible() && ! v.isFolded() && ! v.isHidden (StripView::WidthNarrow))
             flexW += widthOf (s);
-    const int busW = BusView::isFolded() ? BusView::foldedWidth()
+    const int busW = BusView::isFolded() ? BusView::foldedWidth (engine)
                                          : juce::jlimit (BusView::minWidth(), BusView::maxWidth(), (avail - flexW) / nb);
 
     const int virtualStripW = hasVirtualStrip ? widthOf (kVirtualCableStrip) : 0;
@@ -3616,16 +3618,19 @@ void MainComponent::toggleMaximised()
         // (JUCE's full-screen would cover it, and the status bar under it).
         if (! restoreBounds.isEmpty())
         {
+            w->getProperties().set ("maximised", false);
             w->setBounds (restoreBounds);
             restoreBounds = {};
         }
         else if (const auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect (w->getScreenBounds()))
         {
             restoreBounds = w->getBounds();
+            w->getProperties().set ("maximised", true);
             w->setBounds (display->userBounds.toNearestInt());
         }
         const bool maximised = ! restoreBounds.isEmpty();
         setRoundCorners (*w, ! maximised);
+        w->resized();
         maximiseDot.setMaximised (maximised);
         maximiseDot.setTooltip (maximised ? "Restore" : "Maximise");
     }

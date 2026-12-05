@@ -55,7 +55,8 @@ public:
     void toggleSection (SectionBit s, bool allBuses = false);
     int requiredBayTop() const;
     static bool isFolded() noexcept { return Theme::isDeskFolded(); }
-    static int foldedWidth() { return 66; }   // the same as a folded strip
+    static int foldedWidth() { return 66; }   // minimum folded bus width
+    static int foldedWidth (MixerEngine&);
 
     std::shared_ptr<BusAnalysis> getAnalysis() const { return analysis; }   // loudness, for the meters window
     void refreshDevice();
