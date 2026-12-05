@@ -165,7 +165,8 @@ footer button[aria-current=page]{background:var(--panel);border-color:var(--edge
   <section id="view-pad" class="view" aria-labelledby="t-pad" hidden>
     <label class="field"><span>Channel</span><select id="target"></select></label>
     <div id="sendsBox" class="panel" hidden><h2 style="margin-top:0">Bus sends</h2><div id="sends"></div></div>
-    <div class="panel">
+    <p id="padOff" class="panel" hidden>The voice pad is switched off on this channel.</p>
+    <div id="padBox" class="panel">
       <h2 style="margin-top:0">Voice pad</h2>
       <div class="modes" role="group" aria-label="Pad mode">
         <button id="m0">Voice</button><button id="m1">Pan</button><button id="m2">Color</button><button id="m3">Space</button><button id="m4">3D 7.1</button>
@@ -341,7 +342,8 @@ function syncStrip(parent,st){
   if(st.fx)el.querySelectorAll('[data-fx]').forEach(b=>{const on=!!st.fx[b.dataset.fx];if(on)n++;press(b,on);});
   const open=openFx.has(key),fb=el.querySelector('.fxb');
   fb.textContent=n?'FX '+n:'FX';fb.classList.toggle('on',n>0);fb.setAttribute('aria-expanded',open?'true':'false');
-  el.querySelector('.fx').hidden=!open;
+  el.querySelector('.fx').hidden=!open||!!st.hideProcessing;
+  fb.hidden=!!st.hideProcessing;
 }
 function syncBus(parent,bs){
   const key='b_'+bs.name,base='/openmix/bus/'+bs.name;
@@ -368,6 +370,7 @@ function syncBus(parent,bs){
   setMeter(el,bs.peakDb??-100);
   press(el.querySelector('.mute'),bs.mute);press(el.querySelector('.beq'),bs.eqOn);press(el.querySelector('.bcmp'),bs.compOn);
   press(el.querySelector('.norm'),bs.normOn);press(el.querySelector('.tpl'),bs.truePeakLimit);
+  el.querySelector('.beq').hidden=el.querySelector('.bcmp').hidden=!!bs.hideProcessing;
 }
 function syncList(div,items,keyOf,sync){
   const keys=items.map(keyOf);
@@ -462,8 +465,11 @@ function renderPad(){
   }
   sel.value=selTarget;
   const cur=curTarget(),isStrip=selTarget.startsWith('strip:');
-  $('sendsBox').hidden=!(cur&&isStrip&&cur.sends);
-  if(cur&&isStrip&&cur.sends){
+  const showSends=!!(cur&&isStrip&&cur.sends&&!cur.hideSends);
+  $('sendsBox').hidden=!showSends;
+  const padOn=!!(cur&&cur.pad&&cur.padEnabled!==false);
+  $('padBox').hidden=!padOn;$('padOff').hidden=!(cur&&cur.padEnabled===false);
+  if(showSends){
     const list=$('sends');
     syncList(list,cur.sends,sn=>'snd_'+selTarget+'_'+sn.bus,(div,sn)=>{
       const k='snd_'+selTarget+'_'+sn.bus,base='/openmix/strip/'+cur.index;
@@ -482,7 +488,7 @@ function renderPad(){
       if(activeDrag!==k)row.children[2].textContent=fmtDb(sn.db);
     });
   }
-  if(cur&&cur.pad){
+  if(padOn){
     const p=cur.pad;
     for(let m=0;m<5;m++){const b=$('m'+m);press(b,p.mode===m);b.classList.toggle('used',!!(p.activeModes&&p.activeModes[m]));}
     for(let s=0;s<4;s++){

@@ -65,6 +65,7 @@ void ChannelStrip::resetToDefaults()
     setExternalSource (nullptr);
 
     name.clear();
+    note.clear();
     colour = 0;
     icon = 0;
     sourceDeviceName.clear();

@@ -29,8 +29,14 @@ namespace Session
     void apply (const juce::XmlElement&, MixerEngine&, bool loadPlugins = true);
 
     // Scenes: a snapshot of the mix only (not sources, devices or plugins), for quick recall.
+    // `recall` picks what applyScene puts back (a scene's filter; undo uses RecallAll):
+    //   Faders     - strip gain and faders, bus faders, soundboard volume
+    //   Mutes      - strip mute, solo and SAFE, bus mute
+    //   Sends      - strip sends to buses, bus-to-bus feeds, soundboard routing
+    //   Processing - mono, polarity, built-in processing, plugins, voice pad, bus loudness and true-peak limiter
+    enum SceneRecall : int { RecallFaders = 1, RecallMutes = 2, RecallSends = 4, RecallProcessing = 8, RecallAll = 15 };
     std::unique_ptr<juce::XmlElement> captureScene (MixerEngine&);
-    void applyScene (const juce::XmlElement&, MixerEngine&);
+    void applyScene (const juce::XmlElement&, MixerEngine&, int recall = RecallAll);
 
     // Desk layouts: how the desk looks, not the mix. Strip and bus order, name plate colours and
     // icons, and each strip's and bus's collapsed sections and fold (the masks, by strip / bus index).

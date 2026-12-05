@@ -700,6 +700,7 @@ void MixerEngine::removeBus (int b)
     talkbackBus[(size_t) b].store (false);
     bus.inserts.removeAllPlugins();
     bus.customName.clear();
+    bus.note.clear();
     bus.colour = -1;
     bus.icon = 0;
     bus.borrowed = false;
@@ -708,6 +709,7 @@ void MixerEngine::removeBus (int b)
     bus.fx.compKneeDb.store (6.0f);
     bus.fx.compAttackMs.store (5.0f); bus.fx.compReleaseMs.store (120.0f);
     bus.pad.reset();
+    bus.padEnabled.store (true);
     busPad[(size_t) b].reset();
     for (auto& s : strips)
         s->busOn[b].store (false);
@@ -1668,7 +1670,13 @@ void MixerEngine::processBusTask (int b, int n) noexcept
     {
         float* chans[2] { L, R };
         juce::AudioBuffer<float> busPair (chans, 2, n);
-        busPad[(size_t) b].process (busPair, n);
+        if (bus.padEnabled.load (std::memory_order_relaxed))
+        {
+            if (! bus.padWasEnabled)
+                busPad[(size_t) b].reset();   // start clean when switched back on
+            busPad[(size_t) b].process (busPair, n);
+        }
+        bus.padWasEnabled = bus.padEnabled.load (std::memory_order_relaxed);
     }
 
     // Loudness normalisation, before the fader so the fader still trims the result.

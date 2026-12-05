@@ -32,8 +32,20 @@ public:
         SecInserts    = 1 << 1,
         SecAnalyser   = 1 << 2,
         SecLimiter    = 1 << 3,
-        SecLoudness   = 1 << 4
+        SecLoudness   = 1 << 4,
+
+        // "Show on this bus": a hidden part takes no space at all (no header either). Hiding a section
+        // only hides it: a true-peak limiter or loudness target that is on keeps working.
+        HideProcessing = 1 << 8,
+        HideInserts    = 1 << 9,
+        HideAnalyser   = 1 << 10,
+        HideLimiter    = 1 << 11,
+        HideLoudness   = 1 << 12,
+        HideMon        = 1 << 13,
+        HideLatency    = 1 << 14
     };
+    static constexpr int maskBits = 0x1f | 0x7f00;
+    bool isHidden (SectionBit s) const noexcept { return (collapsedMask & (int) s) != 0; }
 
     int getCollapsedMask() const noexcept { return collapsedMask; }
     bool isSectionCollapsed (SectionBit s) const noexcept { return (collapsedMask & (int) s) != 0; }
@@ -62,6 +74,7 @@ private:
     void showCustomDimLevelPopup();
     juce::PopupMenu monitorMenu();   // dim, mono, alt speakers (the monitor bus only)
     void renameBus();
+    void editNote();
     void openProcessorPanel (Processor);
     void openVoicePad();
     void updateKeys();

@@ -643,10 +643,12 @@ int main (int argc, char** argv)
         CHECK (engine.getStripName (1) == "Input 2", "removing a strip should renumber the ones after it");
 
         engine.getStrip (1).padEnabled.store (false);
+        engine.getBus (0).padEnabled.store (false);
         const auto xml = Session::createSessionXml (engine, false);
         auto freshPtr = std::make_unique<MixerEngine>();
         Session::apply (*xml, *freshPtr, false);
         CHECK (! freshPtr->getStrip (1).padEnabled.load() && freshPtr->getStrip (2).padEnabled.load(), "voice pad switch not saved");
+        CHECK (! freshPtr->getBus (0).padEnabled.load() && freshPtr->getBus (1).padEnabled.load(), "bus voice pad switch not saved");
 
         // Off = bypassed: the pad at (-1, -1) cuts 1 kHz (about 4 dB in the strip path), but not when switched off.
         ChannelStrip strip;
@@ -668,6 +670,44 @@ int main (int argc, char** argv)
         const float on = out.getMagnitude (0, 0, 256);
         CHECK (on < off * 0.8f, "the same pad switched on should cut 1 kHz (%.4f vs %.4f)", on, off);
         strip.release();
+    });
+
+    run ("Notes, scene recall filters and the phone following the voice pad switch", []
+    {
+        auto enginePtr = std::make_unique<MixerEngine>();
+        auto& engine = *enginePtr;
+        engine.getStrip (0).note = "Shure SM7B, gain at 3 o'clock";
+        engine.getBus (1).note = "Stream mix";
+
+        // A scene that recalls faders only: mute and sends stay as they are.
+        engine.getStrip (0).faderDb.store (-10.0f);
+        engine.getStrip (0).mute.store (false);
+        engine.getStrip (0).busOn[2].store (false);
+        engine.scenes.push_back ({ "Faders", Session::captureScene (engine), {}, Session::RecallFaders });
+        engine.getStrip (0).faderDb.store (0.0f);
+        engine.getStrip (0).mute.store (true);
+        engine.getStrip (0).busOn[2].store (true);
+        Session::applyScene (*engine.scenes[0].state, engine, engine.scenes[0].recall);
+        CHECK (engine.getStrip (0).faderDb.load() == -10.0f, "a faders scene should recall the fader");
+        CHECK (engine.getStrip (0).mute.load() && engine.getStrip (0).busOn[2].load(), "a faders scene should leave mutes and sends");
+        Session::applyScene (*engine.scenes[0].state, engine);
+        CHECK (! engine.getStrip (0).mute.load() && ! engine.getStrip (0).busOn[2].load(), "recall all (undo) should put everything back");
+
+        engine.getStrip (1).padEnabled.store (false);
+        const auto xml = Session::createSessionXml (engine, false);
+        auto freshPtr = std::make_unique<MixerEngine>();
+        Session::apply (*xml, *freshPtr, false);
+        CHECK (freshPtr->getStrip (0).note == engine.getStrip (0).note && freshPtr->getBus (1).note == "Stream mix", "notes not saved");
+        CHECK (freshPtr->scenes.size() == 1 && freshPtr->scenes[0].recall == Session::RecallFaders, "scene recall filter not saved");
+
+        for (int s = 0; s < 2; ++s)
+            engine.getStrip (s).active.store (true);
+        const auto json = juce::JSON::parse (remoteStateJson (engine, false));
+        bool sawOff = false;
+        for (auto& st : *json["strips"].getArray())
+            if ((int) st["index"] == 2)
+                sawOff = st.hasProperty ("padEnabled") && ! (bool) st["padEnabled"];
+        CHECK (sawOff, "the phone should know a strip's voice pad is switched off");
     });
 
     run ("Copy / paste strip: settings come along, source and mute stay, no self-ducking", []
