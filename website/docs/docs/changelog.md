@@ -5,6 +5,15 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.25 (2026-12-05)
+
+The desk is more interactive. Hover a name plate to see its routing, drag a
+strip onto a bus to send it there, and drag strips and buses to reorder them
+with a slide. Right-click a section header to collapse or hide it; hiding,
+removing a strip and drag routing can be undone from a short note. Faders and
+knobs show their value while dragged, and faders stick at 0 dB. Press **?**
+for every shortcut.
+
 ## 0.2.24 (2026-12-05)
 
 App strips no longer show a quiet app (such as a browser after a restart) as

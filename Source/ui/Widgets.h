@@ -54,6 +54,7 @@ private:
     std::atomic<float>& rmsR;
     Channel left, right;
     bool clipped = false;
+    juce::uint32 clipAtMs = 0;   // when the lamp latched: it flashes for a moment
     float lastLevelL = -1.0f, lastLevelR = -1.0f, lastRmsL = -1.0f, lastRmsR = -1.0f, lastHoldL = -1.0f, lastHoldR = -1.0f;
     bool lastClipped = false;
 };
@@ -68,6 +69,17 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void showCustomValueEditor();
+
+    // While dragged: a value bubble beside the control (DeskEvents::valueBubble), and with
+    // snapHome a drag passing within 0.5 of homeValue sticks to it (0 dB on faders).
+    double snapValue (double v, juce::Slider::DragMode m) override
+    {
+        return snapHome && m != notDragging && std::abs (v - homeValue) < 0.5 ? homeValue : v;
+    }
+    void startedDragging() override;
+    void stoppedDragging() override;
+    void valueChanged() override;
+    bool snapHome = false;
 
     // Keyboard steps (Shift = keyStep / 10) and the Home value. Defaults suit dB controls.
     double keyStep = 1.0, pageStep = 6.0, homeValue = 0.0;
@@ -165,6 +177,14 @@ public:
 
     void mouseUp (const juce::MouseEvent&) override;
     bool keyPressed (const juce::KeyPress&) override;
+    void paintButton (juce::Graphics&, bool isHighlighted, bool isDown) override;
+
+private:
+    // A short glow when the key is switched on or off (by a click, a scene or the phone).
+    struct Glow : juce::Timer { StripKey& k; explicit Glow (StripKey& o) : k (o) {} void timerCallback() override; };
+    Glow glow { *this };
+    bool lastToggle = false, seen = false;
+    juce::uint32 glowStartMs = 0;
 };
 
 //==============================================================================

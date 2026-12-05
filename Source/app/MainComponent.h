@@ -28,7 +28,9 @@ public:
 
     // Shows active strips/buses only; call after adding or removing one.
     void relayout();
-    int spillGroup = 0;   // > 0: only that fader group's strips are shown (Mixer > Spill a fader group)
+    int spillGroup = 0;
+    bool animateLayout = false;   // set by relayout(): moved columns slide instead of jumping
+    void place (juce::Component&, juce::Rectangle<int>);   // > 0: only that fader group's strips are shown (Mixer > Spill a fader group)
 
     // The Mixer menu's "Add strip" / "Add bus" (same as the + buttons).
     void addStrip()  { addStripButton.triggerClick(); }
@@ -104,6 +106,35 @@ private:
     int reservedRight = 0;
 };
 
+// A note above the status bar with an Undo button, for a few seconds after a change that
+// is easy to make by mistake (hiding a section, removing a strip, routing by drag and drop).
+class DeskToast : public juce::Component, private juce::Timer
+{
+public:
+    DeskToast();
+    void show (const juce::String& text, std::function<void()> undo, juce::Point<int> bottomCentre);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    void timerCallback() override { stopTimer(); setVisible (false); undoFn = nullptr; }
+    juce::String text;
+    std::function<void()> undoFn;
+    juce::TextButton undoButton { "Undo" };
+};
+
+// The value of a knob or fader beside the mouse while it is dragged.
+class ValueBubble : public juce::Component
+{
+public:
+    ValueBubble() { setInterceptsMouseClicks (false, false); }
+    void show (const juce::String& value, juce::Point<int> at);
+    void paint (juce::Graphics&) override;
+
+private:
+    juce::String value;
+};
+
 // Interactive audio device capsule on the right side of the bottom status bar; opens Audio settings.
 class StatusDisplay : public juce::Button
 {
@@ -172,6 +203,11 @@ private:
     void setSoundboardShown (bool);
     void applyRemote();   // Phone / WebSocket remote, from AppSettings
     void showNote (const juce::String&);
+    void showShortcuts();
+    void showFirstRunHints (int step = 0);
+    DeskToast toast;
+    ValueBubble bubble;
+    juce::BubbleMessageComponent hint;
     void updateRecordButton();
 
     // Scenes and hotkeys

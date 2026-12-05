@@ -1,4 +1,5 @@
 #include "ui/Widgets.h"
+#include "ui/DeskEvents.h"
 #include "ui/Theme.h"
 #include "ui/OpenMixLookAndFeel.h"
 #include "app/AppSettings.h"
@@ -265,8 +266,11 @@ void LevelMeter::update (Channel& c, float peak, float rms)
         if (c.hold < 1.0e-4f) c.hold = 0.0f;
     }
 
-    if (peak >= 1.0f)
+    if (peak >= 1.0f && ! clipped)
+    {
         clipped = true;
+        clipAtMs = juce::Time::getMillisecondCounter();
+    }
 }
 
 void LevelMeter::tick()
@@ -275,7 +279,8 @@ void LevelMeter::tick()
     update (right, peakR.exchange (0.0f), rmsR.load());
 
     auto changed = [] (float a, float b) noexcept { return (a == 0.0f) != (b == 0.0f) || std::abs (a - b) > 5.0e-4f; };
-    if (clipped != lastClipped
+    const bool flashing = clipped && juce::Time::getMillisecondCounter() - clipAtMs < 900;
+    if (clipped != lastClipped || flashing
         || changed (left.level, lastLevelL) || changed (right.level, lastLevelR)
         || changed (left.rms, lastRmsL)     || changed (right.rms, lastRmsR)
         || changed (left.hold, lastHoldL)   || changed (right.hold, lastHoldR))
@@ -371,6 +376,15 @@ void LevelMeter::paint (juce::Graphics& g)
     auto lamp = area.removeFromTop (6.0f);
     g.setColour (clipped ? t.meterHigh : t.meterHigh.withAlpha (0.15f));
     g.fillRect (lamp);
+    if (const auto since = juce::Time::getMillisecondCounter() - clipAtMs; clipped && since < 900)
+    {
+        // Just clipped: the lamp pulses and the top of the meter blushes red, then settles.
+        const float a = 1.0f - (float) since / 900.0f;
+        g.setColour (t.meterHigh.withAlpha (0.35f * a));
+        g.fillRect (getLocalBounds().toFloat().removeFromTop (getHeight() * 0.25f));
+        g.setColour (juce::Colours::white.withAlpha (0.5f * a));
+        g.fillRect (lamp);
+    }
     area.removeFromTop (3.0f);
 
     const float w = (area.getWidth() - 2.0f) / 2.0f;
@@ -404,6 +418,14 @@ bool DbSlider::keyPressed (const juce::KeyPress& k)
 
     setValue (getValue() + delta, juce::sendNotificationSync);
     return true;
+}
+
+void DbSlider::startedDragging()  { valueChanged(); }
+void DbSlider::stoppedDragging()  { if (DeskEvents::valueBubble) DeskEvents::valueBubble (*this, {}); }
+void DbSlider::valueChanged()
+{
+    if (DeskEvents::valueBubble && isMouseButtonDown())
+        DeskEvents::valueBubble (*this, getTextFromValue (getValue()).trim());
 }
 
 void DbSlider::mouseDown (const juce::MouseEvent& e)
@@ -474,6 +496,7 @@ FaderSection::FaderSection (std::atomic<float>& peakL, std::atomic<float>& peakR
     fader.setRange (-60.0, 12.0, 0.1);
     fader.setSkewFactorFromMidPoint (-12.0);
     fader.setDoubleClickReturnValue (true, 0.0);
+    fader.snapHome = true;
     fader.setTextBoxStyle (juce::Slider::TextBoxAbove, false, 64, 20);
     fader.textFromValueFunction = [] (double v) { return v <= -60.0 ? juce::String ("-inf") : (v > 0 ? "+" : "") + juce::String (v, 1); };
     fader.valueFromTextFunction = [] (const juce::String& s) { return s.trim().startsWithIgnoreCase ("-inf") ? -60.0 : s.getDoubleValue(); };
@@ -972,6 +995,35 @@ void StripKey::mouseUp (const juce::MouseEvent& e)
         return;
     }
     juce::TextButton::mouseUp (e);
+}
+
+void StripKey::Glow::timerCallback()
+{
+    if (juce::Time::getMillisecondCounter() - k.glowStartMs > 260)
+        stopTimer();
+    k.repaint();
+}
+
+void StripKey::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown)
+{
+    juce::TextButton::paintButton (g, isHighlighted, isDown);
+    if (getToggleState() != lastToggle)
+    {
+        lastToggle = getToggleState();
+        if (seen)
+        {
+            glowStartMs = juce::Time::getMillisecondCounter();
+            glow.startTimerHz (60);
+        }
+    }
+    seen = true;
+    const auto since = juce::Time::getMillisecondCounter() - glowStartMs;
+    if (! glow.isTimerRunning() || since > 260)
+        return;
+    const float a = 1.0f - (float) since / 260.0f;
+    const auto c = findColour (getToggleState() ? juce::TextButton::buttonOnColourId : juce::TextButton::buttonColourId);
+    g.setColour (c.brighter (0.6f).withAlpha (0.45f * a));
+    g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 4.0f, 1.0f + 2.0f * a);
 }
 
 bool StripKey::keyPressed (const juce::KeyPress& k)

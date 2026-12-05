@@ -3,6 +3,7 @@
 #include "ui/OpenMixLookAndFeel.h"
 #include "app/Session.h"
 #include "app/AppSettings.h"
+#include "ui/DeskEvents.h"
 
 namespace
 {
@@ -186,8 +187,10 @@ void BusView::setCollapsedMask (int mask, bool notify)
 void BusView::toggleSection (SectionBit s, bool allBusesFlag)
 {
     const bool collapse = ! isSectionCollapsed (s);
-    auto apply = [s, collapse] (BusView& v, bool notify)
+    DeskEvents::LayoutSnapshot before;
+    auto apply = [s, collapse, &before] (BusView& v, bool notify)
     {
+        before.add (v);
         const int next = collapse ? (v.collapsedMask | (int) s) : (v.collapsedMask & ~(int) s);
         v.setCollapsedMask (next, notify);
     };
@@ -199,6 +202,7 @@ void BusView::toggleSection (SectionBit s, bool allBusesFlag)
                 apply (*v, false);
     }
     apply (*this, true);
+    before.slide();
 }
 
 int BusView::requiredBayTop() const
@@ -232,6 +236,8 @@ int BusView::requiredBayTop() const
 
 void BusView::mouseMove (const juce::MouseEvent& e)
 {
+    if (! reordering && (e.eventComponent == &tape || tape.isParentOf (e.eventComponent)))
+        DeskEvents::setHover (-1, index);   // the strips feeding this bus light up
     const int s = e.eventComponent == this && ! isFolded() ? sectionAt (e.getPosition()) : 0;
     if (s != hoveredSection)
     {
@@ -243,6 +249,8 @@ void BusView::mouseMove (const juce::MouseEvent& e)
 
 void BusView::mouseExit (const juce::MouseEvent&)
 {
+    if (DeskEvents::hoverBus == index && ! tape.isMouseOver (true))
+        DeskEvents::setHover (-1, -1);
     if (hoveredSection != 0)
     {
         hoveredSection = 0;
@@ -258,19 +266,33 @@ void BusView::mouseDrag (const juce::MouseEvent& e)
     if (! reordering && onTape && e.mods.isLeftButtonDown() && std::abs (e.getDistanceFromDragStartX()) > 6)
     {
         reordering = true;
+        dragGrabX = e.getEventRelativeTo (this).getMouseDownX();
+        getProperties().set ("dragging", true);   // the console leaves its x to the mouse
+        toFront (false);
         tape.setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        repaint();
     }
     if (! reordering)
         return;
-    const int x = e.getScreenX();
+    // The lifted bus follows the mouse within its group; the others slide aside when it passes them.
+    if (auto* parent = getParentComponent())
+    {
+        const int left = parent->getLocalPoint (nullptr, e.getScreenPosition()).x - dragGrabX;
+        setTopLeftPosition (juce::jlimit (0, juce::jmax (0, parent->getWidth() - getWidth()), left), getY());
+    }
+    const int mid = getScreenBounds().getCentreX();
     for (auto* v : allBuses)
-        if (v != nullptr && v != this && v->isVisible() && v->isVirtual() == isVirtual()
-            && v->getScreenBounds().getHorizontalRange().contains (x))
+        if (v != nullptr && v != this && v->isVisible() && v->isVirtual() == isVirtual())
         {
-            engine.moveBus (index, v->index);
-            if (auto* p = getParentComponent())
-                p->resized();
-            break;
+            const auto rest = v->getParentComponent()->localAreaToGlobal (
+                juce::Desktop::getInstance().getAnimator().getComponentDestination (v));
+            if (rest.getHorizontalRange().contains (mid))
+            {
+                engine.moveBus (index, v->index);
+                if (onLayoutChanged)
+                    onLayoutChanged();
+                break;
+            }
         }
 }
 
@@ -279,8 +301,30 @@ void BusView::mouseUp (const juce::MouseEvent&)
     if (! reordering)
         return;
     reordering = false;
-    tape.setMouseCursor (juce::MouseCursor::NormalCursor);
+    getProperties().remove ("dragging");
+    tape.setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+    for (auto* c : tape.getChildren())
+        c->setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+    if (onLayoutChanged)
+        onLayoutChanged();   // drops into its place with a slide
+    repaint();
     Session::save (engine);
+}
+
+void BusView::paintOverChildren (juce::Graphics& g)
+{
+    if (! reordering)
+    {
+        if (DeskEvents::dropBus == index)
+            DeskEvents::drawGlow (g, getLocalBounds().toFloat(), true);   // a dragged strip is over it
+        else if (const int s = DeskEvents::hoverStrip; s >= 0 && engine.getStrip (s).busOn[index].load())
+            DeskEvents::drawGlow (g, getLocalBounds().toFloat(), false);   // the hovered strip feeds it
+        return;
+    }
+    g.setColour (Theme::p().accent.withAlpha (0.10f));
+    g.fillRoundedRectangle (getLocalBounds().toFloat(), 6.0f);
+    g.setColour (Theme::p().accent);
+    g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.0f), 6.0f, 2.5f);
 }
 
 void BusView::mouseDown (const juce::MouseEvent& e)
@@ -305,6 +349,11 @@ void BusView::mouseDown (const juce::MouseEvent& e)
                 showCustomNormTargetPopup();
                 return;
             }
+            if (const int sec = isFolded() ? 0 : sectionAt (e.getPosition()); sec != 0)
+            {
+                showSectionMenu ((SectionBit) sec);
+                return;
+            }
             showBusMenu();
             return;
         }
@@ -319,6 +368,41 @@ void BusView::mouseDown (const juce::MouseEvent& e)
         if (const int sec = sectionAt (e.getPosition()); sec != 0)
             toggleSection ((SectionBit) sec, e.mods.isAltDown());
     }
+}
+
+void BusView::showSectionMenu (SectionBit sec)
+{
+    // Right-click on a section header: collapse or hide it, here or on every bus.
+    const juce::String name = sec == SecProcessing ? "Processing" : sec == SecInserts ? "Inserts" : sec == SecAnalyser ? "Analyser"
+                            : sec == SecLimiter ? "Limiter" : "Loudness";
+    const bool collapsed = isSectionCollapsed (sec);
+    const int hideBit = (int) sec << 8;   // SecProcessing -> HideProcessing ... SecLoudness -> HideLoudness
+    juce::PopupMenu menu;
+    menu.addSectionHeader (name);
+    menu.addItem (collapsed ? "Expand" : "Collapse", [this, sec] { toggleSection (sec); });
+    menu.addItem (collapsed ? "Expand on every bus" : "Collapse on every bus", [this, sec] { toggleSection (sec, true); });
+    menu.addSeparator();
+    auto hide = [this, hideBit, name] (bool every)
+    {
+        std::vector<std::pair<juce::Component::SafePointer<BusView>, int>> before;
+        for (auto* v : allBuses)
+            if (v != nullptr && (every || v == this))
+                before.push_back ({ v, v->collapsedMask });
+        for (auto& [v, m] : before)
+            if (v != this)
+                v->setCollapsedMask (m | hideBit, false);
+        setCollapsedMask (collapsedMask | hideBit);
+        DeskEvents::showToast (name + " hidden" + (every ? " on every bus" : ""), [before]
+        {
+            for (auto& [v, m] : before)
+                if (v != nullptr)
+                    v->setCollapsedMask (m);
+        });
+    };
+    menu.addItem ("Hide on this bus", [hide] { hide (false); });
+    menu.addItem ("Hide on every bus", [hide] { hide (true); });
+    menu.addItem ("Bring it back from the bus menu: Show on this bus", false, false, [] {});
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
 }
 
 void BusView::showCustomNormTargetPopup()
@@ -893,6 +977,9 @@ void BusView::renameBus()
 
 void BusView::refreshFromBus()
 {
+    tape.setMouseCursor (juce::MouseCursor::DraggingHandCursor);   // the plate drags the bus
+    for (auto* c : tape.getChildren())
+        c->setMouseCursor (juce::MouseCursor::DraggingHandCursor);
     tape.setText (busName());
     tape.setBarColour (Theme::busBarColour (index, bus.colour));
     tape.setIcon (bus.icon);
