@@ -1290,6 +1290,24 @@ int main (int argc, char** argv)
         board.release (last);
         for (int i = 0; i < 4; ++i) block();
         CHECK (! board.isPlaying (last), "letting go stops a Hold pad");
+
+        // 10 pads a page: a session saved with 8 a page keeps each pad on its page and slot.
+        CHECK (Soundboard::padFromEightPerPage (0) == 0 && Soundboard::padFromEightPerPage (9) == 11
+               && Soundboard::padFromEightPerPage (31) == 37, "old pad numbers move to the same page and slot");
+        {
+            MixerEngine engine;
+            const auto xml = Session::createSessionXml (engine, false);
+            auto* xsb = xml->getChildByName ("Soundboard");
+            CHECK (xsb != nullptr && xsb->getIntAttribute ("padsPerPage") == Soundboard::padsPerPage, "sessions say how many pads a page");
+            xsb->removeAttribute ("padsPerPage");   // as saved before
+            auto* xp = xsb->createNewChildElement ("Pad");
+            xp->setAttribute ("index", 9);          // page B, slot 2
+            xp->setAttribute ("file", tmp.getFullPathName());
+            MixerEngine fresh;
+            Session::apply (*xml, fresh, false);
+            CHECK (fresh.getSoundboard().getPadInfo (11).file.isNotEmpty() && fresh.getSoundboard().getPadInfo (9).file.isEmpty(),
+                   "an old session's page B slot 2 lands on page B slot 2");
+        }
         tmp.deleteFile();
     });
 

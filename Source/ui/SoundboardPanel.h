@@ -5,8 +5,8 @@
 #include "ui/Theme.h"
 #include "ui/Widgets.h"
 
-// The soundboard, in the sidebar right of the desk: name, page keys (A-D, 8 pads each), the
-// page's 8 pads in a 2 x 4 grid beside the meter, then volume, the buses it plays on, Browse
+// The soundboard, in the sidebar right of the desk: name, page keys (A-D, 10 pads each), the
+// page's 10 pads in a 2 x 5 grid beside the meter, then volume, the buses it plays on, Browse
 // and Stop all. Wider than tall, it lays out as a bar instead. Audio files dropped on a pad
 // load into it.
 class SoundboardPanel : public juce::Component, public juce::FileDragAndDropTarget, private juce::Timer
@@ -20,7 +20,7 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
     void refresh();
 
-    // Keys 1-8 play the current page's pads (also called by the main window). releaseKeys()
+    // Keys 1-9 and 0 play the current page's pads (also called by the main window). releaseKeys()
     // ends Hold pads whose key was let go; call it from keyStateChanged.
     bool pressKey (const juce::KeyPress&);
     void releaseKeys();
@@ -56,7 +56,7 @@ private:
     juce::TextButton stopButton { "Stop all" };
     std::array<StripKey, Soundboard::numPads / Soundboard::padsPerPage> pageButtons;
     int page = 0;
-    std::array<int, Soundboard::padsPerPage> keyHeld {};    // pad index + 1 while key 1-8 is down (ignores key repeat)
+    std::array<int, Soundboard::padsPerPage> keyHeld {};    // pad index + 1 while its key (1-9, 0) is down (ignores key repeat)
     std::unique_ptr<juce::FileChooser> chooser;
     juce::Rectangle<int> padsLegend, volumeLegend, sendsLegend;
 };

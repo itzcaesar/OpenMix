@@ -10,8 +10,12 @@
 class Soundboard
 {
 public:
-    static constexpr int numPads = 32;
-    static constexpr int padsPerPage = 8;
+    static constexpr int numPads = 40;
+    static constexpr int padsPerPage = 10;   // keys 1-9 and 0
+    // Pads were 8 a page before 0.2.29: where an old pad number lands now (same page, same slot).
+    static int padFromEightPerPage (int i) noexcept { return i < 0 ? i : (i / 8) * padsPerPage + i % 8; }
+    // The key that plays a slot (0-based): 1-9, then 0.
+    static int keyForSlot (int slot) noexcept { return slot == 9 ? '0' : '1' + slot; }
     static constexpr double maxSeconds = 60.0;
 
     // What a press does.

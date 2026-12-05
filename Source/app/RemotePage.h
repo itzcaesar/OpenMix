@@ -112,7 +112,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:36px;border:1px solid var(
 .pages{display:flex;gap:6px}
 .pages button{width:44px;padding:0}
 .pads{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
-@media (min-width:640px){.pads{grid-template-columns:repeat(4,1fr)}}
+@media (min-width:640px){.pads{grid-template-columns:repeat(5,1fr)}}
 .pad{position:relative;min-height:76px;padding:8px 8px 12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;overflow:hidden;word-break:break-word}
 .pad small{font:500 12px var(--mono);color:var(--dim)}
 .pad.on small{color:var(--onamber)}
@@ -515,12 +515,12 @@ function renderSoundboard(){
   setSlider($('sbVol'),'sbVol',vol);
   if(activeDrag!=='sbVol')$('sbVolDb').textContent=fmtDb(vol);
   const grid=$('pads'),names=state.soundboardNames||[],playing=state.soundboardPlaying||[],modes=state.soundboardModes||[],prog=state.soundboardProgress||[];
-  if(grid.children.length!==8){
+  if(grid.children.length!==10){
     grid.innerHTML='';
-    for(let i=0;i<8;i++){
+    for(let i=0;i<10;i++){
       const b=document.createElement('button');b.className='pad';
       b.innerHTML='<span class="pn"></span><small></small><i class="prog" aria-hidden="true"></i>';
-      const n=()=>sbPage*8+i+1,play=()=>cmd('/openmix/soundboard/'+n()+'/play',1),rel=()=>cmd('/openmix/soundboard/'+n()+'/release',1);
+      const n=()=>sbPage*10+i+1,play=()=>cmd('/openmix/soundboard/'+n()+'/play',1),rel=()=>cmd('/openmix/soundboard/'+n()+'/release',1);
       b.addEventListener('pointerdown',e=>{b.setPointerCapture(e.pointerId);play();});
       b.addEventListener('pointerup',rel);b.addEventListener('pointercancel',rel);
       b.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&!e.repeat){e.preventDefault();play();}});
@@ -528,8 +528,8 @@ function renderSoundboard(){
       grid.appendChild(b);
     }
   }
-  for(let i=0;i<8;i++){
-    const idx=sbPage*8+i,b=grid.children[i],has=!!(names[idx]&&names[idx].length);
+  for(let i=0;i<10;i++){
+    const idx=sbPage*10+i,b=grid.children[i],has=!!(names[idx]&&names[idx].length);
     b.classList.toggle('on',!!playing[idx]);b.classList.toggle('empty',!has);
     b.querySelector('.pn').textContent=has?names[idx]:'Pad '+(idx+1);
     b.querySelector('small').textContent=has?(MODE_NAMES[modes[idx]||0]||'1x'):'Empty';

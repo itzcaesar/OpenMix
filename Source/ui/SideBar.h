@@ -84,8 +84,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        const auto& t = Theme::p();
-        g.fillAll (t.panel);   // a solid sidebar, not a floating card
+        const auto& t = Theme::p();   // the panel behind is SidebarFrame's
         bool any = false;
         for (auto& s : sections)
         {
@@ -131,9 +130,12 @@ public:
             g.drawFittedText ("Nothing in the sidebar. Right-click here to pick what shows.",
                               getLocalBounds().reduced (Theme::s3), juce::Justification::centredTop, 3);
         }
-        // The left edge is the border and a handle for the width.
-        g.setColour (edgeHover ? t.accent.withAlpha (0.7f) : t.line);
-        g.fillRect (0, 0, edgeHover ? 2 : 1, getHeight());
+        // The left edge is a handle for the width: lit while the mouse is on it.
+        if (edgeHover || resizing)
+        {
+            g.setColour (t.accent.withAlpha (0.7f));
+            g.fillRect (1, 0, 2, getHeight());
+        }
         // A line between sections.
         g.setColour (t.line);
         for (auto& s : sections)
@@ -333,4 +335,24 @@ private:
     Section* dragging = nullptr;
     bool resizing = false, edgeHover = false;
     int widthAtDown = 0, dropY = -1;
+};
+
+// The sidebar's scrolling frame: a panel that floats clear of the window's edges, with rounded
+// corners and an outline. The SideBar inside draws on it.
+class SidebarFrame : public juce::Viewport
+{
+public:
+    static constexpr float radius = 8.0f;
+
+    void paint (juce::Graphics& g) override
+    {
+        g.setColour (Theme::p().panel);
+        g.fillRoundedRectangle (getLocalBounds().toFloat(), radius);
+    }
+
+    void paintOverChildren (juce::Graphics& g) override
+    {
+        g.setColour (Theme::p().line);
+        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), radius, 1.0f);
+    }
 };

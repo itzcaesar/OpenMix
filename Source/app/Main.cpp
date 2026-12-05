@@ -165,6 +165,13 @@ public:
             if (onClose) onClose();
         }
 
+        // JUCE keeps a 1 px border round a maximised window without a native title bar, which shows
+        // as a gap at the screen edge. Maximised, the content fills the window.
+        juce::BorderSize<int> getBorderThickness() const override
+        {
+            return isFullScreen() ? juce::BorderSize<int>() : DocumentWindow::getBorderThickness();
+        }
+
     private:
         std::function<void()> onClose;
     };
