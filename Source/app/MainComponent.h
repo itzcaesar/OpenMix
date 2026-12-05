@@ -182,6 +182,9 @@ private:
     void handleHotkey (const GlobalHotkeys::Binding&, bool down);
     void showHotkeys();
     void showRouting();
+    void showFaderGroups();   // the DCA window: one master fader + mute per link group
+    void saveLayout();        // View > Desk layouts
+    void loadLayout (const juce::File&);
     void showSoundboardBrowser (int targetPad = -1, int page = 0);
     void showPhoneRemote (juce::Component* anchor = nullptr);
     void showUpdateDialog();
@@ -241,7 +244,7 @@ private:
     UpdateReleaseInfo latestUpdate;
     juce::Component::SafePointer<juce::DialogWindow> updateWindow;
     juce::Component::SafePointer<juce::Component> settingsPanelRef;
-    juce::Component::SafePointer<juce::Component> routingPanelRef;
+    juce::Component::SafePointer<juce::Component> routingPanelRef, faderGroupsPanelRef;
     juce::String note;
     juce::uint32 noteUntilMs = 0;
     int lastExternalChanges = 0;

@@ -373,6 +373,7 @@ function syncList(div,items,keyOf,sync){
   const keys=items.map(keyOf);
   Array.from(div.children).forEach(ch=>{if(!keys.includes(ch.dataset.k))ch.remove();});
   items.forEach(it=>sync(div,it));
+  keys.forEach((k,i)=>{const ch=Array.from(div.children).find(c=>c.dataset.k===k);if(ch&&ch!==div.children[i])div.insertBefore(ch,div.children[i]||null);});
 }
 
 // Sends & voice pad

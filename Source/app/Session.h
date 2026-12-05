@@ -32,6 +32,13 @@ namespace Session
     std::unique_ptr<juce::XmlElement> captureScene (MixerEngine&);
     void applyScene (const juce::XmlElement&, MixerEngine&);
 
+    // Desk layouts: how the desk looks, not the mix. Strip and bus order, name plate colours and
+    // icons, and each strip's and bus's collapsed sections and fold (the masks, by strip / bus index).
+    // applyLayout returns false when the XML is not a layout; it sets the masks it finds.
+    std::unique_ptr<juce::XmlElement> captureLayout (MixerEngine&, const juce::Array<int>& stripMasks, const juce::Array<int>& busMasks);
+    bool applyLayout (const juce::XmlElement&, MixerEngine&, juce::Array<int>& stripMasks, juce::Array<int>& busMasks);
+    juce::File getLayoutFolder();   // %APPDATA%\OpenMix\Layouts, one .xml per layout
+
     // Copy / paste a strip: name, colour, levels, voice pad, sends, processing and plugins
     // with their state. Not its source, mute or solo.
     std::unique_ptr<juce::XmlElement> copyStrip (MixerEngine&, int strip);

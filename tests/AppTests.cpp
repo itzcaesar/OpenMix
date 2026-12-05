@@ -562,6 +562,72 @@ int main (int argc, char** argv)
         CHECK (fresh.getBusDisplayOrder() == engine.getBusDisplayOrder(), "bus order not loaded");
     });
 
+    run ("Fader groups, input clip latch, desk display order and desk layouts", []
+    {
+        // Group fader: -6 dB on the group halves a strip's output without moving its own fader.
+        const auto outPeak = [] (float groupDb, float inLevel, bool& clipped)
+        {
+            ChannelStrip strip;
+            strip.active.store (true);
+            strip.prepare (48000.0, 256);
+            strip.groupDb.store (groupDb);
+            juce::AudioBuffer<float> out (2, 256), preOut (2, 256);
+            std::vector<float> tone (256);
+            for (int i = 0; i < 256; ++i)
+                tone[(size_t) i] = inLevel * std::sin (2.0f * juce::MathConstants<float>::pi * 1000.0f * (float) i / 48000.0f);
+            float peak = 0.0f;
+            for (int b = 0; b < 40; ++b)   // past the fade-in and fader smoothing
+                strip.process (tone.data(), tone.data(), out, preOut, 256);
+            for (int i = 0; i < 256; ++i)
+                peak = std::max (peak, std::abs (out.getSample (0, i)));
+            clipped = strip.inputClipped.load();
+            strip.release();
+            return peak;
+        };
+        bool clipped = false;
+        const float unity = outPeak (0.0f, 0.25f, clipped);
+        CHECK (! clipped, "a -12 dBFS tone should not light the input clip lamp");
+        const float down = outPeak (-6.0f, 0.25f, clipped);
+        CHECK (unity > 0.05f && std::abs (down / unity - 0.501f) < 0.02f, "group -6 dB should halve the output (%.4f vs %.4f)", down, unity);
+        CHECK (outPeak (-200.0f, 0.25f, clipped) < 1.0e-4f, "a muted group should silence the strip");
+        outPeak (0.0f, 1.0f, clipped);
+        CHECK (clipped, "a full-scale input should latch the input clip lamp");
+
+        auto enginePtr = std::make_unique<MixerEngine>();
+        auto& engine = *enginePtr;
+        engine.moveStrip (2, 0);
+        const auto shown = engine.getStripDisplayOrder();
+        CHECK (shown[0] == kVirtualCableStrip && shown[1] == 2 && shown[2] == 0, "display order should be the virtual cable strip, then stripOrder");
+
+        engine.groupFaderDb[2].store (-4.5f);
+        engine.groupMute[3].store (true);
+        const auto xml = Session::createSessionXml (engine, false);
+        auto freshPtr = std::make_unique<MixerEngine>();
+        auto& fresh = *freshPtr;
+        Session::apply (*xml, fresh, false);
+        CHECK (fresh.groupFaderDb[2].load() == -4.5f && fresh.groupMute[3].load() && ! fresh.groupMute[2].load(),
+               "group faders not loaded");
+
+        // Layout: order, colours, icons and section masks round-trip; the mix does not come along.
+        engine.getStrip (1).colour = 5;
+        engine.getStrip (1).icon = 7;
+        engine.getStrip (1).faderDb.store (-9.0f);
+        engine.getBus (0).colour = 4;
+        juce::Array<int> sMasks, bMasks;
+        for (int s = 0; s < kNumStrips; ++s) sMasks.add (s == 1 ? 0x10 : 0);
+        for (int b = 0; b < kNumBuses; ++b) bMasks.add (b == 0 ? 0x2 : 0);
+        const auto layout = Session::captureLayout (engine, sMasks, bMasks);
+        auto otherPtr = std::make_unique<MixerEngine>();
+        auto& other = *otherPtr;
+        juce::Array<int> s2, b2;
+        CHECK (Session::applyLayout (*layout, other, s2, b2), "layout refused");
+        CHECK (other.stripOrder == engine.stripOrder && other.getStrip (1).colour == 5 && other.getStrip (1).icon == 7
+               && other.getBus (0).colour == 4, "layout order, colours or icons lost");
+        CHECK (s2[1] == 0x10 && b2[0] == 0x2 && s2[0] == 0, "layout section masks lost");
+        CHECK (other.getStrip (1).faderDb.load() == 0.0f, "a layout should not carry the mix");
+        CHECK (! Session::applyLayout (*xml, other, s2, b2), "a session file is not a layout");
+    });
+
     run ("Copy / paste strip: settings come along, source and mute stay, no self-ducking", []
     {
         MixerEngine engine;

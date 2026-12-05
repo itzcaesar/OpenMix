@@ -401,6 +401,8 @@ public:
     // faders together (keeping their balance) and mute together.
     std::atomic<int> linkGroup { 0 };
     static constexpr int numLinkGroups = 4;
+    // The group fader (DCA) offset for this strip, added to faderDb; the engine sets it each block.
+    std::atomic<float> groupDb { 0.0f };
 
     // Parameters (written by UI, read by audio thread)
     std::atomic<int>   inputChannel { -1 };       // main device input, -1 = none
@@ -427,6 +429,7 @@ public:
     std::atomic<float> peakL { 0.0f }, peakR { 0.0f };
     std::atomic<float> rmsL { 0.0f }, rmsR { 0.0f };   // sustained level, for the RMS meter
     std::atomic<float> sidechainLevel { 0.0f };
+    std::atomic<bool> inputClipped { false };   // the raw source hit full scale; latched until the UI clears it
     std::atomic<float> inputPeak { -1.0f };   // raw source peak since the UI last reset it to -1; stays -1 with no source   // pre-fader peak of the last block, for ducking
 
 private:

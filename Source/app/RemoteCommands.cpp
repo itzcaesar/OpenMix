@@ -226,7 +226,10 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters)
     };
 
     juce::Array<juce::var> strips;
-    for (int s = 0; s < kNumStrips; ++s)
+    // The user strips in desk order, then the pinned virtual cable strip (last on the phone, as before).
+    auto order = engine.getStripDisplayOrder();
+    std::rotate (order.begin(), order.begin() + 1, order.end());
+    for (int s : order)
     {
         auto& strip = engine.getStrip (s);
         if (! strip.active.load())

@@ -4,6 +4,28 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.19] - 2026-12-05
+
+### Added
+
+- **Fader Groups (DCA):** **Mixer > Fader groups...** has one master fader and mute per link group.
+  A group fader moves all its strips on top of their own faders, so their balance is kept and their
+  faders stay where they are. Saved in the session.
+- **Fold a Strip:** **Fold strip** in the strip menu shrinks it to a narrow column with its name, a
+  meter and a mute key. Click the column to unfold it, or drag it sideways to move it.
+  **View > Console sections > Unfold all strips** opens them all.
+- **Desk Layouts:** **View > Desk layouts** saves and loads named layouts: strip and bus order,
+  colours, icons, folded strips and collapsed sections. Levels, routing and plugins are not part of a
+  layout. Deleting one moves it to the Recycle Bin.
+- **Input CLIP Lamp:** a red CLIP lamp in a strip's INPUT header lights when the raw input reaches full
+  scale (the interface gain is too high) and stays lit until clicked.
+
+### Changed
+
+- **Desk Order Everywhere:** the phone remote, Hotkeys panel, routing matrix and "every strip" lists
+  show strips in the order they sit on the desk. The phone still lists the Virtual Cable strip last.
+- **Expand All Sections Leaves Folded Strips Folded.**
+
 ## [0.2.18] - 2026-12-05
 
 ### Added

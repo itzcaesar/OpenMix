@@ -425,6 +425,8 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
         const auto rangeR = inR == inL ? rangeL : juce::FloatVectorOperations::findMinAndMax (inR, numSamples);
         const float inPeak = juce::jmax (-rangeL.getStart(), rangeL.getEnd(), -rangeR.getStart(), rangeR.getEnd());
         rawBlockPeak = inPeak;
+        if (inPeak >= 0.999f)   // within 0.01 dB of full scale: the source (interface gain) is too hot
+            inputClipped.store (true, std::memory_order_relaxed);
         if (inPeak > inputPeak.load (std::memory_order_relaxed))
             inputPeak.store (inPeak, std::memory_order_relaxed);
 
@@ -510,7 +512,7 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
         duckGain.skip (numSamples);
         muteGain.setTargetValue (mute.load() ? 0.0f : 1.0f);
         muteGain.skip (numSamples);
-        faderGain.setTargetValue (dbToGain (faderDb.load()));
+        faderGain.setTargetValue (dbToGain (faderDb.load() + groupDb.load (std::memory_order_relaxed)));
         faderGain.skip (numSamples);
 
         out.clear (0, numSamples);
@@ -822,7 +824,7 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
     preOut.copyFrom (1, 0, out, 1, 0, numSamples);
     lastPreOutputSilent.store (preSilent, std::memory_order_relaxed);
 
-    faderGain.setTargetValue (dbToGain (faderDb.load (std::memory_order_relaxed)));
+    faderGain.setTargetValue (dbToGain (faderDb.load (std::memory_order_relaxed) + groupDb.load (std::memory_order_relaxed)));
     const bool faderSmoothing = faderGain.isSmoothing();
     float pl = 0.0f, pr = 0.0f;
     if (faderSmoothing)

@@ -917,6 +917,14 @@ void MixerEngine::moveBus (int bus, int toBus)
 
 static_assert (kNumUserStrips == 8, "update MixerEngine::stripOrder's initial order");
 
+std::array<int, kNumStrips> MixerEngine::getStripDisplayOrder() const
+{
+    std::array<int, kNumStrips> order {};
+    order[0] = kVirtualCableStrip;
+    std::copy (stripOrder.begin(), stripOrder.end(), order.begin() + 1);
+    return order;
+}
+
 void MixerEngine::moveStrip (int strip, int toStrip)
 {
     auto& o = stripOrder;
@@ -1883,6 +1891,11 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
         if (st.active.load (std::memory_order_relaxed))
         {
             activeStrips[(size_t) numActiveStrips++] = s;
+            const int grp = st.linkGroup.load (std::memory_order_relaxed);
+            st.groupDb.store (grp <= 0 || grp > ChannelStrip::numLinkGroups ? 0.0f
+                              : groupMute[(size_t) grp].load (std::memory_order_relaxed) ? -200.0f
+                              : groupFaderDb[(size_t) grp].load (std::memory_order_relaxed),
+                              std::memory_order_relaxed);
             if (! st.isQuiescent()
                 && (st.inserts.getNumPlugins() > 0 || st.fx.denoiseOn.load (std::memory_order_relaxed)
                     || st.fx.reverbOn.load (std::memory_order_relaxed) || st.fx.limiterOn.load (std::memory_order_relaxed)

@@ -21,7 +21,7 @@ RoutingPanel::~RoutingPanel()
 juce::String RoutingPanel::buildLayoutKey() const
 {
     juce::String key;
-    for (int s = 0; s < kNumStrips; ++s)
+    for (int s : engine.getStripDisplayOrder())
         if (engine.getStrip (s).active.load())
             key << "s" << s << ":" << engine.getStripName (s) << "|";
     for (int b : engine.getBusDisplayOrder())
@@ -47,7 +47,7 @@ void RoutingPanel::rebuild()
     rows.clear(); columns.clear(); rowNames.clear(); cells.clear();
     layoutKey.clear();
 
-    for (int s = 0; s < kNumStrips; ++s)
+    for (int s : engine.getStripDisplayOrder())
         if (engine.getStrip (s).active.load())
         {
             rows.push_back (s);
