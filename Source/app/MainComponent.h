@@ -217,7 +217,7 @@ private:
     juce::uint32 lastDropoutToastMs = 0;
     bool stepStripSelection (int direction);   // keyboard mixing: Left / Right
     bool forSelectedStrips (const std::function<void (ChannelStrip&)>&);
-    juce::Viewport sidebarView;   // scrolls the sidebar when the window is too short for it
+    SidebarFrame sidebarView;   // scrolls the sidebar when the window is too short for it
     bool sidebarPinned = false;   // shown by hand on a window too narrow for it (the desk scrolls)
     void applyRemote();   // Phone / WebSocket remote, from AppSettings
     void showNote (const juce::String&);

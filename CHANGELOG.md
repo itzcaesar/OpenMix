@@ -4,6 +4,22 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.29] - 2026-12-06
+
+### Added
+
+- **10 Pads a Page:** the soundboard has 10 pads on each of its 4 pages, played with keys 1-9 and 0. Pads
+  and pad hotkeys from earlier versions stay on the same page and slot. The phone remote shows 10 too.
+
+### Changed
+
+- **Floating Sidebar:** the sidebar is a rounded panel with space around it instead of running to the
+  window's edges.
+
+### Fixed
+
+- **Scrollbar Flash:** closing the sidebar no longer flashes a scrollbar under the desk.
+- **Gap When Maximised:** a 1 px gap at the screen's edge is gone.
 ## [0.2.28] - 2026-12-06
 
 ### Fixed

@@ -5,6 +5,12 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.29 (2026-12-06)
+
+The soundboard has 10 pads a page, played with keys 1-9 and 0; pads and pad
+hotkeys from earlier versions keep their page and slot. The sidebar floats as
+a rounded panel, closing it no longer flashes a scrollbar, and a maximised
+window has no gap at the screen's edge.
 ## 0.2.28 (2026-12-06)
 
 Pop-ups (voice pad, EQ, sends and the rest) open again with GPU rendering on,

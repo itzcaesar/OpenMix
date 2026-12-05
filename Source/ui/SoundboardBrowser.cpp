@@ -1266,7 +1266,7 @@ void SoundboardBrowser::fillEmptyPadsOnSelectedPage()
 
     if (emptyPads.empty())
     {
-        setStatus ("All 8 pads on Page " + juce::String (kPageNames[pg]) + " are already loaded.", true);
+        setStatus ("All " + juce::String (Soundboard::padsPerPage) + " pads on Page " + juce::String (kPageNames[pg]) + " are already loaded.", true);
         return;
     }
 
@@ -1580,7 +1580,7 @@ void SoundboardBrowser::resized()
 
     cardInner.removeFromTop (8);
     const int slotGap = 6;
-    const int slotW = (cardInner.getWidth() - 7 * slotGap) / Soundboard::padsPerPage;
+    const int slotW = (cardInner.getWidth() - (Soundboard::padsPerPage - 1) * slotGap) / Soundboard::padsPerPage;
     for (int s = 0; s < Soundboard::padsPerPage; ++s)
     {
         const int w = (s == Soundboard::padsPerPage - 1) ? cardInner.getWidth() : slotW;

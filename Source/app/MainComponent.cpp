@@ -2625,7 +2625,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
                 return true;
     }
 
-    // 1-8 play the soundboard page's pads while it's shown (text fields keep their digits).
+    // 1-9 and 0 play the soundboard page's pads while it's shown (text fields keep their digits).
     if (console->soundboard.isShowing() && console->soundboard.pressKey (key))
         return true;
 
@@ -2706,7 +2706,7 @@ void MainComponent::showShortcuts()
                           "  Ctrl+Shift+S: Save a replay\n"
                           "  Ctrl+Shift+F: Fold the desk\n"
                           "  Ctrl+B: Show or hide the sidebar\n"
-                          "  1-8: Soundboard pads (when shown)\n"
+                          "  1-9, 0: Soundboard pads (when shown)\n"
                           "  ?: This list\n\n"
                           "On a fader or knob\n"
                           "  Double-click or Home: Back to 0 dB (faders stick at 0 dB as you pass it)\n"
@@ -3180,7 +3180,11 @@ void MainComponent::setSidebarShown (bool shown, bool animate)
     auto& animator = juce::Desktop::getInstance().getAnimator();
     const auto consoleTo = consoleView.getBounds();
     consoleView.setBounds (consoleFrom);
+    // Mid-slide the desk is laid out for its final width, so the frame would flash a scrollbar.
+    consoleView.setScrollBarsShown (false, false);
     animator.animateComponent (&consoleView, consoleTo, 1.0f, 180, false, 1.0, 0.4);
+    juce::Component::SafePointer<MainComponent> safe (this);
+    juce::Timer::callAfterDelay (220, [safe] { if (safe != nullptr) safe->consoleView.setScrollBarsShown (true, true); });
     if (sidebarView.isVisible())
     {
         const auto to = sidebarView.getBounds();
@@ -4638,8 +4642,9 @@ void MainComponent::resized()
         soundboardButton.setToggleState (show, juce::dontSendNotification);
         if (show)
         {
-            // Solid, from the header to the status bar, flush with the window's right edge.
-            const auto area = r.removeFromRight (sideW).withBottom (statusBar.getY());
+            // A panel floating clear of the desk, the header, the status bar and the window's edge.
+            const auto area = r.removeFromRight (sideW + Theme::s2).withTrimmedRight (Theme::s2);
+            r.removeFromRight (Theme::s2);
             sidebarView.setBounds (area);
             const int contentH = sidebar.contentHeight (area.getWidth());
             const bool scroll = contentH > area.getHeight();

@@ -1485,6 +1485,7 @@ std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine
         auto& board = engine.getSoundboard();
         auto* xsb = root->createNewChildElement ("Soundboard");
         xsb->setAttribute ("volume", board.volumeDb.load());
+        xsb->setAttribute ("padsPerPage", Soundboard::padsPerPage);
         for (int b = 0; b < kNumBuses; ++b)
             xsb->setAttribute (juce::String ("bus") + kBusNames[b], board.busOn[b].load());
         for (int p = 0; p < Soundboard::numPads; ++p)
@@ -1727,9 +1728,12 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
         board.volumeDb.store ((float) xsb->getDoubleAttribute ("volume", 0.0));
         for (int b = 0; b < kNumBuses; ++b)
             board.busOn[b].store (xsb->getBoolAttribute (juce::String ("bus") + kBusNames[b], b == 0 || b == 3));
+        const bool eightPerPage = ! xsb->hasAttribute ("padsPerPage");   // saved before 0.2.29
         for (auto* xp : xsb->getChildWithTagNameIterator ("Pad"))
         {
-            const int p = xp->getIntAttribute ("index", -1);
+            int p = xp->getIntAttribute ("index", -1);
+            if (eightPerPage)
+                p = Soundboard::padFromEightPerPage (p);
             const juce::File file (xp->getStringAttribute ("file"));
             if (! juce::isPositiveAndBelow (p, Soundboard::numPads) || ! file.existsAsFile())
                 continue;

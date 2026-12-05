@@ -70,7 +70,7 @@ public:
         const auto& t = Theme::p();
         auto r = getLocalBounds().toFloat().reduced (0.5f);
         const bool empty = name.isEmpty();
-        const int key = index % Soundboard::padsPerPage + 1;
+        const int key = (index % Soundboard::padsPerPage + 1) % 10;   // 1-9, then 0
         const auto padColour = juce::Colour (padAccents[(size_t) (colour >= 0 ? colour % 8 : index % 8)]);
 
         if (empty)
@@ -180,8 +180,8 @@ SoundboardPanel::SoundboardPanel (MixerEngine& e)
         btn.setButtonText (pageNames[pg]);
         makeLamp (btn, "key");
         btn.setTitle ("Soundboard page " + juce::String (pageNames[pg]));
-        btn.setTooltip ("Page " + juce::String (pageNames[pg]) + ": pads " + juce::String (pg * 8 + 1) + "-" + juce::String (pg * 8 + 8)
-                        + ". Keys 1-8 play the page shown.");
+        btn.setTooltip ("Page " + juce::String (pageNames[pg]) + ": pads " + juce::String (pg * Soundboard::padsPerPage + 1) + "-"
+                        + juce::String ((pg + 1) * Soundboard::padsPerPage) + ". Keys 1-9 and 0 play the page shown.");
         btn.onClick = [this, pg] { setPage (pg); };
         addAndMakeVisible (btn);
     }
@@ -309,10 +309,10 @@ void SoundboardPanel::timerCallback()
 bool SoundboardPanel::pressKey (const juce::KeyPress& k)
 {
     const int c = k.getKeyCode();
-    if (c < '1' || c >= '1' + Soundboard::padsPerPage || k.getModifiers().isAnyModifierKeyDown())
+    if (c < '0' || c > '9' || k.getModifiers().isAnyModifierKeyDown())
         return false;
 
-    const int slot = c - '1';
+    const int slot = c == '0' ? 9 : c - '1';
     if (keyHeld[(size_t) slot] == 0)   // key repeat while held does nothing
     {
         keyHeld[(size_t) slot] = padAt (slot) + 1;
@@ -324,7 +324,7 @@ bool SoundboardPanel::pressKey (const juce::KeyPress& k)
 void SoundboardPanel::releaseKeys()
 {
     for (int slot = 0; slot < Soundboard::padsPerPage; ++slot)
-        if (keyHeld[(size_t) slot] != 0 && ! juce::KeyPress::isKeyCurrentlyDown ('1' + slot))
+        if (keyHeld[(size_t) slot] != 0 && ! juce::KeyPress::isKeyCurrentlyDown (Soundboard::keyForSlot (slot)))
         {
             board.release (keyHeld[(size_t) slot] - 1);
             keyHeld[(size_t) slot] = 0;
@@ -801,14 +801,14 @@ void SoundboardPanel::paint (juce::Graphics& g)
 {
     if (getWidth() >= getHeight())
         Theme::drawFaceplate (g, getLocalBounds().toFloat());   // the bar; in the sidebar it sits on the sidebar itself
-    Theme::drawLegend (g, "Page " + juce::String (pageNames[page]) + " (keys 1-8)", padsLegend);
+    Theme::drawLegend (g, "Page " + juce::String (pageNames[page]) + " (keys 1-0)", padsLegend);
     Theme::drawLegend (g, "Volume", volumeLegend);
     Theme::drawLegend (g, "Play on", sendsLegend);
 }
 
 namespace
 {
-    constexpr int sbRowH = 28, sbPadH = 60, sbKeyW = 60, sbLegendH = 16;
+    constexpr int sbRowH = 28, sbPadH = 52, sbKeyW = 60, sbLegendH = 16;
     // Play on: one bus per row (a list) up to 4, two per row past that.
     int sendsPerRow (int visibleSends) { return visibleSends > 4 ? 2 : 1; }
     int sendRows (int visibleSends, int)

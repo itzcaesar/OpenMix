@@ -8,6 +8,7 @@
 
 #include "app/GlobalHotkeys.h"
 #include "app/AppSettings.h"
+#include "creator/Soundboard.h"
 
 namespace
 {
@@ -291,6 +292,7 @@ void GlobalHotkeys::load()
     std::vector<Binding> loaded;
     if (auto xml = juce::parseXML (AppSettings::get().hotkeysXml()))
     {
+        const bool eightPerPage = ! xml->hasAttribute ("padsPerPage");   // saved before 0.2.29
         for (auto* e : xml->getChildWithTagNameIterator ("Hotkey"))
         {
             Binding b;
@@ -301,6 +303,8 @@ void GlobalHotkeys::load()
             b.keys.win = e->getBoolAttribute ("win");
             b.action = (Action) juce::jlimit (0, (int) Action::RecallPadSnapshot, e->getIntAttribute ("action"));
             b.index = e->getIntAttribute ("index");
+            if (eightPerPage && b.action == Action::PlayPad)
+                b.index = Soundboard::padFromEightPerPage (b.index);
             if (b.keys.isValid())
                 loaded.push_back (b);
         }
@@ -311,6 +315,7 @@ void GlobalHotkeys::load()
 void GlobalHotkeys::save() const
 {
     juce::XmlElement root ("Hotkeys");
+    root.setAttribute ("padsPerPage", Soundboard::padsPerPage);
     for (const auto& b : getBindings())
     {
         auto* e = root.createNewChildElement ("Hotkey");
