@@ -25,6 +25,7 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void paintOverChildren (juce::Graphics&) override;
 
     enum SectionBit : int
     {
@@ -48,6 +49,7 @@ public:
     bool isHidden (SectionBit s) const noexcept { return (collapsedMask & (int) s) != 0; }
 
     int getCollapsedMask() const noexcept { return collapsedMask; }
+    int getIndex() const noexcept { return index; }
     bool isSectionCollapsed (SectionBit s) const noexcept { return (collapsedMask & (int) s) != 0; }
     void setCollapsedMask (int mask, bool notify = true);
     void toggleSection (SectionBit s, bool allBuses = false);
@@ -78,6 +80,7 @@ private:
     juce::PopupMenu monitorMenu();   // dim, mono, alt speakers (the monitor bus only)
     void renameBus();
     void editNote();
+    void showSectionMenu (SectionBit);
     void openProcessorPanel (Processor);
     void openVoicePad();
     void updateKeys();
@@ -104,6 +107,7 @@ private:
     int hoveredSection = 0;
     bool inLayout = false;
     bool reordering = false;   // dragging the name plate to move the bus
+    int dragGrabX = 0;         // where in the bus the drag started
     int bayTop = 0;
     FaderSection faderSection;
 

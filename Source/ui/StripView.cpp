@@ -3,6 +3,8 @@
 #include "app/Session.h"
 #include "app/AppSettings.h"
 #include "engine/AppCapture.h"
+#include "ui/BusView.h"
+#include "ui/DeskEvents.h"
 
 // A small rotary knob for the narrow strip (green value ring, see OpenMixLookAndFeel).
 static void setupKnob (DbSlider& k, double lo, double hi, double mid, double home)
@@ -401,8 +403,10 @@ void StripView::setCollapsedMask (int mask, bool notify)
 void StripView::toggleSection (SectionBit s, bool allStripsFlag)
 {
     const bool collapse = ! isSectionCollapsed (s);
-    auto apply = [s, collapse] (StripView& v, bool notify)
+    DeskEvents::LayoutSnapshot before;
+    auto apply = [s, collapse, &before] (StripView& v, bool notify)
     {
+        before.add (v);
         const int next = collapse ? (v.collapsedMask | (int) s) : (v.collapsedMask & ~(int) s);
         v.setCollapsedMask (next, notify);
     };
@@ -418,6 +422,7 @@ void StripView::toggleSection (SectionBit s, bool allStripsFlag)
         forOtherSelected ([&apply] (StripView& o) { apply (o, false); });
     }
     apply (*this, true);
+    before.slide();
 }
 
 int StripView::requiredBayTop() const
@@ -449,6 +454,8 @@ int StripView::requiredBayTop() const
 
 void StripView::mouseMove (const juce::MouseEvent& e)
 {
+    if (! reordering && (e.eventComponent == &tape || tape.isParentOf (e.eventComponent)))
+        DeskEvents::setHover (index, -1);   // the buses this strip feeds light up
     const int s = e.eventComponent == this && ! isFolded() ? sectionAt (e.getPosition()) : 0;
     if (s != hoveredSection)
     {
@@ -460,6 +467,8 @@ void StripView::mouseMove (const juce::MouseEvent& e)
 
 void StripView::mouseExit (const juce::MouseEvent&)
 {
+    if (DeskEvents::hoverStrip == index && ! tape.isMouseOver (true))
+        DeskEvents::setHover (-1, -1);
     if (hoveredSection != 0)
     {
         hoveredSection = 0;
@@ -490,6 +499,11 @@ void StripView::mouseDown (const juce::MouseEvent& e)
         if (latencyArea.contains (e.getPosition()))
         {
             showSyncDelayDialog();
+            return;
+        }
+        if (const int sec = isFolded() ? 0 : sectionAt (e.getPosition()); sec != 0)
+        {
+            showSectionMenu ((SectionBit) sec);
             return;
         }
         if (abArea.contains (e.getPosition()))
@@ -559,19 +573,43 @@ void StripView::mouseDrag (const juce::MouseEvent& e)
         && std::abs (e.getDistanceFromDragStartX()) > 6)
     {
         reordering = true;
+        dragGrabX = e.getEventRelativeTo (this).getMouseDownX();
+        getProperties().set ("dragging", true);   // the console leaves its x to the mouse
+        toFront (false);
         tape.setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        repaint();
     }
     if (reordering)
     {
-        const int x = e.getScreenX();
+        // The lifted strip follows the mouse; when its middle passes over another strip's resting
+        // place they swap, and the others slide aside (ConsoleContent::place animates them).
+        if (auto* parent = getParentComponent())
+        {
+            const int left = parent->getLocalPoint (nullptr, e.getScreenPosition()).x - dragGrabX;
+            setTopLeftPosition (juce::jlimit (0, juce::jmax (0, parent->getWidth() - getWidth()), left), getY());
+
+            // Over a bus: letting go there routes this strip to it (or stops it).
+            int over = -1;
+            for (auto* c : parent->getChildren())
+                if (auto* b = dynamic_cast<BusView*> (c); b != nullptr && b->isVisible() && b->getScreenBounds().contains (e.getScreenPosition()))
+                    over = b->getIndex();
+            DeskEvents::setDropBus (over);
+            if (over >= 0)
+                return;
+        }
+        const int mid = getScreenBounds().getCentreX();
         for (int s = 0; s < kNumUserStrips; ++s)
-            if (auto* v = allStrips[(size_t) s]; v != nullptr && v != this && v->isVisible()
-                                                  && v->getScreenBounds().getHorizontalRange().contains (x))
+            if (auto* v = allStrips[(size_t) s]; v != nullptr && v != this && v->isVisible())
             {
-                engine.moveStrip (index, s);
-                if (onLayoutChanged)
-                    onLayoutChanged();   // relayout, and default names renumber by position
-                break;
+                const auto rest = v->getParentComponent()->localAreaToGlobal (
+                    juce::Desktop::getInstance().getAnimator().getComponentDestination (v));
+                if (rest.getHorizontalRange().contains (mid))
+                {
+                    engine.moveStrip (index, s);
+                    if (onLayoutChanged)
+                        onLayoutChanged();   // relayout, and default names renumber by position
+                    break;
+                }
             }
         return;
     }
@@ -605,7 +643,29 @@ void StripView::mouseUp (const juce::MouseEvent& e)
     if (reordering)
     {
         reordering = false;
-        tape.setMouseCursor (juce::MouseCursor::NormalCursor);
+        getProperties().remove ("dragging");
+        setPlateCursor();
+        if (const int b = DeskEvents::dropBus; b >= 0)
+        {
+            DeskEvents::setDropBus (-1);
+            const bool on = ! strip.busOn[b].load();
+            strip.busOn[b].store (on);
+            engine.externalChanges.fetch_add (1);
+            refreshFromStrip();
+            juce::Component::SafePointer<StripView> safe (this);
+            DeskEvents::showToast (displayName() + (on ? " now goes to " : " no longer goes to ") + engine.getBusName (b), [safe, b, on]
+            {
+                if (safe == nullptr)
+                    return;
+                safe->strip.busOn[b].store (! on);
+                safe->engine.externalChanges.fetch_add (1);
+                safe->refreshFromStrip();
+                Session::save (safe->engine);
+            });
+        }
+        if (onLayoutChanged)
+            onLayoutChanged();   // drops into its place with a slide
+        repaint();
         Session::save (engine);
     }
     // Released back on the first key: its own click toggled it again, so set it back.
@@ -617,11 +677,22 @@ void StripView::mouseUp (const juce::MouseEvent& e)
 
 void StripView::paintOverChildren (juce::Graphics& g)
 {
+    if (reordering)
+    {
+        // Lifted while dragged: an accent outline and a light veil.
+        g.setColour (Theme::p().accent.withAlpha (0.10f));
+        g.fillRoundedRectangle (getLocalBounds().toFloat(), 6.0f);
+        g.setColour (Theme::p().accent);
+        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.0f), 6.0f, 2.5f);
+        return;
+    }
     if (selected)
     {
         g.setColour (Theme::p().accent);
         g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.0f), 6.0f, 2.0f);
     }
+    else if (const int b = DeskEvents::hoverBus; b >= 0 && strip.busOn[b].load())
+        DeskEvents::drawGlow (g, getLocalBounds().toFloat(), false);   // feeds the hovered bus
 }
 
 void StripView::copyStrip()
@@ -658,6 +729,7 @@ juce::String StripView::displayName() const
 
 void StripView::refreshFromStrip()
 {
+    setPlateCursor();
     const auto name = displayName();
     tape.setText (name);
     tape.setTapeColour (strip.colour);
@@ -1177,10 +1249,7 @@ void StripView::confirmRemove()
 {
     if (! AppSettings::get().confirmDestructiveActions())
     {
-        inserts.closeAllEditors();
-        engine.removeStrip (index);
-        if (onLayoutChanged)
-            onLayoutChanged();
+        removeWithUndo();
         return;
     }
 
@@ -1192,18 +1261,40 @@ void StripView::confirmRemove()
                 .withTitle ((reserved ? "Hide " : "Remove ") + name + "?")
                 .withMessage (reserved
                     ? "Its plugins, virtual-cable source and settings are cleared. You can re-enable it anytime under Mixer > Virtual Cable strip."
-                    : "Its plugins, source and settings are cleared. This can't be undone.")
+                    : "Its plugins, source and settings are cleared. Undo shows for a few seconds after.")
                 .withButton (reserved ? "Hide" : "Remove", 1).withButton ("Cancel", 0).withAssociatedComponent (this),
         [safe] (int result)
         {
             if (safe == nullptr || result != 1)
                 return;
 
-            safe->inserts.closeAllEditors();
-            safe->engine.removeStrip (safe->index);
-            if (safe->onLayoutChanged)
-                safe->onLayoutChanged();
+            safe->removeWithUndo();
         });
+}
+
+void StripView::removeWithUndo()
+{
+    const auto name = displayName();
+    const int s = index;
+    std::shared_ptr<juce::XmlElement> copy (Session::copyStrip (engine, s));
+    inserts.closeAllEditors();
+    engine.removeStrip (s);
+    if (onLayoutChanged)
+        onLayoutChanged();
+    if (isReservedVirtualStrip (s) || copy == nullptr)
+        return;
+    juce::Component::SafePointer<StripView> safe (this);
+    DeskEvents::showToast (name + " removed", [safe, s, copy]
+    {
+        if (safe == nullptr || safe->strip.active.load())
+            return;
+        safe->strip.active.store (true);
+        Session::pasteStrip (*copy, safe->engine, s);
+        safe->refreshFromStrip();
+        if (safe->onLayoutChanged)
+            safe->onLayoutChanged();
+        Session::save (safe->engine);
+    });
 }
 
 //==============================================================================
@@ -1789,6 +1880,52 @@ void StripView::swapProcessingAB()
     updateKeys();
     repaint();
     Session::save (engine);
+}
+
+void StripView::setPlateCursor()
+{
+    // A grab hand on the name plate says it can be dragged (the pinned virtual cable strip can't).
+    const auto cursor = index < kNumUserStrips ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor;
+    tape.setMouseCursor (cursor);
+    for (auto* c : tape.getChildren())
+        c->setMouseCursor (cursor);
+}
+
+void StripView::showSectionMenu (SectionBit sec)
+{
+    // Right-click on a section header: collapse or hide it, here or on every strip.
+    const juce::String name = sec == SecTrim ? "Input" : sec == SecProcessing ? "Processing" : sec == SecInserts ? "Inserts" : "Sends";
+    const bool collapsed = isSectionCollapsed (sec);
+    juce::PopupMenu menu;
+    menu.addSectionHeader (name);
+    menu.addItem (collapsed ? "Expand" : "Collapse", [this, sec] { toggleSection (sec); });
+    menu.addItem (collapsed ? "Expand on every strip" : "Collapse on every strip", [this, sec] { toggleSection (sec, true); });
+    if (sec != SecTrim)
+    {
+        const int hideBit = (int) sec << 7;   // SecProcessing -> HideProcessing, Inserts -> HideInserts, Sends -> HideSends
+        menu.addSeparator();
+        auto hide = [this, hideBit, name] (bool every)
+        {
+            std::vector<std::pair<juce::Component::SafePointer<StripView>, int>> before;
+            for (auto* v : allStrips)
+                if (v != nullptr && (every || v == this))
+                    before.push_back ({ v, v->collapsedMask });
+            for (auto& [v, m] : before)
+                if (v != this)
+                    v->setCollapsedMask (m | hideBit, false);
+            setCollapsedMask (collapsedMask | hideBit);
+            DeskEvents::showToast (name + " hidden" + (every ? " on every strip" : ""), [before]
+            {
+                for (auto& [v, m] : before)
+                    if (v != nullptr)
+                        v->setCollapsedMask (m);
+            });
+        };
+        menu.addItem ("Hide on this strip", [hide] { hide (false); });
+        menu.addItem ("Hide on every strip", [hide] { hide (true); });
+        menu.addItem ("Bring it back from the strip menu: Show on this strip", false, false, [] {});
+    }
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
 }
 
 void StripView::editSectionLabel()

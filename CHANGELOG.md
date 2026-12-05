@@ -4,6 +4,27 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.25] - 2026-12-05
+
+### Added
+
+- **See the Routing:** hover a strip's name plate and the buses it feeds light up; hover a bus's name plate
+  and the strips feeding it light up.
+- **Drag a Strip onto a Bus:** drag a strip by its name plate and drop it on a bus to send it there, or to
+  stop sending it there.
+- **Drag to Reorder, Animated:** a dragged strip or bus lifts and follows the mouse, and the others slide
+  aside. Name plates show a grab hand.
+- **Section Menus:** right-click a section header to collapse or hide it, on this strip (or bus) or on every
+  one. Sections now slide open and closed.
+- **Undo Toast:** hiding a section, removing a strip or routing by drag and drop shows a note with an
+  **Undo** button for a few seconds.
+- **Value Bubble:** dragging a fader or knob shows its value beside the mouse. Faders stick at 0 dB as you
+  pass it.
+- **Livelier Desk:** the CLIP lamp flashes when it latches, and keys glow briefly when they switch.
+- **Shortcut Sheet:** press **?** (or **View > Shortcuts and gestures**) for every key and mouse gesture.
+- **First-Run Tips:** a few tips point out the name plates, section headers and the Fold key the first time
+  OpenMix opens. **View > Show the tips again** repeats them.
+
 ## [0.2.24] - 2026-12-05
 
 ### Added

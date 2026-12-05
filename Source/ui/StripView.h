@@ -100,6 +100,9 @@ private:
     void showStripMenu();
     void editNote();
     void editSectionLabel();
+    void showSectionMenu (SectionBit);
+    void setPlateCursor();
+    int dragGrabX = 0;   // where in the strip the drag started, so it follows the mouse from that point
     void swapProcessingAB();
     void confirmRemove();
 
@@ -116,6 +119,7 @@ private:
     void showSavePresetDialog();
 
     juce::String displayName() const;
+    void removeWithUndo();
 
     void select (const juce::ModifierKeys&);
     void setSelected (bool);

@@ -1,4 +1,5 @@
 #include "app/MainComponent.h"
+#include "ui/DeskEvents.h"
 #include "ui/RoutingPanel.h"
 #include "ui/Panels.h"
 #include "ui/UpdatePanel.h"
@@ -148,8 +149,32 @@ void ConsoleContent::relayout()
 
     if (onSizeChanged)
         onSizeChanged();
-    resized();
+    {
+        // Columns that moved (a drag, fold, spill, a strip added or removed) slide to their place.
+        const juce::ScopedValueSetter<bool> slide (animateLayout, isShowing());
+        resized();
+    }
     repaint();
+}
+
+void ConsoleContent::place (juce::Component& c, juce::Rectangle<int> b)
+{
+    auto& animator = juce::Desktop::getInstance().getAnimator();
+    if (c.getProperties()["dragging"])
+    {
+        // Being dragged: it follows the mouse sideways; only its size and height come from the layout.
+        c.setBounds (c.getX(), b.getY(), b.getWidth(), b.getHeight());
+        return;
+    }
+    if (animateLayout && ! c.getBounds().isEmpty() && c.getBounds() != b)
+    {
+        if (animator.getComponentDestination (&c) != b)
+            animator.animateComponent (&c, b, 1.0f, 170, false, 1.0, 0.2);
+        return;
+    }
+    if (animator.isAnimating (&c))
+        animator.cancelAnimation (&c, false);
+    c.setBounds (b);
 }
 
 int ConsoleContent::requiredBayTop() const
@@ -350,7 +375,7 @@ void ConsoleContent::resized()
     {
         auto* vs = strips[(size_t) kVirtualCableStrip].get();
         vs->setBayTop (bayTop);
-        vs->setBounds (r.removeFromLeft (virtualStripW));
+        place (*vs, r.removeFromLeft (virtualStripW));
         r.removeFromLeft (stripGap());
         if (inputGroupGap > 0)
         {
@@ -364,7 +389,7 @@ void ConsoleContent::resized()
         if (! strips[(size_t) s]->isVisible())
             continue;
         strips[(size_t) s]->setBayTop (bayTop);
-        strips[(size_t) s]->setBounds (r.removeFromLeft (widthOf (s)));
+        place (*strips[(size_t) s], r.removeFromLeft (widthOf (s)));
         r.removeFromLeft (stripGap());
     }
 
@@ -385,7 +410,7 @@ void ConsoleContent::resized()
             r.removeFromLeft (busGroupGap);
         }
         buses[(size_t) b]->setBayTop (bayTop);
-        buses[(size_t) b]->setBounds (r.removeFromLeft (busW));
+        place (*buses[(size_t) b], r.removeFromLeft (busW));
         r.removeFromLeft (stripGap());
         ++placed;
     }
@@ -1056,6 +1081,33 @@ MainComponent::MainComponent()
     applyLock();
     juce::Desktop::getInstance().addFocusChangeListener (this);
     StripView::onPasteStep = [this] (const juce::Array<int>& strips, bool) { history.offer (captureMixText (strips)); };
+
+    // Desk-wide hooks: routing glow on hover, the Undo toast, the value bubble.
+    addChildComponent (toast);
+    addChildComponent (bubble);
+    addChildComponent (hint);
+    DeskEvents::repaintDesk = [this]
+    {
+        for (auto& s : console->strips) if (s->isVisible()) s->repaint();
+        for (auto& b : console->buses)  if (b->isVisible()) b->repaint();
+    };
+    DeskEvents::toast = [this] (const juce::String& text, std::function<void()> undo)
+    {
+        toast.show (text, std::move (undo), { getWidth() / 2, statusBar.getY() - 10 });
+    };
+    DeskEvents::valueBubble = [this] (juce::Component&, const juce::String& text)
+    {
+        if (text.isEmpty())
+            bubble.setVisible (false);
+        else
+            bubble.show (text, getLocalPoint (nullptr, juce::Desktop::getMousePosition()));
+    };
+    if (AppSettings::get().floatingValue ("hintsShown") != "1")
+        juce::Timer::callAfterDelay (1500, [safe = juce::Component::SafePointer<MainComponent> (this)]
+        {
+            if (safe != nullptr)
+                safe->showFirstRunHints();
+        });
     consoleView.setScrollBarsShown (true, true);
     consoleView.setScrollBarThickness (8);
     addAndMakeVisible (consoleView);
@@ -1193,6 +1245,9 @@ MainComponent::~MainComponent()
 {
     juce::Desktop::getInstance().removeFocusChangeListener (this);
     StripView::onPasteStep = nullptr;
+    DeskEvents::repaintDesk = nullptr;
+    DeskEvents::toast = nullptr;
+    DeskEvents::valueBubble = nullptr;
     engine.getRecorder().stop();
     stopTimer();
     engine.getScanner().removeChangeListener (this);
@@ -2463,6 +2518,11 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 
     const auto mods = key.getModifiers();
     const int code = juce::CharacterFunctions::toUpperCase ((juce::juce_wchar) key.getKeyCode());
+    if (key.getTextCharacter() == '?' && ! mods.isCtrlDown() && ! mods.isAltDown())
+    {
+        showShortcuts();
+        return true;
+    }
     if (mods.isCtrlDown() && ! mods.isAltDown() && (code == 'Z' || code == 'Y'))
     {
         undoMix (code == 'Y' || mods.isShiftDown());   // Ctrl+Y or Ctrl+Shift+Z redo
@@ -2556,8 +2616,147 @@ void MainComponent::setDeskFolded (bool folded)
     foldButton.setToggleState (folded, juce::dontSendNotification);
     for (auto& s : console->strips) { s->resized(); s->repaint(); }
     for (auto& b : console->buses)  { b->resized(); b->repaint(); }
-    console->relayout();
     resized();
+    console->relayout();   // after the window layout, so the columns slide to their new widths
+}
+
+void MainComponent::showShortcuts()
+{
+    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Shortcuts and gestures",
+                          juce::String ("Keys\n"
+                          "  Ctrl+Z / Ctrl+Y: Undo / redo the mix\n"
+                          "  Ctrl+R: Restart the audio engine\n"
+                          "  Ctrl+Shift+R: Start / stop recording\n"
+                          "  Ctrl+Shift+S: Save a replay\n"
+                          "  Ctrl+Shift+F: Fold the desk\n"
+                          "  1-8: Soundboard pads (when shown)\n"
+                          "  ?: This list\n\n"
+                          "On a fader or knob\n"
+                          "  Double-click or Home: Back to 0 dB (faders stick at 0 dB as you pass it)\n"
+                          "  Right-click: Type an exact value\n"
+                          "  Arrows / Page Up/Down: 1 dB / 6 dB steps (Shift for 0.1 dB)\n\n"
+                          "On the desk\n"
+                          "  Drag a name plate: Move a strip or bus\n"
+                          "  Drop a strip on a bus: Send it there (or stop sending)\n"
+                          "  Hover a name plate: See where it goes / what feeds it\n"
+                          "  Double-click a plate: Rename\n"
+                          "  Click a section header: Collapse it (Alt+click: every strip)\n"
+                          "  Right-click a header: Collapse or hide it here or everywhere\n"
+                          "  Drag across M / S keys: Switch many strips at once"), "Close", this);
+}
+
+void MainComponent::showFirstRunHints (int step)
+{
+    // A few tips, one after another, the first time OpenMix opens (View > Show the tips again).
+    StripView* first = nullptr;
+    for (int s : engine.getStripDisplayOrder())
+        if (s < kNumUserStrips && console->strips[(size_t) s]->isShowing())
+        {
+            first = console->strips[(size_t) s].get();
+            break;
+        }
+    juce::Rectangle<int> target;
+    juce::String text;
+    if (step == 0 && first != nullptr)
+    {
+        target = getLocalArea (first, first->getLocalBounds().removeFromBottom (30));
+        text = "Drag a name plate to move a strip, or drop it on a bus to send it there. Hover it to see where it goes.";
+    }
+    else if (step <= 1 && first != nullptr && ! Theme::isDeskFolded())
+    {
+        step = 1;
+        target = getLocalArea (first, first->getLocalBounds().withHeight (first->getHeight() / 3).withTrimmedTop (first->getHeight() / 6));
+        text = "Click a section header to collapse it. Right-click it to hide it, here or on every strip.";
+    }
+    else if (step <= 2)
+    {
+        step = 2;
+        target = getLocalArea (&foldButton, foldButton.getLocalBounds());
+        text = "Fold squeezes the desk down to faders and meters. Press ? any time for every shortcut.";
+    }
+    else
+    {
+        AppSettings::get().setFloatingValue ("hintsShown", "1");
+        return;
+    }
+
+    juce::AttributedString s;
+    s.append (text, Theme::ui (13.0f), Theme::p().text);
+    s.setWordWrap (juce::AttributedString::byWord);
+    hint.setColour (juce::BubbleComponent::backgroundColourId, Theme::p().panel);
+    hint.setColour (juce::BubbleComponent::outlineColourId, Theme::p().accent);
+    hint.toFront (false);
+    hint.showAt (target, s, 7000, true, false);
+    juce::Timer::callAfterDelay (7300, [safe = juce::Component::SafePointer<MainComponent> (this), step]
+    {
+        if (safe != nullptr)
+            safe->showFirstRunHints (step + 1);
+    });
+}
+
+void DeskToast::show (const juce::String& t, std::function<void()> undo, juce::Point<int> bottomCentre)
+{
+    text = t;
+    undoFn = std::move (undo);
+    undoButton.setVisible (undoFn != nullptr);
+    const int w = juce::jmin (520, textWidthPx (Theme::ui (13.0f), text) + 40 + (undoFn ? 80 : 0));
+    setBounds (juce::Rectangle<int> (w, 36).withCentre (bottomCentre.translated (0, -18)));
+    setVisible (true);
+    toFront (false);
+    startTimer (6000);
+}
+
+DeskToast::DeskToast()
+{
+    makeButtonVariant (undoButton, "primary");
+    undoButton.onClick = [this]
+    {
+        auto fn = std::move (undoFn);
+        timerCallback();
+        if (fn)
+            fn();
+    };
+    addAndMakeVisible (undoButton);
+}
+
+void DeskToast::paint (juce::Graphics& g)
+{
+    const auto& t = Theme::p();
+    g.setColour (t.raised);
+    g.fillRoundedRectangle (getLocalBounds().toFloat(), 8.0f);
+    g.setColour (t.accent.withAlpha (0.6f));
+    g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 8.0f, 1.0f);
+    g.setColour (t.text);
+    g.setFont (Theme::ui (13.0f));
+    auto r = getLocalBounds().reduced (14, 0);
+    if (undoButton.isVisible())
+        r.removeFromRight (78);
+    g.drawText (text, r, juce::Justification::centredLeft, true);
+}
+
+void DeskToast::resized()
+{
+    undoButton.setBounds (getLocalBounds().removeFromRight (78).reduced (8, 6));
+}
+
+void ValueBubble::show (const juce::String& v, juce::Point<int> at)
+{
+    value = v;
+    const int w = textWidthPx (Theme::mono (12.0f), value) + 16;
+    setBounds (at.x + 14, at.y - 30, w, 22);
+    setVisible (true);
+    toFront (false);
+    repaint();
+}
+
+void ValueBubble::paint (juce::Graphics& g)
+{
+    const auto& t = Theme::p();
+    g.setColour (t.text);
+    g.fillRoundedRectangle (getLocalBounds().toFloat(), 5.0f);
+    g.setColour (t.window);
+    g.setFont (Theme::mono (12.0f));
+    g.drawText (value, getLocalBounds(), juce::Justification::centred, false);
 }
 
 void MainComponent::showNote (const juce::String& text)
@@ -3553,6 +3752,8 @@ void MainComponent::showViewMenu()
     });
     menu.addItem ("Dark theme", true, Theme::isDark(), [this] { toggleTheme(); });
     menu.addItem ("Fold the desk (Ctrl+Shift+F)", true, Theme::isDeskFolded(), [this] { setDeskFolded (! Theme::isDeskFolded()); });
+    menu.addItem ("Shortcuts and gestures (?)", [this] { showShortcuts(); });
+    menu.addItem ("Show the tips again", [this] { showFirstRunHints(); });
     menu.addSeparator();
     menu.addItem ("Mini window (mutes and meters, on top)", true, miniWindow != nullptr,
                   [this] { setFloatingShown (FloatingMetersView::Kind::Mini, miniWindow == nullptr); });
