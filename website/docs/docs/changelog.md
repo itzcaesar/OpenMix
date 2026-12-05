@@ -5,6 +5,14 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.27 (2026-12-06)
+
+The sidebar is a solid panel with new sections: scenes, recorder, a routing
+grid, loudness, mic check, apps, notes and hotkeys. Sections collapse,
+reorder and the sidebar resizes. Strips can duck under another strip, remember
+settings per app and be saved as templates. Crackles show a warning, the desk
+can be mixed from the keyboard, and the window draws on the GPU for smoother
+animation (**Setup > GPU rendering**).
 ## 0.2.26 (2026-12-05)
 
 The soundboard moved to a sidebar on the right (the **Sidebar** key, Ctrl+B

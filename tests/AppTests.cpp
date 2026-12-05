@@ -763,6 +763,23 @@ int main (int argc, char** argv)
         Session::swapProcessingAB (a);
         CHECK (a.processingIsB && ! a.fx.compOn.load(), "B should keep its own compressor setting");
 
+        // Per-app memory: an app strip's settings come back when that app gets a strip again.
+        {
+            auto& app = engine.getStrip (2);
+            app.active.store (true);
+            app.sourceType.store ((int) SourceType::App);
+            app.sourceAppExe = "Spotify.exe";
+            app.faderDb.store (-7.0f);
+            Session::rememberApps (engine);
+            app.faderDb.store (0.0f);
+            app.sourceAppExe = "spotify.EXE";
+            CHECK (Session::recallAppMemory (engine, 2) && app.faderDb.load() == -7.0f, "the app's fader should come back");
+            app.sourceAppExe = "other.exe";
+            CHECK (! Session::recallAppMemory (engine, 2), "an app with no memory should leave the strip alone");
+            app.active.store (false);
+        }
+        engine.sessionNotes = "Segment 2 at 20:15";
+
         a.sectionLabel = "Mics";
         engine.scenes.push_back ({ "Live", Session::captureScene (engine), {}, Session::RecallAll, 2000 });
         const auto xml = Session::createSessionXml (engine, false);
@@ -771,6 +788,8 @@ int main (int argc, char** argv)
         Session::apply (*xml, fresh, false);
         auto& f = fresh.getStrip (0);
         CHECK (f.locked.load() && f.sectionLabel == "Mics", "lock or desk section not saved");
+        CHECK (fresh.sessionNotes == "Segment 2 at 20:15", "session notes not saved");
+        CHECK (fresh.appMemory.count ("spotify.exe") == 1, "app memory not saved");
         CHECK (f.processingIsB && ! f.fx.compOn.load() && f.processingOther != nullptr, "A/B state not saved");
         Session::swapProcessingAB (f);
         CHECK (f.fx.compOn.load(), "the saved A side should come back");

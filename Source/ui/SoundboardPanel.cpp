@@ -799,7 +799,8 @@ void SoundboardPanel::showPadMenu (int index)
 
 void SoundboardPanel::paint (juce::Graphics& g)
 {
-    Theme::drawFaceplate (g, getLocalBounds().toFloat());
+    if (getWidth() >= getHeight())
+        Theme::drawFaceplate (g, getLocalBounds().toFloat());   // the bar; in the sidebar it sits on the sidebar itself
     Theme::drawLegend (g, "Page " + juce::String (pageNames[page]) + " (keys 1-8)", padsLegend);
     Theme::drawLegend (g, "Volume", volumeLegend);
     Theme::drawLegend (g, "Play on", sendsLegend);
@@ -808,9 +809,11 @@ void SoundboardPanel::paint (juce::Graphics& g)
 namespace
 {
     constexpr int sbRowH = 28, sbPadH = 60, sbKeyW = 60, sbLegendH = 16;
-    int sendRows (int visibleSends, int width)
+    // Play on: one bus per row (a list) up to 4, two per row past that.
+    int sendsPerRow (int visibleSends) { return visibleSends > 4 ? 2 : 1; }
+    int sendRows (int visibleSends, int)
     {
-        const int perRow = juce::jmax (1, (width + Theme::s1) / (sbKeyW + Theme::s1));
+        const int perRow = sendsPerRow (visibleSends);
         return juce::jmax (1, (visibleSends + perRow - 1) / perRow);
     }
 }
@@ -820,10 +823,9 @@ int SoundboardPanel::preferredHeight (int width) const
     int visibleSends = 0;
     for (auto& b : sendButtons)
         visibleSends += b.isVisible() ? 1 : 0;
-    const int inner = width - 2 * Theme::s3;
+    const int inner = width;
     const int padRows = Soundboard::padsPerPage / 2;
-    return 2 * Theme::s3
-         + 24 + Theme::s2                                                        // page keys (the sidebar titles it)
+    return 24 + Theme::s2                                                        // page keys (the sidebar titles it)
          + sbLegendH + Theme::s1 + padRows * sbPadH + (padRows - 1) * (Theme::s1 + 2) + Theme::s3   // pads
          + sbRowH + Theme::s2                                                    // volume
          + sbLegendH + Theme::s1 + sendRows (visibleSends, inner) * (24 + Theme::s1) + Theme::s2  // play on
@@ -832,7 +834,7 @@ int SoundboardPanel::preferredHeight (int width) const
 
 void SoundboardPanel::resized()
 {
-    auto r = getLocalBounds().reduced (Theme::s3);
+    auto r = getLocalBounds().reduced (getHeight() > getWidth() ? 0 : Theme::s3);
     constexpr int rowH = 28;
 
     if (getHeight() > getWidth())
@@ -872,7 +874,7 @@ void SoundboardPanel::resized()
         int visibleSends = 0;
         for (auto& b : sendButtons)
             visibleSends += b.isVisible() ? 1 : 0;
-        const int perRow = juce::jmax (1, (r.getWidth() + Theme::s1) / (sbKeyW + Theme::s1));
+        const int perRow = sendsPerRow (visibleSends);
         const int keyW = (r.getWidth() - (perRow - 1) * Theme::s1) / perRow;
         auto sendsArea = r.removeFromTop (sendRows (visibleSends, r.getWidth()) * (24 + Theme::s1));
         int col = 0;

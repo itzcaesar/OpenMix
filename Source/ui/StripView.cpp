@@ -1140,6 +1140,48 @@ void StripView::showStripMenu()
         presets.addSubMenu ("Delete preset", del);
     }
     menu.addSubMenu ("Strip presets", presets);
+
+    // Templates: the whole strip (plugins and sends too) as a file, for a new strip.
+    juce::PopupMenu templates;
+    templates.addItem ("Save as template...", [this] { saveTemplateDialog(); });
+    const auto files = Session::getTemplateFolder().findChildFiles (juce::File::findFiles, false, "*.xml");
+    if (! files.isEmpty())
+    {
+        templates.addSeparator();
+        for (const auto& file : files)
+            templates.addItem (file.getFileNameWithoutExtension(), ! strip.locked.load(), false, [this, file]
+            {
+                std::shared_ptr<juce::XmlElement> before (Session::copyStrip (engine, index));
+                inserts.closeAllEditors();
+                if (! Session::applyStripTemplate (file, engine, index))
+                    return;
+                refreshFromStrip();
+                Session::save (engine);
+                juce::Component::SafePointer<StripView> safe (this);
+                DeskEvents::showToast ("Template \"" + file.getFileNameWithoutExtension() + "\" applied", [safe, before]
+                {
+                    if (safe == nullptr || before == nullptr)
+                        return;
+                    safe->inserts.closeAllEditors();
+                    Session::pasteStrip (*before, safe->engine, safe->index);
+                    safe->refreshFromStrip();
+                    Session::save (safe->engine);
+                });
+            });
+    }
+    templates.addSeparator();
+    templates.addItem ("Open the templates folder", [] { Session::getTemplateFolder().createDirectory(); Session::getTemplateFolder().startAsProcess(); });
+    menu.addSubMenu ("Strip templates", templates);
+
+    // Ducking preset: quieter while another strip (usually the mic) has signal.
+    juce::PopupMenu duck;
+    for (int s : engine.getStripDisplayOrder())
+        if (s != index && engine.getStrip (s).active.load())
+            duck.addItem ("Under " + engine.getStripName (s), ! strip.locked.load(),
+                          strip.fx.duckOn.load() && strip.fx.duckSource.load() == s, [this, s] { applyDuckPreset (s); });
+    duck.addSeparator();
+    duck.addItem ("Don't duck", strip.fx.duckOn.load(), false, [this] { applyDuckPreset (-1); });
+    menu.addSubMenu ("Duck this strip", duck);
     menu.addItem ("Copy strip", [this] { copyStrip(); });
     menu.addItem (selected ? "Paste strip to the selected strips" : "Paste strip", stripClipboard != nullptr, false, [this] { pasteStrip(); });
 
@@ -1273,6 +1315,70 @@ void StripView::confirmRemove()
 
             safe->removeWithUndo();
         });
+}
+
+void StripView::applyDuckPreset (int source)
+{
+    // "Music under voice": -15 dB while the source is above -40 dBFS, quick in, gentle out.
+    auto& fx = strip.fx;
+    const bool wasOn = fx.duckOn.load();
+    const int wasSource = fx.duckSource.load();
+    const float wasDepth = fx.duckDepthDb.load(), wasThresh = fx.duckThresholdDb.load(),
+                wasAttack = fx.duckAttackMs.load(), wasHold = fx.duckHoldMs.load(), wasRelease = fx.duckReleaseMs.load();
+    if (source < 0)
+        fx.duckOn.store (false);
+    else
+    {
+        fx.duckSource.store (source);
+        fx.duckDepthDb.store (-15.0f);
+        fx.duckThresholdDb.store (-40.0f);
+        fx.duckAttackMs.store (10.0f);
+        fx.duckHoldMs.store (300.0f);
+        fx.duckReleaseMs.store (600.0f);
+        fx.duckOn.store (true);
+    }
+    engine.externalChanges.fetch_add (1);
+    refreshFromStrip();
+    Session::save (engine);
+    juce::Component::SafePointer<StripView> safe (this);
+    DeskEvents::showToast (source < 0 ? displayName() + " no longer ducks"
+                                      : displayName() + " ducks 15 dB under " + engine.getStripName (source),
+                           [safe, wasOn, wasSource, wasDepth, wasThresh, wasAttack, wasHold, wasRelease]
+    {
+        if (safe == nullptr)
+            return;
+        auto& f = safe->strip.fx;
+        f.duckSource.store (wasSource);
+        f.duckDepthDb.store (wasDepth);
+        f.duckThresholdDb.store (wasThresh);
+        f.duckAttackMs.store (wasAttack);
+        f.duckHoldMs.store (wasHold);
+        f.duckReleaseMs.store (wasRelease);
+        f.duckOn.store (wasOn);
+        safe->engine.externalChanges.fetch_add (1);
+        safe->refreshFromStrip();
+        Session::save (safe->engine);
+    });
+}
+
+void StripView::saveTemplateDialog()
+{
+    auto* w = new juce::AlertWindow ("Save strip template",
+                                     "Saves this strip's whole sound: processing, plugins, sends and fader. Apply it to any strip "
+                                     "from its menu (Strip templates); that strip keeps its own name, colour and source.",
+                                     juce::MessageBoxIconType::NoIcon, this);
+    w->addTextEditor ("name", displayName(), "Name");
+    w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<StripView> safe (this);
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w] (int result)
+    {
+        if (safe == nullptr || result != 1)
+            return;
+        const auto name = w->getTextEditorContents ("name").trim();
+        const bool ok = Session::saveStripTemplate (safe->engine, safe->index, name);
+        DeskEvents::showToast (ok ? "Template \"" + name + "\" saved" : juce::String ("Couldn't save the template"));
+    }), true);
 }
 
 void StripView::removeWithUndo()
@@ -1522,9 +1628,26 @@ void StripView::showSourceMenu()
         const auto label = exe.upToLastOccurrenceOf (".", false, true) + (app.active ? "  (playing)" : "");
         apps.addItem (label, true, current == SourceType::App && strip.sourceAppExe.equalsIgnoreCase (exe), [this, exe]
         {
+            const bool sameApp = strip.sourceType.load() == (int) SourceType::App && strip.sourceAppExe.equalsIgnoreCase (exe);
+            std::shared_ptr<juce::XmlElement> before (Session::copyStrip (engine, index));
             juce::String error;
             if (! engine.setStripSourceApp (index, exe, error))
                 juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't capture " + exe, error);
+            else if (! sameApp && Session::recallAppMemory (engine, index))
+            {
+                // This app had a strip before: its settings come back (Undo keeps this strip's own).
+                refreshFromStrip();
+                juce::Component::SafePointer<StripView> safe (this);
+                DeskEvents::showToast (exe.upToLastOccurrenceOf (".", false, true) + "'s settings from last time are back", [safe, before]
+                {
+                    if (safe == nullptr || before == nullptr)
+                        return;
+                    Session::pasteStrip (*before, safe->engine, safe->index);
+                    safe->refreshFromStrip();
+                    Session::save (safe->engine);
+                });
+                Session::save (engine);
+            }
             updateSourceButton();
         });
     }

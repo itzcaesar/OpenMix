@@ -13,6 +13,7 @@
 #include "ui/SettingsPanel.h"
 #include "ui/FloatingMeters.h"
 #include "ui/SideBar.h"
+#include "ui/SidebarPanels.h"
 
 // The console: input strips on the left, the master section (buses) on the right.
 // The bus row is split into two visual groups -- HARDWARE (slots 0-2) and VIRTUAL
@@ -113,7 +114,8 @@ class DeskToast : public juce::Component, private juce::Timer
 {
 public:
     DeskToast();
-    void show (const juce::String& text, std::function<void()> undo, juce::Point<int> bottomCentre);
+    void show (const juce::String& text, std::function<void()> action, juce::Point<int> bottomCentre,
+               const juce::String& actionLabel = "Undo");
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -204,6 +206,16 @@ private:
     void setSoundboardShown (bool);
     void setSidebarShown (bool shown, bool animate = true);
     SideBar sidebar;
+    SidebarHooks sidebarHooks;
+    std::vector<std::unique_ptr<SidebarPanel>> sidebarPanels;
+    void moveScene (int from, int to);
+    void giveAppAStrip (const juce::String& exe);
+    std::unique_ptr<juce::OpenGLContext> gl;   // GPU rendering (Setup > GPU rendering)
+    void setGpuRendering (bool on);
+    int toastedDropouts = 0;
+    juce::uint32 lastDropoutToastMs = 0;
+    bool stepStripSelection (int direction);   // keyboard mixing: Left / Right
+    bool forSelectedStrips (const std::function<void (ChannelStrip&)>&);
     juce::Viewport sidebarView;   // scrolls the sidebar when the window is too short for it
     bool sidebarPinned = false;   // shown by hand on a window too narrow for it (the desk scrolls)
     void applyRemote();   // Phone / WebSocket remote, from AppSettings

@@ -59,6 +59,17 @@ namespace Session
     void swapProcessingAB (ChannelStrip&);
 
     std::unique_ptr<juce::XmlElement> copyStrip (MixerEngine&, int strip);
+
+    // Per-app memory: give an app strip the settings it last had with that app (processing,
+    // plugins, sends, fader, name). Its source stays. False when the app has no memory yet.
+    bool recallAppMemory (MixerEngine&, int strip);
+    void rememberApps (MixerEngine&);   // the app strips' settings now, into engine.appMemory
+
+    // Strip templates: a strip's whole sound (processing, plugins, sends, fader) as a file in
+    // getTemplateFolder(). Applying one keeps the strip's own name, colour, icon and source.
+    juce::File getTemplateFolder();
+    bool saveStripTemplate (MixerEngine&, int strip, const juce::String& name);
+    bool applyStripTemplate (const juce::File&, MixerEngine&, int strip);
     void pasteStrip (const juce::XmlElement&, MixerEngine&, int strip);
 
     // Section presets: one built-in processor (Processor enum order, EQ includes HPF/LPF) or the

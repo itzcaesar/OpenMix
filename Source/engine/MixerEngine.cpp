@@ -613,6 +613,17 @@ void MixerEngine::undoAllAppRedirects()
         undoAppRedirect (s);
 }
 
+void MixerEngine::startMicCheck (int s, double seconds)
+{
+    if (micCheck.strip.load (std::memory_order_acquire) >= 0)
+        return;   // one at a time: the audio thread may be writing into the buffer
+    micCheck.buffer.setSize (2, juce::jmax (1, (int) (getSampleRate() * seconds)));
+    micCheck.buffer.clear();
+    micCheck.written.store (0);
+    if (juce::isPositiveAndBelow (s, kNumStrips))
+        micCheck.strip.store (s, std::memory_order_release);
+}
+
 int MixerEngine::addStrip()
 {
     for (int s = 0; s < kNumUserStrips; ++s)
@@ -1951,6 +1962,16 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
         const auto& stripBuffer = stripBuffers[(size_t) s];
         const auto& preBuffer = preBuffers[(size_t) s];
         recorder.writeStrip (s, stripBuffer.getReadPointer (0), stripBuffer.getReadPointer (1), n);
+        if (micCheck.strip.load (std::memory_order_acquire) == s)
+        {
+            const int at = micCheck.written.load (std::memory_order_relaxed);
+            const int take = juce::jmin (n, micCheck.buffer.getNumSamples() - at);
+            for (int ch = 0; ch < 2 && take > 0; ++ch)
+                micCheck.buffer.copyFrom (ch, at, stripBuffer, ch, 0, take);
+            micCheck.written.store (at + take, std::memory_order_relaxed);
+            if (at + take >= micCheck.buffer.getNumSamples())
+                micCheck.strip.store (-1, std::memory_order_release);
+        }
 
         if (s == talkStrip)
             for (int b = 0; b < kNumBuses; ++b)
