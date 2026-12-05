@@ -49,9 +49,24 @@ public:
         HideInserts    = 1 << 9,
         HideSends      = 1 << 10,
         HideSoloSafe   = 1 << 11,
-        HideLatency    = 1 << 12
+        HideLatency    = 1 << 12,
+        HideClip       = 1 << 13,   // the input CLIP lamp (it still latches; it is just not shown)
+
+        // Column width: neither bit = normal.
+        WidthNarrow    = 1 << 14,
+        WidthWide      = 1 << 15
     };
-    static constexpr int maskBits = 0x1f | 0x1f00;
+    static constexpr int maskBits = 0x1f | 0xff00;
+    // The look a strip can copy to others: everything in the mask but the fold.
+    static constexpr int lookBits = maskBits & ~(int) SecFolded;
+    // This strip's column width, given the desk's normal strip width.
+    int columnWidth (int normalWidth) const
+    {
+        if (isFolded())                     return foldedWidth();
+        if (isHidden (WidthNarrow))         return minWidth();
+        if (isHidden (WidthWide))           return juce::jmin (maxWidth() * 3 / 2, normalWidth * 3 / 2);
+        return normalWidth;
+    }
     bool isFolded() const noexcept { return isSectionCollapsed (SecFolded); }
     bool isHidden (SectionBit s) const noexcept { return (collapsedMask & (int) s) != 0; }
     static int foldedWidth() { return 34; }
@@ -83,6 +98,7 @@ private:
     void showSourceMenu();
     void updateSourceButton();
     void showStripMenu();
+    void editNote();
     void confirmRemove();
 
     // Processing + sends + voice pad

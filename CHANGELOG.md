@@ -4,6 +4,28 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.21] - 2026-12-05
+
+### Added
+
+- **Show on This Bus:** each bus's menu hides its Processing, Inserts, Analyser, Limiter or Loudness
+  section, its MON key or its latency readout, and can switch its voice pad off (bypassed and its
+  button hidden). Desk layouts keep it.
+- **CLIP Lamp Toggle:** **Show on this strip** can hide the input CLIP lamp. It still latches; it is
+  just not shown.
+- **Strip Width:** each strip's menu sets it Narrow, Normal or Wide. Saved with desk layouts.
+- **Copy a Strip's Look:** copies a strip's colour, icon, width, voice pad switch and shown parts to the
+  selected strips.
+- **Notes:** strips and buses take a note from their menu. It shows as the name plate's tooltip and is
+  saved in the session.
+- **Scene Recall Filters:** the Scenes menu sets what the current scene recalls: faders and gain,
+  mutes and solo, sends and routing, or processing, plugins and voice pad. Undo still puts back everything.
+
+### Changed
+
+- **The Phone Remote Follows the Desk:** a strip's hidden sends or processing, a bus's hidden
+  processing, and a voice pad switched off are hidden on the phone too.
+
 ## [0.2.20] - 2026-12-05
 
 ### Added

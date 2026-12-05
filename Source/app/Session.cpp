@@ -848,6 +848,7 @@ static void readFeedsXml (const std::vector<std::pair<const juce::XmlElement*, i
 static void writeStripSettings (juce::XmlElement& xs, ChannelStrip& strip)
 {
     xs.setAttribute ("name", strip.name);
+    xs.setAttribute ("note", strip.note);
     xs.setAttribute ("colour", strip.colour);
     xs.setAttribute ("icon", strip.icon);
     xs.setAttribute ("gain", strip.gainDb.load());
@@ -877,6 +878,7 @@ static void writeStripSettings (juce::XmlElement& xs, ChannelStrip& strip)
 static void readStripSettings (const juce::XmlElement& xs, ChannelStrip& strip, MixerEngine& engine, bool loadPlugins)
 {
     strip.name = xs.getStringAttribute ("name");
+    strip.note = xs.getStringAttribute ("note");
     {
         const int rawCol = xs.getIntAttribute ("colour", 0);
         strip.colour = (Theme::isCustomTapeColour (rawCol) || juce::isPositiveAndBelow (rawCol, Theme::numTapeColours))
@@ -987,31 +989,44 @@ std::unique_ptr<juce::XmlElement> Session::captureScene (MixerEngine& engine)
     return root;
 }
 
-void Session::applyScene (const juce::XmlElement& root, MixerEngine& engine)
+void Session::applyScene (const juce::XmlElement& root, MixerEngine& engine, int recall)
 {
+    const bool faders = (recall & RecallFaders) != 0, mutes = (recall & RecallMutes) != 0,
+               sends = (recall & RecallSends) != 0, processing = (recall & RecallProcessing) != 0;
+
     for (auto* x : root.getChildWithTagNameIterator ("Strip"))
     {
         const int s = x->getIntAttribute ("index", -1);
         if (! juce::isPositiveAndBelow (s, kNumStrips))
             continue;
         auto& strip = engine.getStrip (s);
-        strip.gainDb.store ((float) x->getDoubleAttribute ("gain", strip.gainDb.load()));
-        strip.faderDb.store ((float) x->getDoubleAttribute ("fader", strip.faderDb.load()));
-        strip.mute.store (x->getBoolAttribute ("mute", strip.mute.load()));
-        strip.solo.store (x->getBoolAttribute ("solo", false));
-        strip.soloSafe.store (x->getBoolAttribute ("soloSafe", strip.soloSafe.load()));
-        strip.mono.store (x->getBoolAttribute ("mono", strip.mono.load()));
-        strip.invertPolarity.store (x->getBoolAttribute ("invertPolarity", strip.invertPolarity.load()));
-        readPadXml (*x, strip.pad);
-        for (int b = 0; b < kNumBuses; ++b)
+        if (faders)
         {
-            const juce::String bus (kBusNames[b]);
-            strip.busOn[b].store (x->getBoolAttribute ("bus" + bus, strip.busOn[b].load()));
-            strip.sendDb[b].store ((float) x->getDoubleAttribute ("send" + bus, strip.sendDb[b].load()));
-            strip.sendPre[b].store (x->getBoolAttribute ("pre" + bus, strip.sendPre[b].load()));
+            strip.gainDb.store ((float) x->getDoubleAttribute ("gain", strip.gainDb.load()));
+            strip.faderDb.store ((float) x->getDoubleAttribute ("fader", strip.faderDb.load()));
         }
-        loadProcessing (x->getChildByName ("Processing"), strip.fx);
-        loadSlots (*x, strip.inserts);
+        if (mutes)
+        {
+            strip.mute.store (x->getBoolAttribute ("mute", strip.mute.load()));
+            strip.solo.store (x->getBoolAttribute ("solo", false));
+            strip.soloSafe.store (x->getBoolAttribute ("soloSafe", strip.soloSafe.load()));
+        }
+        if (sends)
+            for (int b = 0; b < kNumBuses; ++b)
+            {
+                const juce::String bus (kBusNames[b]);
+                strip.busOn[b].store (x->getBoolAttribute ("bus" + bus, strip.busOn[b].load()));
+                strip.sendDb[b].store ((float) x->getDoubleAttribute ("send" + bus, strip.sendDb[b].load()));
+                strip.sendPre[b].store (x->getBoolAttribute ("pre" + bus, strip.sendPre[b].load()));
+            }
+        if (processing)
+        {
+            strip.mono.store (x->getBoolAttribute ("mono", strip.mono.load()));
+            strip.invertPolarity.store (x->getBoolAttribute ("invertPolarity", strip.invertPolarity.load()));
+            readPadXml (*x, strip.pad);
+            loadProcessing (x->getChildByName ("Processing"), strip.fx);
+            loadSlots (*x, strip.inserts);
+        }
     }
 
     std::vector<std::pair<const juce::XmlElement*, int>> feeds;
@@ -1022,23 +1037,31 @@ void Session::applyScene (const juce::XmlElement& root, MixerEngine& engine)
             continue;
         feeds.emplace_back (x, b);
         auto& bus = engine.getBus (b);
-        bus.faderDb.store ((float) x->getDoubleAttribute ("fader", bus.faderDb.load()));
-        bus.mute.store (x->getBoolAttribute ("mute", bus.mute.load()));
-        bus.normOn.store (x->getBoolAttribute ("normOn", bus.normOn.load()));
-        bus.normTargetLufs.store ((float) x->getDoubleAttribute ("normTarget", bus.normTargetLufs.load()));
-        bus.tpLimitOn.store (x->getBoolAttribute ("tpLimit", bus.tpLimitOn.load()));
-        readPadXml (*x, bus.pad);
-        loadProcessing (x->getChildByName ("Processing"), bus.fx);
-        loadSlots (*x, bus.inserts);
+        if (faders)
+            bus.faderDb.store ((float) x->getDoubleAttribute ("fader", bus.faderDb.load()));
+        if (mutes)
+            bus.mute.store (x->getBoolAttribute ("mute", bus.mute.load()));
+        if (processing)
+        {
+            bus.normOn.store (x->getBoolAttribute ("normOn", bus.normOn.load()));
+            bus.normTargetLufs.store ((float) x->getDoubleAttribute ("normTarget", bus.normTargetLufs.load()));
+            bus.tpLimitOn.store (x->getBoolAttribute ("tpLimit", bus.tpLimitOn.load()));
+            readPadXml (*x, bus.pad);
+            loadProcessing (x->getChildByName ("Processing"), bus.fx);
+            loadSlots (*x, bus.inserts);
+        }
     }
-    readFeedsXml (feeds, engine);
+    if (sends)
+        readFeedsXml (feeds, engine);
 
     if (auto* xsb = root.getChildByName ("Soundboard"))
     {
         auto& board = engine.getSoundboard();
-        board.volumeDb.store ((float) xsb->getDoubleAttribute ("volume", board.volumeDb.load()));
-        for (int b = 0; b < kNumBuses; ++b)
-            board.busOn[b].store (xsb->getBoolAttribute (juce::String ("bus") + kBusNames[b], board.busOn[b].load()));
+        if (faders)
+            board.volumeDb.store ((float) xsb->getDoubleAttribute ("volume", board.volumeDb.load()));
+        if (sends)
+            for (int b = 0; b < kNumBuses; ++b)
+                board.busOn[b].store (xsb->getBoolAttribute (juce::String ("bus") + kBusNames[b], board.busOn[b].load()));
     }
 
     engine.externalChanges.fetch_add (1);   // the UI refreshes what it shows
@@ -1292,6 +1315,8 @@ std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine
         xb->setAttribute ("customName", bus.customName);   // "" = default name; group stays slot-based
         xb->setAttribute ("colour", bus.colour);
         xb->setAttribute ("icon", bus.icon);
+        xb->setAttribute ("padEnabled", bus.padEnabled.load());
+        xb->setAttribute ("note", bus.note);
         xb->setAttribute ("borrowed", bus.borrowed);        // a B bus in a free hardware slot
         xb->setAttribute ("active", bus.active.load());
         xb->setAttribute ("monitor", bus.monitor.load());
@@ -1347,6 +1372,8 @@ std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine
             e->setAttribute ("name", scene.name);
             if (scene.autoAppExe.isNotEmpty())
                 e->setAttribute ("autoAppExe", scene.autoAppExe);
+            if (scene.recall != RecallAll)
+                e->setAttribute ("recall", scene.recall);
             e->addChildElement (new juce::XmlElement (*scene.state));
         }
     }
@@ -1459,6 +1486,8 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
                            ? rawCol : -1;
         }
         bus.icon = juce::jlimit (0, StripIcons::count - 1, xb->getIntAttribute ("icon", 0));
+        bus.padEnabled.store (xb->getBoolAttribute ("padEnabled", true));
+        bus.note = xb->getStringAttribute ("note");
         bus.borrowed = bus.active.load() && xb->getBoolAttribute ("borrowed", false) && ! omx::isVirtualBusSlot (b);
         bus.monitor.store (xb->getBoolAttribute ("monitor", false));
         anyMonitor = anyMonitor || bus.monitor.load();
@@ -1501,7 +1530,8 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
             if (auto* state = e->getChildByName ("Mix"))
                 engine.scenes.push_back ({ e->getStringAttribute ("name", "Scene"),
                                            std::make_unique<juce::XmlElement> (*state),
-                                           e->getStringAttribute ("autoAppExe") });
+                                           e->getStringAttribute ("autoAppExe"),
+                                           e->getIntAttribute ("recall", RecallAll) & RecallAll });
         engine.currentScene = juce::jlimit (-1, (int) engine.scenes.size() - 1, xs->getIntAttribute ("current", -1));
     }
 

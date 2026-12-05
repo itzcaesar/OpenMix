@@ -56,6 +56,8 @@ struct Bus
     ProcessingParams fx;
     PluginChain inserts;
     VoicePadParams pad;
+    std::atomic<bool> padEnabled { true };   // off: the voice pad is bypassed on this bus (and its button hidden)
+    bool padWasEnabled = true;               // audio thread
 
     // Analysis feed for the UI (loudness, spectrum): the audio thread writes, the UI reads.
     juce::AbstractFifo analysisFifo { 32768 };
@@ -80,6 +82,7 @@ struct Bus
     // so renaming a bus can never move it between the Hardware and Virtual
     // groups. Persisted in the session file by Session::save/apply.
     juce::String customName;
+    juce::String note;   // free text shown on the name plate's tooltip (message thread)
     int colour = -1;   // -1 = slot default (Theme::busColour), 0..numTapeColours-1 = tapeColours, < -1 = custom ARGB
     int icon   = 0;    // name plate icon (StripIcons), 0 = none
 };
@@ -109,6 +112,7 @@ public:
         juce::String name;
         std::unique_ptr<juce::XmlElement> state;
         juce::String autoAppExe;   // optional foreground .exe (e.g. "VALORANT-Win64-Shipping.exe") that auto-recalls this scene
+        int recall = 15;           // Session::SceneRecall bits: what recalling this scene puts back
     };
     std::vector<Scene> scenes;
     int currentScene = -1;

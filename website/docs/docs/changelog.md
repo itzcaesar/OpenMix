@@ -5,6 +5,15 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.21 (2026-12-05)
+
+Buses get **Show on this bus** (hide sections, the MON key or the latency
+readout, or switch the voice pad off), and strips can hide their CLIP lamp.
+Strips can be set Narrow, Normal or Wide, and one strip's look can be copied
+to the selected strips. Strips and buses take a note, shown as a tooltip.
+Each scene can recall only some parts of the mix (faders, mutes, sends or
+processing), and the phone remote hides what the desk hides.
+
 ## 0.2.20 (2026-12-05)
 
 Inputs renumber by their place on the desk, so after dragging a strip the

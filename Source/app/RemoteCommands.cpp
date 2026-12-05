@@ -1,5 +1,6 @@
 #include "app/RemoteCommands.h"
 #include "ui/Theme.h"
+#include "app/AppSettings.h"
 
 bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
                          const RemoteCallbacks& cb)
@@ -279,6 +280,11 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters)
         }
         o->setProperty ("sends", sends);
         o->setProperty ("pad", buildPadJson (strip.pad));
+        // The phone follows "Show on this strip": hidden processing or sends, and a voice pad switched off.
+        const int look = AppSettings::get().stripCollapsedMask (s);
+        o->setProperty ("hideProcessing", (look & (1 << 8)) != 0);
+        o->setProperty ("hideSends", (look & (1 << 10)) != 0);
+        o->setProperty ("padEnabled", strip.padEnabled.load());
         strips.add (juce::var (o.get()));
     }
     root->setProperty ("strips", strips);
@@ -310,6 +316,8 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters)
         o->setProperty ("truePeakLimit", bus.tpLimitOn.load());
         o->setProperty ("isMonitor", bus.monitor.load());
         o->setProperty ("pad", buildPadJson (bus.pad));
+        o->setProperty ("padEnabled", bus.padEnabled.load());
+        o->setProperty ("hideProcessing", (AppSettings::get().busCollapsedMask (b) & (1 << 8)) != 0);
         buses.add (juce::var (o.get()));
     }
     root->setProperty ("buses", buses);

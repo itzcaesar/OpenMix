@@ -15,7 +15,7 @@ BusView::BusView (MixerEngine& e, int i)
       faderSection (bus.peakL, bus.peakR, bus.rmsL, bus.rmsR, "Bus " + engine.getBusName (i))
 {
     allBuses[(size_t) i] = this;
-    collapsedMask = AppSettings::get().busCollapsedMask (i) & 0x1f;
+    collapsedMask = AppSettings::get().busCollapsedMask (i) & maskBits;
     setFocusContainerType (FocusContainerType::keyboardFocusContainer);
     setTitle ("Bus " + engine.getBusName (i));
 
@@ -33,7 +33,6 @@ BusView::BusView (MixerEngine& e, int i)
     tape.onContextMenu = [this] { showBusMenu(); };
     addAndMakeVisible (tape);
     tape.addMouseListener (this, true);   // dragging the name plate sideways moves the bus within its group
-    tape.setTooltip ("Drag sideways to move the bus within its group. Double-click to rename.");
 
     menuButton.setTitle ("Bus " + engine.getBusName (i) + " options");
     menuButton.setTooltip ("Rename, colour, icon, analyser and loudness, monitor, remove bus.");
@@ -171,7 +170,7 @@ int BusView::sectionAt (juce::Point<int> p) const
 
 void BusView::setCollapsedMask (int mask, bool notify)
 {
-    mask &= 0x1f;
+    mask &= maskBits;
     if (collapsedMask == mask)
         return;
 
@@ -210,13 +209,22 @@ int BusView::requiredBayTop() const
     const int plotH = Theme::isCompact() ? 50 : 60;
     const int loudExtra = bus.normOn.load() ? (2 + 11) : 0;
 
+    const int padRow = bus.padEnabled.load() ? 3 + keyH : 0;
+
     int topH = 5;
     topH += 16 + 2 + 22 + divH;
-    topH += legendH + (isSectionCollapsed (SecProcessing) ? 0 : (2 + keyH + 3 + keyH)) + divH;
-    topH += legendH + (isSectionCollapsed (SecInserts) ? 0 : (2 + InsertRack::heightForRows (visRows))) + divH;
-    topH += legendH + (isSectionCollapsed (SecAnalyser) ? 0 : (2 + plotH)) + divH;
-    topH += legendH + (isSectionCollapsed (SecLimiter) ? 0 : (2 + 12 + 2 + 6)) + divH;
-    topH += legendH + (isSectionCollapsed (SecLoudness) ? 0 : (2 + 20 + 3 + 20 + loudExtra));
+    int sections = 0;
+    const auto add = [&] (SectionBit hide, SectionBit sec, int body)
+    {
+        if (isHidden (hide))
+            return;
+        topH += (sections++ > 0 ? divH : 0) + legendH + (isSectionCollapsed (sec) ? 0 : body);
+    };
+    add (HideProcessing, SecProcessing, 2 + keyH + padRow);
+    add (HideInserts,    SecInserts,    2 + InsertRack::heightForRows (visRows));
+    add (HideAnalyser,   SecAnalyser,   2 + plotH);
+    add (HideLimiter,    SecLimiter,    2 + 12 + 2 + 6);
+    add (HideLoudness,   SecLoudness,   2 + 20 + 3 + 20 + loudExtra);
     return topH + 11;   // fader-bay divider
 }
 
@@ -656,6 +664,31 @@ void BusView::showBusMenu()
         }
         menu.addSubMenu ("Icon", icons);
     }
+    {
+        // Per-bus parts. A hidden part takes no space; hiding Limiter or Loudness does not switch them off.
+        juce::PopupMenu show;
+        const auto part = [this, &show] (const char* name, SectionBit bit)
+        {
+            show.addItem (name, true, ! isHidden (bit), [this, bit] { toggleSection (bit); });
+        };
+        part ("Processing", HideProcessing);
+        part ("Inserts", HideInserts);
+        part ("Analyser", HideAnalyser);
+        part ("Limiter", HideLimiter);
+        part ("Loudness", HideLoudness);
+        show.addItem ("Voice pad (off bypasses it)", true, bus.padEnabled.load(), [this]
+        {
+            bus.padEnabled.store (! bus.padEnabled.load());
+            resized();
+            if (onLayoutChanged)
+                onLayoutChanged();
+            Session::save (engine);
+        });
+        part ("MON key", HideMon);
+        part ("Latency readout", HideLatency);
+        menu.addSubMenu ("Show on this bus", show);
+    }
+    menu.addItem (bus.note.isEmpty() ? "Add a note..." : "Edit note...", [this] { editNote(); });
 
     menu.addSeparator();
     menu.addItem ("Analyser and loudness...", [this] { openAnalyser(); });
@@ -810,6 +843,26 @@ juce::PopupMenu BusView::monitorMenu()
     return m;
 }
 
+void BusView::editNote()
+{
+    auto* w = new juce::AlertWindow ("Note for " + busName(),
+                                     "Shown when you hover over the name plate, e.g. what this output feeds. "
+                                     "Leave it empty to remove the note.",
+                                     juce::MessageBoxIconType::NoIcon, this);
+    w->addTextEditor ("note", bus.note, "Note");
+    w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<BusView> safe (this);
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w] (int result)
+    {
+        if (safe == nullptr || result != 1)
+            return;
+        safe->bus.note = w->getTextEditorContents ("note").trim().substring (0, 200);
+        safe->refreshFromBus();
+        Session::save (safe->engine);
+    }), true);
+}
+
 void BusView::renameBus()
 {
     auto* w = new juce::AlertWindow ("Rename bus",
@@ -840,6 +893,8 @@ void BusView::refreshFromBus()
     tape.setText (busName());
     tape.setBarColour (Theme::busBarColour (index, bus.colour));
     tape.setIcon (bus.icon);
+    const juce::String hint ("Drag sideways to move the bus within its group. Double-click to rename.");
+    tape.setTooltip (bus.note.isNotEmpty() ? bus.note + "\n\n" + hint : hint);
     setTitle ("Bus " + busName());
     menuButton.setTitle ("Bus " + busName() + " options");
     muteButton.setTitle ("Mute bus " + busName());
@@ -1044,11 +1099,16 @@ void BusView::paint (juce::Graphics& g)
     const bool loudActive = bus.normOn.load();
 
     Theme::drawLegend (g, isVirtual() ? "Virtual out" : "Output", outputLegend, juce::Justification::centred);
-    Theme::drawCollapsibleLegend (g, "Processing", processLegend,  isSectionCollapsed (SecProcessing), hoveredSection == SecProcessing, procActive);
-    Theme::drawCollapsibleLegend (g, "Insert",     insertsLegend,  isSectionCollapsed (SecInserts),    hoveredSection == SecInserts,    insActive);
-    Theme::drawCollapsibleLegend (g, "Analyser",   spectrumLegend, isSectionCollapsed (SecAnalyser),   hoveredSection == SecAnalyser,   false);
-    Theme::drawCollapsibleLegend (g, "Limiter",    limiterLegend,  isSectionCollapsed (SecLimiter),    hoveredSection == SecLimiter,    limActive);
-    Theme::drawCollapsibleLegend (g, "Loudness",   loudnessLegend, isSectionCollapsed (SecLoudness),   hoveredSection == SecLoudness,   loudActive);
+    const auto legend = [&] (const char* name, juce::Rectangle<int> area, SectionBit sec, bool active)
+    {
+        if (! area.isEmpty())   // empty = hidden in "Show on this bus"
+            Theme::drawCollapsibleLegend (g, name, area, isSectionCollapsed (sec), hoveredSection == sec, active);
+    };
+    legend ("Processing", processLegend,  SecProcessing, procActive);
+    legend ("Insert",     insertsLegend,  SecInserts,    insActive);
+    legend ("Analyser",   spectrumLegend, SecAnalyser,   false);
+    legend ("Limiter",    limiterLegend,  SecLimiter,    limActive);
+    legend ("Loudness",   loudnessLegend, SecLoudness,   loudActive);
 
     g.setColour (t.line);
     for (const int y : dividerYs)
@@ -1143,12 +1203,26 @@ void BusView::resized()
     targetButton.setBounds (r.removeFromTop (22));
     addDivider();
 
+    // Parts switched off in "Show on this bus" take no space, header and divider included.
+    // A divider goes between two shown sections (the one after OUTPUT is already there).
+    bool needDivider = false;
+    const auto beginSection = [&] { if (needDivider) addDivider(); needDivider = true; };
+    const bool hideProc = isHidden (HideProcessing), hideInserts = isHidden (HideInserts),
+               hideAnalyser = isHidden (HideAnalyser), hideLimiter = isHidden (HideLimiter),
+               hideLoudness = isHidden (HideLoudness);
+    const bool showPad = bus.padEnabled.load();
+
     // 2. PROCESSING: EQ / Comp keys, plus Voice pad below them.
-    processLegend = r.removeFromTop (legendH);
-    const bool showProc = ! isSectionCollapsed (SecProcessing);
+    const bool showProc = ! hideProc && ! isSectionCollapsed (SecProcessing);
     eqKey.setVisible (showProc);
     compKey.setVisible (showProc);
-    padButton.setVisible (showProc);
+    padButton.setVisible (showProc && showPad);
+    processLegend = {};
+    if (! hideProc)
+    {
+        beginSection();
+        processLegend = r.removeFromTop (legendH);
+    }
     if (showProc)
     {
         r.removeFromTop (2);
@@ -1157,28 +1231,35 @@ void BusView::resized()
         eqKey.setBounds (row.removeFromLeft (kw));
         row.removeFromLeft (3);
         compKey.setBounds (row);
-        r.removeFromTop (3);
-        padButton.setBounds (r.removeFromTop (keyH));
+        if (showPad)
+        {
+            r.removeFromTop (3);
+            padButton.setBounds (r.removeFromTop (keyH));
+        }
     }
-    addDivider();
 
-    const bool showInserts  = ! isSectionCollapsed (SecInserts);
-    const bool showAnalyser = ! isSectionCollapsed (SecAnalyser);
-    const bool showLimiter  = ! isSectionCollapsed (SecLimiter);
-    const bool showLoudness = ! isSectionCollapsed (SecLoudness);
+    const bool showInserts  = ! hideInserts  && ! isSectionCollapsed (SecInserts);
+    const bool showAnalyser = ! hideAnalyser && ! isSectionCollapsed (SecAnalyser);
+    const bool showLimiter  = ! hideLimiter  && ! isSectionCollapsed (SecLimiter);
+    const bool showLoudness = ! hideLoudness && ! isSectionCollapsed (SecLoudness);
     const bool hasNormGain  = bus.normOn.load();
 
     // 3. INSERT: exact height for visible rows (1..6), leaving zero empty gap below it.
-    insertsLegend = r.removeFromTop (legendH);
+    insertsLegend = {};
     inserts.setVisible (showInserts);
+    if (! hideInserts)
+    {
+        beginSection();
+        insertsLegend = r.removeFromTop (legendH);
+    }
     if (showInserts)
     {
         const int plotBody = showAnalyser ? (2 + (Theme::isCompact() ? 50 : 60)) : 0;
         const int limBody  = showLimiter  ? (2 + 14 + 2 + 6) : 0;
         const int loudBody = showLoudness ? (2 + 20 + 3 + 20 + (hasNormGain ? 2 + 11 : 0)) : 0;
-        const int belowNeed = divH + legendH + plotBody
-                            + divH + legendH + limBody
-                            + divH + legendH + loudBody
+        const int belowNeed = (hideAnalyser ? 0 : divH + legendH + plotBody)
+                            + (hideLimiter  ? 0 : divH + legendH + limBody)
+                            + (hideLoudness ? 0 : divH + legendH + loudBody)
                             + 11 + minBayH;
         const int visRows = juce::jlimit (1, kNumSlots, inserts.getVisibleRowCount());
         const int wantRackH = InsertRack::heightForRows (visRows);
@@ -1191,10 +1272,14 @@ void BusView::resized()
     {
         inserts.setBounds ({});
     }
-    addDivider();
 
     // 4. ANALYSER
-    spectrumLegend = r.removeFromTop (legendH);
+    spectrumLegend = {};
+    if (! hideAnalyser)
+    {
+        beginSection();
+        spectrumLegend = r.removeFromTop (legendH);
+    }
     if (showAnalyser)
     {
         const int plotH = Theme::isCompact() ? 50 : 60;
@@ -1207,10 +1292,14 @@ void BusView::resized()
         spectrum.setVisible (false);
         spectrum.setBounds ({});
     }
-    addDivider();
 
     // 5. LIMITER
-    limiterLegend = r.removeFromTop (legendH);
+    limiterLegend = {};
+    if (! hideLimiter)
+    {
+        beginSection();
+        limiterLegend = r.removeFromTop (legendH);
+    }
     if (showLimiter)
     {
         r.removeFromTop (2);
@@ -1225,10 +1314,14 @@ void BusView::resized()
         grHeadArea = tpBadgeArea = grTrackArea = {};
         limiterSectionArea = limiterLegend;
     }
-    addDivider();
 
     // 6. LOUDNESS
-    loudnessLegend = r.removeFromTop (legendH);
+    loudnessLegend = {};
+    if (! hideLoudness)
+    {
+        beginSection();
+        loudnessLegend = r.removeFromTop (legendH);
+    }
     normCombo.setVisible (showLoudness);
     normGainLabel.setVisible (showLoudness && hasNormGain);
     if (showLoudness)
@@ -1258,13 +1351,20 @@ void BusView::resized()
     r.removeFromTop (6);
 
     tape.setBounds (r.removeFromBottom (22));
-    latencyArea = r.removeFromBottom (13);
+    latencyArea = isHidden (HideLatency) ? juce::Rectangle<int>() : r.removeFromBottom (13);
     auto keys = r.removeFromBottom (keyH);
+    const bool showMon = ! isHidden (HideMon);
+    monButton.setVisible (showMon);
+    if (showMon)
     {
         const int w = (keys.getWidth() - 3) / 2;
         muteButton.setBounds (keys.removeFromLeft (w));
         keys.removeFromLeft (3);
         monButton.setBounds (keys);
+    }
+    else
+    {
+        muteButton.setBounds (keys);
     }
     r.removeFromBottom (3);
     faderSection.setBounds (r);

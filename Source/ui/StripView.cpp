@@ -268,8 +268,6 @@ StripView::StripView (MixerEngine& e, int i)
     tape.onContextMenu = [this] { showStripMenu(); };
     addAndMakeVisible (tape);
     tape.addMouseListener (this, true);   // clicking the name plate selects the strip; dragging it sideways moves the strip
-    if (index < kNumUserStrips)
-        tape.setTooltip ("Drag sideways to move the strip. Double-click to rename.");
 
     refreshFromStrip();
 }
@@ -661,6 +659,9 @@ void StripView::refreshFromStrip()
     tape.setText (name);
     tape.setTapeColour (strip.colour);
     tape.setIcon (strip.icon);
+    const juce::String hint = index < kNumUserStrips ? "Drag sideways to move the strip. Double-click to rename."
+                                                     : "Double-click to rename.";
+    tape.setTooltip (strip.note.isNotEmpty() ? strip.note + "\n\n" + hint : hint);
     setTitle (name + " strip");
     menuButton.setTitle (name + " options");
     menuButton.setTooltip ("Rename, colour, icon, presets, copy and paste, remove.");
@@ -1101,8 +1102,49 @@ void StripView::showStripMenu()
         });
         part ("Solo and SAFE keys", HideSoloSafe);
         part ("Latency readout", HideLatency);
+        part ("Input CLIP lamp", HideClip);
         menu.addSubMenu ("Show on this strip", show);
     }
+    {
+        juce::PopupMenu width;
+        const int current = collapsedMask & (WidthNarrow | WidthWide);
+        const auto choice = [this, &width, current] (const char* name, int bits)
+        {
+            width.addItem (name, true, current == bits, [this, bits]
+            {
+                const auto set = [bits] (StripView& v, bool notify)
+                {
+                    v.setCollapsedMask ((v.collapsedMask & ~(WidthNarrow | WidthWide)) | bits, notify);
+                };
+                forOtherSelected ([&set] (StripView& o) { set (o, false); });
+                set (*this, true);
+            });
+        };
+        choice ("Narrow", WidthNarrow);
+        choice ("Normal", 0);
+        choice ("Wide", WidthWide);
+        menu.addSubMenu ("Width", width);
+    }
+    {
+        int others = 0;
+        forOtherSelected ([&others] (StripView&) { ++others; });
+        menu.addItem ("Copy this strip's look to the selected strips", others > 0, false, [this]
+        {
+            // Look = shown parts, width, collapsed sections, colour, icon and the voice pad switch; not the fold.
+            forOtherSelected ([this] (StripView& o)
+            {
+                o.strip.colour = strip.colour;
+                o.strip.icon = strip.icon;
+                o.strip.padEnabled.store (strip.padEnabled.load());
+                o.setCollapsedMask ((o.collapsedMask & ~lookBits) | (collapsedMask & lookBits), false);
+                o.refreshFromStrip();
+            });
+            if (onLayoutChanged)
+                onLayoutChanged();
+            Session::save (engine);
+        });
+    }
+    menu.addItem (strip.note.isEmpty() ? "Add a note..." : "Edit note...", [this] { editNote(); });
 
     menu.addSeparator();
     menu.addItem (isReservedVirtualStrip (index) ? "Hide Virtual Cable..." : "Remove strip...",
@@ -1434,6 +1476,8 @@ void StripView::showSourceMenu()
 // The input CLIP lamp: red with white text (4.5:1, the same pair as the mute key).
 static void drawClipLamp (juce::Graphics& g, juce::Rectangle<int> area)
 {
+    if (area.isEmpty())   // hidden in "Show on this strip"
+        return;
     const auto& t = Theme::p();
     g.setColour (t.mute);
     g.fillRoundedRectangle (area.toFloat(), 3.0f);
@@ -1564,6 +1608,8 @@ void StripView::resized()
         inputLegend = processLegend = insertsLegend = sendsLegend = gainLabel = hpfLabel = lpfLabel = latencyArea = {};
         auto f = getLocalBounds().reduced (3);
         clipArea = f.removeFromTop (16);
+        if (isHidden (HideClip))
+            clipArea = clipArea.withHeight (0);   // the name bar takes the space
         foldedMuteArea = f.removeFromBottom (20);
         return;
     }
@@ -1579,7 +1625,7 @@ void StripView::resized()
     {
         auto row = r.removeFromTop (16);
         menuButton.setBounds (row.removeFromRight (18));
-        clipArea = row.removeFromRight (30).reduced (0, 2);
+        clipArea = isHidden (HideClip) ? juce::Rectangle<int>() : row.removeFromRight (30).reduced (0, 2);
         inputLegend = row;
     }
     r.removeFromTop (2);
@@ -1720,6 +1766,26 @@ void StripView::resized()
     }
     r.removeFromBottom (3);
     faderSection.setBounds (r);
+}
+
+void StripView::editNote()
+{
+    auto* w = new juce::AlertWindow ("Note for " + displayName(),
+                                     "Shown when you hover over the name plate, e.g. who is on this mic. "
+                                     "Leave it empty to remove the note.",
+                                     juce::MessageBoxIconType::NoIcon, this);
+    w->addTextEditor ("note", strip.note, "Note");
+    w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<StripView> safe (this);
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w] (int result)
+    {
+        if (safe == nullptr || result != 1)
+            return;
+        safe->strip.note = w->getTextEditorContents ("note").trim().substring (0, 200);
+        safe->refreshFromStrip();
+        Session::save (safe->engine);
+    }), true);
 }
 
 void StripView::openVoicePad()

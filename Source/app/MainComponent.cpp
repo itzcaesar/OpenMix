@@ -176,10 +176,10 @@ int ConsoleContent::minimumWidth() const
     const int nUser = engine.getNumActiveUserStrips();
     const int ns = juce::jmax (1, nUser + (hasVirtualStrip ? 1 : 0));
     const int inputGroupGap = (hasVirtualStrip && nUser > 0) ? groupGap() : 0;
-    int foldedSaving = 0;
+    int foldedSaving = 0;   // folded strips are narrower than the minimum, wide ones wider
     for (int s = 0; s < kNumStrips; ++s)
-        if (engine.getStrip (s).active.load() && strips[(size_t) s]->isFolded())
-            foldedSaving += StripView::minWidth() - StripView::foldedWidth();
+        if (engine.getStrip (s).active.load())
+            foldedSaving += StripView::minWidth() - strips[(size_t) s]->columnWidth (StripView::minWidth());
     const int nb = juce::jmax (1, engine.getNumActiveBuses());
     int nA = 0, nB = 0;
     for (int b = 0; b < kNumBuses; ++b)
@@ -227,15 +227,19 @@ void ConsoleContent::resized()
     auto r = getLocalBounds().reduced (consolePad(), 0).withTrimmedBottom (consolePad());
 
     const bool hasVirtualStrip = strips[(size_t) kVirtualCableStrip]->isVisible();
-    int nUser = 0, nFolded = 0;
+    // Folded and narrow strips have a fixed width; normal ones share the space with the buses,
+    // wide ones take 1.5 shares (counted in half shares).
+    int nUser = 0, fixedW = 0, flexHalves = 0;
     for (int s = 0; s < kNumStrips; ++s)
-        if (strips[(size_t) s]->isVisible())
+        if (auto& v = *strips[(size_t) s]; v.isVisible())
         {
             nUser += s < kNumUserStrips ? 1 : 0;
-            nFolded += strips[(size_t) s]->isFolded() ? 1 : 0;
+            if (v.isFolded() || v.isHidden (StripView::WidthNarrow))
+                fixedW += v.columnWidth (0);
+            else
+                flexHalves += v.isHidden (StripView::WidthWide) ? 3 : 2;
         }
     const int nVisible = nUser + (hasVirtualStrip ? 1 : 0);
-    const int ns = nVisible - nFolded;   // full-width strips; folded ones take StripView::foldedWidth()
     const int inputGroupGap = (hasVirtualStrip && nUser > 0) ? groupGap() : 0;
     const int nb = juce::jmax (1, engine.getNumActiveBuses());
     constexpr int soundW = 0;   // the soundboard is a bar below the desk, not a column
@@ -250,11 +254,15 @@ void ConsoleContent::resized()
     const int busGroupGap = (nA > 0 && nB > 0) ? groupGap() : 0;
 
     const int avail = r.getWidth() - sectionGap() - soundW - (juce::jmax (1, nVisible) - 1) * stripGap() - inputGroupGap
-                    - (nb - 1) * stripGap() - busGroupGap - nFolded * StripView::foldedWidth();
-    const int unit = avail / (ns + nb);
+                    - (nb - 1) * stripGap() - busGroupGap - fixedW;
+    const int unit = avail * 2 / (flexHalves + 2 * nb);
     const int stripW = juce::jlimit (StripView::minWidth(), StripView::maxWidth(), unit);
-    const int busW = juce::jlimit (BusView::minWidth(), BusView::maxWidth(), (avail - ns * stripW) / nb);
-    const auto widthOf = [&] (int s) { return strips[(size_t) s]->isFolded() ? StripView::foldedWidth() : stripW; };
+    const auto widthOf = [&] (int s) { return strips[(size_t) s]->columnWidth (stripW); };
+    int flexW = 0;
+    for (int s = 0; s < kNumStrips; ++s)
+        if (auto& v = *strips[(size_t) s]; v.isVisible() && ! v.isFolded() && ! v.isHidden (StripView::WidthNarrow))
+            flexW += widthOf (s);
+    const int busW = juce::jlimit (BusView::minWidth(), BusView::maxWidth(), (avail - flexW) / nb);
 
     const int virtualStripW = hasVirtualStrip ? widthOf (kVirtualCableStrip) : 0;
     int userStripsW = 0;
@@ -2715,7 +2723,7 @@ void MainComponent::recallScene (int index)
             glide.push_back ({ &engine.getBus (b).faderDb, engine.getBus (b).faderDb.load(), 0.0f });
     }
 
-    Session::applyScene (*engine.scenes[(size_t) index].state, engine);
+    Session::applyScene (*engine.scenes[(size_t) index].state, engine, engine.scenes[(size_t) index].recall);
 
     sceneGlide.clear();
     for (auto g : glide)
@@ -2867,6 +2875,27 @@ void MainComponent::showSceneMenu()
         menu.addItem ("Update \"" + name + "\" with the current mix", [this, c] { saveScene (c); });
         menu.addItem ("Rename \"" + name + "\"...", [this, c] { renameScene (c); });
         menu.addItem ("Delete \"" + name + "\"...", [this, c] { deleteScene (c); });
+
+        juce::PopupMenu recallMenu;
+        const int recall = engine.scenes[(size_t) c].recall;
+        for (const auto& [bit, label] : { std::pair<int, const char*> { Session::RecallFaders, "Faders and gain" },
+                                          { Session::RecallMutes, "Mutes and solo" },
+                                          { Session::RecallSends, "Sends and routing" },
+                                          { Session::RecallProcessing, "Processing, plugins and voice pad" } })
+            recallMenu.addItem (label, true, (recall & bit) != 0, [this, c, bit = bit]
+            {
+                if (! juce::isPositiveAndBelow (c, (int) engine.scenes.size()))
+                    return;
+                auto& r = engine.scenes[(size_t) c].recall;
+                if ((r & ~bit) == 0 && (r & bit) != 0)
+                {
+                    showNote ("A scene has to recall something");
+                    return;
+                }
+                r ^= bit;
+                Session::save (engine);
+            });
+        menu.addSubMenu ("What \"" + name + "\" recalls", recallMenu);
     }
 
     if (n > 0)
@@ -3382,7 +3411,7 @@ void MainComponent::showViewMenu()
         secs.addItem ("Expand all sections", [this]
         {
             for (auto& s : console->strips) s->setCollapsedMask (s->getCollapsedMask() & ~0x0f, false);   // keeps folds and hidden parts
-            for (auto& b : console->buses)  b->setCollapsedMask (0, false);
+            for (auto& b : console->buses)  b->setCollapsedMask (b->getCollapsedMask() & ~0x1f, false);
             console->relayout();
         });
         secs.addItem ("Unfold all strips", [this]

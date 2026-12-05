@@ -365,6 +365,7 @@ public:
 
     // Message thread only
     juce::String name;                  // user-editable label
+    juce::String note;                  // free text shown on the name plate's tooltip (message thread)
     int colour = 0;                     // tape colour index (Theme::tapeColours)
     int icon = 0;                       // name plate icon (StripIcons), 0 = none
     juce::String sourceDeviceName;      // for SourceType::Device
