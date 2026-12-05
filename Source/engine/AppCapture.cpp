@@ -446,6 +446,24 @@ struct AppCapture::Impl
                           | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
         double captureRate = AppCapture::sampleRate;
         int channels = 2;
+
+        // A mono device (VB-Audio cables are often set to 1 channel): capture it as mono and copy it
+        // to both sides below, instead of leaving the mono-to-stereo split to Windows' converter,
+        // which can put it on the left only.
+        if (deviceMode)
+        {
+            WAVEFORMATEX* mix = nullptr;
+            if (SUCCEEDED (client->GetMixFormat (&mix)) && mix != nullptr)
+            {
+                if (mix->nChannels == 1)
+                {
+                    channels = fmt.nChannels = 1;
+                    fmt.nBlockAlign = (WORD) (fmt.nChannels * fmt.wBitsPerSample / 8);
+                    fmt.nAvgBytesPerSec = fmt.nSamplesPerSec * fmt.nBlockAlign;
+                }
+                CoTaskMemFree (mix);
+            }
+        }
         const REFERENCE_TIME bufferDuration = lowLatency ? 200000 : 400000;   // 20 ms low-latency / 40 ms conservative ring capacity
 
         bool isFloat = true;
@@ -579,7 +597,8 @@ struct AppCapture::Impl
                 else
                 {
                     const auto* s = reinterpret_cast<const int16_t*> (data);
-                    for (UINT32 i = 0; i < frames; ++i) { left[i] = s[2 * i] / 32768.0f; right[i] = s[2 * i + 1] / 32768.0f; }
+                    const int rightCh = channels > 1 ? 1 : 0;
+                    for (UINT32 i = 0; i < frames; ++i) { left[i] = s[channels * i] / 32768.0f; right[i] = s[channels * i + rightCh] / 32768.0f; }
                 }
 
                 const float* chans[2] { left.data(), right.data() };

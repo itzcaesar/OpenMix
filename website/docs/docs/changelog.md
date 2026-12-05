@@ -5,6 +5,11 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.28 (2026-12-06)
+
+Pop-ups (voice pad, EQ, sends and the rest) open again with GPU rendering on,
+and mono sources such as 1-channel VB-Audio cables play in both ears instead
+of the left only.
 ## 0.2.27 (2026-12-06)
 
 The sidebar is a solid panel with new sections: scenes, recorder, a routing

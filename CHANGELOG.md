@@ -4,6 +4,14 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.28] - 2026-12-06
+
+### Fixed
+
+- **Pop-ups Not Opening:** with GPU rendering on, the voice pad, EQ, compressor, sends and other pop-ups
+  opened hidden behind the desk and swallowed the next click. GPU rendering now covers the whole window.
+- **Louder in the Left Ear:** a mono source, such as a VB-Audio cable set to 1 channel, could play on the
+  left only. Mono sources are now captured as mono and sent to both sides.
 ## [0.2.27] - 2026-12-06
 
 ### Added
