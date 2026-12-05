@@ -4,6 +4,23 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.20] - 2026-12-05
+
+### Added
+
+- **Show on This Strip:** a submenu in each strip's menu hides the strip's Processing, Inserts or Sends
+  section, its Solo and SAFE keys, or its latency readout. A hidden part takes no space, header
+  included. It also applies to the other selected strips, and desk layouts keep it.
+- **Voice Pad Switch per Strip:** turning the voice pad off in **Show on this strip** hides its button
+  and bypasses it on that strip. Saved with the strip, and copied with it.
+
+### Changed
+
+- **Inputs Renumber by Desk Position:** a strip's default name and INPUT header follow its place on the
+  desk (Input 1 is the leftmost), so they renumber after a drag or when a strip is added or removed.
+  Custom names stay. Hotkeys, OSC and recordings still use each strip's internal number.
+- **Expand All Sections Keeps Hidden Parts Hidden.**
+
 ## [0.2.19] - 2026-12-05
 
 ### Added

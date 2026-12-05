@@ -191,6 +191,8 @@ public:
     void moveStrip (int strip, int toStrip);
     // Every strip as the desk shows it: the virtual cable strip, then the user strips in stripOrder.
     std::array<int, kNumStrips> getStripDisplayOrder() const;
+    // 1-based place of a user strip among the active ones on the desk: "Input 2" is the second from the left.
+    int getStripNumber (int strip) const;
 
     // CPU meter (any thread): audio-thread CPU usage as a percentage of
     // real time, smoothed with an exponential moving average (see

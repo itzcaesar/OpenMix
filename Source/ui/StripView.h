@@ -42,9 +42,18 @@ public:
         SecProcessing = 1 << 1,
         SecInserts    = 1 << 2,
         SecSends      = 1 << 3,
-        SecFolded     = 1 << 4    // the whole strip shrinks to a narrow column: name, meter, mute
+        SecFolded     = 1 << 4,   // the whole strip shrinks to a narrow column: name, meter, mute
+
+        // "Show on this strip": a hidden part takes no space at all (no header either).
+        HideProcessing = 1 << 8,
+        HideInserts    = 1 << 9,
+        HideSends      = 1 << 10,
+        HideSoloSafe   = 1 << 11,
+        HideLatency    = 1 << 12
     };
+    static constexpr int maskBits = 0x1f | 0x1f00;
     bool isFolded() const noexcept { return isSectionCollapsed (SecFolded); }
+    bool isHidden (SectionBit s) const noexcept { return (collapsedMask & (int) s) != 0; }
     static int foldedWidth() { return 34; }
 
     int getCollapsedMask() const noexcept { return collapsedMask; }

@@ -628,6 +628,48 @@ int main (int argc, char** argv)
         CHECK (! Session::applyLayout (*xml, other, s2, b2), "a session file is not a layout");
     });
 
+    run ("Input numbers follow the desk position; the voice pad can be switched off per strip", []
+    {
+        auto enginePtr = std::make_unique<MixerEngine>();
+        auto& engine = *enginePtr;
+        for (int s = 0; s < kNumUserStrips; ++s)
+            engine.getStrip (s).active.store (s < 3);
+        engine.moveStrip (2, 1);   // desk: 0 2 1
+        CHECK (engine.getStripName (0) == "Input 1" && engine.getStripName (2) == "Input 2" && engine.getStripName (1) == "Input 3",
+               "default names should number strips left to right");
+        engine.getStrip (2).name = "Mic";
+        CHECK (engine.getStripName (2) == "Mic", "a custom name should stay");
+        engine.getStrip (0).active.store (false);
+        CHECK (engine.getStripName (1) == "Input 2", "removing a strip should renumber the ones after it");
+
+        engine.getStrip (1).padEnabled.store (false);
+        const auto xml = Session::createSessionXml (engine, false);
+        auto freshPtr = std::make_unique<MixerEngine>();
+        Session::apply (*xml, *freshPtr, false);
+        CHECK (! freshPtr->getStrip (1).padEnabled.load() && freshPtr->getStrip (2).padEnabled.load(), "voice pad switch not saved");
+
+        // Off = bypassed: the pad at (-1, -1) cuts 1 kHz (about 4 dB in the strip path), but not when switched off.
+        ChannelStrip strip;
+        strip.active.store (true);
+        strip.prepare (48000.0, 256);
+        strip.pad.setPosition (-1.0f, -1.0f);
+        strip.padEnabled.store (false);
+        juce::AudioBuffer<float> out (2, 256), preOut (2, 256);
+        std::vector<float> tone (256);
+        for (int i = 0; i < 256; ++i)
+            tone[(size_t) i] = 0.25f * std::sin (2.0f * juce::MathConstants<float>::pi * 1000.0f * (float) i / 48000.0f);
+        for (int b = 0; b < 40; ++b)
+            strip.process (tone.data(), tone.data(), out, preOut, 256);
+        const float off = out.getMagnitude (0, 0, 256);
+        CHECK (std::abs (off - 0.25f) < 0.02f, "a switched-off voice pad should pass the tone unchanged (%.4f)", off);
+        strip.padEnabled.store (true);
+        for (int b = 0; b < 100; ++b)
+            strip.process (tone.data(), tone.data(), out, preOut, 256);
+        const float on = out.getMagnitude (0, 0, 256);
+        CHECK (on < off * 0.8f, "the same pad switched on should cut 1 kHz (%.4f vs %.4f)", on, off);
+        strip.release();
+    });
+
     run ("Copy / paste strip: settings come along, source and mute stay, no self-ducking", []
     {
         MixerEngine engine;

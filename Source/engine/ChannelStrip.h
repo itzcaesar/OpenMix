@@ -401,6 +401,8 @@ public:
     // faders together (keeping their balance) and mute together.
     std::atomic<int> linkGroup { 0 };
     static constexpr int numLinkGroups = 4;
+    // Off: the voice pad is bypassed on this strip (and its button hidden).
+    std::atomic<bool> padEnabled { true };
     // The group fader (DCA) offset for this strip, added to faderDb; the engine sets it each block.
     std::atomic<float> groupDb { 0.0f };
 
@@ -443,6 +445,7 @@ private:
     juce::CriticalSection sourceLock;
 
     VoicePadProcessor padProcessor { pad };
+    bool padWasEnabled = true;   // audio thread
     AudioSafety::DcBlocker dcBlocker;
     omx::Denoiser denoiser;
     omx::RmsMeter rmsMeterL, rmsMeterR;

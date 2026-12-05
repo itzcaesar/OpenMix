@@ -2521,7 +2521,7 @@ void MainComponent::startRecording()
         {
             auto& strip = engine.getStrip (s);
             if (strip.active.load())
-                targets.push_back ({ juce::String (s + 1) + " " + (strip.name.isNotEmpty() ? strip.name : "Input " + juce::String (s + 1)), false, s });
+                targets.push_back ({ juce::String (s + 1) + " " + engine.getStripName (s), false, s });
         }
 
     juce::String error;
@@ -3381,7 +3381,7 @@ void MainComponent::showViewMenu()
         juce::PopupMenu secs;
         secs.addItem ("Expand all sections", [this]
         {
-            for (auto& s : console->strips) s->setCollapsedMask (s->getCollapsedMask() & StripView::SecFolded, false);
+            for (auto& s : console->strips) s->setCollapsedMask (s->getCollapsedMask() & ~0x0f, false);   // keeps folds and hidden parts
             for (auto& b : console->buses)  b->setCollapsedMask (0, false);
             console->relayout();
         });

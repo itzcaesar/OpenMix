@@ -141,7 +141,7 @@ StripView::StripView (MixerEngine& e, int i)
     };
     addAndMakeVisible (monoButton);
 
-    collapsedMask = AppSettings::get().stripCollapsedMask (index) & 0x1f;
+    collapsedMask = AppSettings::get().stripCollapsedMask (index) & maskBits;
 
     inserts.onRowCountChanged = [this]
     {
@@ -260,7 +260,7 @@ StripView::StripView (MixerEngine& e, int i)
     tape.onRename = [this] (const juce::String& text)
     {
         const auto defName = isReservedVirtualStrip (index) ? juce::String ("Virtual Cable")
-                                                            : "Input " + juce::String (index + 1);
+                                                            : "Input " + juce::String (engine.getStripNumber (index));
         strip.name = text == defName ? juce::String() : text;
         refreshFromStrip();
         Session::save (engine);
@@ -386,7 +386,7 @@ int StripView::sectionAt (juce::Point<int> p) const
 
 void StripView::setCollapsedMask (int mask, bool notify)
 {
-    mask &= 0x1f;
+    mask &= maskBits;
     if (collapsedMask == mask)
         return;
 
@@ -439,10 +439,13 @@ int StripView::requiredBayTop() const
         topH += gap + (11 + knobD + 9) + gap + keyH;
     topH += divH;
 
-    topH += legendH + (isSectionCollapsed (SecProcessing) ? 0 : (2 + 4 * keyH + 3 * 2)) + divH;
-    topH += legendH + (isSectionCollapsed (SecInserts) ? 0 : (2 + InsertRack::heightForRows (visRows))) + divH;
-    topH += legendH + (isSectionCollapsed (SecSends) ? 0 : (2 + nSends * sendH));
-    topH += 5 + keyH + 11;   // Voice pad + fader-bay divider
+    if (! isHidden (HideProcessing))
+        topH += legendH + (isSectionCollapsed (SecProcessing) ? 0 : (2 + 4 * keyH + 3 * 2)) + divH;
+    if (! isHidden (HideInserts))
+        topH += legendH + (isSectionCollapsed (SecInserts) ? 0 : (2 + InsertRack::heightForRows (visRows))) + divH;
+    if (! isHidden (HideSends))
+        topH += legendH + (isSectionCollapsed (SecSends) ? 0 : (2 + nSends * sendH));
+    topH += (strip.padEnabled.load() ? 5 + keyH : 0) + 11;   // Voice pad + fader-bay divider
     return topH;
 }
 
@@ -559,8 +562,8 @@ void StripView::mouseDrag (const juce::MouseEvent& e)
                                                   && v->getScreenBounds().getHorizontalRange().contains (x))
             {
                 engine.moveStrip (index, s);
-                if (auto* p = getParentComponent())
-                    p->resized();
+                if (onLayoutChanged)
+                    onLayoutChanged();   // relayout, and default names renumber by position
                 break;
             }
         return;
@@ -1072,10 +1075,34 @@ void StripView::showStripMenu()
         secs.addItem ("Inserts",        true, ! isSectionCollapsed (SecInserts), [this] { toggleSection (SecInserts); });
         secs.addItem ("Sends",          true, ! isSectionCollapsed (SecSends), [this] { toggleSection (SecSends); });
         secs.addSeparator();
-        secs.addItem ("Expand all sections", (collapsedMask & 0x0f) != 0, false, [this] { setCollapsedMask (collapsedMask & SecFolded); });
+        secs.addItem ("Expand all sections", (collapsedMask & 0x0f) != 0, false, [this] { setCollapsedMask (collapsedMask & ~0x0f); });
         menu.addSubMenu ("Sections (click header or Alt+click for all)", secs);
     }
     menu.addItem (isFolded() ? "Unfold strip" : "Fold strip (name, meter and mute only)", [this] { toggleSection (SecFolded); });
+    {
+        // Per-strip parts; also applies to the other selected strips. A hidden part takes no space.
+        juce::PopupMenu show;
+        const auto part = [this, &show] (const char* name, SectionBit bit)
+        {
+            show.addItem (name, true, ! isHidden (bit), [this, bit] { toggleSection (bit); });
+        };
+        part ("Processing", HideProcessing);
+        part ("Inserts", HideInserts);
+        part ("Sends", HideSends);
+        show.addItem ("Voice pad (off bypasses it)", true, strip.padEnabled.load(), [this]
+        {
+            const bool on = ! strip.padEnabled.load();
+            strip.padEnabled.store (on);
+            forOtherSelected ([on] (StripView& o) { o.strip.padEnabled.store (on); o.resized(); });
+            resized();
+            if (onLayoutChanged)
+                onLayoutChanged();
+            Session::save (engine);
+        });
+        part ("Solo and SAFE keys", HideSoloSafe);
+        part ("Latency readout", HideLatency);
+        menu.addSubMenu ("Show on this strip", show);
+    }
 
     menu.addSeparator();
     menu.addItem (isReservedVirtualStrip (index) ? "Hide Virtual Cable..." : "Remove strip...",
@@ -1480,11 +1507,14 @@ void StripView::paint (juce::Graphics& g)
         sendsActive = engine.getBus (b).active.load() && strip.busOn[b].load();
 
     Theme::drawCollapsibleLegend (g, isReservedVirtualStrip (index) ? juce::String ("Virtual Cable")
-                                                                    : "Input " + juce::String (index + 1),
+                                                                    : "Input " + juce::String (engine.getStripNumber (index)),
                                   inputLegend, isSectionCollapsed (SecTrim), hoveredSection == SecTrim, trimActive);
-    Theme::drawCollapsibleLegend (g, "Processing", processLegend, isSectionCollapsed (SecProcessing), hoveredSection == SecProcessing, procActive);
-    Theme::drawCollapsibleLegend (g, "Insert",     insertsLegend, isSectionCollapsed (SecInserts),    hoveredSection == SecInserts,    insActive);
-    Theme::drawCollapsibleLegend (g, "Sends",      sendsLegend,   isSectionCollapsed (SecSends),      hoveredSection == SecSends,      sendsActive);
+    if (! processLegend.isEmpty())
+        Theme::drawCollapsibleLegend (g, "Processing", processLegend, isSectionCollapsed (SecProcessing), hoveredSection == SecProcessing, procActive);
+    if (! insertsLegend.isEmpty())
+        Theme::drawCollapsibleLegend (g, "Insert",     insertsLegend, isSectionCollapsed (SecInserts),    hoveredSection == SecInserts,    insActive);
+    if (! sendsLegend.isEmpty())
+        Theme::drawCollapsibleLegend (g, "Sends",      sendsLegend,   isSectionCollapsed (SecSends),      hoveredSection == SecSends,      sendsActive);
 
     g.setColour (t.line);
     for (const int y : dividerYs)
@@ -1591,9 +1621,14 @@ void StripView::resized()
     }
     addDivider();
 
+    // Parts switched off in "Show on this strip" take no space, header and divider included.
+    const bool hideProc = isHidden (HideProcessing), hideInserts = isHidden (HideInserts), hideSends = isHidden (HideSends);
+    const bool showPad = strip.padEnabled.load();
+    padButton.setVisible (showPad);
+
     // 2. PROCESSING keys, 2 columns x 4 rows.
-    processLegend = r.removeFromTop (legendH);
-    const bool showProc = ! isSectionCollapsed (SecProcessing);
+    processLegend = hideProc ? juce::Rectangle<int>() : r.removeFromTop (legendH);
+    const bool showProc = ! hideProc && ! isSectionCollapsed (SecProcessing);
     for (auto& k : processKeys)
         k.setVisible (showProc);
     if (showProc)
@@ -1605,17 +1640,19 @@ void StripView::resized()
             processKeys[(size_t) k].setBounds (grid.getX() + (k % 2) * (kw + 3), grid.getY() + (k / 2) * (keyH + 2),
                                                k % 2 == 0 ? kw : grid.getWidth() - kw - 3, keyH);
     }
-    addDivider();
+    if (! hideProc)
+        addDivider();
 
     // 3. INSERT: exact height for visible rows (1..6), leaving zero empty gap below it.
     const int nSends = engine.getNumActiveBuses();
-    const bool showSends = ! isSectionCollapsed (SecSends);
-    const bool showInserts = ! isSectionCollapsed (SecInserts);
-    insertsLegend = r.removeFromTop (legendH);
+    const bool showSends = ! hideSends && ! isSectionCollapsed (SecSends);
+    const bool showInserts = ! hideInserts && ! isSectionCollapsed (SecInserts);
+    insertsLegend = hideInserts ? juce::Rectangle<int>() : r.removeFromTop (legendH);
     inserts.setVisible (showInserts);
     if (showInserts)
     {
-        const int belowNeed = divH + legendH + (showSends ? 2 + nSends * sendH : 0) + 5 + keyH + 11 + minBayH;
+        const int belowNeed = (hideSends ? 0 : divH + legendH) + (showSends ? 2 + nSends * sendH : 0)
+                            + (showPad ? 5 + keyH : 0) + 11 + minBayH;
         const int visRows = juce::jlimit (1, kNumSlots, inserts.getVisibleRowCount());
         const int wantRackH = InsertRack::heightForRows (visRows);
         const int maxAvail = juce::jmax (InsertRack::heightForRows (1), r.getHeight() - 2 - belowNeed);
@@ -1627,10 +1664,11 @@ void StripView::resized()
     {
         inserts.setBounds ({});
     }
-    addDivider();
+    if (! hideInserts && ! hideSends)
+        addDivider();
 
     // 4. SENDS + Voice pad, stacked directly below INSERT.
-    sendsLegend = r.removeFromTop (legendH);
+    sendsLegend = hideSends ? juce::Rectangle<int>() : r.removeFromTop (legendH);
     for (int b : engine.getBusDisplayOrder())
     {
         const bool active = engine.getBus (b).active.load();
@@ -1650,8 +1688,11 @@ void StripView::resized()
             sendButtons[(size_t) b].setBounds (row.reduced (0, 1));
         }
     }
-    r.removeFromTop (5);
-    padButton.setBounds (r.removeFromTop (keyH));
+    if (showPad)
+    {
+        r.removeFromTop (5);
+        padButton.setBounds (r.removeFromTop (keyH));
+    }
 
     // 5. Fader-bay divider + Fader bay taking all remaining height down to the strip bottom.
     r.removeFromTop (5);
@@ -1659,8 +1700,12 @@ void StripView::resized()
     r.removeFromTop (6);
 
     tape.setBounds (r.removeFromBottom (22));
-    latencyArea = r.removeFromBottom (13);
+    latencyArea = isHidden (HideLatency) ? juce::Rectangle<int>() : r.removeFromBottom (13);
     auto keys = r.removeFromBottom (keyH);
+    const bool showSoloSafe = ! isHidden (HideSoloSafe);
+    soloButton.setVisible (showSoloSafe);
+    safeButton.setVisible (showSoloSafe);
+    if (showSoloSafe)
     {
         const int w = (keys.getWidth() - 6) / 3;
         muteButton.setBounds (keys.removeFromLeft (w));
@@ -1668,6 +1713,10 @@ void StripView::resized()
         soloButton.setBounds (keys.removeFromLeft (w));
         keys.removeFromLeft (3);
         safeButton.setBounds (keys);
+    }
+    else
+    {
+        muteButton.setBounds (keys);
     }
     r.removeFromBottom (3);
     faderSection.setBounds (r);
