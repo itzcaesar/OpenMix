@@ -449,7 +449,9 @@ int StripView::requiredBayTop() const
 
 void StripView::mouseMove (const juce::MouseEvent& e)
 {
-    const int s = e.eventComponent == this ? sectionAt (e.getPosition()) : 0;
+    const int s = e.eventComponent != this ? 0
+                : isFolded() ? (foldedNameArea.contains (e.getPosition()) ? -1 : foldedMuteArea.contains (e.getPosition()) ? -2 : 0)
+                             : sectionAt (e.getPosition());
     if (s != hoveredSection)
     {
         hoveredSection = s;
@@ -545,7 +547,7 @@ void StripView::mouseDrag (const juce::MouseEvent& e)
 {
     // Dragging the name plate sideways moves this strip; it takes the place of the strip under the cursor.
     const bool onTape = e.eventComponent == &tape || tape.isParentOf (e.eventComponent)
-                     || (isFolded() && e.eventComponent == this);   // a folded strip drags by its whole column
+                     || (isFolded() && e.eventComponent == this && foldedNameArea.contains (e.getMouseDownPosition()));   // a folded strip drags by its name plate
     if (! reordering && paintKind < 0 && onTape && index < kNumUserStrips && e.mods.isLeftButtonDown()
         && std::abs (e.getDistanceFromDragStartX()) > 6)
     {
@@ -599,9 +601,9 @@ void StripView::mouseUp (const juce::MouseEvent& e)
         tape.setMouseCursor (juce::MouseCursor::NormalCursor);
         Session::save (engine);
     }
-    // A plain click on a folded strip's name unfolds it.
+    // A plain click on a folded strip's name plate unfolds it.
     else if (isFolded() && e.eventComponent == this && ! e.mods.isPopupMenu() && ! e.mouseWasDraggedSinceMouseDown()
-             && ! foldedMuteArea.contains (e.getPosition()) && ! clipArea.contains (e.getPosition()))
+             && foldedNameArea.contains (e.getPosition()))
     {
         toggleSection (SecFolded);
     }
@@ -1492,32 +1494,15 @@ void StripView::paintFolded (juce::Graphics& g)
     if (clipShown)
         drawClipLamp (g, clipArea);
 
-    // Name plate colour as a bar down the column, the name written along it.
-    auto body = getLocalBounds().reduced (3).withTrimmedTop (clipArea.getHeight() + 3)
-                                            .withTrimmedBottom (foldedMuteArea.getHeight() + 3);
-    auto meter = body.removeFromRight (6);
-    body.removeFromRight (3);
+    // Name plate: the strip's colour and name, with an unfold mark.
     const auto plate = Theme::tapeColour (strip.colour);
-    g.setColour (plate);
-    g.fillRoundedRectangle (body.toFloat(), 3.0f);
-    {
-        juce::Graphics::ScopedSaveState save (g);
-        g.addTransform (juce::AffineTransform::rotation (-juce::MathConstants<float>::halfPi)
-                            .translated ((float) body.getX(), (float) body.getBottom()));
-        g.setColour (Theme::textOn (plate));
-        g.setFont (Theme::ui (11.0f, true));
-        g.drawText (displayName(), juce::Rectangle<int> (0, 0, body.getHeight(), body.getWidth()).reduced (6, 0),
-                    juce::Justification::centredLeft, true);
-    }
-
-    // Meter: held peak, -60..0 dBFS.
-    g.setColour (t.meterWell);
-    g.fillRect (meter);
-    const float db = faderSection.meter.getPeakHoldDb();
-    const float frac = juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f);
-    const int h = juce::roundToInt (frac * (float) meter.getHeight());
-    g.setColour (db > -0.1f ? t.meterHigh : db > -12.0f ? t.meterMid : t.meterLow);
-    g.fillRect (meter.removeFromBottom (h));
+    g.setColour (hoveredSection == -1 ? plate.brighter (0.15f) : plate);
+    g.fillRoundedRectangle (foldedNameArea.toFloat(), 3.0f);
+    g.setColour (Theme::textOn (plate));
+    g.setFont (Theme::ui (10.5f, true));
+    auto name = foldedNameArea.reduced (4, 0);
+    g.drawText (juce::String::fromUTF8 ("\xe2\x80\xba"), name.removeFromRight (8), juce::Justification::centred);   // unfold mark
+    g.drawText (displayName(), name, juce::Justification::centredLeft, true);
 
     const bool muted = strip.mute.load();
     g.setColour (muted ? t.mute : t.raised);
@@ -1609,8 +1594,14 @@ void StripView::resized()
         auto f = getLocalBounds().reduced (3);
         clipArea = f.removeFromTop (16);
         if (isHidden (HideClip))
-            clipArea = clipArea.withHeight (0);   // the name bar takes the space
+            clipArea = clipArea.withHeight (0);   // the fader takes the space
+        else
+            f.removeFromTop (3);
         foldedMuteArea = f.removeFromBottom (20);
+        f.removeFromBottom (3);
+        foldedNameArea = f.removeFromBottom (22);
+        f.removeFromBottom (4);
+        faderSection.setBounds (f);   // the real fader and meter, so a folded strip still mixes
         return;
     }
 

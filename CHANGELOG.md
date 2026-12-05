@@ -4,6 +4,14 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.22] - 2026-12-05
+
+### Changed
+
+- **Folded Strips Keep Their Fader:** a folded strip is now a wider column with its real fader (dB box,
+  drag, scroll, keys, typed values) and meter, the CLIP lamp, a name plate and the M key. Click the name
+  plate to unfold the strip, or drag it sideways to move the strip.
+
 ## [0.2.21] - 2026-12-05
 
 ### Added
