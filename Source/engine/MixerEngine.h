@@ -364,6 +364,7 @@ private:
     std::array<int, kNumBuses> busSilentSamples {};
     std::array<bool, kNumBuses> busOutSilent {};
     std::array<juce::AudioBuffer<float>, kNumBuses> busDryBuffers;             // dry copy while fading
+    juce::AudioBuffer<float> mixRecordBuffer;                                  // combined stereo mixdown for Recorder
     std::array<std::array<juce::SmoothedValue<float>, kNumBuses>, kNumStrips> sendGain;
     std::array<std::array<juce::SmoothedValue<float>, kNumBuses>, kNumBuses> feedGain;   // [src][dst]
 

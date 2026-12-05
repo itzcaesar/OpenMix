@@ -50,7 +50,7 @@ public:
 private:
     void showAddBusMenu();
     void askBusName (bool virtualGroup);   // group first, then a custom name, then the next free slot
-    static int groupGap() { return Theme::isCompact() ? 10 : 12; }   // gap + divider between the bus groups
+    static int groupGap() { return 12; }   // gap + divider between the bus groups
 
     MixerEngine& engine;
     juce::TextButton addStripButton { "+" }, addBusButton { "+" };

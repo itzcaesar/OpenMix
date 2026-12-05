@@ -2,6 +2,7 @@
 #include "ui/AnalyserPanel.h"
 #include "ui/Widgets.h"
 #include "app/Session.h"
+#include "app/AppSettings.h"
 #include "engine/AppCapture.h"
 
 namespace
@@ -368,9 +369,15 @@ void RecorderPanel::paint (juce::Graphics& g)
     }
     else
     {
+        static const char* what[] { "Buses", "Strips", "Buses & strips" };
+        static const char* fmts[] { "WAV", "FLAC", "MP3" };
+        const auto& st = AppSettings::get();
+        const juce::String summary = juce::String (what[juce::jlimit (0, 2, st.recordWhat())])
+                                   + (st.recordMixdown() ? " + Mix" : "")
+                                   + juce::String::fromUTF8 (" \xc2\xb7 ") + fmts[juce::jlimit (0, 2, st.recordFormat())];
         g.setColour (t.textFaint);
-        g.setFont (Theme::ui (12.0f));
-        g.drawText ("Not recording", statusArea, juce::Justification::centredLeft);
+        g.setFont (Theme::ui (11.5f));
+        g.drawText (summary, statusArea, juce::Justification::centredLeft, true);
     }
 
     g.setFont (Theme::ui (11.5f));
@@ -392,6 +399,12 @@ void RecorderPanel::paint (juce::Graphics& g)
 
 void RecorderPanel::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu())
+    {
+        if (hooks.showRecordMenu)
+            hooks.showRecordMenu();
+        return;
+    }
     const int i = (e.y - listArea.getY()) / 22;
     if (listArea.contains (e.getPosition()) && juce::isPositiveAndBelow (i, recent.size()))
         recent[i].revealToUser();

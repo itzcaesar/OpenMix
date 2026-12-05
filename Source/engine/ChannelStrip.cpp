@@ -66,7 +66,6 @@ void ChannelStrip::resetToDefaults()
 
     name.clear();
     note.clear();
-    sectionLabel.clear();
     processingOther.reset();
     processingIsB = false;
     colour = 0;

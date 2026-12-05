@@ -32,10 +32,10 @@ static void setRoundCorners (juce::Component& window, bool round)
     }
 }
 
-// Console gaps; compact mode tightens them (Theme::isCompact()).
-static int stripGap()   { return Theme::isCompact() ? 5 : 6; }
-static int sectionGap() { return Theme::isCompact() ? 12 : 16; }   // space between inputs and the master section
-static int consolePad() { return Theme::isCompact() ? 12 : 16; }
+// Console gaps.
+static int stripGap()   { return 6; }
+static int sectionGap() { return 16; }   // space between inputs and the master section
+static int consolePad() { return 16; }
 
 //==============================================================================
 // ConsoleContent
@@ -180,7 +180,7 @@ void ConsoleContent::place (juce::Component& c, juce::Rectangle<int> b)
 
 int ConsoleContent::requiredBayTop() const
 {
-    int need = Theme::isCompact() ? 220 : 240;
+    int need = 240;
     for (int s = 0; s < kNumStrips; ++s)
         if (engine.getStrip (s).active.load())
             need = juce::jmax (need, strips[(size_t) s]->requiredBayTop());
@@ -192,7 +192,7 @@ int ConsoleContent::requiredBayTop() const
 
 int ConsoleContent::minimumHeight() const
 {
-    const int minBay = Theme::isCompact() ? 168 : 184;
+    const int minBay = 184;
     return 26 + requiredBayTop() + minBay + consolePad();
 }
 
@@ -229,35 +229,10 @@ void ConsoleContent::paint (juce::Graphics& g)
         Theme::drawLegend (g, virtualStripLegend.getWidth() < 100 ? "Cable" : "Virtual Cable", clearOf (virtualStripLegend, addStripButton));
     if (! inputsLegend.isEmpty())
     {
-        // Desk sections: a strip with a section label starts a labelled group, with a divider before it.
-        std::vector<std::pair<int, juce::String>> sections;   // x, label
-        for (int s = 0; s < kNumUserStrips; ++s)
-            if (auto& v = *strips[(size_t) s]; v.isVisible() && engine.getStrip (s).sectionLabel.isNotEmpty())
-                sections.emplace_back (v.getX(), engine.getStrip (s).sectionLabel);
-        std::sort (sections.begin(), sections.end(), [] (const auto& a, const auto& b) { return a.first < b.first; });
-
         const int labelsRight = addStripButton.getX() - 4;
-        const int firstX = sections.empty() ? labelsRight : sections.front().first;
-        if (firstX - inputsLegend.getX() > 40)
+        if (labelsRight - inputsLegend.getX() > 40)
             Theme::drawLegend (g, spillGroup > 0 ? "Group " + juce::String (spillGroup) + " only" : juce::String ("Inputs"),
-                               inputsLegend.withRight (juce::jmin (firstX, labelsRight)));
-        for (size_t i = 0; i < sections.size(); ++i)
-        {
-            const int x = sections[i].first;
-            const int right = juce::jmin (labelsRight, i + 1 < sections.size() ? sections[i + 1].first - 4 : labelsRight);
-            if (right > x)
-            {
-                g.setColour (Theme::p().textDim);
-                g.setFont (Theme::ui (10.0f, true).withExtraKerningFactor (0.04f));
-                g.drawText (sections[i].second.toUpperCase(), inputsLegend.withLeft (x).withRight (right),
-                            juce::Justification::centredLeft, true);
-            }
-            if (x > inputsLegend.getX() + 2)
-            {
-                g.setColour (Theme::p().line);
-                g.fillRect (x - (stripGap() + 1) / 2, groupDividerTop, 1, deskBottom - groupDividerTop);
-            }
-        }
+                               inputsLegend.withRight (labelsRight));
     }
     if (! hardwareLegend.isEmpty())
         Theme::drawLegend (g, "Hardware", clearOf (hardwareLegend, addBusButton));
@@ -367,19 +342,11 @@ void ConsoleContent::resized()
     addBusButton.setBounds (outputsLegend.withTrimmedLeft (outputsLegend.getWidth() - busBtnW).withSizeKeepingCentre (busBtnW, 22));
     groupDividerTop = legends.getBottom();
 
-    // Fader bay rises right up to meet needTop (zero empty gap under INSERT at any window size),
-    // while shortening down to minBay as plugins 1..6 are added so all 6 slots stay visible.
-    const int minBay = Theme::isCompact() ? 168 : 184;
-    const int needTop = requiredBayTop();
-    const int bayHeight = juce::jmax (minBay, r.getHeight() - needTop);
-    const int bayTop = juce::jmax (120, r.getHeight() - bayHeight);
-
     // Pinned temporary virtual-cable strip on the far left, separated from regular inputs.
     inputGroupDividerX = 0;
     if (hasVirtualStrip)
     {
         auto* vs = strips[(size_t) kVirtualCableStrip].get();
-        vs->setBayTop (bayTop);
         place (*vs, r.removeFromLeft (virtualStripW));
         r.removeFromLeft (stripGap());
         if (inputGroupGap > 0)
@@ -393,7 +360,6 @@ void ConsoleContent::resized()
     {
         if (! strips[(size_t) s]->isVisible())
             continue;
-        strips[(size_t) s]->setBayTop (bayTop);
         place (*strips[(size_t) s], r.removeFromLeft (widthOf (s)));
         r.removeFromLeft (stripGap());
     }
@@ -414,7 +380,6 @@ void ConsoleContent::resized()
             groupDividerX = r.getX() + busGroupGap / 2;
             r.removeFromLeft (busGroupGap);
         }
-        buses[(size_t) b]->setBayTop (bayTop);
         place (*buses[(size_t) b], r.removeFromLeft (busW));
         r.removeFromLeft (stripGap());
         ++placed;
@@ -943,7 +908,6 @@ MainComponent::MainComponent()
         Theme::setDark (session->getStringAttribute ("theme", "dark") != "light");
 
     // Appearance & typography preferences (AppSettings).
-    Theme::setCompact (AppSettings::get().compactMode());
     Theme::setDeskFolded (AppSettings::get().deskFolded());
     Fonts::setModernFontEnabled (AppSettings::get().modernFont());
     Fonts::setSmoothAntiAliasing (AppSettings::get().smoothFontAA());
@@ -1050,7 +1014,7 @@ MainComponent::MainComponent()
     }
     mixerMenuButton.setTooltip ("Add strips and buses, scenes, hotkeys.");
     mixerMenuButton.onClick = [this] { showMixerMenu(); };
-    viewMenuButton.setTooltip ("Soundboard, compact desk, light or dark theme.");
+    viewMenuButton.setTooltip ("Soundboard, light or dark theme, fold the desk.");
     viewMenuButton.onClick = [this] { showViewMenu(); };
     setupMenuButton.setTooltip ("Audio device, settings, hotkeys, recordings folder.");
     setupMenuButton.onClick = [this] { showSetupMenu(); };
@@ -1194,6 +1158,7 @@ MainComponent::MainComponent()
     sidebarHooks.newScene    = [this] { saveScene (-1); };
     sidebarHooks.moveScene   = [this] (int from, int to) { moveScene (from, to); };
     sidebarHooks.toggleRecording = [this] { toggleRecording(); };
+    sidebarHooks.showRecordMenu  = [this] { showRecordMenu(); };
     sidebarHooks.saveReplay  = [this] { saveReplay(); };
     sidebarHooks.analysisFor = [this] (int b) -> std::shared_ptr<BusAnalysis>
     {
@@ -2862,10 +2827,13 @@ void MainComponent::updateRecordButton()
     else
     {
         static const char* what[] { "every bus", "every strip", "buses and strips" };
+        static const char* fmts[] { "WAV", "FLAC", "MP3" };
+        const int fmtIdx = juce::jlimit (0, 2, AppSettings::get().recordFormat());
         recordButton.setButtonText ("Record");
         recordButton.setTitle ("Start recording");
         recordButton.setTooltip (juce::String ("Record ") + what[juce::jlimit (0, 2, AppSettings::get().recordWhat())]
-                                 + " to WAV files (Ctrl+Shift+R). Right-click or the dots for options.");
+                                 + (AppSettings::get().recordMixdown() ? " + combined Mix" : "")
+                                 + " to " + fmts[fmtIdx] + " files (Ctrl+Shift+R). Right-click or the dots for options.");
     }
 
     auto& replay = engine.getReplay();
@@ -2915,6 +2883,9 @@ void MainComponent::startRecording()
                 targets.push_back ({ juce::String (s + 1) + " " + engine.getStripName (s), false, s });
         }
 
+    if (AppSettings::get().recordMixdown())
+        targets.push_back ({ "Mix", false, -1, true });
+
     juce::String error;
     if (! engine.getRecorder().start (targets, engine.getSampleRate(), error))
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't start recording", error);
@@ -2935,6 +2906,11 @@ void MainComponent::showRecordMenu()
             AppSettings::get().setRecordWhat (i);
             updateRecordButton();
         });
+    menu.addItem ("Also record combined Mix file", ! engine.getRecorder().isRecording(), settings.recordMixdown(), [this]
+    {
+        AppSettings::get().setRecordMixdown (! AppSettings::get().recordMixdown());
+        updateRecordButton();
+    });
 
     juce::PopupMenu fmtMenu;
     fmtMenu.addItem ("WAV (16/24-bit PCM or 32-bit float, auto-splits >3.8 GB)", ! engine.getRecorder().isRecording(),
@@ -2947,6 +2923,12 @@ void MainComponent::showRecordMenu()
                      settings.recordFormat() == 1, [this]
     {
         AppSettings::get().setRecordFormat (1);
+        updateRecordButton();
+    });
+    fmtMenu.addItem ("MP3 (320 kbps, compact)", ! engine.getRecorder().isRecording(),
+                     settings.recordFormat() == 2, [this]
+    {
+        AppSettings::get().setRecordFormat (2);
         updateRecordButton();
     });
     menu.addSubMenu ("Recording format", fmtMenu);
@@ -3986,13 +3968,6 @@ void MainComponent::showViewMenu()
         setSoundboardShown (! (sidebar.isShown ("soundboard") && sidebarView.isVisible()));
     });
     menu.addItem ("Soundboard browser...", [this] { showSoundboardBrowser (-1, 0); });
-    menu.addItem ("Compact desk", true, Theme::isCompact(), [this]
-    {
-        AppSettings::get().setCompactMode (! Theme::isCompact());
-        Theme::setCompact (! Theme::isCompact());
-        applyTheme();
-        resized();
-    });
     menu.addItem ("Dark theme", true, Theme::isDark(), [this] { toggleTheme(); });
     menu.addItem ("Fold the desk (Ctrl+Shift+F)", true, Theme::isDeskFolded(), [this] { setDeskFolded (! Theme::isDeskFolded()); });
     menu.addItem ("Shortcuts and gestures (?)", [this] { showShortcuts(); });
@@ -4139,7 +4114,7 @@ void MainComponent::showSetupMenu()
     menu.addItem ("Load settings...", [this] { loadSettings(); });
     {
         // Session history: autosaved copies, newest first.
-        juce::PopupMenu history;
+        juce::PopupMenu historyMenu;
         const auto now = juce::Time::getCurrentTime();
         for (const auto& f : Session::getHistory (Session::getHistoryFolder()))
         {
@@ -4149,13 +4124,13 @@ void MainComponent::showSetupMenu()
                                    : mins < 48 * 60 ? juce::String (mins / 60) + " h ago" : juce::String (mins / (24 * 60)) + " days ago";
             const auto label = when.formatted (when.toISO8601 (true).substring (0, 10) == now.toISO8601 (true).substring (0, 10)
                                                    ? "Today %H:%M" : "%d %b %H:%M") + "  (" + ago + ")";
-            history.addItem (label, [this, f, label] { loadSessionFile (f, "the session from " + label); });
+            historyMenu.addItem (label, [this, f, label] { loadSessionFile (f, "the session from " + label); });
         }
-        if (history.getNumItems() == 0)
-            history.addItem ("No saved copies yet (one every 5 minutes while you change things)", false, false, [] {});
-        history.addSeparator();
-        history.addItem ("Open the history folder", [] { Session::getHistoryFolder().createDirectory(); Session::getHistoryFolder().startAsProcess(); });
-        menu.addSubMenu ("Session history", history);
+        if (historyMenu.getNumItems() == 0)
+            historyMenu.addItem ("No saved copies yet (one every 5 minutes while you change things)", false, false, [] {});
+        historyMenu.addSeparator();
+        historyMenu.addItem ("Open the history folder", [] { Session::getHistoryFolder().createDirectory(); Session::getHistoryFolder().startAsProcess(); });
+        menu.addSubMenu ("Session history", historyMenu);
     }
     menu.addItem ("Save settings...", [this] { saveSettings(); });
     juce::PopupMenu onStartup;

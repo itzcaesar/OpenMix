@@ -15,7 +15,7 @@ public:
     static int width()
     {
         const int saved = AppSettings::get().floatingValue ("sidebar_width").getIntValue();
-        return saved > 0 ? juce::jlimit (minW, maxW, saved) : (Theme::isCompact() ? 280 : 300);
+        return saved > 0 ? juce::jlimit (minW, maxW, saved) : 300;
     }
     static constexpr int titleH = 26, minW = 240, maxW = 560, edgeW = 4, pad = 10;
 

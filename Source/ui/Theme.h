@@ -90,21 +90,13 @@ namespace Theme
         current() = shouldBeDark ? darkPalette() : lightPalette();
     }
 
-    // Compact density: narrower strips and buses, tighter gaps, shorter plugin rows.
-    // Layout code reads the widths and gaps from here at layout time, so toggling it
-    // is setCompact() + a relayout.
-    inline bool& compactStorage()            { static bool c = false; return c; }
-    inline bool isCompact()                  { return compactStorage(); }
-    inline void setCompact (bool compact)    { compactStorage() = compact; }
-
     // Fold mode: every strip and bus shrinks to its fader, meter, name plate and mute key.
-    // A desk-wide view mode like compact (View > Fold the desk, Ctrl+Shift+F, the Fold key).
     inline bool& foldStorage()               { static bool f = false; return f; }
     inline bool isDeskFolded()               { return foldStorage(); }
     inline void setDeskFolded (bool folded)  { foldStorage() = folded; }
 
     // Name-plate colours a user can pick per channel or output bus (identification, see DESIGN.md).
-    // The plate is a solid bar; textOn() picks black or white text for >= 4.5:1 contrast on each one.
+    // The plate is a solid bar; textOn() picks black on Tape/White and white on all other colours.
     // Indices 0..8 preserve original session ordering; custom RGB colours pack as opaque 0xffRRGGBB (< -1).
     struct TapeColour { const char* name; juce::uint32 argb; };
     inline const TapeColour tapeColours[] {
@@ -167,13 +159,6 @@ namespace Theme
         return juce::Colour (tapeColours[juce::isPositiveAndBelow (index, numTapeColours) ? index : 0].argb);
     }
     inline juce::Colour nameBarColour (int index) { return tapeColour (index); }
-
-    // WCAG relative luminance, for picking text colours by measured contrast.
-    inline double luminance (juce::Colour c)
-    {
-        auto lin = [] (float v) { return v <= 0.03928f ? v / 12.92 : std::pow ((v + 0.055) / 1.055, 2.4); };
-        return 0.2126 * lin (c.getFloatRed()) + 0.7152 * lin (c.getFloatGreen()) + 0.0722 * lin (c.getFloatBlue());
-    }
 
     // White text on every plate colour except Tape and White, which use black text.
     inline juce::Colour textOn (juce::Colour background)

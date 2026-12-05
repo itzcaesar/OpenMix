@@ -468,35 +468,6 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
         content.repaint();
     };
 
-    standardDeskBtn.setConnectedEdges (juce::Button::ConnectedOnRight);
-    compactDeskBtn.setConnectedEdges (juce::Button::ConnectedOnLeft);
-    for (auto* b : { &standardDeskBtn, &compactDeskBtn })
-    {
-        makeLamp (*b, "key");
-        content.addChildComponent (b);
-    }
-    auto syncDensityBtns = [this]
-    {
-        const bool compact = AppSettings::get().compactMode();
-        standardDeskBtn.setToggleState (! compact, juce::dontSendNotification);
-        compactDeskBtn.setToggleState (compact, juce::dontSendNotification);
-    };
-    syncDensityBtns();
-    standardDeskBtn.onClick = [this, syncDensityBtns]
-    {
-        AppSettings::get().setCompactMode (false);
-        Theme::setCompact (false);
-        syncDensityBtns();
-        if (cb.appearanceChanged) cb.appearanceChanged();
-    };
-    compactDeskBtn.onClick = [this, syncDensityBtns]
-    {
-        AppSettings::get().setCompactMode (true);
-        Theme::setCompact (true);
-        syncDensityBtns();
-        if (cb.appearanceChanged) cb.appearanceChanged();
-    };
-
     showSoundboard.setToggleState (s.soundboardShown(), juce::dontSendNotification);
     showSoundboard.onClick = [this]
     {
@@ -724,6 +695,7 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
 
     recordFormatBox.addItem ("WAV (Uncompressed PCM / Float)", 1);
     recordFormatBox.addItem ("FLAC (Lossless ~55% smaller)", 2);
+    recordFormatBox.addItem ("MP3 (320 kbps, compact)", 3);
     recordFormatBox.setSelectedId (s.recordFormat() + 1, juce::dontSendNotification);
     recordFormatBox.setTitle ("Recording file format");
     makeClickable (recordFormatBox);
@@ -733,6 +705,15 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
         if (cb.recordingChanged) cb.recordingChanged();
     };
     content.addChildComponent (recordFormatBox);
+
+    recordMixdownToggle.setToggleState (s.recordMixdown(), juce::dontSendNotification);
+    recordMixdownToggle.onClick = [this]
+    {
+        AppSettings::get().setRecordMixdown (recordMixdownToggle.getToggleState());
+        if (cb.recordingChanged) cb.recordingChanged();
+    };
+    makeClickable (recordMixdownToggle);
+    content.addChildComponent (recordMixdownToggle);
 
     makeButtonVariant (registerAsioBtn, "primary");
     registerAsioBtn.setTooltip ("Registers OpenMixASIO.dll under HKLM\\SOFTWARE\\ASIO\\OpenMix ASIO (prompts for Administrator).");
@@ -1211,7 +1192,7 @@ void SettingsPanel::updateVisibilityForTab()
             break;
 
         case Tab::Console:
-            showAll ({ &darkThemeBtn, &lightThemeBtn, &standardDeskBtn, &compactDeskBtn,
+            showAll ({ &darkThemeBtn, &lightThemeBtn,
                        &modernFontBtn, &systemFontBtn, &smoothAaBtn, &hintedFontBtn,
                        &showSoundboard, &meterHoldBox, &silenceAlert,
                        &sceneFadeBox, &soloAflBtn, &soloPflBtn, &monitorDimBox,
@@ -1221,7 +1202,7 @@ void SettingsPanel::updateVisibilityForTab()
         case Tab::Audio:
             showAll ({ &audioSettingsBtn, &restartEngineBtn, &autoRestartBox, &lowLatencyExtToggle,
                        &registerAsioBtn, &unregisterAsioBtn,
-                       &recordWhatBox, &recordFormatBox, &recordBitDepthBox,
+                       &recordWhatBox, &recordMixdownToggle, &recordFormatBox, &recordBitDepthBox,
                        &recordingsFolderBox, &browseRecFolderBtn, &resetRecFolderBtn, &openRecFolderBtn,
                        &replaySecondsBox, &replayBusBox });
             break;
@@ -1974,8 +1955,6 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                 CardBuilder c (*this, applyBounds, y, "Appearance & Typography", innerX, innerW);
                 placeSegmentedPair (c.take (36), "Color theme", "Switch between low-glare studio dark and high-contrast daylight.",
                                     darkThemeBtn, lightThemeBtn, 196);
-                placeSegmentedPair (c.take (36), "Console density", "Compact narrows strips, buses and gaps so more channels fit side-by-side.",
-                                    standardDeskBtn, compactDeskBtn, 196);
                 placeSegmentedPair (c.take (36), "UI font family", "Embedded Inter + JetBrains Mono or classic Windows Segoe UI.",
                                     modernFontBtn, systemFontBtn, 224);
                 placeSegmentedPair (c.take (36), "Font smoothing", "Smooth symmetric vector anti-aliasing or pixel-snapped hinting.",
@@ -2052,10 +2031,13 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                 c.finish();
             }
             {
-                CardBuilder c (*this, applyBounds, y, "Multi-track Stem Recording (WAV & FLAC)", innerX, innerW);
+                CardBuilder c (*this, applyBounds, y, "Multi-track Stem Recording (WAV, FLAC & MP3)", innerX, innerW);
                 placeRightControl (c.take (34), "Tracks to record", "Writes one time-aligned stereo stem per selected bus or strip.",
                                    recordWhatBox, 250);
-                placeRightControl (c.take (34), "Audio container", "Lossless FLAC saves ~55% disk space; WAV auto-splits safely before 4 GB.",
+                auto mixRow = c.take (26, 6);
+                if (applyBounds)
+                    recordMixdownToggle.setBounds (mixRow);
+                placeRightControl (c.take (34), "Audio container", "WAV auto-splits safely before 4 GB; FLAC is lossless; MP3 is compact 320 kbps.",
                                    recordFormatBox, 250);
                 placeRightControl (c.take (34, 10), "Sample bit depth", "24-bit PCM/FLAC suits most DAWs; 32-bit Float (WAV) preserves >0 dBFS peaks.",
                                    recordBitDepthBox, 250);

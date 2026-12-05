@@ -154,6 +154,25 @@ void RoutingPanel::syncValues()
     }
 }
 
+RoutingPanel::Metrics RoutingPanel::layoutMetrics() const
+{
+    Metrics m;
+    const int w = juce::jmax (preferredWidth(), getWidth());
+    const int nCols = (int) columns.size();
+    m.nameW = juce::jlimit (96, 180, juce::roundToInt ((float) (w - pad * 2) * 0.22f));
+    const int availW = juce::jmax (1, w - pad * 2 - m.nameW);
+    m.cellW = nCols > 0 ? juce::jmax (64, availW / nCols) : cellWidth;
+
+    const int nRows = (int) rows.size();
+    const int strips = (int) std::count_if (rows.begin(), rows.end(), [this] (int r) { return isStripRow (r); });
+    const bool hasGap = strips > 0 && strips < nRows;
+    const int availH = juce::jmax (1, getHeight() - pad * 2 - headerHeight - 40);
+    if (nRows > 0 && getHeight() > 0)
+        m.rowH = juce::jlimit (26, 48, (int) ((float) availH / ((float) nRows + (hasGap ? 0.5f : 0.0f))));
+    m.gapH = hasGap ? m.rowH / 2 : 0;
+    return m;
+}
+
 int RoutingPanel::preferredWidth() const
 {
     return pad * 2 + nameWidth + (int) columns.size() * cellWidth;
@@ -168,6 +187,7 @@ int RoutingPanel::preferredHeight() const
 
 void RoutingPanel::resized()
 {
+    const auto m = layoutMetrics();
     int y = pad + headerHeight;
     bool inBuses = false;
     for (const int row : rows)
@@ -176,33 +196,34 @@ void RoutingPanel::resized()
         {
             inBuses = true;
             if (row != rows.front())
-                y += rowHeight / 2;   // gap before the bus rows
+                y += m.gapH;   // gap before the bus rows
         }
         for (size_t col = 0; col < columns.size(); ++col)
             for (auto& c : cells)
                 if (c->row == row && c->bus == columns[col])
                 {
-                    auto area = juce::Rectangle<int> (pad + nameWidth + (int) col * cellWidth, y, cellWidth, rowHeight).reduced (3, 4);
+                    auto area = juce::Rectangle<int> (pad + m.nameW + (int) col * m.cellW, y, m.cellW, m.rowH).reduced (3, 4);
                     c->knob->setBounds (area.removeFromRight (area.getHeight()));
                     area.removeFromRight (2);
                     c->key->setBounds (area);
                 }
-        y += rowHeight;
+        y += m.rowH;
     }
 }
 
 void RoutingPanel::paint (juce::Graphics& g)
 {
     const auto& t = Theme::p();
+    const auto m = layoutMetrics();
     g.fillAll (t.window);
 
     // Column headers: the destination bus.
     g.setFont (Theme::ui (12.0f, true));
     g.setColour (t.textDim);
-    g.drawText ("FROM", pad, pad, nameWidth, headerHeight, juce::Justification::centredLeft);
+    g.drawText ("FROM", pad, pad, m.nameW, headerHeight, juce::Justification::centredLeft);
     for (size_t col = 0; col < columns.size(); ++col)
         g.drawText ("TO " + engine.getBusName (columns[col]).toUpperCase(),
-                    pad + nameWidth + (int) col * cellWidth, pad, cellWidth, headerHeight, juce::Justification::centred);
+                    pad + m.nameW + (int) col * m.cellW, pad, m.cellW, headerHeight, juce::Justification::centred, true);
 
     int y = pad + headerHeight;
     bool inBuses = false;
@@ -213,14 +234,14 @@ void RoutingPanel::paint (juce::Graphics& g)
         {
             inBuses = true;
             if (i > 0)
-                y += rowHeight / 2;
+                y += m.gapH;
         }
         g.setColour (t.line);
         g.fillRect (pad, y, getWidth() - pad * 2, 1);
         g.setColour (t.text);
         g.setFont (Theme::ui (13.0f, ! isStripRow (row)));
-        g.drawText (rowNames[i], pad, y, nameWidth - 8, rowHeight, juce::Justification::centredLeft, true);
-        y += rowHeight;
+        g.drawText (rowNames[i], pad, y, m.nameW - 8, m.rowH, juce::Justification::centredLeft, true);
+        y += m.rowH;
     }
 
     g.setColour (t.textDim);

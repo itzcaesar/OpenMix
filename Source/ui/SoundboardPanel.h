@@ -30,7 +30,7 @@ public:
     std::function<void()> onChanged;   // something worth saving changed
     std::function<void (int targetPad, int page)> onOpenBrowser;   // open Myinstants / cache browser
 
-    static int barHeight() { return Theme::isCompact() ? 104 : 112; }   // room for name, page keys and Stop all
+    static int barHeight() { return 112; }   // room for name, page keys and Stop all
     static constexpr int minWidth = 720;
     int preferredHeight (int width) const;   // the sidebar (column) layout at this width
 

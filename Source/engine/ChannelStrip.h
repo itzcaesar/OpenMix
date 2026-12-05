@@ -366,7 +366,6 @@ public:
     // Message thread only
     juce::String name;                  // user-editable label
     juce::String note;                  // free text shown on the name plate's tooltip (message thread)
-    juce::String sectionLabel;          // non-empty: a desk section ("Mics", "Apps") starts at this strip (message thread)
     // A/B compare (message thread): the processing setup not playing now, and which one is playing.
     std::unique_ptr<juce::XmlElement> processingOther;
     bool processingIsB = false;

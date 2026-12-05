@@ -12,18 +12,19 @@
 class Recorder
 {
 public:
-    static constexpr int maxTargets = 16;
+    static constexpr int maxTargets = 32;
     static constexpr int64_t kStopFreeBytes = 128ll * 1024 * 1024;    // 128 MB hard safety floor
     static constexpr int64_t kWarnFreeBytes = 1024ll * 1024 * 1024;   // 1 GB low-disk warning
     static constexpr uint64_t kDefaultMaxWavBytes = 3800ull * 1024ull * 1024ull; // ~3.8 GB WAV split
 
-    enum class Format : int { Wav = 0, Flac = 1 };
+    enum class Format : int { Wav = 0, Flac = 1, Mp3 = 2 };
 
     struct Target
     {
-        juce::String name;   // stem name, e.g. "A1" or "Mic"
+        juce::String name;   // stem name, e.g. "A1", "Mic", or "Mix"
         bool isBus = true;
         int index = 0;
+        bool isMix = false;
     };
 
     Recorder();
@@ -50,9 +51,10 @@ public:
     // Audio thread (real-time safe: lock-free FIFO writes, skipped while start/stop/rollover swaps).
     void writeBus (int bus, const float* left, const float* right, int numSamples) noexcept;
     void writeStrip (int strip, const float* left, const float* right, int numSamples) noexcept;
+    void writeMix (const float* left, const float* right, int numSamples) noexcept;
 
 private:
-    void write (bool isBus, int index, const float* left, const float* right, int numSamples) noexcept;
+    void write (bool isBus, int index, bool isMix, const float* left, const float* right, int numSamples) noexcept;
     bool openPartWriters (int partNumber, juce::String& error);
 
     struct Slot
@@ -60,6 +62,7 @@ private:
         juce::String cleanStemName;
         bool isBus = true;
         int index = -1;
+        bool isMix = false;
         std::atomic<uint64_t> framesInPart { 0 };
         std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;
 
@@ -68,6 +71,7 @@ private:
             : cleanStemName (std::move (o.cleanStemName)),
               isBus (o.isBus),
               index (o.index),
+              isMix (o.isMix),
               framesInPart (o.framesInPart.load (std::memory_order_relaxed)),
               writer (std::move (o.writer)) {}
         Slot& operator= (Slot&& o) noexcept
@@ -75,6 +79,7 @@ private:
             cleanStemName = std::move (o.cleanStemName);
             isBus = o.isBus;
             index = o.index;
+            isMix = o.isMix;
             framesInPart.store (o.framesInPart.load (std::memory_order_relaxed), std::memory_order_relaxed);
             writer = std::move (o.writer);
             return *this;

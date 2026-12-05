@@ -242,7 +242,6 @@ $('pinForm').addEventListener('submit',e=>{
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('pinDlg').hidden)hidePin();});
 
-function lum(hex){const c=[1,3,5].map(i=>parseInt(hex.substr(i,2),16)/255).map(v=>v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4));return 0.2126*c[0]+0.7152*c[1]+0.0722*c[2];}
 function textOn(hex){const h=(hex||'').toLowerCase();return(h==='#e6dfcc'||h==='#ffffff'||h==='#fffffe')?'#141414':'#fff';}
 function fmtDb(v){return v<=-59.9?'-inf dB':(v>0?'+':'')+v.toFixed(1)+' dB';}
 function meterPct(db){return db<=-60?0:Math.max(0,Math.min(100,(db+60)/60*100));}

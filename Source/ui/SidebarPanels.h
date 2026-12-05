@@ -17,7 +17,7 @@ struct SidebarHooks
     std::function<void (int)> recallScene, storeScene, renameScene, deleteScene;
     std::function<void()> newScene;
     std::function<void (int from, int to)> moveScene;
-    std::function<void()> toggleRecording, saveReplay;
+    std::function<void()> toggleRecording, saveReplay, showRecordMenu;
     std::function<std::shared_ptr<BusAnalysis> (int bus)> analysisFor;
     std::function<void (const juce::String& exe)> giveAppAStrip;
     std::function<void()> editHotkeys;

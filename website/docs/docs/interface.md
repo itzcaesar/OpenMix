@@ -37,7 +37,7 @@ bypass and wet/dry. A whole fader drag is one step, and up to 100 steps are
 kept. Pasting a strip is one step too, and undoing it brings back the
 strip's plugins and their settings. Adding or removing strips, buses and
 plugins, and sources and devices, are not undone.
-- **View:** soundboard, soundboard browser, compact desk, dark theme, and
+- **View:** soundboard, soundboard browser, dark theme, and
   **Console sections** (collapse or expand `Input`, `Processing`, `Inserts` or
   `Sends` across strips, or `Processing`, `Inserts`, `Analyser`, `Limiter` or
   `Loudness` across buses).

@@ -1423,6 +1423,7 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     for (auto& buf : directBuffers) buf.setSize (2, maxBlock);
     for (auto& buf : sourceBuffers) buf.setSize (2, maxBlock);
     soundBuffer.setSize (2, maxBlock);
+    mixRecordBuffer.setSize (2, maxBlock);
     soundboard.prepare (sr);
     if (replay.isEnabled())
         replay.configure (sr, replay.getSeconds());
@@ -1955,6 +1956,10 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
                      },
                      &stripCtx, heavyStrips >= 2);
 
+    const bool recordMix = recorder.isRecording();
+    if (recordMix)
+        mixRecordBuffer.clear (0, n);
+
     for (int idx = 0; idx < numActiveStrips; ++idx)
     {
         const int s = activeStrips[(size_t) idx];
@@ -1989,6 +1994,12 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
 
         const bool postSilent = strip.isOutputSilent();
         const bool preSilent  = strip.isPreOutputSilent();
+
+        if (recordMix && ! postSilent)
+        {
+            mixRecordBuffer.addFrom (0, 0, stripBuffer.getReadPointer (0), n);
+            mixRecordBuffer.addFrom (1, 0, stripBuffer.getReadPointer (1), n);
+        }
 
         for (int b = 0; b < kNumBuses; ++b)
         {
@@ -2069,6 +2080,16 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
             busBuffer.addFromWithRamp (b * 2,     0, soundBuffer.getReadPointer (0), n, startGain, endGain);
             busBuffer.addFromWithRamp (b * 2 + 1, 0, soundBuffer.getReadPointer (1), n, startGain, endGain);
         }
+    }
+
+    if (recordMix)
+    {
+        if (soundPlaying)
+        {
+            mixRecordBuffer.addFrom (0, 0, soundBuffer.getReadPointer (0), n);
+            mixRecordBuffer.addFrom (1, 0, soundBuffer.getReadPointer (1), n);
+        }
+        recorder.writeMix (mixRecordBuffer.getReadPointer (0), mixRecordBuffer.getReadPointer (1), n);
     }
 
     // Soundboard browser preview: hardware monitor bus only (never sent to virtual B1..B4

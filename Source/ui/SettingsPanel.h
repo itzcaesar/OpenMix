@@ -23,7 +23,7 @@ public:
     struct Callbacks
     {
         std::function<void()> applyTheme;             // after Theme::setDark()
-        std::function<void()> appearanceChanged;      // compact mode, soundboard, alwaysOnTop, lockControls
+        std::function<void()> appearanceChanged;      // soundboard, alwaysOnTop, lockControls
         std::function<void()> remoteChanged;          // OSC, WebSocket, MIDI
         std::function<void()> recordingChanged;       // record target/format/folder, replay buffer
         std::function<void()> openAudioSettings;
@@ -129,10 +129,9 @@ private:
 
     // --- Tab 1: Console & UI ---
     juce::TextButton darkThemeBtn { "Dark" }, lightThemeBtn { "Light" };
-    juce::TextButton standardDeskBtn { "Standard" }, compactDeskBtn { "Compact" };
     juce::TextButton modernFontBtn { "Inter + JB Mono" }, systemFontBtn { "System" };
     juce::TextButton smoothAaBtn { "Smooth AA" }, hintedFontBtn { "Grid-fitted" };
-    juce::ToggleButton showSoundboard { "Show Soundboard bar below the console" };
+    juce::ToggleButton showSoundboard { "Show Soundboard in the sidebar" };
     juce::ComboBox meterHoldBox;
     juce::ToggleButton silenceAlert { "Warn when an unmuted hardware input sends digital silence for 10 s" };
     juce::ComboBox sceneFadeBox;
@@ -149,6 +148,7 @@ private:
     bool asioRegistered = false;
     juce::Rectangle<int> asioStatusBox;
     juce::ComboBox recordWhatBox, recordFormatBox, recordBitDepthBox;
+    juce::ToggleButton recordMixdownToggle { "Also record single combined Mix file alongside separated stems" };
     juce::TextEditor recordingsFolderBox;
     juce::TextButton browseRecFolderBtn { "Browse..." }, resetRecFolderBtn { "Default" }, openRecFolderBtn { "Open" };
     juce::ComboBox replaySecondsBox, replayBusBox;
