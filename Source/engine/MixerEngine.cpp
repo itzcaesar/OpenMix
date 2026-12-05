@@ -676,6 +676,9 @@ void MixerEngine::addBus (int b, bool virtualGroup)
         return;
     buses[(size_t) b].borrowed = virtualGroup && ! omx::isVirtualBusSlot (b);
     buses[(size_t) b].active.store (true);
+    // Once the user has ordered the buses, a new one goes to the end of its group.
+    if (std::any_of (busRank.begin(), busRank.end(), [] (int r) { return r != 0; }))
+        busRank[(size_t) b] = kNumBuses + 1;
 }
 
 void MixerEngine::removeBus (int b)
@@ -889,7 +892,27 @@ std::array<int, kNumBuses> MixerEngine::getBusDisplayOrder() const
         if (buses[(size_t) b].borrowed)
             order[n++] = b;
     jassert (n == order.size());
+    // The user's order inside each group; the groups themselves stay A then B.
+    const auto aEnd = std::stable_partition (order.begin(), order.end(), [this] (int b) { return ! isVirtualBus (b); });
+    const auto byRank = [this] (int x, int y) { return busRank[(size_t) x] < busRank[(size_t) y]; };
+    std::stable_sort (order.begin(), aEnd, byRank);
+    std::stable_sort (aEnd, order.end(), byRank);
     return order;
+}
+
+void MixerEngine::moveBus (int bus, int toBus)
+{
+    if (! juce::isPositiveAndBelow (bus, kNumBuses) || ! juce::isPositiveAndBelow (toBus, kNumBuses)
+        || bus == toBus || isVirtualBus (bus) != isVirtualBus (toBus))
+        return;
+    auto order = getBusDisplayOrder();
+    const auto from = std::find (order.begin(), order.end(), bus), to = std::find (order.begin(), order.end(), toBus);
+    if (from < to)
+        std::rotate (from, from + 1, to + 1);
+    else
+        std::rotate (to, from, from + 1);
+    for (int i = 0; i < kNumBuses; ++i)
+        busRank[(size_t) order[(size_t) i]] = i + 1;
 }
 
 static_assert (kNumUserStrips == 8, "update MixerEngine::stripOrder's initial order");

@@ -5,6 +5,11 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.18 (2026-12-05)
+
+Buses can be rearranged too: drag a bus's name plate sideways to move it within
+its Hardware or Virtual group, and the order is saved with the session.
+
 ## 0.2.17 (2026-12-05)
 
 Input strips can be rearranged: drag a strip's name plate sideways and the

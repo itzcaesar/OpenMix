@@ -32,6 +32,8 @@ BusView::BusView (MixerEngine& e, int i)
     };
     tape.onContextMenu = [this] { showBusMenu(); };
     addAndMakeVisible (tape);
+    tape.addMouseListener (this, true);   // dragging the name plate sideways moves the bus within its group
+    tape.setTooltip ("Drag sideways to move the bus within its group. Double-click to rename.");
 
     menuButton.setTitle ("Bus " + engine.getBusName (i) + " options");
     menuButton.setTooltip ("Rename, colour, icon, analyser and loudness, monitor, remove bus.");
@@ -237,6 +239,38 @@ void BusView::mouseExit (const juce::MouseEvent&)
         setMouseCursor (juce::MouseCursor::NormalCursor);
         repaint();
     }
+}
+
+void BusView::mouseDrag (const juce::MouseEvent& e)
+{
+    // Dragging the name plate sideways moves this bus; it takes the place of the bus under the cursor.
+    const bool onTape = e.eventComponent == &tape || tape.isParentOf (e.eventComponent);
+    if (! reordering && onTape && e.mods.isLeftButtonDown() && std::abs (e.getDistanceFromDragStartX()) > 6)
+    {
+        reordering = true;
+        tape.setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+    }
+    if (! reordering)
+        return;
+    const int x = e.getScreenX();
+    for (auto* v : allBuses)
+        if (v != nullptr && v != this && v->isVisible() && v->isVirtual() == isVirtual()
+            && v->getScreenBounds().getHorizontalRange().contains (x))
+        {
+            engine.moveBus (index, v->index);
+            if (auto* p = getParentComponent())
+                p->resized();
+            break;
+        }
+}
+
+void BusView::mouseUp (const juce::MouseEvent&)
+{
+    if (! reordering)
+        return;
+    reordering = false;
+    tape.setMouseCursor (juce::MouseCursor::NormalCursor);
+    Session::save (engine);
 }
 
 void BusView::mouseDown (const juce::MouseEvent& e)

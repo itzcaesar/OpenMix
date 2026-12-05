@@ -4,6 +4,14 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.18] - 2026-12-05
+
+### Added
+
+- **Drag Buses to Reorder:** drag a bus's name plate sideways to move it within its group (Hardware
+  or Virtual). The order is saved in the session and followed by the routing panel, send keys and
+  soundboard. Once you have reordered, a newly added bus goes to the end of its group.
+
 ## [0.2.17] - 2026-12-05
 
 ### Added
