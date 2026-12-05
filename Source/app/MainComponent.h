@@ -12,6 +12,7 @@
 #include "app/GlobalHotkeys.h"
 #include "ui/SettingsPanel.h"
 #include "ui/FloatingMeters.h"
+#include "ui/SideBar.h"
 
 // The console: input strips on the left, the master section (buses) on the right.
 // The bus row is split into two visual groups -- HARDWARE (slots 0-2) and VIRTUAL
@@ -201,6 +202,10 @@ private:
     void saveReplay();
     void applyReplaySettings();
     void setSoundboardShown (bool);
+    void setSidebarShown (bool shown, bool animate = true);
+    SideBar sidebar;
+    juce::Viewport sidebarView;   // scrolls the sidebar when the window is too short for it
+    bool sidebarPinned = false;   // shown by hand on a window too narrow for it (the desk scrolls)
     void applyRemote();   // Phone / WebSocket remote, from AppSettings
     void showNote (const juce::String&);
     void showShortcuts();

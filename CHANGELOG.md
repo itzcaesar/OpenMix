@@ -4,6 +4,30 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.26] - 2026-12-05
+
+### Added
+
+- **Sidebar:** the soundboard moved from under the desk to a sidebar on the right, laid out as a column
+  (page keys, pads in a 2 x 4 grid beside the meter, volume, the buses it plays on, Browse and Stop all).
+  The **Sidebar** key in the header, **Ctrl+B** or **View > Sidebar** shows or hides it, and it slides in
+  and out. **View > Soundboard** turns the soundboard section on or off. On a window too narrow for the
+  desk and the sidebar, the sidebar steps aside until there is room; on a short window it scrolls.
+
+### Changed
+
+- **Hover Routing Colours:** routing highlights are green, so they no longer look like a selection. The
+  hovered strip or bus lights up itself, and the columns it is routed to get a dashed outline.
+- **Mini and Meters Windows:** use OpenMix's dark title bar like every other window.
+
+### Fixed
+
+- **Wrong Strips Lit Up:** a highlight could stay on after the mouse left a name plate.
+- **Folded Desk Header:** + Strip and + Bus shrink to + when there is no room, and the section labels no
+  longer run under them.
+- **Folded Name Plates:** narrow plates drop the icon so the name shows instead of "...".
+- **Input Title Off-Centre:** INPUT n is centred on the strip.
+
 ## [0.2.25] - 2026-12-05
 
 ### Added

@@ -41,7 +41,7 @@ static int consolePad() { return Theme::isCompact() ? 12 : 16; }
 
 ConsoleContent::ConsoleContent (MixerEngine& e) : soundboard (e), engine (e)
 {
-    addChildComponent (soundboard);
+    // The soundboard lives in the main window's sidebar (MainComponent adds it there).
 
     for (int s = 0; s < kNumStrips; ++s)
     {
@@ -192,8 +192,7 @@ int ConsoleContent::requiredBayTop() const
 int ConsoleContent::minimumHeight() const
 {
     const int minBay = Theme::isCompact() ? 168 : 184;
-    const int sb = soundboard.isVisible() ? SoundboardPanel::barHeight() + Theme::s2 : 0;
-    return 26 + requiredBayTop() + minBay + consolePad() + sb;
+    return 26 + requiredBayTop() + minBay + consolePad();
 }
 
 int ConsoleContent::minimumWidth() const
@@ -215,13 +214,17 @@ int ConsoleContent::minimumWidth() const
     const int desk = ns * StripView::minWidth() - foldedSaving + (ns - 1) * stripGap() + inputGroupGap
                    + sectionGap()
                    + juce::jmax (nb * (BusView::isFolded() ? BusView::foldedWidth() : BusView::minWidth()) + (nb - 1) * stripGap() + gap, 150);
-    return consolePad() * 2 + (soundboard.isVisible() ? juce::jmax (desk, SoundboardPanel::minWidth) : desk);
+    return consolePad() * 2 + desk;
 }
 
 void ConsoleContent::paint (juce::Graphics& g)
 {
+    const auto clearOf = [] (juce::Rectangle<int> legend, const juce::Component& button)
+    {
+        return button.isVisible() && button.getX() < legend.getRight() ? legend.withRight (button.getX() - 4) : legend;
+    };
     if (! virtualStripLegend.isEmpty())
-        Theme::drawLegend (g, "Virtual Cable", virtualStripLegend);
+        Theme::drawLegend (g, virtualStripLegend.getWidth() < 100 ? "Cable" : "Virtual Cable", clearOf (virtualStripLegend, addStripButton));
     if (! inputsLegend.isEmpty())
     {
         // Desk sections: a strip with a section label starts a labelled group, with a divider before it.
@@ -255,9 +258,9 @@ void ConsoleContent::paint (juce::Graphics& g)
         }
     }
     if (! hardwareLegend.isEmpty())
-        Theme::drawLegend (g, "Hardware", hardwareLegend);
+        Theme::drawLegend (g, "Hardware", clearOf (hardwareLegend, addBusButton));
     if (! virtualLegend.isEmpty())
-        Theme::drawLegend (g, "Virtual", virtualLegend);
+        Theme::drawLegend (g, "Virtual", clearOf (virtualLegend, addBusButton));
 
     // Divider between the pinned virtual-cable strip and the regular input strips.
     if (inputGroupDividerX > 0)
@@ -298,7 +301,7 @@ void ConsoleContent::resized()
     const int nVisible = nUser + (hasVirtualStrip ? 1 : 0);
     const int inputGroupGap = (hasVirtualStrip && nUser > 0) ? groupGap() : 0;
     const int nb = juce::jmax (1, engine.getNumActiveBuses());
-    constexpr int soundW = 0;   // the soundboard is a bar below the desk, not a column
+    constexpr int soundW = 0;   // the soundboard is in the sidebar, outside the desk
 
     // Narrow console columns: strips and buses share the width within their (narrow) limits;
     // past those limits the desk is centred.
@@ -329,15 +332,6 @@ void ConsoleContent::resized()
     const int inputsW = virtualStripW + inputGroupGap + userStripsW;
     const int outputsW = juce::jmax (nb * busW + (nb - 1) * stripGap() + busGroupGap, 150);
     const int deskW = inputsW + sectionGap() + soundW + outputsW;
-    r = r.withSizeKeepingCentre (juce::jmin (r.getWidth(), juce::jmax (deskW, soundboard.isVisible() ? SoundboardPanel::minWidth : 0)),
-                                 r.getHeight());
-
-    // Soundboard: a bar under the whole desk, so the strips and buses keep one fader line.
-    if (soundboard.isVisible())
-    {
-        soundboard.setBounds (r.removeFromBottom (SoundboardPanel::barHeight()));
-        r.removeFromBottom (Theme::s2);
-    }
     deskBottom = r.getBottom();
     r = r.withSizeKeepingCentre (juce::jmin (r.getWidth(), deskW), r.getHeight());
 
@@ -351,15 +345,23 @@ void ConsoleContent::resized()
     inputsLegend = nUser > 0 ? allInputsLegend : juce::Rectangle<int>();
     legends.removeFromLeft (sectionGap());
     outputsLegend = legends;
-    const auto stripBtnArea = ! inputsLegend.isEmpty() ? inputsLegend : virtualStripLegend;
-    addStripButton.setBounds (stripBtnArea.withTrimmedLeft (juce::jmax (0, stripBtnArea.getWidth() - 72))
-                                          .withSizeKeepingCentre (juce::jmin (72, stripBtnArea.getWidth()), 22));
-    addBusButton.setBounds (outputsLegend.withTrimmedLeft (outputsLegend.getWidth() - 64).withSizeKeepingCentre (64, 22));
-
     const int aW = nA > 0 ? nA * busW + (nA - 1) * stripGap() : 0;
     const int bW = nB > 0 ? nB * busW + (nB - 1) * stripGap() : 0;
     hardwareLegend = nA > 0 ? outputsLegend.withWidth (aW) : juce::Rectangle<int>();
     virtualLegend = nB > 0 ? outputsLegend.withTrimmedLeft (aW + busGroupGap).withWidth (bW) : juce::Rectangle<int>();
+
+    // The add buttons shrink to "+" where a full one would cover the legend (a folded desk).
+    const auto stripBtnArea = ! inputsLegend.isEmpty() ? inputsLegend : virtualStripLegend;
+    const bool smallStrip = stripBtnArea.getWidth() < 72 + 70;
+    const int stripBtnW = smallStrip ? 24 : 72;
+    addStripButton.setButtonText (smallStrip ? "+" : "+ Strip");
+    addStripButton.setBounds (stripBtnArea.withTrimmedLeft (juce::jmax (0, stripBtnArea.getWidth() - stripBtnW))
+                                          .withSizeKeepingCentre (juce::jmin (stripBtnW, stripBtnArea.getWidth()), 22));
+    const auto lastBusLegend = nB > 0 ? virtualLegend : hardwareLegend;
+    const bool smallBus = outputsLegend.getRight() - lastBusLegend.getX() < 64 + 70;
+    const int busBtnW = smallBus ? 24 : 64;
+    addBusButton.setButtonText (smallBus ? "+" : "+ Bus");
+    addBusButton.setBounds (outputsLegend.withTrimmedLeft (outputsLegend.getWidth() - busBtnW).withSizeKeepingCentre (busBtnW, 22));
     groupDividerTop = legends.getBottom();
 
     // Fader bay rises right up to meet needTop (zero empty gap under INSERT at any window size),
@@ -1153,9 +1155,10 @@ MainComponent::MainComponent()
 
     makeLamp (soundboardButton, "key");
     soundboardButton.setClickingTogglesState (false);
-    soundboardButton.setTitle ("Show the soundboard");
-    soundboardButton.setTooltip ("Show or hide the soundboard column: eight pads you can play into any bus.");
-    soundboardButton.onClick = [this] { setSoundboardShown (! console->soundboard.isVisible()); };
+    soundboardButton.setButtonText ("Sidebar");
+    soundboardButton.setTitle ("Show the sidebar");
+    soundboardButton.setTooltip ("Show or hide the sidebar on the right (Ctrl+B): the soundboard, eight pads you can play into any bus.");
+    soundboardButton.onClick = [this] { setSidebarShown (! sidebarView.isVisible()); };
     addAndMakeVisible (soundboardButton);
 
     makeLamp (foldButton, "key");
@@ -1176,6 +1179,11 @@ MainComponent::MainComponent()
     addAndMakeVisible (foldButton);
     console->soundboard.onChanged = [this] { Session::save (engine); };
     console->soundboard.onOpenBrowser = [this] (int pad, int page) { showSoundboardBrowser (pad, page); };
+    sidebarView.setViewedComponent (&sidebar, false);
+    sidebarView.setScrollBarsShown (true, false);
+    sidebarView.setScrollBarThickness (8);
+    addChildComponent (sidebarView);
+    sidebar.addSection ("Soundboard", console->soundboard, [this] (int w) { return console->soundboard.preferredHeight (w); });
     setSoundboardShown (AppSettings::get().soundboardShown());
 
     makeLamp (updateButton, "accent");
@@ -2310,6 +2318,7 @@ uint64_t fastMixHash (const MixerEngine& engine) noexcept
 void MainComponent::timerCallback()
 {
     stepSceneGlide();
+    DeskEvents::checkHover();
     for (auto& s : console->strips) if (s->isVisible()) s->tick();
     for (auto& b : console->buses)  if (b->isVisible()) b->tick();
 
@@ -2538,6 +2547,11 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         toggleRecording();
         return true;
     }
+    if (mods.isCtrlDown() && ! mods.isShiftDown() && ! mods.isAltDown() && code == 'B')
+    {
+        setSidebarShown (! sidebarView.isVisible());
+        return true;
+    }
     if (mods.isCtrlDown() && mods.isShiftDown() && ! mods.isAltDown() && code == 'F')
     {
         setDeskFolded (! Theme::isDeskFolded());
@@ -2550,7 +2564,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     }
 
     // 1-8 play the soundboard page's pads while it's shown (text fields keep their digits).
-    if (console->soundboard.isVisible() && console->soundboard.pressKey (key))
+    if (console->soundboard.isShowing() && console->soundboard.pressKey (key))
         return true;
 
     // Tab arrives here from children too (unhandled keys bubble up). Only step in when the
@@ -2629,6 +2643,7 @@ void MainComponent::showShortcuts()
                           "  Ctrl+Shift+R: Start / stop recording\n"
                           "  Ctrl+Shift+S: Save a replay\n"
                           "  Ctrl+Shift+F: Fold the desk\n"
+                          "  Ctrl+B: Show or hide the sidebar\n"
                           "  1-8: Soundboard pads (when shown)\n"
                           "  ?: This list\n\n"
                           "On a fader or knob\n"
@@ -2955,9 +2970,35 @@ void MainComponent::saveReplay()
 void MainComponent::setSoundboardShown (bool shown)
 {
     AppSettings::get().setSoundboardShown (shown);
-    soundboardButton.setToggleState (shown, juce::dontSendNotification);
     console->soundboard.setVisible (shown);
-    console->relayout();
+    if (shown && ! sidebarView.isVisible() && ! getBounds().isEmpty())
+        setSidebarShown (true);   // turning the soundboard on shows where it is
+    else if (! getBounds().isEmpty())
+        resized();                // its height changed
+}
+
+void MainComponent::setSidebarShown (bool shown, bool animate)
+{
+    AppSettings::get().setSidebarShown (shown);
+    sidebarPinned = shown;   // asked for by hand: shown even on a narrow window
+    const bool wasShown = sidebarView.isVisible();
+    const auto consoleFrom = consoleView.getBounds();
+    resized();
+    if (! animate || wasShown == sidebarView.isVisible() || ! isShowing())
+        return;
+
+    // The sidebar slides in from the right edge (or the desk widens over where it was).
+    auto& animator = juce::Desktop::getInstance().getAnimator();
+    const auto consoleTo = consoleView.getBounds();
+    consoleView.setBounds (consoleFrom);
+    animator.animateComponent (&consoleView, consoleTo, 1.0f, 180, false, 1.0, 0.4);
+    if (sidebarView.isVisible())
+    {
+        const auto to = sidebarView.getBounds();
+        sidebarView.setBounds (to.translated (to.getWidth() / 2, 0));
+        sidebarView.setAlpha (0.0f);
+        animator.animateComponent (&sidebarView, to, 1.0f, 180, false, 1.0, 0.4);
+    }
 }
 
 void MainComponent::applyRemote()
@@ -3741,7 +3782,11 @@ void MainComponent::showMixerMenu()
 void MainComponent::showViewMenu()
 {
     juce::PopupMenu menu;
-    menu.addItem ("Soundboard", true, console->soundboard.isVisible(), [this] { setSoundboardShown (! console->soundboard.isVisible()); });
+    menu.addItem ("Sidebar (Ctrl+B)", true, sidebarView.isVisible(), [this] { setSidebarShown (! sidebarView.isVisible()); });
+    menu.addItem ("Soundboard (in the sidebar)", true, console->soundboard.isVisible() && sidebarView.isVisible(), [this]
+    {
+        setSoundboardShown (! (console->soundboard.isVisible() && sidebarView.isVisible()));
+    });
     menu.addItem ("Soundboard browser...", [this] { showSoundboardBrowser (-1, 0); });
     menu.addItem ("Compact desk", true, Theme::isCompact(), [this]
     {
@@ -4387,6 +4432,32 @@ void MainComponent::resized()
     }
     r.removeFromBottom (Theme::s2);
 
+    // Sidebar: shown when wanted and the desk still fits beside it (else the window is too
+    // narrow and it steps aside, unless it was opened by hand there).
+    {
+        auto& animator = juce::Desktop::getInstance().getAnimator();
+        animator.cancelAnimation (&consoleView, false);
+        animator.cancelAnimation (&sidebarView, false);
+        sidebarView.setAlpha (1.0f);
+        const int sideW = SideBar::width() + consolePad() + Theme::s1;
+        const bool room = r.getWidth() - sideW >= console->minimumWidth();
+        if (room)
+            sidebarPinned = false;
+        const bool show = AppSettings::get().sidebarShown() && (room || sidebarPinned);
+        sidebarView.setVisible (show);
+        soundboardButton.setToggleState (show, juce::dontSendNotification);
+        if (show)
+        {
+            const auto area = r.removeFromRight (sideW).withTrimmedRight (consolePad()).withTrimmedLeft (Theme::s1)
+                               .withTrimmedBottom (consolePad());
+            sidebarView.setBounds (area);
+            const int contentH = sidebar.contentHeight (area.getWidth());
+            const bool scroll = contentH > area.getHeight();
+            sidebar.setSize (area.getWidth() - (scroll ? sidebarView.getScrollBarThickness() + 2 : 0),
+                             juce::jmax (area.getHeight(), contentH));
+            sidebar.resized();   // a section may have been switched on or off at the same size
+        }
+    }
     consoleView.setBounds (r);
     const int minW = console->minimumWidth();
     console->setSize (juce::jmax (r.getWidth() - (r.getHeight() < console->minimumHeight() ? consoleView.getScrollBarThickness() : 0), minW),

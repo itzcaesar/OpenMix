@@ -212,12 +212,13 @@ namespace Theme
     {
         g.setColour (p().textFaint);
         g.setFont (ui (10.0f, true).withExtraKerningFactor (0.04f));
-        g.drawText (label.toUpperCase(), area, just);
+        g.drawFittedText (label.toUpperCase(), area, just, 1, 0.75f);   // squeezes a little before it shortens
     }
 
     // Clickable collapsible section header with vector disclosure chevron and active-state dot when collapsed.
     inline void drawCollapsibleLegend (juce::Graphics& g, const juce::String& label, juce::Rectangle<int> area,
-                                       bool collapsed, bool hovered = false, bool hasActiveSummary = false)
+                                       bool collapsed, bool hovered = false, bool hasActiveSummary = false,
+                                       int centreX = -1)   // >= 0: centre the label on this x (the column's middle) where it fits
     {
         if (area.isEmpty())
             return;
@@ -247,7 +248,14 @@ namespace Theme
 
         g.setColour (hovered ? t.text : (collapsed ? t.textDim : t.textFaint));
         g.setFont (ui (10.0f, true).withExtraKerningFactor (0.04f));
-        g.drawText (label.toUpperCase(), area.reduced (13, 0), juce::Justification::centred);
+        auto textArea = area.reduced (13, 0);
+        if (centreX >= 0)
+        {
+            const int w = juce::jmin (textArea.getWidth(), (int) std::ceil (juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), label.toUpperCase())) + 2);
+            const int x = juce::jlimit (textArea.getX(), textArea.getRight() - w, centreX - w / 2);
+            textArea = textArea.withX (x).withWidth (w);
+        }
+        g.drawText (label.toUpperCase(), textArea, juce::Justification::centred, true);
 
         if (collapsed && hasActiveSummary)
         {

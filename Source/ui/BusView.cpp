@@ -237,7 +237,7 @@ int BusView::requiredBayTop() const
 void BusView::mouseMove (const juce::MouseEvent& e)
 {
     if (! reordering && (e.eventComponent == &tape || tape.isParentOf (e.eventComponent)))
-        DeskEvents::setHover (-1, index);   // the strips feeding this bus light up
+        DeskEvents::setHover (-1, index, &tape);   // this bus and the strips feeding it light up
     const int s = e.eventComponent == this && ! isFolded() ? sectionAt (e.getPosition()) : 0;
     if (s != hoveredSection)
     {
@@ -266,6 +266,7 @@ void BusView::mouseDrag (const juce::MouseEvent& e)
     if (! reordering && onTape && e.mods.isLeftButtonDown() && std::abs (e.getDistanceFromDragStartX()) > 6)
     {
         reordering = true;
+        DeskEvents::setHover (-1, -1);
         dragGrabX = e.getEventRelativeTo (this).getMouseDownX();
         getProperties().set ("dragging", true);   // the console leaves its x to the mouse
         toFront (false);
@@ -316,9 +317,11 @@ void BusView::paintOverChildren (juce::Graphics& g)
     if (! reordering)
     {
         if (DeskEvents::dropBus == index)
-            DeskEvents::drawGlow (g, getLocalBounds().toFloat(), true);   // a dragged strip is over it
+            DeskEvents::drawGlow (g, getLocalBounds().toFloat(), DeskEvents::Glow::Drop);   // a dragged strip is over it
+        else if (DeskEvents::hoverBus == index)
+            DeskEvents::drawGlow (g, getLocalBounds().toFloat(), DeskEvents::Glow::Source);
         else if (const int s = DeskEvents::hoverStrip; s >= 0 && engine.getStrip (s).busOn[index].load())
-            DeskEvents::drawGlow (g, getLocalBounds().toFloat(), false);   // the hovered strip feeds it
+            DeskEvents::drawGlow (g, getLocalBounds().toFloat(), DeskEvents::Glow::Target);   // the hovered strip feeds it
         return;
     }
     g.setColour (Theme::p().accent.withAlpha (0.10f));

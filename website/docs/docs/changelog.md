@@ -5,6 +5,14 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.26 (2026-12-05)
+
+The soundboard moved to a sidebar on the right (the **Sidebar** key, Ctrl+B
+or **View > Sidebar**), which steps aside on narrow windows. Hover highlights
+are green and include the hovered strip itself, and a highlight no longer
+sticks. Folded desks keep their section labels and names readable, the input
+title is centred, and the mini and meters windows use the dark title bar.
+
 ## 0.2.25 (2026-12-05)
 
 The desk is more interactive. Hover a name plate to see its routing, drag a

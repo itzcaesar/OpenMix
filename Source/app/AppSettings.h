@@ -167,6 +167,8 @@ public:
     // Soundboard column in the console
     bool soundboardShown() const              { return props->getBoolValue ("soundboardShown", true); }
     void setSoundboardShown (bool b)          { props->setValue ("soundboardShown", b); props->saveIfNeeded(); }
+    bool sidebarShown() const                 { return props->getBoolValue ("sidebarShown", true); }
+    void setSidebarShown (bool b)             { props->setValue ("sidebarShown", b); props->saveIfNeeded(); }
 
     // Meter peak-hold ballistics: 0 = Off, 1 = Standard (1.5 s), 2 = Long (4.0 s), 3 = Infinite (click meter to reset).
     int meterPeakHoldMode() const             { return juce::jlimit (0, 3, props->getIntValue ("meterPeakHoldMode", 1)); }

@@ -869,7 +869,11 @@ void TapeLabel::setText (const juce::String& text)
 void TapeLabel::resized()
 {
     // With an icon, the name moves right of it (and keeps the same margin on the right, so it stays centred).
-    label.setBounds (getLocalBounds().reduced (icon > 0 ? getHeight() - 2 : 4, 1));
+    // A narrow plate (folded desk) drops the icon so the name has the room.
+    const bool narrow = getWidth() < 90;
+    label.setFont (Theme::ui (narrow ? 11.0f : 12.5f, true));
+    label.setMinimumHorizontalScale (narrow ? 0.6f : 0.7f);
+    label.setBounds (getLocalBounds().reduced (icon > 0 && ! narrow ? getHeight() - 2 : 3, 1));
 }
 
 // Name plate: a solid bar in the channel's colour at the bottom of the column (the colour
@@ -884,7 +888,7 @@ void TapeLabel::paint (juce::Graphics& g)
     g.setColour (bar.darker (0.4f));
     g.drawRoundedRectangle (r.reduced (0.5f), Theme::controlRadius, 1.0f);
 
-    if (icon > 0)
+    if (icon > 0 && getWidth() >= 90)
         StripIcons::draw (g, icon, r.withWidth (r.getHeight()).reduced (r.getHeight() * 0.22f).translated (2.0f, 0.0f),
                           label.findColour (juce::Label::textColourId));
 
