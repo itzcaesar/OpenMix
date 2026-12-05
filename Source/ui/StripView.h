@@ -28,6 +28,9 @@ public:
     // An edit on a selected strip is applied to every selected strip: faders and gain move by
     // the same amount, keys and other knobs take the same setting.
     static void clearSelection();
+    void selectOnly() { clearSelection(); select ({}); }   // keyboard mixing
+    bool isSelected() const noexcept { return selected; }
+    int getIndex() const noexcept { return index; }
 
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
@@ -120,6 +123,8 @@ private:
 
     juce::String displayName() const;
     void removeWithUndo();
+    void applyDuckPreset (int sourceStrip);   // -1 = stop ducking
+    void saveTemplateDialog();
 
     void select (const juce::ModifierKeys&);
     void setSelected (bool);

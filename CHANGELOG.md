@@ -4,6 +4,33 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.27] - 2026-12-06
+
+### Added
+
+- **Sidebar Sections:** besides the soundboard, the sidebar can show **Scenes** (click to recall, drag to
+  reorder, right-click to store, rename or delete), **Recorder** (record, Save replay, the last recordings),
+  **Routing** (strips by buses, click a cell to route), **Loudness** (short-term and integrated loudness of a
+  bus with its last hour), **Mic check** (record 5 s of a mic and hear it on the monitor bus), **Apps**
+  (apps making sound, each with Give it a strip), **Notes** (kept with the session) and **Hotkeys** (lit
+  while on). Right-click a section title to pick what shows.
+- **Sidebar Layout:** click a section title to collapse it, drag a title to move the section, and drag the
+  sidebar's left edge to change its width. All of it is remembered.
+- **Ducking Preset:** a strip's menu has **Duck this strip > Under** another strip, with Undo.
+- **Per-App Memory:** a strip given an app it had before gets that app's settings back, with Undo.
+- **Strip Templates:** save a strip's sound as a template and apply it to another strip, which keeps its
+  name, colour and source.
+- **Dropout Warning:** crackles show a note with an **Audio settings** button, at most once a minute.
+- **Keyboard Mixing:** Left and Right pick a strip, Up and Down move its fader (Shift for 0.1 dB), M and S
+  mute and solo.
+- **GPU Rendering:** the main window draws with OpenGL for smoother animation. **Setup > GPU rendering**
+  turns it off.
+
+### Changed
+
+- **Solid Sidebar:** the sidebar runs from the header to the status bar as part of the window instead of a
+  floating card.
+- **Play On:** the soundboard's buses are listed one per row, in two columns when there are more than 4.
 ## [0.2.26] - 2026-12-05
 
 ### Added

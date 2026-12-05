@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(OpenMix VERSION 0.2.26 LANGUAGES C CXX)
+project(OpenMix VERSION 0.2.27 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -156,6 +156,7 @@ file(WRITE "${OPENMIX_SHARED_HEADER_DIR}/JuceHeader.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_extra/juce_gui_extra.h>
+#include <juce_opengl/juce_opengl.h>
 #include <juce_dsp/juce_dsp.h>
 #include <juce_cryptography/juce_cryptography.h>
 #if ! DONT_SET_USING_JUCE_NAMESPACE
@@ -214,6 +215,7 @@ add_library(OpenMixShared STATIC
     Source/ui/SimpleProcessorsVisual.cpp
     Source/ui/RoutingPanel.cpp
     Source/ui/FloatingMeters.cpp
+    Source/ui/SidebarPanels.cpp
     Source/ui/SoundboardBrowser.cpp
     Source/ui/Widgets.cpp
     Source/ui/OpenMixLookAndFeel.cpp)
@@ -228,6 +230,7 @@ openmix_add_juce_headers_only(OpenMixShared PUBLIC
     juce::juce_audio_utils
     juce::juce_audio_processors
     juce::juce_gui_extra
+    juce::juce_opengl
     juce::juce_dsp
     juce::juce_cryptography)
 target_precompile_headers(OpenMixShared PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/Source/pch/OpenMixPch.h>")
@@ -239,6 +242,7 @@ target_link_libraries(OpenMixShared
         juce::juce_audio_utils
         juce::juce_audio_processors
         juce::juce_gui_extra
+        juce::juce_opengl
         juce::juce_dsp
         juce::juce_cryptography
         openmix_build_options

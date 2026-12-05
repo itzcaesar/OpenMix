@@ -1,5 +1,6 @@
 #include "app/MainComponent.h"
 #include "ui/DeskEvents.h"
+#include <juce_opengl/juce_opengl.h>
 #include "ui/RoutingPanel.h"
 #include "ui/Panels.h"
 #include "ui/UpdatePanel.h"
@@ -1183,8 +1184,43 @@ MainComponent::MainComponent()
     sidebarView.setScrollBarsShown (true, false);
     sidebarView.setScrollBarThickness (8);
     addChildComponent (sidebarView);
-    sidebar.addSection ("Soundboard", console->soundboard, [this] (int w) { return console->soundboard.preferredHeight (w); });
-    setSoundboardShown (AppSettings::get().soundboardShown());
+    // Sidebar sections. The soundboard and scenes show at first; right-click a title for the rest.
+    sidebarHooks.recallScene = [this] (int i) { recallScene (i); };
+    sidebarHooks.storeScene  = [this] (int i) { saveScene (i); };
+    sidebarHooks.renameScene = [this] (int i) { renameScene (i); };
+    sidebarHooks.deleteScene = [this] (int i) { deleteScene (i); };
+    sidebarHooks.newScene    = [this] { saveScene (-1); };
+    sidebarHooks.moveScene   = [this] (int from, int to) { moveScene (from, to); };
+    sidebarHooks.toggleRecording = [this] { toggleRecording(); };
+    sidebarHooks.saveReplay  = [this] { saveReplay(); };
+    sidebarHooks.analysisFor = [this] (int b) -> std::shared_ptr<BusAnalysis>
+    {
+        return juce::isPositiveAndBelow (b, kNumBuses) ? console->buses[(size_t) b]->getAnalysis() : nullptr;
+    };
+    sidebarHooks.giveAppAStrip = [this] (const juce::String& exe) { giveAppAStrip (exe); };
+    sidebarHooks.editHotkeys = [this] { showHotkeys(); };
+    sidebarHooks.stripNames  = [this] { return stripNames(); };
+    sidebarHooks.sceneNames  = [this] { return sceneNames(); };
+
+    sidebar.onLayoutChanged = [this] { resized(); };
+    sidebar.addSection ("soundboard", "Soundboard", console->soundboard,
+                        [this] (int w) { return console->soundboard.preferredHeight (w); }, AppSettings::get().soundboardShown());
+    auto addPanel = [this] (const char* id, const char* title, std::unique_ptr<SidebarPanel> p, bool shown)
+    {
+        p->onHeightChanged = [this] { resized(); };
+        auto* raw = p.get();
+        sidebar.addSection (id, title, *raw, [raw] (int w) { return raw->preferredHeight (w); }, shown);
+        sidebarPanels.push_back (std::move (p));
+    };
+    addPanel ("scenes",   "Scenes",         std::make_unique<ScenesPanel>      (engine, sidebarHooks), true);
+    addPanel ("recorder", "Recorder",       std::make_unique<RecorderPanel>    (engine, sidebarHooks), false);
+    addPanel ("routing",  "Routing",        std::make_unique<RoutingGrid>      (engine, sidebarHooks), false);
+    addPanel ("loudness", "Loudness",       std::make_unique<LoudnessPanel>    (engine, sidebarHooks), false);
+    addPanel ("miccheck", "Mic check",      std::make_unique<MicCheckPanel>    (engine, sidebarHooks), false);
+    addPanel ("apps",     "Apps",           std::make_unique<AppsPanel>        (engine, sidebarHooks), false);
+    addPanel ("notes",    "Notes",          std::make_unique<NotesPanel>       (engine, sidebarHooks), false);
+    addPanel ("hotkeys",  "Hotkeys",        std::make_unique<HotkeysPanelSide> (engine, sidebarHooks, hotkeys), false);
+    setGpuRendering (AppSettings::get().floatingValue ("gpu") != "0");
 
     makeLamp (updateButton, "accent");
     updateButton.setToggleState (true, juce::dontSendNotification);
@@ -1251,6 +1287,7 @@ MainComponent::MainComponent()
 
 MainComponent::~MainComponent()
 {
+    setGpuRendering (false);   // before anything it paints goes away
     juce::Desktop::getInstance().removeFocusChangeListener (this);
     StripView::onPasteStep = nullptr;
     DeskEvents::repaintDesk = nullptr;
@@ -2044,6 +2081,14 @@ void MainComponent::updateStatus()
                                           + juce::String (dropouts) + " (device: " + juce::String (devDropouts)
                                           + ", links: " + engine.getDropoutBreakdown (true) + ")");
             lastLoggedDropouts = dropouts;
+            // Crackles: say what usually fixes it, at most once a minute.
+            if (dropouts > toastedDropouts && juce::Time::getMillisecondCounter() - lastDropoutToastMs > 60000)
+            {
+                toastedDropouts = dropouts;
+                lastDropoutToastMs = juce::Time::getMillisecondCounter();
+                toast.show ("Audio dropouts (crackles). A bigger buffer in Audio settings usually stops them.",
+                            [this] { showAudioSettings(); }, { getWidth() / 2, statusBar.getY() - 10 }, "Audio settings");
+            }
             statusSegments.add (juce::String (dropouts) + (dropouts == 1 ? " xrun" : " xruns")
                                 + " (device: " + juce::String (devDropouts)
                                 + (bridgeInfo.isNotEmpty() ? ", links: " + bridgeInfo : juce::String()) + ")");
@@ -2563,6 +2608,23 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         return true;
     }
 
+    // Keyboard mixing: Left / Right pick a strip, Up / Down move its fader (Shift: 0.1 dB),
+    // M mutes, S solos. Only keys no focused control used reach here.
+    if (! mods.isCtrlDown() && ! mods.isAltDown())
+    {
+        if (key.isKeyCode (juce::KeyPress::leftKey) || key.isKeyCode (juce::KeyPress::rightKey))
+            return stepStripSelection (key.isKeyCode (juce::KeyPress::rightKey) ? 1 : -1);
+        if (key.isKeyCode (juce::KeyPress::upKey) || key.isKeyCode (juce::KeyPress::downKey))
+        {
+            const float step = (key.isKeyCode (juce::KeyPress::upKey) ? 1.0f : -1.0f) * (mods.isShiftDown() ? 0.1f : 1.0f);
+            if (forSelectedStrips ([step] (ChannelStrip& st) { st.faderDb.store (juce::jlimit (-60.0f, 12.0f, st.faderDb.load() + step)); }))
+                return true;
+        }
+        if (! mods.isShiftDown() && (code == 'M' || code == 'S'))
+            if (forSelectedStrips ([code] (ChannelStrip& st) { auto& k = code == 'M' ? st.mute : st.solo; k.store (! k.load()); }))
+                return true;
+    }
+
     // 1-8 play the soundboard page's pads while it's shown (text fields keep their digits).
     if (console->soundboard.isShowing() && console->soundboard.pressKey (key))
         return true;
@@ -2709,10 +2771,11 @@ void MainComponent::showFirstRunHints (int step)
     });
 }
 
-void DeskToast::show (const juce::String& t, std::function<void()> undo, juce::Point<int> bottomCentre)
+void DeskToast::show (const juce::String& t, std::function<void()> undo, juce::Point<int> bottomCentre, const juce::String& actionLabel)
 {
     text = t;
     undoFn = std::move (undo);
+    undoButton.setButtonText (actionLabel);
     undoButton.setVisible (undoFn != nullptr);
     const int w = juce::jmin (520, textWidthPx (Theme::ui (13.0f), text) + 40 + (undoFn ? 80 : 0));
     setBounds (juce::Rectangle<int> (w, 36).withCentre (bottomCentre.translated (0, -18)));
@@ -2970,11 +3033,125 @@ void MainComponent::saveReplay()
 void MainComponent::setSoundboardShown (bool shown)
 {
     AppSettings::get().setSoundboardShown (shown);
-    console->soundboard.setVisible (shown);
+    sidebar.setShown ("soundboard", shown);
     if (shown && ! sidebarView.isVisible() && ! getBounds().isEmpty())
         setSidebarShown (true);   // turning the soundboard on shows where it is
     else if (! getBounds().isEmpty())
         resized();                // its height changed
+}
+
+void MainComponent::setGpuRendering (bool on)
+{
+    // The whole window is drawn with OpenGL: slides, meters and drags stay smooth on a big desk.
+    if (on == (gl != nullptr))
+        return;
+    if (on)
+    {
+        gl = std::make_unique<juce::OpenGLContext>();
+        gl->setComponentPaintingEnabled (true);
+        gl->setContinuousRepainting (false);
+        gl->attachTo (*this);
+    }
+    else
+    {
+        gl->detach();
+        gl.reset();
+    }
+    AppSettings::get().setFloatingValue ("gpu", on ? "1" : "0");
+    repaint();
+}
+
+void MainComponent::moveScene (int from, int to)
+{
+    const int n = (int) engine.scenes.size();
+    if (! juce::isPositiveAndBelow (from, n) || ! juce::isPositiveAndBelow (to, n) || from == to)
+        return;
+    auto moved = std::move (engine.scenes[(size_t) from]);
+    engine.scenes.erase (engine.scenes.begin() + from);
+    engine.scenes.insert (engine.scenes.begin() + to, std::move (moved));
+
+    // Where each old index went, so the current scene and scene hotkeys stay with their scene.
+    auto remap = [from, to] (int i)
+    {
+        if (i == from) return to;
+        if (from < to && i > from && i <= to) return i - 1;
+        if (from > to && i >= to && i < from) return i + 1;
+        return i;
+    };
+    if (engine.currentScene >= 0)
+        engine.currentScene = remap (engine.currentScene);
+    auto bindings = hotkeys.getBindings();
+    for (auto& b : bindings)
+        if (b.action == GlobalHotkeys::Action::RecallScene)
+            b.index = remap (b.index);
+    hotkeys.setBindings (std::move (bindings));
+    hotkeys.save();
+    updateSceneButton();
+    Session::save (engine);
+}
+
+void MainComponent::giveAppAStrip (const juce::String& exe)
+{
+    const int s = engine.addStrip();
+    if (s < 0)
+    {
+        showNote ("Every strip is in use. Remove one, or pick the app on an existing strip.");
+        return;
+    }
+    juce::String error;
+    if (! engine.setStripSourceApp (s, exe, error))
+    {
+        engine.removeStrip (s);
+        showNote ("Couldn't capture " + exe + ": " + error);
+        return;
+    }
+    const bool remembered = Session::recallAppMemory (engine, s);
+    if (! remembered)
+        engine.getStrip (s).name = exe.upToLastOccurrenceOf (".", false, true);
+    console->strips[(size_t) s]->refreshFromStrip();
+    console->relayout();
+    Session::save (engine);
+    DeskEvents::showToast (exe.upToLastOccurrenceOf (".", false, true) + (remembered ? " is back on a strip, as you had it"
+                                                                                     : " has a strip"),
+                           [this, s] { engine.removeStrip (s); console->relayout(); Session::save (engine); });
+}
+
+bool MainComponent::forSelectedStrips (const std::function<void (ChannelStrip&)>& fn)
+{
+    bool any = false;
+    for (auto& v : console->strips)
+        if (v->isVisible() && v->isSelected() && ! engine.getStrip (v->getIndex()).locked.load())
+        {
+            fn (engine.getStrip (v->getIndex()));
+            any = true;
+        }
+    if (any)
+        engine.externalChanges.fetch_add (1);   // the desk shows it
+    return any;
+}
+
+bool MainComponent::stepStripSelection (int direction)
+{
+    std::vector<StripView*> order;
+    for (int s : engine.getStripDisplayOrder())
+        if (auto* v = console->strips[(size_t) s].get(); v->isVisible())
+            order.push_back (v);
+    if (order.empty())
+        return false;
+    int at = -1;
+    for (int i = 0; i < (int) order.size(); ++i)
+        if (order[(size_t) i]->isSelected())
+            at = i;   // the last selected one
+    const int next = at < 0 ? (direction > 0 ? 0 : (int) order.size() - 1)
+                            : juce::jlimit (0, (int) order.size() - 1, at + direction);
+    auto* v = order[(size_t) next];
+    v->selectOnly();
+    // Keep it in view when the desk scrolls.
+    const auto b = v->getBoundsInParent();
+    auto view = consoleView.getViewArea();
+    if (b.getX() < view.getX())             consoleView.setViewPosition (b.getX(), view.getY());
+    else if (b.getRight() > view.getRight()) consoleView.setViewPosition (b.getRight() - view.getWidth(), view.getY());
+    return true;
 }
 
 void MainComponent::setSidebarShown (bool shown, bool animate)
@@ -3783,9 +3960,9 @@ void MainComponent::showViewMenu()
 {
     juce::PopupMenu menu;
     menu.addItem ("Sidebar (Ctrl+B)", true, sidebarView.isVisible(), [this] { setSidebarShown (! sidebarView.isVisible()); });
-    menu.addItem ("Soundboard (in the sidebar)", true, console->soundboard.isVisible() && sidebarView.isVisible(), [this]
+    menu.addItem ("Soundboard (in the sidebar)", true, sidebar.isShown ("soundboard") && sidebarView.isVisible(), [this]
     {
-        setSoundboardShown (! (console->soundboard.isVisible() && sidebarView.isVisible()));
+        setSoundboardShown (! (sidebar.isShown ("soundboard") && sidebarView.isVisible()));
     });
     menu.addItem ("Soundboard browser...", [this] { showSoundboardBrowser (-1, 0); });
     menu.addItem ("Compact desk", true, Theme::isCompact(), [this]
@@ -3931,6 +4108,7 @@ void MainComponent::showSetupMenu()
     juce::PopupMenu menu;
     menu.addItem ("Audio device...", [this] { showAudioSettings(); });
     menu.addItem ("Restart audio engine\tCtrl+R", [this] { restartAudioEngine (true); });
+    menu.addItem ("GPU rendering (smoother animation)", true, gl != nullptr, [this] { setGpuRendering (gl == nullptr); });
     juce::PopupMenu autoRestart;
     const char* const modes[] { "Off", "When the main device stops", "When any device changes" };
     for (int m = 0; m < 3; ++m)
@@ -4439,7 +4617,7 @@ void MainComponent::resized()
         animator.cancelAnimation (&consoleView, false);
         animator.cancelAnimation (&sidebarView, false);
         sidebarView.setAlpha (1.0f);
-        const int sideW = SideBar::width() + consolePad() + Theme::s1;
+        const int sideW = SideBar::width();
         const bool room = r.getWidth() - sideW >= console->minimumWidth();
         if (room)
             sidebarPinned = false;
@@ -4448,8 +4626,8 @@ void MainComponent::resized()
         soundboardButton.setToggleState (show, juce::dontSendNotification);
         if (show)
         {
-            const auto area = r.removeFromRight (sideW).withTrimmedRight (consolePad()).withTrimmedLeft (Theme::s1)
-                               .withTrimmedBottom (consolePad());
+            // Solid, from the header to the status bar, flush with the window's right edge.
+            const auto area = r.removeFromRight (sideW).withBottom (statusBar.getY());
             sidebarView.setBounds (area);
             const int contentH = sidebar.contentHeight (area.getWidth());
             const bool scroll = contentH > area.getHeight();

@@ -939,6 +939,66 @@ std::unique_ptr<juce::XmlElement> Session::copyStrip (MixerEngine& engine, int s
     return xs;
 }
 
+void Session::rememberApps (MixerEngine& engine)
+{
+    for (int s = 0; s < kNumStrips; ++s)
+    {
+        auto& strip = engine.getStrip (s);
+        if (strip.active.load() && strip.sourceType.load() == (int) SourceType::App && strip.sourceAppExe.isNotEmpty())
+        {
+            juce::XmlElement xs ("Strip");
+            writeStripSettings (xs, strip);
+            xs.removeAttribute ("section");
+            xs.removeAttribute ("locked");
+            engine.appMemory.insert_or_assign (strip.sourceAppExe.toLowerCase(), xs);
+        }
+    }
+}
+
+bool Session::recallAppMemory (MixerEngine& engine, int s)
+{
+    if (! juce::isPositiveAndBelow (s, kNumStrips))
+        return false;
+    const auto exe = engine.getStrip (s).sourceAppExe.toLowerCase();
+    const auto it = engine.appMemory.find (exe);
+    if (exe.isEmpty() || it == engine.appMemory.end())
+        return false;
+    const juce::XmlElement remembered (it->second);   // pasteStrip may save, which rewrites the map
+    pasteStrip (remembered, engine, s);
+    return true;
+}
+
+juce::File Session::getTemplateFolder()
+{
+    return getFile().getSiblingFile ("Templates");
+}
+
+bool Session::saveStripTemplate (MixerEngine& engine, int s, const juce::String& name)
+{
+    auto xs = copyStrip (engine, s);
+    if (xs == nullptr || name.trim().isEmpty())
+        return false;
+    for (auto* attr : { "name", "note", "colour", "icon", "section", "locked" })
+        xs->removeAttribute (attr);   // these belong to the strip a template is applied to
+    const auto folder = getTemplateFolder();
+    folder.createDirectory();
+    return xs->writeTo (folder.getChildFile (juce::File::createLegalFileName (name.trim())).withFileExtension ("xml"));
+}
+
+bool Session::applyStripTemplate (const juce::File& file, MixerEngine& engine, int s)
+{
+    auto xs = juce::parseXML (file);
+    if (xs == nullptr || ! xs->hasTagName ("Strip") || ! juce::isPositiveAndBelow (s, kNumStrips))
+        return false;
+    const auto& strip = engine.getStrip (s);
+    xs->setAttribute ("name", strip.name);
+    xs->setAttribute ("note", strip.note);
+    xs->setAttribute ("colour", strip.colour);
+    xs->setAttribute ("icon", strip.icon);
+    pasteStrip (*xs, engine, s);
+    return true;
+}
+
 void Session::swapProcessingAB (ChannelStrip& strip)
 {
     juce::XmlElement playing ("AB");
@@ -1447,6 +1507,21 @@ std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine
         }
     }
 
+    if (engine.sessionNotes.isNotEmpty())
+        root->createNewChildElement ("Notes")->addTextElement (engine.sessionNotes);
+
+    rememberApps (engine);
+    if (! engine.appMemory.empty())
+    {
+        auto* xm = root->createNewChildElement ("AppMemory");
+        for (const auto& [exe, xs] : engine.appMemory)
+        {
+            auto* e = new juce::XmlElement (xs);
+            e->setAttribute ("exe", exe);
+            xm->addChildElement (e);
+        }
+    }
+
     if (! engine.scenes.empty())
     {
         auto* xs = root->createNewChildElement ("Scenes");
@@ -1622,6 +1697,17 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
                                            juce::jlimit (-1, 60000, e->getIntAttribute ("fadeMs", -1)) });
         engine.currentScene = juce::jlimit (-1, (int) engine.scenes.size() - 1, xs->getIntAttribute ("current", -1));
     }
+
+    engine.sessionNotes = root.getChildByName ("Notes") != nullptr ? root.getChildByName ("Notes")->getAllSubText() : juce::String();
+    engine.appMemory.clear();
+    if (auto* xm = root.getChildByName ("AppMemory"))
+        for (auto* e : xm->getChildWithTagNameIterator ("Strip"))
+            if (const auto exe = e->getStringAttribute ("exe").toLowerCase(); exe.isNotEmpty())
+            {
+                juce::XmlElement copy (*e);
+                copy.removeAttribute ("exe");
+                engine.appMemory.insert_or_assign (exe, copy);
+            }
 
     engine.stripPresets.clear();
     if (auto* xs = root.getChildByName ("StripPresets"))

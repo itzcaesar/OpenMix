@@ -118,6 +118,25 @@ public:
     std::vector<Scene> scenes;
     int currentScene = -1;
 
+    // Session notes (the sidebar's Notes; message thread, saved in the session).
+    juce::String sessionNotes;
+
+    // Per-app memory (message thread, saved in the session): the last settings of each app
+    // strip, by .exe in lower case, so a strip given that app again comes back the same.
+    std::map<juce::String, juce::XmlElement> appMemory;
+
+    // Mic check: the message thread arms it for one strip with an empty buffer; the audio
+    // thread copies that strip's processed signal in until the buffer is full, then sets
+    // strip back to -1. Read the buffer only once `strip` is -1 again.
+    struct MicCheck
+    {
+        std::atomic<int> strip { -1 };
+        juce::AudioBuffer<float> buffer;
+        std::atomic<int> written { 0 };
+    };
+    MicCheck micCheck;
+    void startMicCheck (int strip, double seconds);   // ignored while a check is running
+
     // Named strip presets (message thread only): a strip's sound saved under a
     // name, persisted in the session file by Session::save/apply. Applying one to
     // a different strip is supported; see ChannelStrip::loadPreset for what a

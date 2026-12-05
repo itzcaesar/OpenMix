@@ -2,76 +2,335 @@
 
 #include <JuceHeader.h>
 #include "ui/Theme.h"
+#include "app/AppSettings.h"
 
-// The sidebar on the right of the desk: titled sections stacked top to bottom (the soundboard
-// for now). Each section keeps its own on/off; the sidebar as a whole is toggled from the header
-// (Sidebar key, Ctrl+B or View > Sidebar). Sections are owned elsewhere, only shown here.
+// The sidebar on the right of the desk: titled sections stacked top to bottom. Click a title
+// to collapse it, drag a title to move the section, right-click a title to pick which sections
+// show, and drag the left edge to make the sidebar wider. The sidebar as a whole is toggled from
+// the header (Sidebar key, Ctrl+B or View > Sidebar). Sections are owned elsewhere, only shown here.
+// Order, collapsed and shown sections and the width are remembered (AppSettings).
 class SideBar : public juce::Component
 {
 public:
-    static int width() { return Theme::isCompact() ? 280 : 300; }
-    static constexpr int titleH = 26;   // the same height as the desk's legend row, so they line up
-
-    // heightFor (width) gives the section's height; 0 or less fills what is left.
-    void addSection (const juce::String& title, juce::Component& c, std::function<int (int)> heightFor = {})
+    static int width()
     {
-        sections.push_back ({ title, &c, std::move (heightFor), {} });
+        const int saved = AppSettings::get().floatingValue ("sidebar_width").getIntValue();
+        return saved > 0 ? juce::jlimit (minW, maxW, saved) : (Theme::isCompact() ? 280 : 300);
+    }
+    static constexpr int titleH = 26, minW = 240, maxW = 560, edgeW = 4, pad = 10;
+
+    std::function<void()> onLayoutChanged;   // width or content height changed: the window lays out again
+
+    // heightFor (width) gives the section's height; 0 or less = a fixed 160.
+    void addSection (const juce::String& id, const juce::String& title, juce::Component& c,
+                     std::function<int (int)> heightFor, bool shownByDefault)
+    {
+        Section s { id, title, &c, std::move (heightFor), {} };
+        const auto shown = list ("sidebar_shown");
+        s.shown = shown.isEmpty() ? shownByDefault : shown.contains (id);
+        s.collapsed = list ("sidebar_collapsed").contains (id);
+        sections.push_back (std::move (s));
         addChildComponent (c);
+        c.setVisible (sections.back().shown && ! sections.back().collapsed);
+
+        // The saved order, sections not in it at the end.
+        const auto order = list ("sidebar_order");
+        std::stable_sort (sections.begin(), sections.end(), [&order] (const Section& a, const Section& b)
+        {
+            const int ia = order.indexOf (a.id), ib = order.indexOf (b.id);
+            return (ia < 0 ? 1000 : ia) < (ib < 0 ? 1000 : ib);
+        });
     }
 
-    // The height all visible sections need at this width (the sidebar scrolls past the window).
+    bool isShown (const juce::String& id) const
+    {
+        for (auto& s : sections)
+            if (s.id == id)
+                return s.shown;
+        return false;
+    }
+
+    void setShown (const juce::String& id, bool shown)
+    {
+        for (auto& s : sections)
+            if (s.id == id)
+            {
+                s.shown = shown;
+                if (shown)
+                    s.collapsed = false;
+            }
+        changed();
+    }
+
+    // Each section with its title and whether it shows, for menus.
+    std::vector<std::pair<juce::String, juce::String>> sectionList() const
+    {
+        std::vector<std::pair<juce::String, juce::String>> out;
+        for (auto& s : sections)
+            out.push_back ({ s.id, s.title });
+        return out;
+    }
+
+    // The height all shown sections need at this width (the sidebar scrolls past the window).
     int contentHeight (int w) const
     {
-        int h = 0;
+        int h = 2 * pad;
+        const int inner = w - edgeW - 2 * pad;
         for (auto& s : sections)
-            if (s.comp->isVisible())
-                h += titleH + juce::jmax (120, s.heightFor ? s.heightFor (w) : 0) + Theme::s3;
-        return h;
+            if (s.shown)
+                h += titleH + (s.collapsed ? 0 : bodyHeight (s, inner)) + Theme::s2;
+        return juce::jmax (h, 80);
     }
 
     void paint (juce::Graphics& g) override
     {
+        const auto& t = Theme::p();
+        g.fillAll (t.panel);   // a solid sidebar, not a floating card
         bool any = false;
         for (auto& s : sections)
-            if (s.comp->isVisible())
+        {
+            if (! s.shown)
+                continue;
+            any = true;
+            auto r = s.title_;
+            const bool hover = &s == hovered;
+            if (hover || &s == dragging)
             {
-                any = true;
-                Theme::drawLegend (g, s.title, s.legend);
+                g.setColour (t.text.withAlpha (t.dark ? 0.07f : 0.05f));
+                g.fillRoundedRectangle (r.toFloat(), 3.0f);
             }
+            // Chevron, then the title.
+            const auto chev = r.removeFromLeft (14).toFloat().withSizeKeepingCentre (6.0f, 6.0f);
+            juce::Path p;
+            if (s.collapsed)
+            {
+                p.startNewSubPath (chev.getX() + 1.5f, chev.getY());
+                p.lineTo (chev.getRight() - 1.0f, chev.getCentreY());
+                p.lineTo (chev.getX() + 1.5f, chev.getBottom());
+            }
+            else
+            {
+                p.startNewSubPath (chev.getX(), chev.getY() + 1.5f);
+                p.lineTo (chev.getCentreX(), chev.getBottom() - 1.0f);
+                p.lineTo (chev.getRight(), chev.getY() + 1.5f);
+            }
+            g.setColour (hover ? t.text : t.textDim);
+            g.strokePath (p, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            r.removeFromLeft (4);
+            Theme::drawLegend (g, s.title, r);
+        }
+        if (dropY >= 0)
+        {
+            g.setColour (t.accent);
+            g.fillRect (0, dropY - 1, getWidth(), 2);
+        }
         if (! any)
         {
-            g.setColour (Theme::p().textFaint);
+            g.setColour (t.textFaint);
             g.setFont (Theme::ui (12.0f));
-            g.drawFittedText ("Nothing in the sidebar. Turn on View > Soundboard.",
-                              getLocalBounds().withTrimmedTop (titleH).reduced (Theme::s3), juce::Justification::centredTop, 3);
+            g.drawFittedText ("Nothing in the sidebar. Right-click here to pick what shows.",
+                              getLocalBounds().reduced (Theme::s3), juce::Justification::centredTop, 3);
         }
+        // The left edge is the border and a handle for the width.
+        g.setColour (edgeHover ? t.accent.withAlpha (0.7f) : t.line);
+        g.fillRect (0, 0, edgeHover ? 2 : 1, getHeight());
+        // A line between sections.
+        g.setColour (t.line);
+        for (auto& s : sections)
+            if (s.shown && s.title_.getY() > pad)
+                g.fillRect (edgeW + pad, s.title_.getY() - Theme::s2 / 2 - 1, getWidth() - edgeW - 2 * pad, 1);
     }
 
     void resized() override
     {
-        auto r = getLocalBounds();
+        auto r = getLocalBounds().withTrimmedLeft (edgeW).reduced (pad, pad);
         for (auto& s : sections)
         {
-            if (! s.comp->isVisible())
+            s.comp->setVisible (s.shown && ! s.collapsed);
+            if (! s.shown)
             {
-                s.legend = {};
+                s.title_ = {};
                 continue;
             }
-            s.legend = r.removeFromTop (titleH);
-            const int h = s.heightFor ? s.heightFor (r.getWidth()) : 0;
-            s.comp->setBounds (h > 0 ? r.removeFromTop (juce::jmin (h, r.getHeight())) : r);
-            r.removeFromTop (Theme::s3);
+            s.title_ = r.removeFromTop (titleH);
+            if (! s.collapsed)
+                s.comp->setBounds (r.removeFromTop (bodyHeight (s, r.getWidth())));
+            r.removeFromTop (Theme::s2);
         }
         repaint();
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        const bool edge = e.x < edgeW;
+        Section* h = edge ? nullptr : titleAt (e.y);
+        if (edge != edgeHover || h != hovered)
+        {
+            edgeHover = edge;
+            hovered = h;
+            setMouseCursor (edge ? juce::MouseCursor::LeftRightResizeCursor
+                                 : h != nullptr ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+            repaint();
+        }
+    }
+
+    void mouseExit (const juce::MouseEvent&) override
+    {
+        edgeHover = false;
+        hovered = nullptr;
+        repaint();
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        resizing = e.x < edgeW;
+        widthAtDown = width();
+        dragging = resizing ? nullptr : titleAt (e.y);
+        if (e.mods.isPopupMenu())
+        {
+            showMenu();
+            dragging = nullptr;
+        }
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (resizing)
+        {
+            // Dragging left makes it wider.
+            const int w = juce::jlimit (minW, maxW, widthAtDown - e.getDistanceFromDragStartX());
+            if (w != width())
+            {
+                AppSettings::get().setFloatingValue ("sidebar_width", juce::String (w));
+                if (onLayoutChanged)
+                    onLayoutChanged();
+            }
+            return;
+        }
+        if (dragging == nullptr || std::abs (e.getDistanceFromDragStartY()) < 5)
+            return;
+        dropY = dropLineFor (e.y);
+        setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        repaint();
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (resizing)
+        {
+            resizing = false;
+            return;
+        }
+        auto* s = dragging;
+        dragging = nullptr;
+        if (s == nullptr || e.mods.isPopupMenu())
+            return;
+        if (dropY >= 0)
+        {
+            // Moved: it goes before the first shown section whose title is below the drop line.
+            dropY = -1;
+            const auto id = s->id;
+            const int y = e.y;
+            Section moved = *s;
+            sections.erase (sections.begin() + (s - sections.data()));
+            auto at = std::find_if (sections.begin(), sections.end(),
+                                    [y] (const Section& o) { return o.shown && o.title_.getCentreY() > y; });
+            sections.insert (at, moved);
+            setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            changed();
+            return;
+        }
+        if (s->title_.contains (e.getPosition()))
+        {
+            s->collapsed = ! s->collapsed;
+            changed();
+        }
     }
 
 private:
     struct Section
     {
-        juce::String title;
+        juce::String id, title;
         juce::Component* comp;
         std::function<int (int)> heightFor;
-        juce::Rectangle<int> legend;
+        juce::Rectangle<int> title_;
+        bool shown = true, collapsed = false;
     };
+
+    static juce::StringArray list (const juce::String& key)
+    {
+        return juce::StringArray::fromTokens (AppSettings::get().floatingValue (key), ",", {});
+    }
+
+    static int bodyHeight (const Section& s, int w)
+    {
+        const int h = s.heightFor ? s.heightFor (w) : 0;
+        return h > 0 ? h : 160;
+    }
+
+    Section* titleAt (int y)
+    {
+        for (auto& s : sections)
+            if (s.shown && y >= s.title_.getY() && y < s.title_.getBottom())
+                return &s;
+        return nullptr;
+    }
+
+    int dropLineFor (int y) const
+    {
+        int line = 0;
+        for (auto& s : sections)
+            if (s.shown)
+            {
+                if (s.title_.getCentreY() > y)
+                    return s.title_.getY();
+                line = getHeight();
+            }
+        return juce::jmin (line, getHeight() - 2);
+    }
+
+    void changed()
+    {
+        juce::StringArray order, shown, collapsed;
+        for (auto& s : sections)
+        {
+            order.add (s.id);
+            if (s.shown)     shown.add (s.id);
+            if (s.collapsed) collapsed.add (s.id);
+        }
+        AppSettings::get().setFloatingValue ("sidebar_order", order.joinIntoString (","));
+        AppSettings::get().setFloatingValue ("sidebar_shown", shown.isEmpty() ? juce::String ("none") : shown.joinIntoString (","));
+        AppSettings::get().setFloatingValue ("sidebar_collapsed", collapsed.joinIntoString (","));
+        hovered = dragging = nullptr;
+        resized();
+        if (onLayoutChanged)
+            onLayoutChanged();
+    }
+
+    void showMenu()
+    {
+        juce::PopupMenu menu;
+        menu.addSectionHeader ("Show in the sidebar");
+        for (auto& s : sections)
+        {
+            const auto id = s.id;
+            menu.addItem (s.title, true, s.shown, [this, id] { setShown (id, ! isShown (id)); });
+        }
+        menu.addSeparator();
+        menu.addItem ("Expand all", [this] { for (auto& s : sections) s.collapsed = false; changed(); });
+        menu.addItem ("Collapse all", [this] { for (auto& s : sections) s.collapsed = true; changed(); });
+        menu.addItem ("Default width", [this]
+        {
+            AppSettings::get().setFloatingValue ("sidebar_width", {});
+            if (onLayoutChanged)
+                onLayoutChanged();
+        });
+        menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+    }
+
     std::vector<Section> sections;
+    Section* hovered = nullptr;
+    Section* dragging = nullptr;
+    bool resizing = false, edgeHover = false;
+    int widthAtDown = 0, dropY = -1;
 };
