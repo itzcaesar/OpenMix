@@ -165,13 +165,12 @@ namespace Theme
         return 0.2126 * lin (c.getFloatRed()) + 0.7152 * lin (c.getFloatGreen()) + 0.0722 * lin (c.getFloatBlue());
     }
 
-    // Black or white, whichever has the higher contrast on `background` (every plate colour
-    // above gives at least 4.5:1 with one of them).
+    // White text on every plate colour except Tape and White, which use black text.
     inline juce::Colour textOn (juce::Colour background)
     {
-        const double bg = luminance (background);
-        const double withWhite = 1.05 / (bg + 0.05), withBlack = (bg + 0.05) / (luminance (juce::Colour (0xff141414)) + 0.05);
-        return withWhite >= withBlack ? juce::Colours::white : juce::Colour (0xff141414);
+        const auto argb = background.withAlpha ((juce::uint8) 0xff).getARGB();
+        const bool isTapeOrWhite = (argb == 0xffe6dfccu || argb == 0xffffffffu || argb == 0xfffffffeu);
+        return isTapeOrWhite ? juce::Colour (0xff141414) : juce::Colours::white;
     }
 
     // Bus name bars: default saturated hues per slot, echoing the mockup
