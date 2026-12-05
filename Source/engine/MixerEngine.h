@@ -152,6 +152,11 @@ public:
     // Talkback (any thread): while talkbackOn, talkbackStrip is heard at unity on every bus
     // with talkbackBus set, before its mute and fader, so a host can talk to the guests'
     // headphones with the mic muted on the stream.
+    // Fader groups (DCA, any thread): each link group's master fader and mute, applied on top of
+    // the members' own faders (ChannelStrip::groupDb). Index 0 = no group, unused.
+    std::array<std::atomic<float>, ChannelStrip::numLinkGroups + 1> groupFaderDb {};
+    std::array<std::atomic<bool>,  ChannelStrip::numLinkGroups + 1> groupMute {};
+
     std::atomic<bool> talkbackOn { false };
     std::atomic<int>  talkbackStrip { -1 };
     std::array<std::atomic<bool>, kNumBuses> talkbackBus {};
@@ -184,6 +189,8 @@ public:
     // moveStrip puts `strip` where `toStrip` is, shifting the ones between.
     std::array<int, kNumUserStrips> stripOrder { 0, 1, 2, 3, 4, 5, 6, 7 };
     void moveStrip (int strip, int toStrip);
+    // Every strip as the desk shows it: the virtual cable strip, then the user strips in stripOrder.
+    std::array<int, kNumStrips> getStripDisplayOrder() const;
 
     // CPU meter (any thread): audio-thread CPU usage as a percentage of
     // real time, smoothed with an exponential moving average (see

@@ -41,8 +41,11 @@ public:
         SecTrim       = 1 << 0,
         SecProcessing = 1 << 1,
         SecInserts    = 1 << 2,
-        SecSends      = 1 << 3
+        SecSends      = 1 << 3,
+        SecFolded     = 1 << 4    // the whole strip shrinks to a narrow column: name, meter, mute
     };
+    bool isFolded() const noexcept { return isSectionCollapsed (SecFolded); }
+    static int foldedWidth() { return 34; }
 
     int getCollapsedMask() const noexcept { return collapsedMask; }
     bool isSectionCollapsed (SectionBit s) const noexcept { return (collapsedMask & (int) s) != 0; }
@@ -116,7 +119,12 @@ private:
     FaderSection faderSection;
 
     juce::Rectangle<int> inputLegend, processLegend, insertsLegend, sendsLegend,
-                         gainLabel, hpfLabel, lpfLabel, latencyArea;
+                         gainLabel, hpfLabel, lpfLabel, latencyArea,
+                         clipArea,          // the input CLIP lamp in the INPUT legend (click clears it)
+                         foldedMuteArea;    // the M key of a folded strip
+    bool clipShown = false;
+    float foldedLevelShown = -200.0f;
+    void paintFolded (juce::Graphics&);
     std::vector<int> dividerYs;   // y of each 1 px section divider, in strip coords
     juce::String latencyText;
     int sectionAt (juce::Point<int>) const;

@@ -1143,6 +1143,97 @@ void Session::flush()
     SessionWriter::instance().flush();
 }
 
+// Strip order and bus ranks, shared by the session and desk layouts.
+static void writeDeskOrder (juce::XmlElement& root, const MixerEngine& engine)
+{
+    juce::StringArray order, ranks;
+    for (int s : engine.stripOrder)
+        order.add (juce::String (s));
+    for (int r : engine.busRank)
+        ranks.add (juce::String (r));
+    root.setAttribute ("stripOrder", order.joinIntoString (","));
+    root.setAttribute ("busRank", ranks.joinIntoString (","));
+}
+
+static void readDeskOrder (const juce::XmlElement& root, MixerEngine& engine)
+{
+    // Strip order: kept only when it names every user strip once, otherwise the default order.
+    const auto tokens = juce::StringArray::fromTokens (root.getStringAttribute ("stripOrder"), ",", "");
+    std::array<int, kNumUserStrips> order {};
+    std::array<bool, kNumUserStrips> seen {};
+    bool ok = tokens.size() == kNumUserStrips;
+    for (int i = 0; ok && i < kNumUserStrips; ++i)
+    {
+        const int s = tokens[i].getIntValue();
+        ok = juce::isPositiveAndBelow (s, kNumUserStrips) && ! seen[(size_t) s];
+        if (ok)
+            seen[(size_t) s] = true, order[(size_t) i] = s;
+    }
+    for (int i = 0; i < kNumUserStrips; ++i)
+        engine.stripOrder[(size_t) i] = ok ? order[(size_t) i] : i;
+
+    // Bus order within each group: sort keys only, so any numbers will do; missing = default order.
+    const auto ranks = juce::StringArray::fromTokens (root.getStringAttribute ("busRank"), ",", "");
+    for (int b = 0; b < kNumBuses; ++b)
+        engine.busRank[(size_t) b] = ranks.size() == kNumBuses ? juce::jlimit (0, 99, ranks[b].getIntValue()) : 0;
+}
+
+juce::File Session::getLayoutFolder()
+{
+    return getFile().getSiblingFile ("Layouts");
+}
+
+std::unique_ptr<juce::XmlElement> Session::captureLayout (MixerEngine& engine, const juce::Array<int>& stripMasks,
+                                                          const juce::Array<int>& busMasks)
+{
+    auto root = std::make_unique<juce::XmlElement> ("OpenMixLayout");
+    writeDeskOrder (*root, engine);
+    for (int s = 0; s < kNumStrips; ++s)
+    {
+        auto* x = root->createNewChildElement ("Strip");
+        x->setAttribute ("index", s);
+        x->setAttribute ("colour", engine.getStrip (s).colour);
+        x->setAttribute ("icon", engine.getStrip (s).icon);
+        x->setAttribute ("sections", stripMasks[s]);
+    }
+    for (int b = 0; b < kNumBuses; ++b)
+    {
+        auto* x = root->createNewChildElement ("Bus");
+        x->setAttribute ("index", b);
+        x->setAttribute ("colour", engine.getBus (b).colour);
+        x->setAttribute ("icon", engine.getBus (b).icon);
+        x->setAttribute ("sections", busMasks[b]);
+    }
+    return root;
+}
+
+bool Session::applyLayout (const juce::XmlElement& root, MixerEngine& engine, juce::Array<int>& stripMasks,
+                           juce::Array<int>& busMasks)
+{
+    if (! root.hasTagName ("OpenMixLayout"))
+        return false;
+    readDeskOrder (root, engine);
+    stripMasks.resize (kNumStrips);
+    busMasks.resize (kNumBuses);
+    for (auto* x : root.getChildWithTagNameIterator ("Strip"))
+        if (const int s = x->getIntAttribute ("index", -1); juce::isPositiveAndBelow (s, kNumStrips))
+        {
+            auto& strip = engine.getStrip (s);
+            strip.colour = x->getIntAttribute ("colour", strip.colour);
+            strip.icon = juce::jlimit (0, StripIcons::count - 1, x->getIntAttribute ("icon", strip.icon));
+            stripMasks.set (s, x->getIntAttribute ("sections", stripMasks[s]));
+        }
+    for (auto* x : root.getChildWithTagNameIterator ("Bus"))
+        if (const int b = x->getIntAttribute ("index", -1); juce::isPositiveAndBelow (b, kNumBuses))
+        {
+            auto& bus = engine.getBus (b);
+            bus.colour = x->getIntAttribute ("colour", bus.colour);
+            bus.icon = juce::jlimit (0, StripIcons::count - 1, x->getIntAttribute ("icon", bus.icon));
+            busMasks.set (b, x->getIntAttribute ("sections", busMasks[b]));
+        }
+    return true;
+}
+
 std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine, bool reusePluginState)
 {
     reuseStateThisSave = reusePluginState;
@@ -1157,14 +1248,12 @@ std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine
     root->setAttribute ("monitorAltPair", engine.monitorAltPair.load());
     root->setAttribute ("monitorDimDb", engine.monitorDimDb.load());
     {
-        juce::StringArray order;
-        for (int s : engine.stripOrder)
-            order.add (juce::String (s));
-        root->setAttribute ("stripOrder", order.joinIntoString (","));
-        juce::StringArray ranks;
-        for (int r : engine.busRank)
-            ranks.add (juce::String (r));
-        root->setAttribute ("busRank", ranks.joinIntoString (","));
+        writeDeskOrder (*root, engine);
+        for (int g = 1; g <= ChannelStrip::numLinkGroups; ++g)
+        {
+            root->setAttribute ("groupFader" + juce::String (g), engine.groupFaderDb[(size_t) g].load());
+            root->setAttribute ("groupMute" + juce::String (g), engine.groupMute[(size_t) g].load());
+        }
     }
 
     if (auto device = engine.getDeviceManager().createStateXml())
@@ -1304,26 +1393,13 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
     engine.monitorAltPair.store (juce::jmax (-1, root.getIntAttribute ("monitorAltPair", -1)));
     engine.monitorDimDb.store ((float) juce::jlimit (-60.0, -6.0, root.getDoubleAttribute ("monitorDimDb", -20.0)));
 
-    // Strip order: kept only when it names every user strip once, otherwise the default order.
     {
-        const auto tokens = juce::StringArray::fromTokens (root.getStringAttribute ("stripOrder"), ",", "");
-        std::array<int, kNumUserStrips> order {};
-        std::array<bool, kNumUserStrips> seen {};
-        bool ok = tokens.size() == kNumUserStrips;
-        for (int i = 0; ok && i < kNumUserStrips; ++i)
+        readDeskOrder (root, engine);
+        for (int g = 1; g <= ChannelStrip::numLinkGroups; ++g)
         {
-            const int s = tokens[i].getIntValue();
-            ok = juce::isPositiveAndBelow (s, kNumUserStrips) && ! seen[(size_t) s];
-            if (ok)
-                seen[(size_t) s] = true, order[(size_t) i] = s;
+            engine.groupFaderDb[(size_t) g].store ((float) juce::jlimit (-60.0, 12.0, root.getDoubleAttribute ("groupFader" + juce::String (g), 0.0)));
+            engine.groupMute[(size_t) g].store (root.getBoolAttribute ("groupMute" + juce::String (g), false));
         }
-        for (int i = 0; i < kNumUserStrips; ++i)
-            engine.stripOrder[(size_t) i] = ok ? order[(size_t) i] : i;
-
-        // Bus order within each group: sort keys only, so any numbers will do; missing = default order.
-        const auto ranks = juce::StringArray::fromTokens (root.getStringAttribute ("busRank"), ",", "");
-        for (int b = 0; b < kNumBuses; ++b)
-            engine.busRank[(size_t) b] = ranks.size() == kNumBuses ? juce::jlimit (0, 99, ranks[b].getIntValue()) : 0;
     }
 
     // Only strips present in the file are active (version 1 files list exactly the 3 defaults).

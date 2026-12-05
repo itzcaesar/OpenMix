@@ -5,6 +5,16 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.19 (2026-12-05)
+
+Fader groups: **Mixer > Fader groups...** gives each link group a master fader
+and mute that move its strips together without touching their own faders.
+Strips can be folded down to their name, meter and mute, desk layouts (order,
+colours, icons, folds and sections) can be saved and loaded from **View > Desk
+layouts**, and a CLIP lamp in each strip's INPUT header stays lit after the
+input hits full scale until you click it. The phone remote, hotkeys and routing
+matrix now list strips in desk order.
+
 ## 0.2.18 (2026-12-05)
 
 Buses can be rearranged too: drag a bus's name plate sideways to move it within
