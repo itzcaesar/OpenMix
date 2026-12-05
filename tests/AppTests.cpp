@@ -3391,25 +3391,24 @@ int main (int argc, char** argv)
         CHECK (Theme::numTapeColours == 26, "expected 26 preset tape colours, got %d", Theme::numTapeColours);
         CHECK (StripIcons::count == 24, "expected 24 strip/bus icons, got %d", StripIcons::count);
 
-        // Verify WCAG >= 4.5:1 contrast on every preset tape colour and every default bus colour
-        auto wcagContrast = [] (juce::Colour a, juce::Colour b)
-        {
-            const double la = Theme::luminance (a), lb = Theme::luminance (b);
-            return (std::max (la, lb) + 0.05) / (std::min (la, lb) + 0.05);
-        };
+        // Verify textOn() uses black on Tape and White, and white on every other colour
+        const juce::Colour darkText (0xff141414);
         for (int c = 0; c < Theme::numTapeColours; ++c)
         {
             const auto bg = Theme::tapeColour (c);
             const auto fg = Theme::textOn (bg);
-            const double ratio = wcagContrast (bg, fg);
-            CHECK (ratio >= 4.5, "tapeColour[%d] (%s) WCAG contrast %.2f < 4.5", c, Theme::tapeColours[c].name, ratio);
+            const bool isTape = std::strcmp (Theme::tapeColours[c].name, "Tape") == 0;
+            CHECK (fg == (isTape ? darkText : juce::Colours::white),
+                   "tapeColour[%d] (%s) expected %s text", c, Theme::tapeColours[c].name, isTape ? "black" : "white");
             CHECK (makeColourSwatchDrawable (bg) != nullptr, "swatch drawable failed for colour %d", c);
         }
+        CHECK (Theme::textOn (juce::Colours::white) == darkText, "pure white plate should use black text");
+        CHECK (Theme::textOn (Theme::tapeColour (Theme::packCustomTapeColour (juce::Colours::white))) == darkText,
+               "packed custom white plate should use black text");
         for (int b = 0; b < kNumBuses; ++b)
         {
             const auto bg = Theme::busBarColour (b, -1);
-            const double ratio = wcagContrast (bg, Theme::textOn (bg));
-            CHECK (ratio >= 4.5, "default bus colour[%d] WCAG contrast %.2f < 4.5", b, ratio);
+            CHECK (Theme::textOn (bg) == juce::Colours::white, "default bus colour[%d] should use white text", b);
         }
 
         // Verify custom ARGB colour packing (including pure white guard keeping -1 for bus Default)

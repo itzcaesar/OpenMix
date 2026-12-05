@@ -4,6 +4,13 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.30] - 2026-12-06
+
+### Changed
+
+- **Name Plate Text Colour:** strip and bus name plates now use white text on every colour except
+  **Tape** and custom **White**, which use black text.
+
 ## [0.2.29] - 2026-12-06
 
 ### Added
