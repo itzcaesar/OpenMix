@@ -455,7 +455,7 @@ int StripView::requiredBayTop() const
 void StripView::mouseMove (const juce::MouseEvent& e)
 {
     if (! reordering && (e.eventComponent == &tape || tape.isParentOf (e.eventComponent)))
-        DeskEvents::setHover (index, -1);   // the buses this strip feeds light up
+        DeskEvents::setHover (index, -1, &tape);   // this strip and the buses it feeds light up
     const int s = e.eventComponent == this && ! isFolded() ? sectionAt (e.getPosition()) : 0;
     if (s != hoveredSection)
     {
@@ -573,6 +573,7 @@ void StripView::mouseDrag (const juce::MouseEvent& e)
         && std::abs (e.getDistanceFromDragStartX()) > 6)
     {
         reordering = true;
+        DeskEvents::setHover (-1, -1);   // the lifted look takes over
         dragGrabX = e.getEventRelativeTo (this).getMouseDownX();
         getProperties().set ("dragging", true);   // the console leaves its x to the mouse
         toFront (false);
@@ -691,8 +692,10 @@ void StripView::paintOverChildren (juce::Graphics& g)
         g.setColour (Theme::p().accent);
         g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.0f), 6.0f, 2.0f);
     }
+    if (DeskEvents::hoverStrip == index)
+        DeskEvents::drawGlow (g, getLocalBounds().toFloat(), DeskEvents::Glow::Source);
     else if (const int b = DeskEvents::hoverBus; b >= 0 && strip.busOn[b].load())
-        DeskEvents::drawGlow (g, getLocalBounds().toFloat(), false);   // feeds the hovered bus
+        DeskEvents::drawGlow (g, getLocalBounds().toFloat(), DeskEvents::Glow::Target);   // feeds the hovered bus
 }
 
 void StripView::copyStrip()
@@ -1618,7 +1621,7 @@ void StripView::paint (juce::Graphics& g)
 
     Theme::drawCollapsibleLegend (g, isReservedVirtualStrip (index) ? juce::String ("Virtual Cable")
                                                                     : "Input " + juce::String (engine.getStripNumber (index)),
-                                  inputLegend, isSectionCollapsed (SecTrim), hoveredSection == SecTrim, trimActive);
+                                  inputLegend, isSectionCollapsed (SecTrim), hoveredSection == SecTrim, trimActive, getWidth() / 2);
     if (! processLegend.isEmpty())
         Theme::drawCollapsibleLegend (g, "Processing", processLegend, isSectionCollapsed (SecProcessing), hoveredSection == SecProcessing, procActive);
     if (! abArea.isEmpty())

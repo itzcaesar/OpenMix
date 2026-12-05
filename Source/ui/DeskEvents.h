@@ -17,14 +17,25 @@ namespace DeskEvents
     // A value bubble beside a control while it is dragged; empty text hides it.
     inline std::function<void (juce::Component&, const juce::String&)> valueBubble;
 
-    inline void setHover (int strip, int bus)
+    inline juce::Component::SafePointer<juce::Component> hoverPlate;   // the name plate being hovered
+
+    inline void setHover (int strip, int bus, juce::Component* plate = nullptr)
     {
+        hoverPlate = plate;
         if (strip == hoverStrip && bus == hoverBus)
             return;
         hoverStrip = strip;
         hoverBus = bus;
         if (repaintDesk)
             repaintDesk();
+    }
+
+    // Called on the main window's timer: a plate the mouse has left (a missed exit event, a
+    // drag, a menu) stops lighting up the desk.
+    inline void checkHover()
+    {
+        if ((hoverStrip >= 0 || hoverBus >= 0) && (hoverPlate == nullptr || ! hoverPlate->isMouseOver (true)))
+            setHover (-1, -1);
     }
 
     inline void setDropBus (int bus)
@@ -78,13 +89,30 @@ namespace DeskEvents
         }
     };
 
-    // The glow on a column that a hovered plate is routed to (strong: a dragged strip is over it).
-    inline void drawGlow (juce::Graphics& g, juce::Rectangle<float> r, bool strong)
+    // Routing highlights, in the signal green so they never read as a selection (amber):
+    //   Source - the column whose name plate is hovered
+    //   Target - a column it is routed to / from
+    //   Drop   - the bus a dragged strip would be sent to
+    enum class Glow { Source, Target, Drop };
+    inline void drawGlow (juce::Graphics& g, juce::Rectangle<float> r, Glow kind)
     {
-        const auto accent = Theme::p().accent;
-        g.setColour (accent.withAlpha (strong ? 0.16f : 0.07f));
-        g.fillRoundedRectangle (r, 6.0f);
-        g.setColour (accent.withAlpha (strong ? 1.0f : 0.7f));
-        g.drawRoundedRectangle (r.reduced (1.0f), 6.0f, strong ? 2.5f : 1.5f);
+        const auto c = Theme::p().meterLow;
+        r = r.reduced (3.0f);   // inside a selection outline, so both show
+        const float fill = kind == Glow::Target ? 0.06f : 0.12f;
+        g.setColour (c.withAlpha (fill));
+        g.fillRoundedRectangle (r, 5.0f);
+        g.setColour (c.withAlpha (kind == Glow::Target ? 0.65f : 1.0f));
+        if (kind == Glow::Target)
+        {
+            juce::Path p, dashed;
+            p.addRoundedRectangle (r.reduced (0.75f), 5.0f);
+            const float dashes[] = { 5.0f, 3.0f };
+            juce::PathStrokeType (1.5f).createDashedStroke (dashed, p, dashes, 2);
+            g.fillPath (dashed);
+        }
+        else
+        {
+            g.drawRoundedRectangle (r.reduced (1.0f), 5.0f, kind == Glow::Drop ? 2.5f : 2.0f);
+        }
     }
 }

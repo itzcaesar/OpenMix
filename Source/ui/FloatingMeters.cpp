@@ -249,7 +249,10 @@ FloatingMetersWindow::FloatingMetersWindow (FloatingMetersView::Kind k, MixerEng
                             Theme::p().window, juce::DocumentWindow::closeButton),
       key (keyFor (k))
 {
-    setUsingNativeTitleBar (true);
+    // The desk's own dark title bar, like every other OpenMix window (not the white Windows one).
+    setUsingNativeTitleBar (false);
+    setTitleBarHeight (26);
+    setTitleBarTextCentred (false);
     auto* view = new FloatingMetersView (k, e, std::move (a));
     setContentOwned (view, true);
     setResizable (k == FloatingMetersView::Kind::BigMeters, false);

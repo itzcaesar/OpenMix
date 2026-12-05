@@ -805,10 +805,102 @@ void SoundboardPanel::paint (juce::Graphics& g)
     Theme::drawLegend (g, "Play on", sendsLegend);
 }
 
+namespace
+{
+    constexpr int sbRowH = 28, sbPadH = 60, sbKeyW = 60, sbLegendH = 16;
+    int sendRows (int visibleSends, int width)
+    {
+        const int perRow = juce::jmax (1, (width + Theme::s1) / (sbKeyW + Theme::s1));
+        return juce::jmax (1, (visibleSends + perRow - 1) / perRow);
+    }
+}
+
+int SoundboardPanel::preferredHeight (int width) const
+{
+    int visibleSends = 0;
+    for (auto& b : sendButtons)
+        visibleSends += b.isVisible() ? 1 : 0;
+    const int inner = width - 2 * Theme::s3;
+    const int padRows = Soundboard::padsPerPage / 2;
+    return 2 * Theme::s3
+         + 24 + Theme::s2                                                        // page keys (the sidebar titles it)
+         + sbLegendH + Theme::s1 + padRows * sbPadH + (padRows - 1) * (Theme::s1 + 2) + Theme::s3   // pads
+         + sbRowH + Theme::s2                                                    // volume
+         + sbLegendH + Theme::s1 + sendRows (visibleSends, inner) * (24 + Theme::s1) + Theme::s2  // play on
+         + sbRowH;                                                               // Browse, Stop all
+}
+
 void SoundboardPanel::resized()
 {
     auto r = getLocalBounds().reduced (Theme::s3);
     constexpr int rowH = 28;
+
+    if (getHeight() > getWidth())
+    {
+        // Sidebar column: everything top to bottom. The sidebar's title names it, so no plate.
+        tape.setBounds ({});
+        {
+            auto pagesRow = r.removeFromTop (24);
+            const int n = (int) pageButtons.size();
+            const int w = (pagesRow.getWidth() - (n - 1) * Theme::s1) / n;
+            for (int pg = 0; pg < n; ++pg)
+            {
+                pageButtons[(size_t) pg].setBounds (pagesRow.removeFromLeft (w));
+                pagesRow.removeFromLeft (Theme::s1);
+            }
+        }
+        r.removeFromTop (Theme::s2);
+
+        padsLegend = r.removeFromTop (sbLegendH);
+        r.removeFromTop (Theme::s1);
+        const int padRows = Soundboard::padsPerPage / 2, gap = Theme::s1 + 2;
+        auto grid = r.removeFromTop (padRows * sbPadH + (padRows - 1) * gap);
+        meter.setBounds (grid.removeFromRight (16));
+        grid.removeFromRight (Theme::s2);
+        const int pw = (grid.getWidth() - gap) / 2;
+        for (int i = 0; i < (int) pads.size(); ++i)
+            pads[(size_t) i]->setBounds (grid.getX() + (i % 2) * (pw + gap), grid.getY() + (i / 2) * (sbPadH + gap), pw, sbPadH);
+        r.removeFromTop (Theme::s3);
+
+        auto volumeRow = r.removeFromTop (rowH);
+        volumeLegend = volumeRow.removeFromLeft (56);
+        volume.setBounds (volumeRow);
+        r.removeFromTop (Theme::s2);
+
+        sendsLegend = r.removeFromTop (sbLegendH);
+        r.removeFromTop (Theme::s1);
+        int visibleSends = 0;
+        for (auto& b : sendButtons)
+            visibleSends += b.isVisible() ? 1 : 0;
+        const int perRow = juce::jmax (1, (r.getWidth() + Theme::s1) / (sbKeyW + Theme::s1));
+        const int keyW = (r.getWidth() - (perRow - 1) * Theme::s1) / perRow;
+        auto sendsArea = r.removeFromTop (sendRows (visibleSends, r.getWidth()) * (24 + Theme::s1));
+        int col = 0;
+        auto row = sendsArea.removeFromTop (24);
+        for (int i : engine.getBusDisplayOrder())
+        {
+            auto& b = sendButtons[(size_t) i];
+            if (! b.isVisible())
+                continue;
+            if (col == perRow)
+            {
+                sendsArea.removeFromTop (Theme::s1);
+                row = sendsArea.removeFromTop (24);
+                col = 0;
+            }
+            b.setBounds (row.removeFromLeft (keyW));
+            row.removeFromLeft (Theme::s1);
+            ++col;
+        }
+        r.removeFromTop (Theme::s2);
+
+        auto buttons = r.removeFromTop (rowH);
+        const int halfW = (buttons.getWidth() - Theme::s1) / 2;
+        browseButton.setBounds (buttons.removeFromLeft (halfW));
+        buttons.removeFromLeft (Theme::s1);
+        stopButton.setBounds (buttons);
+        return;
+    }
 
     // Left: name, page keys, Browse and Stop all.
     auto left = r.removeFromLeft (156);

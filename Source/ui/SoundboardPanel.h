@@ -5,9 +5,10 @@
 #include "ui/Theme.h"
 #include "ui/Widgets.h"
 
-// The soundboard: a bar along the bottom of the console. Name, page keys (A-D, 8 pads each)
-// and Stop all on the left, the current page's 8 pads in a row, then volume, meter and the
-// buses it plays on. Audio files dropped on a pad load into it.
+// The soundboard, in the sidebar right of the desk: name, page keys (A-D, 8 pads each), the
+// page's 8 pads in a 2 x 4 grid beside the meter, then volume, the buses it plays on, Browse
+// and Stop all. Wider than tall, it lays out as a bar instead. Audio files dropped on a pad
+// load into it.
 class SoundboardPanel : public juce::Component, public juce::FileDragAndDropTarget, private juce::Timer
 {
 public:
@@ -31,6 +32,7 @@ public:
 
     static int barHeight() { return Theme::isCompact() ? 104 : 112; }   // room for name, page keys and Stop all
     static constexpr int minWidth = 720;
+    int preferredHeight (int width) const;   // the sidebar (column) layout at this width
 
 private:
     class Pad;
