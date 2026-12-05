@@ -42,7 +42,7 @@ public:
         SecProcessing = 1 << 1,
         SecInserts    = 1 << 2,
         SecSends      = 1 << 3,
-        SecFolded     = 1 << 4,   // the whole strip shrinks to a narrow column: name, meter, mute
+        // 1 << 4 was a per-strip fold; folding is now the desk-wide mode (Theme::isDeskFolded).
 
         // "Show on this strip": a hidden part takes no space at all (no header either).
         HideProcessing = 1 << 8,
@@ -56,9 +56,9 @@ public:
         WidthNarrow    = 1 << 14,
         WidthWide      = 1 << 15
     };
-    static constexpr int maskBits = 0x1f | 0xff00;
-    // The look a strip can copy to others: everything in the mask but the fold.
-    static constexpr int lookBits = maskBits & ~(int) SecFolded;
+    static constexpr int maskBits = 0x0f | 0xff00;
+    // The look a strip can copy to others: everything in the mask.
+    static constexpr int lookBits = maskBits;
     // This strip's column width, given the desk's normal strip width.
     int columnWidth (int normalWidth) const
     {
@@ -67,7 +67,7 @@ public:
         if (isHidden (WidthWide))           return juce::jmin (maxWidth() * 3 / 2, normalWidth * 3 / 2);
         return normalWidth;
     }
-    bool isFolded() const noexcept { return isSectionCollapsed (SecFolded); }
+    static bool isFolded() noexcept { return Theme::isDeskFolded(); }
     bool isHidden (SectionBit s) const noexcept { return (collapsedMask & (int) s) != 0; }
     static int foldedWidth() { return 66; }   // room for the real fader with its dB box, and the meter
 
@@ -99,6 +99,8 @@ private:
     void updateSourceButton();
     void showStripMenu();
     void editNote();
+    void editSectionLabel();
+    void swapProcessingAB();
     void confirmRemove();
 
     // Processing + sends + voice pad
@@ -146,11 +148,8 @@ private:
     juce::Rectangle<int> inputLegend, processLegend, insertsLegend, sendsLegend,
                          gainLabel, hpfLabel, lpfLabel, latencyArea,
                          clipArea,          // the input CLIP lamp in the INPUT legend (click clears it)
-                         foldedMuteArea,    // the M key of a folded strip
-                         foldedNameArea;    // its name plate: click to unfold, drag sideways to move
+                         abArea;            // the A/B compare key in the Processing legend
     bool clipShown = false;
-    float foldedLevelShown = -200.0f;
-    void paintFolded (juce::Graphics&);
     std::vector<int> dividerYs;   // y of each 1 px section divider, in strip coords
     juce::String latencyText;
     int sectionAt (juce::Point<int>) const;

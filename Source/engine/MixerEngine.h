@@ -113,6 +113,7 @@ public:
         std::unique_ptr<juce::XmlElement> state;
         juce::String autoAppExe;   // optional foreground .exe (e.g. "VALORANT-Win64-Shipping.exe") that auto-recalls this scene
         int recall = 15;           // Session::SceneRecall bits: what recalling this scene puts back
+        int fadeMs = -1;           // this scene's own fade time; -1 = the default in Settings
     };
     std::vector<Scene> scenes;
     int currentScene = -1;

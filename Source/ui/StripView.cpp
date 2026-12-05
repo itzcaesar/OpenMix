@@ -331,7 +331,7 @@ void StripView::forOtherSelected (const std::function<void (StripView&)>& fn)
         return;
     const juce::ScopedValueSetter<bool> guard (linking, true);
     for (auto* v : allStrips)
-        if (v != nullptr && v != this && v->selected && v->isVisible())
+        if (v != nullptr && v != this && v->selected && v->isVisible() && ! v->strip.locked.load())
             fn (*v);
 }
 
@@ -342,7 +342,7 @@ void StripView::forLinked (const std::function<void (StripView&)>& fn)
     const juce::ScopedValueSetter<bool> guard (linking, true);
     const int group = strip.linkGroup.load();
     for (auto* v : allStrips)
-        if (v != nullptr && v != this && v->isVisible()
+        if (v != nullptr && v != this && v->isVisible() && ! v->strip.locked.load()
             && ((selected && v->selected) || (group > 0 && v->strip.linkGroup.load() == group)))
             fn (*v);
 }
@@ -449,9 +449,7 @@ int StripView::requiredBayTop() const
 
 void StripView::mouseMove (const juce::MouseEvent& e)
 {
-    const int s = e.eventComponent != this ? 0
-                : isFolded() ? (foldedNameArea.contains (e.getPosition()) ? -1 : foldedMuteArea.contains (e.getPosition()) ? -2 : 0)
-                             : sectionAt (e.getPosition());
+    const int s = e.eventComponent == this && ! isFolded() ? sectionAt (e.getPosition()) : 0;
     if (s != hoveredSection)
     {
         hoveredSection = s;
@@ -479,12 +477,6 @@ void StripView::mouseDown (const juce::MouseEvent& e)
             strip.inputClipped.store (false);
             return;
         }
-        if (isFolded() && foldedMuteArea.contains (e.getPosition()))
-        {
-            muteButton.triggerClick();   // the same path as the M key, so selected and linked strips follow
-            repaint();
-            return;
-        }
     }
 
     if (e.eventComponent == this && e.mods.isPopupMenu())
@@ -500,6 +492,17 @@ void StripView::mouseDown (const juce::MouseEvent& e)
             showSyncDelayDialog();
             return;
         }
+        if (abArea.contains (e.getPosition()))
+        {
+            juce::PopupMenu ab;
+            ab.addItem ("Copy " + juce::String (strip.processingIsB ? "B to A" : "A to B"), strip.processingOther != nullptr, false, [this]
+            {
+                strip.processingOther.reset();   // the next swap starts the other side as a copy of this one
+                swapProcessingAB();
+            });
+            ab.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (abArea)));
+            return;
+        }
         showStripMenu();
         return;
     }
@@ -507,6 +510,11 @@ void StripView::mouseDown (const juce::MouseEvent& e)
     if (e.eventComponent == this && latencyArea.contains (e.getPosition()))
     {
         showLatencyBreakdown();
+        return;
+    }
+    if (e.eventComponent == this && abArea.contains (e.getPosition()) && ! strip.locked.load())
+    {
+        swapProcessingAB();
         return;
     }
 
@@ -546,8 +554,7 @@ void StripView::mouseDoubleClick (const juce::MouseEvent& e)
 void StripView::mouseDrag (const juce::MouseEvent& e)
 {
     // Dragging the name plate sideways moves this strip; it takes the place of the strip under the cursor.
-    const bool onTape = e.eventComponent == &tape || tape.isParentOf (e.eventComponent)
-                     || (isFolded() && e.eventComponent == this && foldedNameArea.contains (e.getMouseDownPosition()));   // a folded strip drags by its name plate
+    const bool onTape = e.eventComponent == &tape || tape.isParentOf (e.eventComponent);
     if (! reordering && paintKind < 0 && onTape && index < kNumUserStrips && e.mods.isLeftButtonDown()
         && std::abs (e.getDistanceFromDragStartX()) > 6)
     {
@@ -586,7 +593,7 @@ void StripView::mouseDrag (const juce::MouseEvent& e)
             if (v != nullptr && v->isVisible())
             {
                 auto& key = v->paintKey (paintKind);
-                if (key.getToggleState() != paintValue && key.getScreenBounds().intersects (path))
+                if (key.isEnabled() && key.getToggleState() != paintValue && key.getScreenBounds().intersects (path))
                     key.setToggleState (paintValue, juce::sendNotification);
             }
     }
@@ -600,12 +607,6 @@ void StripView::mouseUp (const juce::MouseEvent& e)
         reordering = false;
         tape.setMouseCursor (juce::MouseCursor::NormalCursor);
         Session::save (engine);
-    }
-    // A plain click on a folded strip's name plate unfolds it.
-    else if (isFolded() && e.eventComponent == this && ! e.mods.isPopupMenu() && ! e.mouseWasDraggedSinceMouseDown()
-             && foldedNameArea.contains (e.getPosition()))
-    {
-        toggleSection (SecFolded);
     }
     // Released back on the first key: its own click toggled it again, so set it back.
     if (paintKind >= 0 && painting && paintKey (paintKind).getToggleState() != paintValue)
@@ -663,8 +664,14 @@ void StripView::refreshFromStrip()
     tape.setIcon (strip.icon);
     const juce::String hint = index < kNumUserStrips ? "Drag sideways to move the strip. Double-click to rename."
                                                      : "Double-click to rename.";
-    tape.setTooltip (strip.note.isNotEmpty() ? strip.note + "\n\n" + hint : hint);
-    setTitle (name + " strip");
+    const bool isLocked = strip.locked.load();
+    tape.setTooltip ((isLocked ? juce::String ("Locked: unlock it from the strip menu.\n\n") : juce::String())
+                     + (strip.note.isNotEmpty() ? strip.note + "\n\n" + hint : hint));
+    setTitle (name + " strip" + (isLocked ? " (locked)" : ""));
+    // Locked: every control but the name plate and the menu dots is greyed and ignores the mouse.
+    for (auto* c : getChildren())
+        if (c != &tape && c != &menuButton)
+            c->setEnabled (! isLocked);
     menuButton.setTitle (name + " options");
     menuButton.setTooltip ("Rename, colour, icon, presets, copy and paste, remove.");
 
@@ -711,16 +718,6 @@ void StripView::tick()
     {
         clipShown = clip;
         repaint (clipArea);
-    }
-    if (isFolded())
-    {
-        const float db = std::round (faderSection.meter.getPeakHoldDb()) + (strip.mute.load() ? 1000.0f : 0.0f);
-        if (db != foldedLevelShown)
-        {
-            foldedLevelShown = db;
-            repaint();
-        }
-        return;
     }
 
     bool padActive = false;
@@ -1081,7 +1078,6 @@ void StripView::showStripMenu()
         secs.addItem ("Expand all sections", (collapsedMask & 0x0f) != 0, false, [this] { setCollapsedMask (collapsedMask & ~0x0f); });
         menu.addSubMenu ("Sections (click header or Alt+click for all)", secs);
     }
-    menu.addItem (isFolded() ? "Unfold strip" : "Fold strip (name, meter and mute only)", [this] { toggleSection (SecFolded); });
     {
         // Per-strip parts; also applies to the other selected strips. A hidden part takes no space.
         juce::PopupMenu show;
@@ -1147,6 +1143,28 @@ void StripView::showStripMenu()
         });
     }
     menu.addItem (strip.note.isEmpty() ? "Add a note..." : "Edit note...", [this] { editNote(); });
+    if (index < kNumUserStrips)
+    {
+        if (strip.sectionLabel.isEmpty())
+            menu.addItem ("Start a desk section here...", [this] { editSectionLabel(); });
+        else
+        {
+            menu.addItem ("Rename desk section \"" + strip.sectionLabel + "\"...", [this] { editSectionLabel(); });
+            menu.addItem ("Remove desk section", [this]
+            {
+                strip.sectionLabel.clear();
+                if (onLayoutChanged)
+                    onLayoutChanged();
+                Session::save (engine);
+            });
+        }
+    }
+    menu.addItem ("Lock this strip", true, strip.locked.load(), [this]
+    {
+        strip.locked.store (! strip.locked.load());
+        refreshFromStrip();
+        Session::save (engine);
+    });
 
     menu.addSeparator();
     menu.addItem (isReservedVirtualStrip (index) ? "Hide Virtual Cable..." : "Remove strip...",
@@ -1488,42 +1506,14 @@ static void drawClipLamp (juce::Graphics& g, juce::Rectangle<int> area)
     g.drawText ("CLIP", area, juce::Justification::centred);
 }
 
-void StripView::paintFolded (juce::Graphics& g)
-{
-    const auto& t = Theme::p();
-    if (clipShown)
-        drawClipLamp (g, clipArea);
-
-    // Name plate: the strip's colour and name, with an unfold mark.
-    const auto plate = Theme::tapeColour (strip.colour);
-    g.setColour (hoveredSection == -1 ? plate.brighter (0.15f) : plate);
-    g.fillRoundedRectangle (foldedNameArea.toFloat(), 3.0f);
-    g.setColour (Theme::textOn (plate));
-    g.setFont (Theme::ui (10.5f, true));
-    auto name = foldedNameArea.reduced (4, 0);
-    g.drawText (juce::String::fromUTF8 ("\xe2\x80\xba"), name.removeFromRight (8), juce::Justification::centred);   // unfold mark
-    g.drawText (displayName(), name, juce::Justification::centredLeft, true);
-
-    const bool muted = strip.mute.load();
-    g.setColour (muted ? t.mute : t.raised);
-    g.fillRoundedRectangle (foldedMuteArea.toFloat(), 3.0f);
-    g.setColour (muted ? t.onMute : t.textDim);
-    g.setFont (Theme::ui (10.0f, true));
-    g.drawText ("M", foldedMuteArea, juce::Justification::centred);
-}
-
 void StripView::paint (juce::Graphics& g)
 {
     const auto& t = Theme::p();
     Theme::drawFaceplate (g, getLocalBounds().toFloat());
-    if (isFolded())
-    {
-        paintFolded (g);
-        return;
-    }
-
     if (clipShown)
         drawClipLamp (g, clipArea);
+    if (isFolded())
+        return;
 
     const bool trimActive = std::abs (strip.gainDb.load()) > 0.05f || strip.fx.hpfOn.load()
                          || strip.fx.lpfOn.load() || strip.invertPolarity.load() || strip.mono.load();
@@ -1540,6 +1530,18 @@ void StripView::paint (juce::Graphics& g)
                                   inputLegend, isSectionCollapsed (SecTrim), hoveredSection == SecTrim, trimActive);
     if (! processLegend.isEmpty())
         Theme::drawCollapsibleLegend (g, "Processing", processLegend, isSectionCollapsed (SecProcessing), hoveredSection == SecProcessing, procActive);
+    if (! abArea.isEmpty())
+    {
+        // A/B compare key: which processing setup is playing. Click to swap.
+        const bool b = strip.processingIsB;
+        g.setColour (b ? t.accent : t.selBg);
+        g.fillRoundedRectangle (abArea.toFloat(), 3.0f);
+        g.setColour (b ? t.accentEdge : t.line);
+        g.drawRoundedRectangle (abArea.toFloat().reduced (0.5f), 3.0f, 1.0f);
+        g.setColour (b ? t.onAccent : (strip.processingOther != nullptr ? t.text : t.textFaint));
+        g.setFont (Theme::ui (9.5f, true));
+        g.drawText (b ? "B" : "A", abArea, juce::Justification::centred);
+    }
     if (! insertsLegend.isEmpty())
         Theme::drawCollapsibleLegend (g, "Insert",     insertsLegend, isSectionCollapsed (SecInserts),    hoveredSection == SecInserts,    insActive);
     if (! sendsLegend.isEmpty())
@@ -1587,21 +1589,21 @@ void StripView::resized()
 
     if (isFolded())
     {
-        // Every control gets zero size (unfolding lays them out again); paintFolded draws the column.
+        // Fold mode: the menu dots and CLIP lamp, the real fader and meter, the name plate and M key.
+        // Every other control gets zero size (unfolding lays them out again).
         for (auto* c : getChildren())
             c->setBounds ({});
-        inputLegend = processLegend = insertsLegend = sendsLegend = gainLabel = hpfLabel = lpfLabel = latencyArea = {};
+        inputLegend = processLegend = insertsLegend = sendsLegend = gainLabel = hpfLabel = lpfLabel = latencyArea = abArea = {};
         auto f = getLocalBounds().reduced (3);
-        clipArea = f.removeFromTop (16);
-        if (isHidden (HideClip))
-            clipArea = clipArea.withHeight (0);   // the fader takes the space
-        else
-            f.removeFromTop (3);
-        foldedMuteArea = f.removeFromBottom (20);
+        auto top = f.removeFromTop (16);
+        menuButton.setBounds (top.removeFromRight (18));
+        clipArea = isHidden (HideClip) ? juce::Rectangle<int>() : top.reduced (0, 2);
+        f.removeFromTop (3);
+        muteButton.setBounds (f.removeFromBottom (Theme::isCompact() ? 18 : 19));
         f.removeFromBottom (3);
-        foldedNameArea = f.removeFromBottom (22);
+        tape.setBounds (f.removeFromBottom (24));
         f.removeFromBottom (4);
-        faderSection.setBounds (f);   // the real fader and meter, so a folded strip still mixes
+        faderSection.setBounds (f);
         return;
     }
 
@@ -1665,6 +1667,7 @@ void StripView::resized()
 
     // 2. PROCESSING keys, 2 columns x 4 rows.
     processLegend = hideProc ? juce::Rectangle<int>() : r.removeFromTop (legendH);
+    abArea = hideProc ? juce::Rectangle<int>() : processLegend.removeFromRight (22).reduced (0, 1);
     const bool showProc = ! hideProc && ! isSectionCollapsed (SecProcessing);
     for (auto& k : processKeys)
         k.setVisible (showProc);
@@ -1775,6 +1778,36 @@ void StripView::editNote()
             return;
         safe->strip.note = w->getTextEditorContents ("note").trim().substring (0, 200);
         safe->refreshFromStrip();
+        Session::save (safe->engine);
+    }), true);
+}
+
+void StripView::swapProcessingAB()
+{
+    Session::swapProcessingAB (strip);
+    refreshFromStrip();
+    updateKeys();
+    repaint();
+    Session::save (engine);
+}
+
+void StripView::editSectionLabel()
+{
+    auto* w = new juce::AlertWindow ("Desk section",
+                                     "Starts a labelled section at this strip, e.g. Mics or Apps. The label sits above the strips "
+                                     "and moves with this strip when you drag it. Leave it empty to remove the section.",
+                                     juce::MessageBoxIconType::NoIcon, this);
+    w->addTextEditor ("label", strip.sectionLabel, "Label");
+    w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<StripView> safe (this);
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w] (int result)
+    {
+        if (safe == nullptr || result != 1)
+            return;
+        safe->strip.sectionLabel = w->getTextEditorContents ("label").trim().substring (0, 40);
+        if (safe->onLayoutChanged)
+            safe->onLayoutChanged();
         Session::save (safe->engine);
     }), true);
 }

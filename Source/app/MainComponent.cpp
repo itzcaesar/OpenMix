@@ -129,7 +129,8 @@ void ConsoleContent::relayout()
     for (int s = 0; s < kNumStrips; ++s)
     {
         const bool on = engine.getStrip (s).active.load();
-        strips[(size_t) s]->setVisible (on);
+        // Spill: only the strips of one fader group are on the desk.
+        strips[(size_t) s]->setVisible (on && (spillGroup == 0 || engine.getStrip (s).linkGroup.load() == spillGroup));
         if (on)
             strips[(size_t) s]->refreshFromStrip();   // send keys follow the active buses
     }
@@ -188,7 +189,7 @@ int ConsoleContent::minimumWidth() const
     const int gap = (nA > 0 && nB > 0) ? groupGap() : 0;
     const int desk = ns * StripView::minWidth() - foldedSaving + (ns - 1) * stripGap() + inputGroupGap
                    + sectionGap()
-                   + juce::jmax (nb * BusView::minWidth() + (nb - 1) * stripGap() + gap, 150);
+                   + juce::jmax (nb * (BusView::isFolded() ? BusView::foldedWidth() : BusView::minWidth()) + (nb - 1) * stripGap() + gap, 150);
     return consolePad() * 2 + (soundboard.isVisible() ? juce::jmax (desk, SoundboardPanel::minWidth) : desk);
 }
 
@@ -197,7 +198,37 @@ void ConsoleContent::paint (juce::Graphics& g)
     if (! virtualStripLegend.isEmpty())
         Theme::drawLegend (g, "Virtual Cable", virtualStripLegend);
     if (! inputsLegend.isEmpty())
-        Theme::drawLegend (g, "Inputs", inputsLegend);
+    {
+        // Desk sections: a strip with a section label starts a labelled group, with a divider before it.
+        std::vector<std::pair<int, juce::String>> sections;   // x, label
+        for (int s = 0; s < kNumUserStrips; ++s)
+            if (auto& v = *strips[(size_t) s]; v.isVisible() && engine.getStrip (s).sectionLabel.isNotEmpty())
+                sections.emplace_back (v.getX(), engine.getStrip (s).sectionLabel);
+        std::sort (sections.begin(), sections.end(), [] (const auto& a, const auto& b) { return a.first < b.first; });
+
+        const int labelsRight = addStripButton.getX() - 4;
+        const int firstX = sections.empty() ? labelsRight : sections.front().first;
+        if (firstX - inputsLegend.getX() > 40)
+            Theme::drawLegend (g, spillGroup > 0 ? "Group " + juce::String (spillGroup) + " only" : juce::String ("Inputs"),
+                               inputsLegend.withRight (juce::jmin (firstX, labelsRight)));
+        for (size_t i = 0; i < sections.size(); ++i)
+        {
+            const int x = sections[i].first;
+            const int right = juce::jmin (labelsRight, i + 1 < sections.size() ? sections[i + 1].first - 4 : labelsRight);
+            if (right > x)
+            {
+                g.setColour (Theme::p().textDim);
+                g.setFont (Theme::ui (10.0f, true).withExtraKerningFactor (0.04f));
+                g.drawText (sections[i].second.toUpperCase(), inputsLegend.withLeft (x).withRight (right),
+                            juce::Justification::centredLeft, true);
+            }
+            if (x > inputsLegend.getX() + 2)
+            {
+                g.setColour (Theme::p().line);
+                g.fillRect (x - (stripGap() + 1) / 2, groupDividerTop, 1, deskBottom - groupDividerTop);
+            }
+        }
+    }
     if (! hardwareLegend.isEmpty())
         Theme::drawLegend (g, "Hardware", hardwareLegend);
     if (! virtualLegend.isEmpty())
@@ -262,7 +293,8 @@ void ConsoleContent::resized()
     for (int s = 0; s < kNumStrips; ++s)
         if (auto& v = *strips[(size_t) s]; v.isVisible() && ! v.isFolded() && ! v.isHidden (StripView::WidthNarrow))
             flexW += widthOf (s);
-    const int busW = juce::jlimit (BusView::minWidth(), BusView::maxWidth(), (avail - flexW) / nb);
+    const int busW = BusView::isFolded() ? BusView::foldedWidth()
+                                         : juce::jlimit (BusView::minWidth(), BusView::maxWidth(), (avail - flexW) / nb);
 
     const int virtualStripW = hasVirtualStrip ? widthOf (kVirtualCableStrip) : 0;
     int userStripsW = 0;
@@ -882,6 +914,7 @@ MainComponent::MainComponent()
 
     // Appearance & typography preferences (AppSettings).
     Theme::setCompact (AppSettings::get().compactMode());
+    Theme::setDeskFolded (AppSettings::get().deskFolded());
     Fonts::setModernFontEnabled (AppSettings::get().modernFont());
     Fonts::setSmoothAntiAliasing (AppSettings::get().smoothFontAA());
     applyTheme();
@@ -1072,6 +1105,14 @@ MainComponent::MainComponent()
     soundboardButton.setTooltip ("Show or hide the soundboard column: eight pads you can play into any bus.");
     soundboardButton.onClick = [this] { setSoundboardShown (! console->soundboard.isVisible()); };
     addAndMakeVisible (soundboardButton);
+
+    makeLamp (foldButton, "key");
+    foldButton.setClickingTogglesState (false);
+    foldButton.setTitle ("Fold the desk");
+    foldButton.setTooltip ("Fold every strip and bus down to its fader, meter, name and mute (Ctrl+Shift+F). Click again to unfold.");
+    foldButton.onClick = [this] { setDeskFolded (! Theme::isDeskFolded()); };
+    foldButton.setToggleState (Theme::isDeskFolded(), juce::dontSendNotification);
+    addAndMakeVisible (foldButton);
     console->soundboard.onChanged = [this] { Session::save (engine); };
     console->soundboard.onOpenBrowser = [this] (int pad, int page) { showSoundboardBrowser (pad, page); };
     setSoundboardShown (AppSettings::get().soundboardShown());
@@ -2428,6 +2469,11 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         toggleRecording();
         return true;
     }
+    if (mods.isCtrlDown() && mods.isShiftDown() && ! mods.isAltDown() && code == 'F')
+    {
+        setDeskFolded (! Theme::isDeskFolded());
+        return true;
+    }
     if (mods.isCtrlDown() && mods.isShiftDown() && (key.getKeyCode() == 'S' || key.getKeyCode() == 's'))
     {
         saveReplay();
@@ -2455,6 +2501,25 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 
 //==============================================================================
 // Creator tools
+
+void MainComponent::setSpillGroup (int group)
+{
+    console->spillGroup = juce::jlimit (0, ChannelStrip::numLinkGroups, group);
+    console->relayout();
+    showNote (group > 0 ? "Showing group " + juce::String (group) + " only. Mixer > Spill a fader group > Every strip shows the rest."
+                        : juce::String ("Showing every strip"));
+}
+
+void MainComponent::setDeskFolded (bool folded)
+{
+    Theme::setDeskFolded (folded);
+    AppSettings::get().setDeskFolded (folded);
+    foldButton.setToggleState (folded, juce::dontSendNotification);
+    for (auto& s : console->strips) { s->resized(); s->repaint(); }
+    for (auto& b : console->buses)  { b->resized(); b->repaint(); }
+    console->relayout();
+    resized();
+}
 
 void MainComponent::showNote (const juce::String& text)
 {
@@ -2708,7 +2773,8 @@ void MainComponent::recallScene (int index)
 
     // Scene fade: remember the levels now, apply the scene, then glide from the old levels to
     // the new ones in the timer. Everything else (mutes, routing, processing) switches at once.
-    const int fadeMs = AppSettings::get().sceneFadeMs();
+    const int ownFade = engine.scenes[(size_t) index].fadeMs;
+    const int fadeMs = ownFade >= 0 ? ownFade : AppSettings::get().sceneFadeMs();
     std::vector<Glide> glide;
     if (fadeMs > 0)
     {
@@ -2896,6 +2962,21 @@ void MainComponent::showSceneMenu()
                 Session::save (engine);
             });
         menu.addSubMenu ("What \"" + name + "\" recalls", recallMenu);
+
+        juce::PopupMenu fadeMenu;
+        const int own = engine.scenes[(size_t) c].fadeMs;
+        const auto fadeText = [] (int ms) { return ms == 0 ? juce::String ("Off (switch at once)")
+                                                           : juce::String (ms / 1000.0, ms % 1000 == 0 ? 0 : 1) + " s"; };
+        fadeMenu.addItem ("The default (" + fadeText (AppSettings::get().sceneFadeMs()) + ")", true, own < 0, [this, c]
+        {
+            if (juce::isPositiveAndBelow (c, (int) engine.scenes.size())) { engine.scenes[(size_t) c].fadeMs = -1; Session::save (engine); }
+        });
+        for (const int ms : { 0, 500, 1000, 2000, 5000, 10000 })
+            fadeMenu.addItem (fadeText (ms), true, own == ms, [this, c, ms]
+            {
+                if (juce::isPositiveAndBelow (c, (int) engine.scenes.size())) { engine.scenes[(size_t) c].fadeMs = ms; Session::save (engine); }
+            });
+        menu.addSubMenu ("Fade into \"" + name + "\"", fadeMenu);
     }
 
     if (n > 0)
@@ -3210,6 +3291,9 @@ namespace
     class FaderGroupsPanel : public juce::Component, private juce::Timer
     {
     public:
+        std::function<int()> getSpill;          // the group spilled on the desk, 0 = none
+        std::function<void (int)> setSpill;
+
         explicit FaderGroupsPanel (MixerEngine& e) : engine (e)
         {
             for (int g = 1; g <= ChannelStrip::numLinkGroups; ++g)
@@ -3231,13 +3315,25 @@ namespace
                 c.mute.setToggleState (engine.groupMute[(size_t) g].load(), juce::dontSendNotification);
                 c.mute.onClick = [this, g, &c] { engine.groupMute[(size_t) g].store (c.mute.getToggleState()); };
                 addAndMakeVisible (c.mute);
+
+                makeLamp (c.spill, "key");
+                c.spill.setClickingTogglesState (false);
+                c.spill.setTitle ("Spill group " + juce::String (g));
+                c.spill.setTooltip ("Show only this group's strips on the desk. Click again to show every strip.");
+                c.spill.onClick = [this, g]
+                {
+                    if (getSpill && setSpill)
+                        setSpill (getSpill() == g ? 0 : g);
+                    timerCallback();
+                };
+                addAndMakeVisible (c.spill);
             }
             timerCallback();
             startTimerHz (4);
         }
 
         static int preferredWidth()  { return ChannelStrip::numLinkGroups * 96 + 24; }
-        static int preferredHeight() { return 380; }
+        static int preferredHeight() { return 410; }
 
         void paint (juce::Graphics& g) override
         {
@@ -3270,6 +3366,8 @@ namespace
                 c.legend = col.removeFromTop (22);
                 c.namesArea = col.removeFromTop (40);
                 c.mute.setBounds (col.removeFromBottom (24));
+                col.removeFromBottom (4);
+                c.spill.setBounds (col.removeFromBottom (24));
                 col.removeFromBottom (6);
                 c.fader.setBounds (col);
             }
@@ -3292,6 +3390,7 @@ namespace
                 if (! c.fader.isMouseButtonDown())
                     c.fader.setValue (engine.groupFaderDb[(size_t) g].load(), juce::dontSendNotification);
                 c.mute.setToggleState (engine.groupMute[(size_t) g].load(), juce::dontSendNotification);
+                c.spill.setToggleState (getSpill && getSpill() == g, juce::dontSendNotification);
             }
             if (changed)
                 repaint();
@@ -3300,7 +3399,7 @@ namespace
         struct Column
         {
             DbSlider fader { juce::Slider::LinearVertical, juce::Slider::TextBoxAbove };
-            StripKey mute { "M" };
+            StripKey mute { "M" }, spill { "Spill" };
             juce::Rectangle<int> legend, namesArea;
             juce::String members;
         };
@@ -3320,6 +3419,8 @@ void MainComponent::showFaderGroups()
     }
     auto* panel = new FaderGroupsPanel (engine);
     faderGroupsPanelRef = panel;
+    panel->getSpill = [this] { return console->spillGroup; };
+    panel->setSpill = [this] (int g) { setSpillGroup (g); };
     panel->setSize (FaderGroupsPanel::preferredWidth(), FaderGroupsPanel::preferredHeight());
 
     juce::DialogWindow::LaunchOptions o;
@@ -3372,6 +3473,13 @@ void MainComponent::showMixerMenu()
     menu.addItem ("Add bus...", engine.getNumActiveBuses() < kNumBuses, false, [this] { console->addBus(); });
     menu.addItem ("Routing matrix...", [this] { showRouting(); });
     menu.addItem ("Fader groups...", [this] { showFaderGroups(); });
+    {
+        juce::PopupMenu spill;
+        spill.addItem ("Every strip", true, console->spillGroup == 0, [this] { setSpillGroup (0); });
+        for (int g = 1; g <= ChannelStrip::numLinkGroups; ++g)
+            spill.addItem ("Group " + juce::String (g) + " only", true, console->spillGroup == g, [this, g] { setSpillGroup (g); });
+        menu.addSubMenu ("Spill a fader group", spill);
+    }
     menu.addItem ("Solo before the fader (PFL)", true, engine.soloPreFader.load(), [this]
     {
         engine.soloPreFader.store (! engine.soloPreFader.load());
@@ -3405,18 +3513,14 @@ void MainComponent::showViewMenu()
         resized();
     });
     menu.addItem ("Dark theme", true, Theme::isDark(), [this] { toggleTheme(); });
+    menu.addItem ("Fold the desk (Ctrl+Shift+F)", true, Theme::isDeskFolded(), [this] { setDeskFolded (! Theme::isDeskFolded()); });
     menu.addSeparator();
     {
         juce::PopupMenu secs;
         secs.addItem ("Expand all sections", [this]
         {
-            for (auto& s : console->strips) s->setCollapsedMask (s->getCollapsedMask() & ~0x0f, false);   // keeps folds and hidden parts
+            for (auto& s : console->strips) s->setCollapsedMask (s->getCollapsedMask() & ~0x0f, false);   // keeps hidden parts
             for (auto& b : console->buses)  b->setCollapsedMask (b->getCollapsedMask() & ~0x1f, false);
-            console->relayout();
-        });
-        secs.addItem ("Unfold all strips", [this]
-        {
-            for (auto& s : console->strips) s->setCollapsedMask (s->getCollapsedMask() & ~StripView::SecFolded, false);
             console->relayout();
         });
         secs.addSeparator();
@@ -3524,6 +3628,8 @@ void MainComponent::loadLayout (const juce::File& file)
     }
     for (int s = 0; s < kNumStrips; ++s) console->strips[(size_t) s]->setCollapsedMask (stripMasks[s], false);
     for (int b = 0; b < kNumBuses; ++b)  console->buses[(size_t) b]->setCollapsedMask (busMasks[b], false);
+    if (xml->hasAttribute ("folded"))
+        setDeskFolded (xml->getBoolAttribute ("folded"));
     console->relayout();   // also refreshes name plates (colour, icon)
     Session::save (engine);
     showNote ("Layout \"" + file.getFileNameWithoutExtension() + "\" loaded");
@@ -3950,6 +4056,9 @@ void MainComponent::resized()
     recordMenuButton.setBounds (header.removeFromRight (h).withSizeKeepingCentre (h, h));
     header.removeFromRight (2);
     recordButton.setBounds (header.removeFromRight (recordW).withSizeKeepingCentre (recordW, h));
+    header.removeFromRight (Theme::s3);
+    const int foldW = narrowHeader ? 52 : 60;
+    foldButton.setBounds (header.removeFromRight (foldW).withSizeKeepingCentre (foldW, h));
     header.removeFromRight (Theme::s3);
     if (talkButton.isVisible())
     {

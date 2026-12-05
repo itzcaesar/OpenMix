@@ -111,6 +111,56 @@ UpdateReleaseInfo UpdateChecker::parseReleaseJson (const juce::String& jsonText)
     return info;
 }
 
+UpdateReleaseInfo UpdateChecker::parseReleaseAtom (const juce::String& atomText)
+{
+    UpdateReleaseInfo info;
+    const auto feed = juce::XmlDocument::parse (atomText);
+    auto* entry = feed != nullptr ? feed->getChildByName ("entry") : nullptr;
+    if (entry == nullptr)
+        return info;
+
+    juce::String page;
+    for (auto* link : entry->getChildWithTagNameIterator ("link"))
+        if (link->getStringAttribute ("rel", "alternate") == "alternate")
+            page = link->getStringAttribute ("href").trim();
+    const auto tag = page.fromLastOccurrenceOf ("/tag/", false, false);
+    if (! isTrustedReleaseUrl (page) || tag.isEmpty() || tag.containsAnyOf ("/?#\\ "))
+        return info;
+
+    info.version = tag;
+    info.pageUrl = page;
+    if (auto* title = entry->getChildByName ("title"))
+        info.name = title->getAllSubText().trim();
+    if (auto* updated = entry->getChildByName ("updated"))
+        info.publishedAt = updated->getAllSubText().upToFirstOccurrenceOf ("T", false, false);
+
+    // The feed carries the notes as HTML: keep the text, one line per block.
+    if (auto* content = entry->getChildByName ("content"))
+    {
+        juce::String html = content->getAllSubText();
+        for (auto* blockEnd : { "</p>", "</li>", "</h2>", "</h3>", "<br>" })
+            html = html.replace (blockEnd, "\n");
+        juce::String text;
+        bool inTag = false;
+        for (auto c : html)
+        {
+            if (c == '<')      inTag = true;
+            else if (c == '>') inTag = false;
+            else if (! inTag)  text << c;
+        }
+        info.notes = text.replace ("&amp;", "&").replace ("&lt;", "<").replace ("&gt;", ">").replace ("&quot;", "\"")
+                         .replace ("&#39;", "'").trim();
+    }
+
+    const juce::String base = "https://github.com/itzcaesar/OpenMix/releases/download/" + tag + "/";
+    const auto version = tag.trimCharactersAtStart ("vV");
+    info.installerName = "OpenMix-" + version + "-setup.exe";
+    info.installerUrl  = base + info.installerName;
+    info.zipName       = "OpenMix-windows-x64.zip";
+    info.zipUrl        = base + info.zipName;
+    return info;
+}
+
 bool UpdateChecker::isInstalledViaSetup()
 {
     const auto exeDir = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
@@ -127,23 +177,45 @@ void UpdateChecker::run()
     const bool manual = manualRequest.exchange (false);
     const auto guard = alive;
 
-    const juce::URL url ("https://api.github.com/repos/itzcaesar/OpenMix/releases/latest");
-    int statusCode = 0;
-    auto stream = url.createInputStream (
-        juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
-            .withConnectionTimeoutMs (8000)
-            .withNumRedirectsToFollow (5)
-            .withStatusCode (&statusCode)
-            .withExtraHeaders ("User-Agent: OpenMix-updater\r\nAccept: application/vnd.github+json"));
+    auto fetch = [] (const char* address, const char* accept, int& status) -> juce::String
+    {
+        status = 0;
+        auto stream = juce::URL (address).createInputStream (
+            juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+                .withConnectionTimeoutMs (8000)
+                .withNumRedirectsToFollow (5)
+                .withStatusCode (&status)
+                .withExtraHeaders (juce::String ("User-Agent: OpenMix-updater\r\nAccept: ") + accept));
+        return stream != nullptr && status < 400 ? stream->readEntireStreamAsString() : juce::String();
+    };
 
+    int statusCode = 0;
+    auto info = parseReleaseJson (fetch ("https://api.github.com/repos/itzcaesar/OpenMix/releases/latest",
+                                         "application/vnd.github+json", statusCode));
     if (threadShouldExit() || ! guard->load())
         return;
 
-    if (stream == nullptr || statusCode >= 400)
+    // The API said no (rate limit, outage) or sent nothing usable: read the public releases feed instead.
+    if (! info.isValid())
+    {
+        int feedStatus = 0;
+        const auto fromFeed = parseReleaseAtom (fetch ("https://github.com/itzcaesar/OpenMix/releases.atom",
+                                                       "application/atom+xml", feedStatus));
+        if (fromFeed.isValid())
+            info = fromFeed;
+        else if (feedStatus > 0)
+            statusCode = feedStatus;
+        if (threadShouldExit() || ! guard->load())
+            return;
+    }
+
+    if (! info.isValid() && (statusCode == 0 || statusCode >= 400))
     {
         if (manual)
         {
-            const auto err = statusCode > 0
+            const auto err = statusCode == 403 || statusCode == 429
+                ? juce::String ("GitHub is limiting update checks from this network right now. Try again in an hour, or get the release from the website.")
+                : statusCode > 0
                 ? "GitHub returned HTTP " + juce::String (statusCode) + "."
                 : juce::String ("Could not reach GitHub to check for updates.");
             juce::MessageManager::callAsync ([this, guard, err]
@@ -154,10 +226,6 @@ void UpdateChecker::run()
         }
         return;
     }
-
-    const auto info = parseReleaseJson (stream->readEntireStreamAsString());
-    if (threadShouldExit() || ! guard->load())
-        return;
 
     if (! info.isValid())
     {

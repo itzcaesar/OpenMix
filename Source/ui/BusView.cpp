@@ -203,6 +203,8 @@ void BusView::toggleSection (SectionBit s, bool allBusesFlag)
 
 int BusView::requiredBayTop() const
 {
+    if (isFolded())
+        return 0;
     constexpr int legendH = 15, divH = 9;
     const int keyH = Theme::isCompact() ? 18 : 19;
     const int visRows = juce::jlimit (1, kNumSlots, inserts.getVisibleRowCount());
@@ -230,7 +232,7 @@ int BusView::requiredBayTop() const
 
 void BusView::mouseMove (const juce::MouseEvent& e)
 {
-    const int s = e.eventComponent == this ? sectionAt (e.getPosition()) : 0;
+    const int s = e.eventComponent == this && ! isFolded() ? sectionAt (e.getPosition()) : 0;
     if (s != hoveredSection)
     {
         hoveredSection = s;
@@ -1092,6 +1094,8 @@ void BusView::paint (juce::Graphics& g)
 {
     const auto& t = Theme::p();
     Theme::drawFaceplate (g, getLocalBounds().toFloat());
+    if (isFolded())
+        return;
 
     const bool procActive = bus.fx.eqOn.load() || bus.fx.compOn.load() || padButton.getToggleState();
     const bool insActive  = bus.inserts.getNumPlugins() > 0;
@@ -1185,6 +1189,24 @@ void BusView::resized()
     const int minBayH = Theme::isCompact() ? 162 : 178;
     auto r = getLocalBounds().reduced (pad, pad);
     dividerYs.clear();
+
+    if (isFolded())
+    {
+        // Fold mode: the menu dots, the real fader and meter, the name plate and M key.
+        for (auto* c : getChildren())
+            c->setBounds ({});
+        outputLegend = limiterLegend = grHeadArea = grTrackArea = tpBadgeArea = limiterSectionArea = loudnessLegend
+            = loudnessValueArea = processLegend = insertsLegend = latencyArea = spectrumLegend = {};
+        auto f = getLocalBounds().reduced (3);
+        menuButton.setBounds (f.removeFromTop (16).removeFromRight (18));
+        f.removeFromTop (3);
+        muteButton.setBounds (f.removeFromBottom (keyH));
+        f.removeFromBottom (3);
+        tape.setBounds (f.removeFromBottom (24));
+        f.removeFromBottom (4);
+        faderSection.setBounds (f);
+        return;
+    }
 
     auto addDivider = [&]
     {

@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 
 class MixerEngine;
+class ChannelStrip;
 struct ProcessingParams;
 struct VoicePadParams;
 
@@ -47,6 +48,9 @@ namespace Session
 
     // Copy / paste a strip: name, colour, levels, voice pad, sends, processing and plugins
     // with their state. Not its source, mute or solo.
+    // A/B compare: swaps the strip's processing with its other setup (the first swap makes B a copy of A).
+    void swapProcessingAB (ChannelStrip&);
+
     std::unique_ptr<juce::XmlElement> copyStrip (MixerEngine&, int strip);
     void pasteStrip (const juce::XmlElement&, MixerEngine&, int strip);
 

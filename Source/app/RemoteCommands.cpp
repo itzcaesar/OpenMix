@@ -21,7 +21,8 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
     if (p[0] == "strip" && p.size() >= 3)
     {
         const int s = p[1].getIntValue() - 1;
-        if (! juce::isPositiveAndBelow (s, kNumStrips) || ! engine.getStrip (s).active.load())
+        if (! juce::isPositiveAndBelow (s, kNumStrips) || ! engine.getStrip (s).active.load()
+            || engine.getStrip (s).locked.load())   // locked on the desk: the phone and OSC can't move it either
             return false;
         auto& strip = engine.getStrip (s);
 
@@ -285,6 +286,7 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters)
         o->setProperty ("hideProcessing", (look & (1 << 8)) != 0);
         o->setProperty ("hideSends", (look & (1 << 10)) != 0);
         o->setProperty ("padEnabled", strip.padEnabled.load());
+        o->setProperty ("locked", strip.locked.load());
         strips.add (juce::var (o.get()));
     }
     root->setProperty ("strips", strips);

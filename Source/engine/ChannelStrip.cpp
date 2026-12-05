@@ -66,6 +66,9 @@ void ChannelStrip::resetToDefaults()
 
     name.clear();
     note.clear();
+    sectionLabel.clear();
+    processingOther.reset();
+    processingIsB = false;
     colour = 0;
     icon = 0;
     sourceDeviceName.clear();
@@ -91,6 +94,7 @@ void ChannelStrip::resetToDefaults()
     automix.store (false);
     linkGroup.store (0);
     padEnabled.store (true);
+    locked.store (false);
     for (int b = 0; b < kNumBuses; ++b)
     {
         busOn[b].store (b == 0);

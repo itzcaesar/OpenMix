@@ -366,6 +366,10 @@ public:
     // Message thread only
     juce::String name;                  // user-editable label
     juce::String note;                  // free text shown on the name plate's tooltip (message thread)
+    juce::String sectionLabel;          // non-empty: a desk section ("Mics", "Apps") starts at this strip (message thread)
+    // A/B compare (message thread): the processing setup not playing now, and which one is playing.
+    std::unique_ptr<juce::XmlElement> processingOther;
+    bool processingIsB = false;
     int colour = 0;                     // tape colour index (Theme::tapeColours)
     int icon = 0;                       // name plate icon (StripIcons), 0 = none
     juce::String sourceDeviceName;      // for SourceType::Device
@@ -404,6 +408,7 @@ public:
     static constexpr int numLinkGroups = 4;
     // Off: the voice pad is bypassed on this strip (and its button hidden).
     std::atomic<bool> padEnabled { true };
+    std::atomic<bool> locked { false };   // the desk and the phone can't change it (unlock from its menu); hotkeys and scenes still can
     // The group fader (DCA) offset for this strip, added to faderDb; the engine sets it each block.
     std::atomic<float> groupDb { 0.0f };
 

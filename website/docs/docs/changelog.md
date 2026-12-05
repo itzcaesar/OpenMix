@@ -5,6 +5,14 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.23 (2026-12-05)
+
+Folding is now one switch for the whole desk (the **Fold** key or
+Ctrl+Shift+F), and buses fold too. Strips can be locked, start a labelled
+desk section, and A/B compare their processing. A fader group can be spilled
+so only its strips show, each scene can have its own fade time, and the update
+check no longer fails with HTTP 403 when GitHub limits requests.
+
 ## 0.2.22 (2026-12-05)
 
 A folded strip keeps its real fader and meter, so it still mixes while
