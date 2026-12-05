@@ -4,6 +4,26 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.24] - 2026-12-05
+
+### Added
+
+- **Session History:** autosave also keeps a copy at most every 5 minutes while you change things, the
+  newest 20. **Setup > Session history** restores one (OpenMix restarts; your current settings are kept as
+  session-backup.xml).
+- **Mini Window:** **View > Mini window** opens a small always-on-top window with the meter and mute key of
+  each strip. Right-click it to pick the strips or turn always-on-top off. It remembers where it was.
+- **Big Meters:** **View > Big meters window** shows tall meters of the buses you pick, with the peak and
+  short-term loudness, for a second screen.
+- **Loudness History:** each bus's analyser window graphs its short-term loudness over the last hour, with
+  the -14 and -23 LUFS targets marked.
+
+### Fixed
+
+- **App Strips Show "Not Running" for a Quiet App:** after a restart, or when a browser closed its audio
+  process while idle, an app strip lost the app until it played again. It now attaches to the app's main
+  process and picks up its sound when it starts.
+
 ## [0.2.23] - 2026-12-05
 
 ### Added

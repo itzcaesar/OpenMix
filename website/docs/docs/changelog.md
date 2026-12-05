@@ -5,6 +5,14 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.24 (2026-12-05)
+
+App strips no longer show a quiet app (such as a browser after a restart) as
+not running. **Setup > Session history** restores the session from earlier,
+**View > Mini window** gives you mutes and meters in a small always-on-top
+window, **View > Big meters window** shows big bus meters with loudness, and
+each bus's analyser graphs the last hour of loudness.
+
 ## 0.2.23 (2026-12-05)
 
 Folding is now one switch for the whole desk (the **Fold** key or

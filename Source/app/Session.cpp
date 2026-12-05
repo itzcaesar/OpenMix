@@ -1173,7 +1173,11 @@ private:
                 {
                     file.getParentDirectory().createDirectory();
                     if (file.replaceWithText (text))
+                    {
                         lastWritten = text;
+                        if (file == Session::getFile())
+                            Session::writeHistorySnapshot (Session::getHistoryFolder(), text, juce::Time::getCurrentTime());
+                    }
                 }
             }
 
@@ -1196,6 +1200,50 @@ private:
     std::unique_ptr<juce::XmlElement> pendingXml;
 };
 } // namespace
+
+juce::File Session::getHistoryFolder()
+{
+    return getFile().getSiblingFile ("History");
+}
+
+juce::Time Session::historyTime (const juce::File& f)
+{
+    // session-YYYYMMDD-HHMMSS.xml, local time
+    const auto s = f.getFileNameWithoutExtension().fromFirstOccurrenceOf ("session-", false, false);
+    if (s.length() != 15)
+        return {};
+    return juce::Time (s.substring (0, 4).getIntValue(), s.substring (4, 6).getIntValue() - 1, s.substring (6, 8).getIntValue(),
+                       s.substring (9, 11).getIntValue(), s.substring (11, 13).getIntValue(), s.substring (13, 15).getIntValue(), 0, true);
+}
+
+juce::Array<juce::File> Session::getHistory (const juce::File& folder)
+{
+    auto files = folder.findChildFiles (juce::File::findFiles, false, "session-*.xml");
+    std::sort (files.begin(), files.end(), [] (const juce::File& a, const juce::File& b)
+               { return a.getFileName().compare (b.getFileName()) > 0; });   // the name sorts by time
+    return files;
+}
+
+bool Session::writeHistorySnapshot (const juce::File& folder, const juce::String& sessionText, juce::Time now)
+{
+    constexpr int keep = 20;
+    const auto history = getHistory (folder);
+    if (! history.isEmpty())
+    {
+        if ((now - historyTime (history[0])).inMinutes() < 5.0 && now >= historyTime (history[0]))
+            return false;   // at most one every 5 minutes
+        if (history[0].loadFileAsString() == sessionText)
+            return false;   // nothing changed since the last one
+    }
+    folder.createDirectory();
+    const auto file = folder.getChildFile ("session-" + now.formatted ("%Y%m%d-%H%M%S") + ".xml");
+    if (! file.replaceWithText (sessionText))
+        return false;
+    auto all = getHistory (folder);
+    for (int i = keep; i < all.size(); ++i)
+        all[i].deleteFile();
+    return true;
+}
 
 void Session::flush()
 {

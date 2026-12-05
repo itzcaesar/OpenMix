@@ -462,6 +462,7 @@ void BusView::drainAnalysis()
         }
         analysis->push (drainBuffer.getReadPointer (0), drainBuffer.getReadPointer (1), done);
     }
+    analysis->recordHistory (juce::Time::getMillisecondCounter());
 }
 
 void BusView::updateKeys()

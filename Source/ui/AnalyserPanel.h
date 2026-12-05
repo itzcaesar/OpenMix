@@ -1,6 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include <deque>
 #include "dsp/Loudness.h"
 #include "dsp/TruePeak.h"
 
@@ -14,6 +15,22 @@ struct BusAnalysis
     int historyPos = 0;
     double sampleRate = 0.0;
     std::atomic<int> activeAnalysers { 0 };
+
+    // Loudness history: short-term LUFS every 5 s for the last hour, oldest first
+    // (-100 while silent). Message thread.
+    static constexpr int historySeconds = 3600, historyStepMs = 5000;
+    std::deque<float> lufsHistory;
+    juce::uint32 lastHistoryMs = 0;
+    void recordHistory (juce::uint32 nowMs)
+    {
+        if (lastHistoryMs != 0 && nowMs - lastHistoryMs < (juce::uint32) historyStepMs)
+            return;
+        lastHistoryMs = nowMs;
+        const double st = loudness.shortTerm();
+        lufsHistory.push_back (std::isfinite (st) ? (float) juce::jmax (-100.0, st) : -100.0f);
+        while ((int) lufsHistory.size() > historySeconds * 1000 / historyStepMs)
+            lufsHistory.pop_front();
+    }
 
     void push (const float* left, const float* right, int numSamples)
     {
@@ -84,5 +101,5 @@ private:
     std::array<float, fftSize * 2> fftData {};
     std::array<float, fftSize / 2> levels {};   // dB, with decay
     juce::TextButton resetButton { "Reset integrated" };
-    juce::Rectangle<int> titleArea, plotArea, numbersArea;
+    juce::Rectangle<int> titleArea, plotArea, numbersArea, historyArea;
 };

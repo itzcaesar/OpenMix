@@ -5,6 +5,9 @@
 
 #include <JuceHeader.h>
 #include "engine/MixerEngine.h"
+#include "engine/AppCapture.h"
+#include "ui/FloatingMeters.h"
+#include "ui/AnalyserPanel.h"
 #include "engine/BuiltInPlugins.h"
 #include "app/AppSettings.h"
 #include "app/Session.h"
@@ -670,6 +673,65 @@ int main (int argc, char** argv)
         const float on = out.getMagnitude (0, 0, 256);
         CHECK (on < off * 0.8f, "the same pad switched on should cut 1 kHz (%.4f vs %.4f)", on, off);
         strip.release();
+    });
+
+    run ("App capture finds a running app that has no audio session yet", []
+    {
+        juce::ChildProcess quiet;   // ping never opens audio, like a browser that closed its audio process when idle
+        CHECK (quiet.start ("ping.exe -n 8 127.0.0.1", 0), "could not start ping.exe");
+        uint32_t pid = 0;
+        for (int i = 0; i < 20 && pid == 0; ++i)
+        {
+            pid = findAudioAppByExe (L"PING.EXE");
+            if (pid == 0)
+                juce::Thread::sleep (50);
+        }
+        CHECK (pid != 0 && isProcessAlive (pid), "a quiet running app should still be found");
+        quiet.kill();
+        CHECK (findAudioAppByExe (L"NoSuchOpenMixApp.exe") == 0, "an app that isn't running should not be found");
+    });
+
+    run ("Session history, loudness history and the floating meters", []
+    {
+        // History: at most one copy every 5 minutes, unchanged sessions skipped, newest 20 kept.
+        const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("OpenMixHistoryTest");
+        folder.deleteRecursively();
+        const juce::Time t0 (2026, 11, 5, 10, 0, 0, 0, true);
+        CHECK (Session::writeHistorySnapshot (folder, "<OpenMixSession a=\"1\"/>", t0), "the first copy should be written");
+        CHECK (! Session::writeHistorySnapshot (folder, "<OpenMixSession a=\"2\"/>", t0 + juce::RelativeTime::minutes (2)), "too soon for another copy");
+        CHECK (! Session::writeHistorySnapshot (folder, "<OpenMixSession a=\"1\"/>", t0 + juce::RelativeTime::minutes (6)), "an unchanged session is skipped");
+        for (int i = 0; i < 25; ++i)
+            Session::writeHistorySnapshot (folder, "<OpenMixSession a=\"" + juce::String (i + 10) + "\"/>", t0 + juce::RelativeTime::minutes (10 + 6 * i));
+        const auto hist = Session::getHistory (folder);
+        CHECK (hist.size() == 20, "history should keep 20 copies (has %d)", hist.size());
+        CHECK (Session::historyTime (hist[0]) == t0 + juce::RelativeTime::minutes (10 + 6 * 24)
+               && hist[0].loadFileAsString().contains ("a=\"34\""), "newest copy should come first");
+        folder.deleteRecursively();
+
+        // Loudness history: one value every 5 s, an hour at most, silence as -100.
+        BusAnalysis a;
+        a.recordHistory (1000);
+        a.recordHistory (3000);   // too soon
+        a.recordHistory (6000);
+        CHECK (a.lufsHistory.size() == 2 && a.lufsHistory.back() == -100.0f, "loudness history steps wrong");
+        for (juce::uint32 ms = 11000; ms < 11000 + 5000u * 800u; ms += 5000)
+            a.recordHistory (ms);
+        CHECK ((int) a.lufsHistory.size() == 720, "loudness history should hold one hour (%d)", (int) a.lufsHistory.size());
+
+        // Floating meters: every active strip / bus by default, in desk order, and it paints.
+        auto enginePtr = std::make_unique<MixerEngine>();
+        auto& engine = *enginePtr;
+        for (int s = 0; s < kNumUserStrips; ++s)
+            engine.getStrip (s).active.store (s < 3);
+        engine.moveStrip (2, 0);
+        FloatingMetersView mini (FloatingMetersView::Kind::Mini, engine);
+        const auto ch = mini.channels();
+        CHECK (std::find (ch.begin(), ch.end(), 2) < std::find (ch.begin(), ch.end(), 0), "mini window should follow desk order");
+        juce::Image img (juce::Image::ARGB, mini.getWidth(), mini.getHeight(), true);
+        juce::Graphics g (img);
+        mini.paintEntireComponent (g, false);
+        FloatingMetersView meters (FloatingMetersView::Kind::BigMeters, engine);
+        CHECK (! meters.channels().empty() && meters.preferredSize().y > mini.preferredSize().y, "big meters should show the buses");
     });
 
     run ("Strip lock, desk sections, per-scene fade and A/B processing", []

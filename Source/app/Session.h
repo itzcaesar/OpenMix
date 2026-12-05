@@ -25,6 +25,13 @@ namespace Session
     void save (MixerEngine&, bool reusePluginState = false);
     void flush();   // waits for any pending background disk write to complete (call on shutdown)
 
+    // Session history: autosave also keeps a copy at most every 5 minutes, the newest 20, in
+    // %APPDATA%\OpenMix\History (Setup > Session history restores one). Newest first.
+    juce::File getHistoryFolder();
+    bool writeHistorySnapshot (const juce::File& folder, const juce::String& sessionText, juce::Time now);
+    juce::Array<juce::File> getHistory (const juce::File& folder);
+    juce::Time historyTime (const juce::File&);
+
     // Applies everything except the audio device (which MixerEngine::start handles).
     // loadPlugins = false skips plugin slots (safe mode after a crash while loading them).
     void apply (const juce::XmlElement&, MixerEngine&, bool loadPlugins = true);

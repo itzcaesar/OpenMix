@@ -11,6 +11,7 @@
 #include "app/UpdateChecker.h"
 #include "app/GlobalHotkeys.h"
 #include "ui/SettingsPanel.h"
+#include "ui/FloatingMeters.h"
 
 // The console: input strips on the left, the master section (buses) on the right.
 // The bus row is split into two visual groups -- HARDWARE (slots 0-2) and VIRTUAL
@@ -193,6 +194,7 @@ private:
     void restartAudioEngine (bool fromUser);
     void restartApp();
     void loadSettings();
+    void loadSessionFile (const juce::File&, const juce::String& what);   // asks, then restarts to load it
     void saveSettings();
     void exportRigBundle();
     void importRigBundle();
@@ -249,6 +251,8 @@ private:
     juce::Component::SafePointer<juce::DialogWindow> updateWindow;
     juce::Component::SafePointer<juce::Component> settingsPanelRef;
     juce::Component::SafePointer<juce::Component> routingPanelRef, faderGroupsPanelRef;
+    std::unique_ptr<FloatingMetersWindow> miniWindow, metersWindow;   // View > Mini window / Big meters
+    void setFloatingShown (FloatingMetersView::Kind, bool show);
     juce::String note;
     juce::uint32 noteUntilMs = 0;
     int lastExternalChanges = 0;
