@@ -63,16 +63,17 @@ public:
     // The look a strip can copy to others: everything in the mask.
     static constexpr int lookBits = maskBits;
     // This strip's column width, given the desk's normal strip width.
-    int columnWidth (int normalWidth) const
+    int columnWidth (int normalWidth, int foldedW = foldedWidth()) const
     {
-        if (isFolded())                     return foldedWidth();
+        if (isFolded())                     return foldedW;
         if (isHidden (WidthNarrow))         return minWidth();
         if (isHidden (WidthWide))           return juce::jmin (maxWidth() * 3 / 2, normalWidth * 3 / 2);
         return normalWidth;
     }
     static bool isFolded() noexcept { return Theme::isDeskFolded(); }
     bool isHidden (SectionBit s) const noexcept { return (collapsedMask & (int) s) != 0; }
-    static int foldedWidth() { return 66; }   // room for the real fader with its dB box, and the meter
+    static int foldedWidth() { return 92; }   // room for GAIN/HPF/LPF, SENDS, fader + meter
+    static int foldedWidth (MixerEngine&);
 
     int getCollapsedMask() const noexcept { return collapsedMask; }
     bool isSectionCollapsed (SectionBit s) const noexcept { return (collapsedMask & (int) s) != 0; }

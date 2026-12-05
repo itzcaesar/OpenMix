@@ -4,6 +4,25 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.31] - 2026-12-06
+
+### Added
+
+- **Folded Strip Trim & Sends:** folded strips now include **GAIN**, **HPF**, and **LPF** knobs
+  with live values, plus **Sends** toggles and level knobs for every active bus.
+
+### Changed
+
+- **Uniform Folded Width:** folded strips (and folded buses) now size uniformly to fit the longest
+  active name instead of clipping or shrinking labels.
+
+### Fixed
+
+- **Maximised Border Gap:** maximising the window to the work area now clears JUCE's window border
+  so the app fills the screen edge-to-edge without a 1 px gap.
+- **Layout Colour Consistency:** desk-layout colour loading now validates strip and bus colours the
+  same way session loading does.
+
 ## [0.2.30] - 2026-12-06
 
 ### Changed

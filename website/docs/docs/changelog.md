@@ -5,6 +5,12 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.31 (2026-12-06)
+
+Folded strips now include GAIN, HPF, LPF, and Sends controls and size uniformly
+to the longest active strip name; maximised windows fill edge-to-edge without
+a border gap.
+
 ## 0.2.30 (2026-12-06)
 
 Strip and bus name plates now use white text on every colour except Tape and

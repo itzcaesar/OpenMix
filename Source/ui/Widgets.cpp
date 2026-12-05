@@ -866,6 +866,12 @@ void TapeLabel::setText (const juce::String& text)
     setTitle (text);
 }
 
+int TapeLabel::requiredWidth (const juce::String& text, int icon)
+{
+    const int textW = juce::GlyphArrangement::getStringWidthInt (Theme::ui (12.5f, true), text);
+    return textW + (icon > 0 ? 44 : 10) + 14;
+}
+
 void TapeLabel::resized()
 {
     // With an icon, the name moves right of it (and keeps the same margin on the right, so it stays centred).

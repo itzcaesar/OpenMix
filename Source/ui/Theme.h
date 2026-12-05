@@ -150,6 +150,16 @@ namespace Theme
         return (int) argb;
     }
 
+    inline int sanitizeStripColour (int raw, int fallback = 0) noexcept
+    {
+        return (isCustomTapeColour (raw) || juce::isPositiveAndBelow (raw, numTapeColours)) ? raw : fallback;
+    }
+
+    inline int sanitizeBusColour (int raw, int fallback = -1) noexcept
+    {
+        return raw == -1 ? -1 : sanitizeStripColour (raw, fallback);
+    }
+
     inline juce::Colour tapeColour (int index)
     {
         if (isCustomTapeColour (index))

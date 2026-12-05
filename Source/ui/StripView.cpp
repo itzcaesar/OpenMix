@@ -265,6 +265,8 @@ StripView::StripView (MixerEngine& e, int i)
                                                             : "Input " + juce::String (engine.getStripNumber (index));
         strip.name = text == defName ? juce::String() : text;
         refreshFromStrip();
+        if (isFolded() && onLayoutChanged)
+            onLayoutChanged();
         Session::save (engine);
     };
     tape.onContextMenu = [this] { showStripMenu(); };
@@ -425,10 +427,31 @@ void StripView::toggleSection (SectionBit s, bool allStripsFlag)
     before.slide();
 }
 
+int StripView::foldedWidth (MixerEngine& eng)
+{
+    int w = foldedWidth();
+    for (int s = 0; s < kNumStrips; ++s)
+    {
+        const auto& st = eng.getStrip (s);
+        if (st.active.load())
+            w = juce::jmax (w, TapeLabel::requiredWidth (eng.getStripName (s), st.icon));
+    }
+    return juce::jmin (w, maxWidth());
+}
+
 int StripView::requiredBayTop() const
 {
     if (isFolded())
-        return 0;
+    {
+        constexpr int pad = 4, legendH = 15, divH = 9;
+        const int sendH = Theme::isCompact() ? 19 : 20;
+        const int knobD = Theme::isCompact() ? 22 : 24;
+        const int nSends = engine.getNumActiveBuses();
+        int topH = pad + 16 + 3 + (11 + knobD + 9) + divH;
+        if (! isHidden (HideSends) && nSends > 0)
+            topH += legendH + 2 + nSends * sendH + divH;
+        return topH;
+    }
     constexpr int legendH = 15, gap = 3, divH = 9;
     const int keyH = Theme::isCompact() ? 18 : 19;
     const int sendH = Theme::isCompact() ? 19 : 20;
@@ -1729,8 +1752,36 @@ void StripView::paint (juce::Graphics& g)
     Theme::drawFaceplate (g, getLocalBounds().toFloat());
     if (clipShown)
         drawClipLamp (g, clipArea);
+
+    auto drawTrimText = [&]
+    {
+        auto knobText = [&] (juce::Rectangle<int> area, const char* name, const juce::String& value, bool off)
+        {
+            if (area.isEmpty())
+                return;
+            g.setFont (Theme::ui (9.5f, true));
+            g.setColour (t.textFaint);
+            g.drawText (name, area.removeFromTop (11), juce::Justification::centred);
+            area.removeFromTop (gainKnob.getHeight());
+            g.setFont (Theme::mono (9.5f));
+            g.setColour (off ? t.textFaint : t.textDim);
+            g.drawText (value, area, juce::Justification::centred);
+        };
+        knobText (gainLabel, "GAIN", dbText (strip.gainDb.load()), false);
+        knobText (hpfLabel, "HPF", strip.fx.hpfOn.load() ? hzText (strip.fx.hpfHz.load()) : juce::String ("off"), ! strip.fx.hpfOn.load());
+        knobText (lpfLabel, "LPF", strip.fx.lpfOn.load() ? hzText (strip.fx.lpfHz.load()) : juce::String ("off"), ! strip.fx.lpfOn.load());
+    };
+
     if (isFolded())
+    {
+        if (! sendsLegend.isEmpty())
+            Theme::drawLegend (g, "Sends", sendsLegend);
+        g.setColour (t.line);
+        for (const int y : dividerYs)
+            g.fillRect (1, y, juce::jmax (0, getWidth() - 2), 1);
+        drawTrimText();
         return;
+    }
 
     const bool trimActive = std::abs (strip.gainDb.load()) > 0.05f || strip.fx.hpfOn.load()
                          || strip.fx.lpfOn.load() || strip.invertPolarity.load() || strip.mono.load();
@@ -1770,23 +1821,7 @@ void StripView::paint (juce::Graphics& g)
 
     // Knob captions above, values below.
     if (! isSectionCollapsed (SecTrim))
-    {
-        auto knobText = [&] (juce::Rectangle<int> area, const char* name, const juce::String& value, bool off)
-        {
-            if (area.isEmpty())
-                return;
-            g.setFont (Theme::ui (9.5f, true));
-            g.setColour (t.textFaint);
-            g.drawText (name, area.removeFromTop (11), juce::Justification::centred);
-            area.removeFromTop (gainKnob.getHeight());
-            g.setFont (Theme::mono (9.5f));
-            g.setColour (off ? t.textFaint : t.textDim);
-            g.drawText (value, area, juce::Justification::centred);
-        };
-        knobText (gainLabel, "GAIN", dbText (strip.gainDb.load()), false);
-        knobText (hpfLabel, "HPF", strip.fx.hpfOn.load() ? hzText (strip.fx.hpfHz.load()) : juce::String ("off"), ! strip.fx.hpfOn.load());
-        knobText (lpfLabel, "LPF", strip.fx.lpfOn.load() ? hzText (strip.fx.lpfHz.load()) : juce::String ("off"), ! strip.fx.lpfOn.load());
-    }
+        drawTrimText();
 
     g.setFont (Theme::ui (9.5f, true));
     g.setColour (t.textFaint);
@@ -1806,17 +1841,63 @@ void StripView::resized()
 
     if (isFolded())
     {
-        // Fold mode: the menu dots and CLIP lamp, the real fader and meter, the name plate and M key.
-        // Every other control gets zero size (unfolding lays them out again).
+        // Fold mode: CLIP + menu, GAIN/HPF/LPF knobs, SENDS, fader + meter, name plate and M key.
         for (auto* c : getChildren())
+        {
             c->setBounds ({});
+            if (c != &menuButton && c != &tape && c != &muteButton && c != &faderSection)
+                c->setVisible (false);
+        }
         inputLegend = processLegend = insertsLegend = sendsLegend = gainLabel = hpfLabel = lpfLabel = latencyArea = abArea = {};
-        auto f = getLocalBounds().reduced (3);
+        auto f = getLocalBounds().reduced (4, 4);
         auto top = f.removeFromTop (16);
         menuButton.setBounds (top.removeFromRight (18));
         clipArea = isHidden (HideClip) ? juce::Rectangle<int>() : top.reduced (0, 2);
         f.removeFromTop (3);
-        muteButton.setBounds (f.removeFromBottom (Theme::isCompact() ? 18 : 19));
+
+        const int fKnobD = Theme::isCompact() ? 22 : 24;
+        gainKnob.setVisible (true);
+        hpfKnob.setVisible (true);
+        lpfKnob.setVisible (true);
+        {
+            auto row = f.removeFromTop (11 + fKnobD + 9);
+            const int w = row.getWidth() / 3;
+            juce::Rectangle<int>* labels[] { &gainLabel, &hpfLabel, &lpfLabel };
+            DbSlider* knobs[] { &gainKnob, &hpfKnob, &lpfKnob };
+            for (int k = 0; k < 3; ++k)
+            {
+                auto cell = k == 2 ? row : row.removeFromLeft (w);
+                *labels[k] = cell;
+                knobs[k]->setBounds (cell.withTrimmedTop (11).withHeight (fKnobD).withSizeKeepingCentre (fKnobD, fKnobD));
+            }
+        }
+
+        f.removeFromTop (4);
+        dividerYs.push_back (f.getY());
+        f.removeFromTop (5);
+
+        const int nSends = engine.getNumActiveBuses();
+        if (! isHidden (HideSends) && nSends > 0)
+        {
+            sendsLegend = f.removeFromTop (legendH);
+            f.removeFromTop (2);
+            for (int b : engine.getBusDisplayOrder())
+            {
+                if (! engine.getBus (b).active.load())
+                    continue;
+                sendButtons[(size_t) b].setVisible (true);
+                sendKnobs[(size_t) b].setVisible (true);
+                auto row = f.removeFromTop (sendH);
+                sendKnobs[(size_t) b].setBounds (row.removeFromRight (sendH));
+                row.removeFromRight (3);
+                sendButtons[(size_t) b].setBounds (row.reduced (0, 1));
+            }
+            f.removeFromTop (4);
+            dividerYs.push_back (f.getY());
+            f.removeFromTop (5);
+        }
+
+        muteButton.setBounds (f.removeFromBottom (keyH));
         f.removeFromBottom (3);
         tape.setBounds (f.removeFromBottom (24));
         f.removeFromBottom (4);
@@ -1839,6 +1920,7 @@ void StripView::resized()
         inputLegend = row;
     }
     r.removeFromTop (2);
+    sourceButton.setVisible (true);
     sourceButton.setBounds (r.removeFromTop (22));
 
     const bool showTrim = ! isSectionCollapsed (SecTrim);
