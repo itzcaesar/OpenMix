@@ -12,7 +12,7 @@ Download the latest release straight from the
 [GitHub Releases page](https://github.com/itzcaesar/OpenMix/releases/latest)
 (or browse all versions on [Releases](https://github.com/itzcaesar/OpenMix/releases)):
 
-- `OpenMix-0.2.31-setup.exe`: the Windows 64-bit installer (Windows 10 2004 or later, with optional `OpenMixASIO.dll` DAW registration).
+- `OpenMix-0.2.32-setup.exe`: the Windows 64-bit installer (Windows 10 2004 or later, with optional `OpenMixASIO.dll` DAW registration).
 - `OpenMix-windows-x64.zip`: the portable app (`OpenMix.exe`, `df.dll`, `OpenMixASIO.dll`, `README.md`, and licences).
 
 Builds are not code-signed yet, so Windows SmartScreen may say "Windows
@@ -164,7 +164,7 @@ these settings across your **Playback** and **Recording** devices:
   (`.openmix`)** export/import (packs `session.xml`, global hotkeys, strip
   presets, scenes and soundboard pad audio into one archive for moving between
   PCs). In the tray, double-click opens the mixer; right-click quits.
-- **Console & UI:** dark/light theme, compact desk, always on top, lock
+- **Console & UI:** dark/light theme, always on top, lock
   controls, embedded **Inter / JetBrains Mono** vs **System** font family,
   Direct2D **Smooth AA** vs **Grid-fitted** text rendering, and meter peak-hold
   ballistics (*Off*, *Standard 1.5 s*, *Long 4 s*, *Infinite*).

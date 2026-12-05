@@ -1,13 +1,144 @@
 #include "creator/Recorder.h"
 #include "app/AppSettings.h"
 
+#ifndef NOMINMAX
+ #define NOMINMAX
+#endif
+#include <windows.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <wrl/client.h>
+
 namespace
 {
+    bool ensureMediaFoundation()
+    {
+        struct Com
+        {
+            Com() : ok (SUCCEEDED (CoInitializeEx (nullptr, COINIT_MULTITHREADED))) {}
+            ~Com() { if (ok) CoUninitialize(); }
+            bool ok;
+        };
+        thread_local Com com;
+        static const bool mf = SUCCEEDED (MFStartup (MF_VERSION, MFSTARTUP_LITE));
+        return mf;
+    }
+
+    class MediaFoundationMp3Writer final : public juce::AudioFormatWriter
+    {
+    public:
+        MediaFoundationMp3Writer (const juce::File& file, double sr, unsigned int chans,
+                                  Microsoft::WRL::ComPtr<IMFSinkWriter> sw, DWORD streamIdx)
+            : AudioFormatWriter (nullptr, "MP3", sr, chans, 16),
+              targetFile (file), sinkWriter (std::move (sw)), streamIndex (streamIdx)
+        {
+            usesFloatingPointData = false;
+        }
+
+        ~MediaFoundationMp3Writer() override
+        {
+            ensureMediaFoundation();
+            if (sinkWriter != nullptr)
+                sinkWriter->Finalize();
+            sinkWriter.Reset();
+        }
+
+        bool write (const int** samplesToWrite, int numSamples) override
+        {
+            if (sinkWriter == nullptr || numSamples <= 0)
+                return numSamples == 0;
+            ensureMediaFoundation();
+
+            const DWORD byteCount = (DWORD) numSamples * 4u;
+            Microsoft::WRL::ComPtr<IMFMediaBuffer> buf;
+            if (FAILED (MFCreateMemoryBuffer (byteCount, &buf)))
+                return false;
+
+            BYTE* dstBytes = nullptr;
+            if (FAILED (buf->Lock (&dstBytes, nullptr, nullptr)))
+                return false;
+
+            auto* dst = reinterpret_cast<int16_t*> (dstBytes);
+            const int* l = samplesToWrite[0];
+            const int* r = getNumChannels() > 1 && samplesToWrite[1] != nullptr ? samplesToWrite[1] : l;
+            for (int i = 0; i < numSamples; ++i)
+            {
+                dst[i * 2]     = (int16_t) (l[i] >> 16);
+                dst[i * 2 + 1] = (int16_t) (r[i] >> 16);
+            }
+            buf->Unlock();
+            buf->SetCurrentLength (byteCount);
+
+            Microsoft::WRL::ComPtr<IMFSample> sample;
+            if (FAILED (MFCreateSample (&sample)))
+                return false;
+            sample->AddBuffer (buf.Get());
+            const LONGLONG pts = (LONGLONG) ((framesWritten * 10000000LL) / (int64_t) sampleRate);
+            const LONGLONG dur = (LONGLONG) (((int64_t) numSamples * 10000000LL) / (int64_t) sampleRate);
+            sample->SetSampleTime (pts);
+            sample->SetSampleDuration (dur);
+            framesWritten += numSamples;
+            return SUCCEEDED (sinkWriter->WriteSample (streamIndex, sample.Get()));
+        }
+
+    private:
+        juce::File targetFile;
+        Microsoft::WRL::ComPtr<IMFSinkWriter> sinkWriter;
+        DWORD streamIndex = 0;
+        int64_t framesWritten = 0;
+    };
+
+    std::unique_ptr<juce::AudioFormatWriter> openMp3Writer (const juce::File& file, double sampleRate)
+    {
+        if (! ensureMediaFoundation())
+            return {};
+
+        file.deleteFile();
+        const UINT32 sr = (UINT32) juce::jlimit (32000, 48000, juce::roundToInt (sampleRate));
+        Microsoft::WRL::ComPtr<IMFSinkWriter> sw;
+        if (FAILED (MFCreateSinkWriterFromURL (file.getFullPathName().toWideCharPointer(), nullptr, nullptr, &sw)))
+            return {};
+
+        Microsoft::WRL::ComPtr<IMFMediaType> outType;
+        if (FAILED (MFCreateMediaType (&outType))
+            || FAILED (outType->SetGUID (MF_MT_MAJOR_TYPE, MFMediaType_Audio))
+            || FAILED (outType->SetGUID (MF_MT_SUBTYPE, MFAudioFormat_MP3))
+            || FAILED (outType->SetUINT32 (MF_MT_AUDIO_NUM_CHANNELS, 2))
+            || FAILED (outType->SetUINT32 (MF_MT_AUDIO_SAMPLES_PER_SECOND, sr))
+            || FAILED (outType->SetUINT32 (MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 320000u / 8u)))
+            return {};
+
+        DWORD streamIdx = 0;
+        if (FAILED (sw->AddStream (outType.Get(), &streamIdx)))
+            return {};
+
+        Microsoft::WRL::ComPtr<IMFMediaType> inType;
+        if (FAILED (MFCreateMediaType (&inType))
+            || FAILED (inType->SetGUID (MF_MT_MAJOR_TYPE, MFMediaType_Audio))
+            || FAILED (inType->SetGUID (MF_MT_SUBTYPE, MFAudioFormat_PCM))
+            || FAILED (inType->SetUINT32 (MF_MT_AUDIO_NUM_CHANNELS, 2))
+            || FAILED (inType->SetUINT32 (MF_MT_AUDIO_SAMPLES_PER_SECOND, sr))
+            || FAILED (inType->SetUINT32 (MF_MT_AUDIO_BITS_PER_SAMPLE, 16))
+            || FAILED (inType->SetUINT32 (MF_MT_AUDIO_BLOCK_ALIGNMENT, 4))
+            || FAILED (inType->SetUINT32 (MF_MT_AUDIO_AVG_BYTES_PER_SECOND, sr * 4u)))
+            return {};
+
+        if (FAILED (sw->SetInputMediaType (streamIdx, inType.Get(), nullptr))
+            || FAILED (sw->BeginWriting()))
+            return {};
+
+        return std::make_unique<MediaFoundationMp3Writer> (file, (double) sr, 2u, std::move (sw), streamIdx);
+    }
+
     std::unique_ptr<juce::AudioFormatWriter> openAudioFile (const juce::File& file,
                                                             double sampleRate,
                                                             Recorder::Format fmt,
                                                             int requestedBits)
     {
+        if (fmt == Recorder::Format::Mp3)
+            return openMp3Writer (file, sampleRate);
+
         file.deleteFile();
         std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (file);
         if (static_cast<juce::FileOutputStream*> (stream.get())->failedToOpen())
@@ -37,7 +168,9 @@ namespace
 
     const char* extForFormat (Recorder::Format fmt) noexcept
     {
-        return fmt == Recorder::Format::Flac ? ".flac" : ".wav";
+        if (fmt == Recorder::Format::Flac) return ".flac";
+        if (fmt == Recorder::Format::Mp3)  return ".mp3";
+        return ".wav";
     }
 }
 
@@ -87,6 +220,7 @@ bool Recorder::openPartWriters (int partNumber, juce::String& error)
         s.cleanStemName = cleanName;
         s.isBus = t.isBus;
         s.index = t.index;
+        s.isMix = t.isMix;
         s.framesInPart.store (0, std::memory_order_relaxed);
         s.writer = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (
             writer.release(), diskThread, juce::jmax (4096, (int) (startedAtRate * 3.0)));
@@ -134,7 +268,8 @@ bool Recorder::start (const std::vector<Target>& targets, double sampleRate, juc
     activeTargets = targets;
     lastFolder = folder;
     startedAtRate = sampleRate > 0.0 ? sampleRate : 48000.0;
-    activeFormat = AppSettings::get().recordFormat() == 1 ? Format::Flac : Format::Wav;
+    const int fmtSetting = AppSettings::get().recordFormat();
+    activeFormat = fmtSetting == 1 ? Format::Flac : fmtSetting == 2 ? Format::Mp3 : Format::Wav;
     activeBits = AppSettings::get().recordBitDepth();
     warnedLowDisk = false;
 
@@ -218,7 +353,7 @@ double Recorder::getElapsedSeconds() const
     return recording.load() ? (juce::Time::getMillisecondCounter() - startedAtMs) / 1000.0 : 0.0;
 }
 
-void Recorder::write (bool isBus, int index, const float* left, const float* right, int numSamples) noexcept
+void Recorder::write (bool isBus, int index, bool isMix, const float* left, const float* right, int numSamples) noexcept
 {
     if (! recording.load (std::memory_order_relaxed) || numSamples <= 0)
         return;
@@ -228,7 +363,7 @@ void Recorder::write (bool isBus, int index, const float* left, const float* rig
         return;
 
     for (auto& s : slots)
-        if (s.isBus == isBus && s.index == index && s.writer != nullptr)
+        if (s.isMix == isMix && (isMix || (s.isBus == isBus && s.index == index)) && s.writer != nullptr)
         {
             const float* chans[2] { left, right };
             s.writer->write (chans, numSamples);
@@ -236,8 +371,9 @@ void Recorder::write (bool isBus, int index, const float* left, const float* rig
         }
 }
 
-void Recorder::writeBus (int bus, const float* l, const float* r, int n) noexcept     { write (true, bus, l, r, n); }
-void Recorder::writeStrip (int strip, const float* l, const float* r, int n) noexcept { write (false, strip, l, r, n); }
+void Recorder::writeBus (int bus, const float* l, const float* r, int n) noexcept     { write (true, bus, false, l, r, n); }
+void Recorder::writeStrip (int strip, const float* l, const float* r, int n) noexcept { write (false, strip, false, l, r, n); }
+void Recorder::writeMix (const float* l, const float* r, int n) noexcept              { write (false, -1, true, l, r, n); }
 
 //==============================================================================
 // ReplayBuffer (wait-free audio push)

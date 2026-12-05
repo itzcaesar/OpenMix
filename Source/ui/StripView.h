@@ -90,12 +90,9 @@ public:
     // Around a paste: the strips about to change (after = false), then the same strips again.
     static inline std::function<void (const juce::Array<int>& strips, bool after)> onPasteStep;   // the strip was removed, or buses changed
 
-    // Unused compatibility hook (each strip sizes its own upper rack and fader bay top-to-bottom).
-    void setBayTop (int) {}
-
-    // Column width limits; compact mode narrows them (Theme::isCompact()).
-    static int minWidth() { return Theme::isCompact() ? 78 : 84; }
-    static int maxWidth() { return Theme::isCompact() ? 180 : 200; }
+    // Column width limits.
+    static int minWidth() { return 84; }
+    static int maxWidth() { return 200; }
 
 private:
     // Source + strip menu
@@ -103,7 +100,6 @@ private:
     void updateSourceButton();
     void showStripMenu();
     void editNote();
-    void editSectionLabel();
     void showSectionMenu (SectionBit);
     void setPlateCursor();
     int dragGrabX = 0;   // where in the strip the drag started, so it follows the mouse from that point

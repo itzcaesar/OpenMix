@@ -444,18 +444,18 @@ int StripView::requiredBayTop() const
     if (isFolded())
     {
         constexpr int pad = 4, legendH = 15, divH = 9;
-        const int sendH = Theme::isCompact() ? 19 : 20;
-        const int knobD = Theme::isCompact() ? 22 : 24;
+        const int sendH = 20;
+        const int knobD = 24;
         const int nSends = engine.getNumActiveBuses();
-        int topH = pad + 16 + 3 + (11 + knobD + 9) + divH;
+        int topH = pad + 16 + 2 + 22 + 3 + (11 + knobD + 9) + divH;
         if (! isHidden (HideSends) && nSends > 0)
             topH += legendH + 2 + nSends * sendH + divH;
         return topH;
     }
     constexpr int legendH = 15, gap = 3, divH = 9;
-    const int keyH = Theme::isCompact() ? 18 : 19;
-    const int sendH = Theme::isCompact() ? 19 : 20;
-    const int knobD = Theme::isCompact() ? 24 : 26;
+    const int keyH = 19;
+    const int sendH = 20;
+    const int knobD = 26;
     const int nSends = engine.getNumActiveBuses();
     const int visRows = juce::jlimit (1, kNumSlots, inserts.getVisibleRowCount());
 
@@ -662,7 +662,7 @@ void StripView::mouseDrag (const juce::MouseEvent& e)
     lastPaintAt = at;
 }
 
-void StripView::mouseUp (const juce::MouseEvent& e)
+void StripView::mouseUp (const juce::MouseEvent&)
 {
     if (reordering)
     {
@@ -1283,22 +1283,6 @@ void StripView::showStripMenu()
         });
     }
     menu.addItem (strip.note.isEmpty() ? "Add a note..." : "Edit note...", [this] { editNote(); });
-    if (index < kNumUserStrips)
-    {
-        if (strip.sectionLabel.isEmpty())
-            menu.addItem ("Start a desk section here...", [this] { editSectionLabel(); });
-        else
-        {
-            menu.addItem ("Rename desk section \"" + strip.sectionLabel + "\"...", [this] { editSectionLabel(); });
-            menu.addItem ("Remove desk section", [this]
-            {
-                strip.sectionLabel.clear();
-                if (onLayoutChanged)
-                    onLayoutChanged();
-                Session::save (engine);
-            });
-        }
-    }
     menu.addItem ("Lock this strip", true, strip.locked.load(), [this]
     {
         strip.locked.store (! strip.locked.load());
@@ -1832,10 +1816,10 @@ void StripView::resized()
 {
     const juce::ScopedValueSetter<bool> layoutGuard (inLayout, true);
     constexpr int sidePad = 5, legendH = 15, gap = 3, divH = 9;
-    const int keyH = Theme::isCompact() ? 18 : 19;
-    const int sendH = Theme::isCompact() ? 19 : 20;
-    const int knobD = Theme::isCompact() ? 24 : 26;
-    const int minBayH = Theme::isCompact() ? 162 : 178;
+    const int keyH = 19;
+    const int sendH = 20;
+    const int knobD = 26;
+    const int minBayH = 178;
     auto r = getLocalBounds().reduced (sidePad, sidePad);
     dividerYs.clear();
 
@@ -1853,9 +1837,12 @@ void StripView::resized()
         auto top = f.removeFromTop (16);
         menuButton.setBounds (top.removeFromRight (18));
         clipArea = isHidden (HideClip) ? juce::Rectangle<int>() : top.reduced (0, 2);
+        f.removeFromTop (2);
+        sourceButton.setVisible (true);
+        sourceButton.setBounds (f.removeFromTop (22));
         f.removeFromTop (3);
 
-        const int fKnobD = Theme::isCompact() ? 22 : 24;
+        const int fKnobD = 24;
         gainKnob.setVisible (true);
         hpfKnob.setVisible (true);
         lpfKnob.setVisible (true);
@@ -2093,10 +2080,10 @@ void StripView::swapProcessingAB()
 void StripView::setPlateCursor()
 {
     // A grab hand on the name plate says it can be dragged (the pinned virtual cable strip can't).
-    const auto cursor = index < kNumUserStrips ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor;
-    tape.setMouseCursor (cursor);
+    const auto plateCursor = index < kNumUserStrips ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor;
+    tape.setMouseCursor (plateCursor);
     for (auto* c : tape.getChildren())
-        c->setMouseCursor (cursor);
+        c->setMouseCursor (plateCursor);
 }
 
 void StripView::showSectionMenu (SectionBit sec)
@@ -2134,27 +2121,6 @@ void StripView::showSectionMenu (SectionBit sec)
         menu.addItem ("Bring it back from the strip menu: Show on this strip", false, false, [] {});
     }
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
-}
-
-void StripView::editSectionLabel()
-{
-    auto* w = new juce::AlertWindow ("Desk section",
-                                     "Starts a labelled section at this strip, e.g. Mics or Apps. The label sits above the strips "
-                                     "and moves with this strip when you drag it. Leave it empty to remove the section.",
-                                     juce::MessageBoxIconType::NoIcon, this);
-    w->addTextEditor ("label", strip.sectionLabel, "Label");
-    w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    juce::Component::SafePointer<StripView> safe (this);
-    w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w] (int result)
-    {
-        if (safe == nullptr || result != 1)
-            return;
-        safe->strip.sectionLabel = w->getTextEditorContents ("label").trim().substring (0, 40);
-        if (safe->onLayoutChanged)
-            safe->onLayoutChanged();
-        Session::save (safe->engine);
-    }), true);
 }
 
 void StripView::openVoicePad()

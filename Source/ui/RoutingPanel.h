@@ -42,5 +42,14 @@ private:
     std::vector<juce::String> rowNames;
     juce::String layoutKey;                   // which strips/buses the cells were built for
 
+    struct Metrics
+    {
+        int nameW = nameWidth;
+        int cellW = cellWidth;
+        int rowH = rowHeight;
+        int gapH = rowHeight / 2;
+    };
+    Metrics layoutMetrics() const;
+
     static constexpr int nameWidth = 124, cellWidth = 88, rowHeight = 34, headerHeight = 30, pad = 14;
 };

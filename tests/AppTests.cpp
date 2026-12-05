@@ -55,6 +55,7 @@ static void run (const char* name, const std::function<void()>& test)
     const int before = failures;
     test();
     std::printf ("%s %s\n", failures == before ? "[ ok ]" : "[FAIL]", name);
+    std::fflush (stdout);
 }
 
 int main (int argc, char** argv)
@@ -780,14 +781,13 @@ int main (int argc, char** argv)
         }
         engine.sessionNotes = "Segment 2 at 20:15";
 
-        a.sectionLabel = "Mics";
         engine.scenes.push_back ({ "Live", Session::captureScene (engine), {}, Session::RecallAll, 2000 });
         const auto xml = Session::createSessionXml (engine, false);
         auto freshPtr = std::make_unique<MixerEngine>();
         auto& fresh = *freshPtr;
         Session::apply (*xml, fresh, false);
         auto& f = fresh.getStrip (0);
-        CHECK (f.locked.load() && f.sectionLabel == "Mics", "lock or desk section not saved");
+        CHECK (f.locked.load(), "lock not saved");
         CHECK (fresh.sessionNotes == "Segment 2 at 20:15", "session notes not saved");
         CHECK (fresh.appMemory.count ("spotify.exe") == 1, "app memory not saved");
         CHECK (f.processingIsB && ! f.fx.compOn.load() && f.processingOther != nullptr, "A/B state not saved");
@@ -795,18 +795,10 @@ int main (int argc, char** argv)
         CHECK (f.fx.compOn.load(), "the saved A side should come back");
         CHECK (fresh.scenes.size() == 1 && fresh.scenes[0].fadeMs == 2000, "scene fade time not saved");
 
-        // Pasting onto a strip keeps that strip's section and lock.
+        // Pasting onto a strip keeps that strip's lock.
         auto copy = Session::copyStrip (engine, 1);
         Session::pasteStrip (*copy, engine, 0);
-        CHECK (a.sectionLabel == "Mics" && a.locked.load(), "paste should keep the section and lock");
-
-        // Layouts carry desk sections.
-        juce::Array<int> sm, bm;
-        sm.resize (kNumStrips); bm.resize (kNumBuses);
-        const auto layout = Session::captureLayout (engine, sm, bm);
-        engine.getStrip (0).sectionLabel.clear();
-        Session::applyLayout (*layout, engine, sm, bm);
-        CHECK (engine.getStrip (0).sectionLabel == "Mics", "layout should restore desk sections");
+        CHECK (a.locked.load(), "paste should keep the lock");
     });
 
     run ("Notes, scene recall filters and the phone following the voice pad switch", []
@@ -1960,6 +1952,7 @@ int main (int argc, char** argv)
     {
         auto& s = AppSettings::get();
         const int origBits = s.recordBitDepth();
+        const int origFormat = s.recordFormat();
         const auto origRecDir = s.recordingsFolder();
         const int origHold = s.meterPeakHoldMode();
         const bool origSilence = s.silenceAlertEnabled();
@@ -1975,6 +1968,7 @@ int main (int argc, char** argv)
         CHECK (s.recordBitDepth() == 32, "expected 32-bit float setting");
         s.setRecordBitDepth (99);
         CHECK (s.recordBitDepth() == 24, "invalid bit depth should fall back to 24-bit");
+        s.setRecordFormat ((int) Recorder::Format::Wav);
         s.setRecordBitDepth (32);
 
         {
@@ -1989,7 +1983,9 @@ int main (int argc, char** argv)
 
             const auto wavFile = outFolder.getChildFile ("Bus A1.wav");
             CHECK (wavFile.existsAsFile(), "32-bit float WAV file was not written");
-            std::unique_ptr<juce::AudioFormatReader> reader (juce::WavAudioFormat().createReaderFor (wavFile.createInputStream().release(), true));
+            std::unique_ptr<juce::AudioFormatReader> reader;
+            if (auto in = wavFile.createInputStream())
+                reader.reset (juce::WavAudioFormat().createReaderFor (in.release(), true));
             CHECK (reader != nullptr && reader->bitsPerSample == 32 && reader->usesFloatingPointData,
                    "expected 32-bit IEEE float WAV");
         }
@@ -2003,6 +1999,7 @@ int main (int argc, char** argv)
         CHECK (! s.silenceAlertEnabled() && ! s.confirmDestructiveActions(), "boolean settings did not persist");
 
         // Restore user settings
+        s.setRecordFormat (origFormat);
         s.setRecordBitDepth (origBits);
         s.setRecordingsFolder (origRecDir);
         s.setMeterPeakHoldMode (origHold);
@@ -2557,6 +2554,32 @@ int main (int argc, char** argv)
             const auto p2 = rec.getLastFolder().getChildFile ("Stream_part2.wav");
             CHECK (p1.existsAsFile() && p1.getSize() > 44 && p2.existsAsFile() && p2.getSize() > 44,
                    "expected both Stream.wav and Stream_part2.wav to exist with audio data");
+        }
+
+        // 2b. Combined Mix file alongside separated bus and strip stems
+        {
+            settings.setRecordFormat ((int) Recorder::Format::Wav);
+            settings.setRecordBitDepth (24);
+            Recorder rec;
+            juce::String err;
+            CHECK (rec.start ({ { "Bus A1", true, 0 }, { "1 Mic", false, 0 }, { "Mix", false, -1, true } }, 48000.0, err),
+                   "Recorder mixdown start failed: %s", err.toRawUTF8());
+            for (int b = 0; b < 4; ++b)
+            {
+                rec.writeBus (0, L.data(), R.data(), 512);
+                rec.writeStrip (0, L.data(), R.data(), 512);
+                rec.writeMix (L.data(), R.data(), 512);
+            }
+            juce::Thread::sleep (60);
+            rec.stop();
+
+            const auto busFile = rec.getLastFolder().getChildFile ("Bus A1.wav");
+            const auto stripFile = rec.getLastFolder().getChildFile ("1 Mic.wav");
+            const auto mixFile = rec.getLastFolder().getChildFile ("Mix.wav");
+            CHECK (busFile.existsAsFile() && busFile.getSize() > 44
+                   && stripFile.existsAsFile() && stripFile.getSize() > 44
+                   && mixFile.existsAsFile() && mixFile.getSize() > 44,
+                   "expected Bus A1.wav, 1 Mic.wav, and Mix.wav to all exist with audio data");
         }
 
         // 3. Wait-free 2-slot ReplayBuffer push & async FLAC save

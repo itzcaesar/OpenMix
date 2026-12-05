@@ -220,11 +220,14 @@ int BusView::foldedWidth (MixerEngine& eng)
 int BusView::requiredBayTop() const
 {
     if (isFolded())
-        return 0;
+    {
+        const int keyH = 19;
+        return 4 + 16 + 2 + 22 + (isHidden (HideProcessing) ? 4 : 9 + keyH + 9);
+    }
     constexpr int legendH = 15, divH = 9;
-    const int keyH = Theme::isCompact() ? 18 : 19;
+    const int keyH = 19;
     const int visRows = juce::jlimit (1, kNumSlots, inserts.getVisibleRowCount());
-    const int plotH = Theme::isCompact() ? 50 : 60;
+    const int plotH = 60;
     const int loudExtra = bus.normOn.load() ? (2 + 11) : 0;
 
     const int padRow = bus.padEnabled.load() ? 3 + keyH : 0;
@@ -1198,7 +1201,12 @@ void BusView::paint (juce::Graphics& g)
     const auto& t = Theme::p();
     Theme::drawFaceplate (g, getLocalBounds().toFloat());
     if (isFolded())
+    {
+        g.setColour (t.line);
+        for (const int y : dividerYs)
+            g.fillRect (1, y, juce::jmax (0, getWidth() - 2), 1);
         return;
+    }
 
     const bool procActive = bus.fx.eqOn.load() || bus.fx.compOn.load() || padButton.getToggleState();
     const bool insActive  = bus.inserts.getNumPlugins() > 0;
@@ -1288,8 +1296,8 @@ void BusView::resized()
 {
     const juce::ScopedValueSetter<bool> layoutGuard (inLayout, true);
     constexpr int pad = 5, legendH = 15, divH = 9;
-    const int keyH = Theme::isCompact() ? 18 : 19;
-    const int minBayH = Theme::isCompact() ? 162 : 178;
+    const int keyH = 19;
+    const int minBayH = 178;
     auto r = getLocalBounds().reduced (pad, pad);
     dividerYs.clear();
 
@@ -1306,7 +1314,29 @@ void BusView::resized()
             = loudnessValueArea = processLegend = insertsLegend = latencyArea = spectrumLegend = {};
         auto f = getLocalBounds().reduced (4, 4);
         menuButton.setBounds (f.removeFromTop (16).removeFromRight (18));
-        f.removeFromTop (3);
+        f.removeFromTop (2);
+        targetButton.setVisible (true);
+        targetButton.setBounds (f.removeFromTop (22));
+        if (! isHidden (HideProcessing))
+        {
+            f.removeFromTop (4);
+            dividerYs.push_back (f.getY());
+            f.removeFromTop (5);
+            eqKey.setVisible (true);
+            compKey.setVisible (true);
+            auto row = f.removeFromTop (keyH);
+            const int kw = (row.getWidth() - 3) / 2;
+            eqKey.setBounds (row.removeFromLeft (kw));
+            row.removeFromLeft (3);
+            compKey.setBounds (row);
+            f.removeFromTop (4);
+            dividerYs.push_back (f.getY());
+            f.removeFromTop (5);
+        }
+        else
+        {
+            f.removeFromTop (4);
+        }
         muteButton.setBounds (f.removeFromBottom (keyH));
         f.removeFromBottom (3);
         tape.setBounds (f.removeFromBottom (24));
@@ -1384,7 +1414,7 @@ void BusView::resized()
     }
     if (showInserts)
     {
-        const int plotBody = showAnalyser ? (2 + (Theme::isCompact() ? 50 : 60)) : 0;
+        const int plotBody = showAnalyser ? (2 + 60) : 0;
         const int limBody  = showLimiter  ? (2 + 14 + 2 + 6) : 0;
         const int loudBody = showLoudness ? (2 + 20 + 3 + 20 + (hasNormGain ? 2 + 11 : 0)) : 0;
         const int belowNeed = (hideAnalyser ? 0 : divH + legendH + plotBody)
@@ -1412,7 +1442,7 @@ void BusView::resized()
     }
     if (showAnalyser)
     {
-        const int plotH = Theme::isCompact() ? 50 : 60;
+        const int plotH = 60;
         r.removeFromTop (2);
         spectrum.setVisible (true);
         spectrum.setBounds (r.removeFromTop (plotH));

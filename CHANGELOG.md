@@ -4,6 +4,28 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.32] - 2026-12-06
+
+### Added
+
+- **Folded Selectors & Bus EQ/Comp:** folded strips and buses now include the input/output
+  selector button, and folded buses also show **EQ** and **Comp** keys.
+- **Combined Mix & MP3 Recording:** recording now defaults to all active buses and strips plus a
+  single combined **Mix** file alongside the separated stems, with **WAV**, **FLAC**, and **MP3**
+  container options.
+- **Recorder Sidebar Status & Menu:** the sidebar Recorder section shows the active recording
+  setup and opens the Record options menu on right-click.
+
+### Changed
+
+- **Responsive Routing Matrix:** resizing the Routing matrix window now scales its columns and rows
+  smoothly to fit.
+
+### Removed
+
+- **Desk Sections & Compact Desk:** removed strip desk-section separators and Compact desk mode,
+  along with unused luminance and layout stubs and remaining compiler warnings.
+
 ## [0.2.31] - 2026-12-06
 
 ### Added

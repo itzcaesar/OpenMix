@@ -5,6 +5,13 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.32 (2026-12-06)
+
+Folded strips and buses include input/output selectors (and EQ/Comp on folded
+buses); recording defaults to all buses and strips plus a combined Mix file with
+WAV, FLAC, and MP3 support; the Routing matrix resizes responsively; and desk
+sections and Compact desk mode were removed.
+
 ## 0.2.31 (2026-12-06)
 
 Folded strips now include GAIN, HPF, LPF, and Sends controls and size uniformly

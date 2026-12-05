@@ -65,12 +65,10 @@ public:
 
     std::function<void()> onLayoutChanged;   // removed, or the monitor bus changed
 
-    void setBayTop (int) {}
-
-    // Column width limits; compact mode narrows them (Theme::isCompact()).
+    // Column width limits.
     // A bus gets about 3/4 of a strip's width (see ConsoleContent::resized).
-    static int minWidth() { return Theme::isCompact() ? 78 : 84; }
-    static int maxWidth() { return Theme::isCompact() ? 180 : 200; }
+    static int minWidth() { return 84; }
+    static int maxWidth() { return 200; }
 
 private:
     void showTargetMenu();
