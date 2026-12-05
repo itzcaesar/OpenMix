@@ -23,6 +23,8 @@ public:
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
 
     enum SectionBit : int
     {
@@ -85,6 +87,7 @@ private:
     int collapsedMask = 0;
     int hoveredSection = 0;
     bool inLayout = false;
+    bool reordering = false;   // dragging the name plate to move the bus
     int bayTop = 0;
     FaderSection faderSection;
 

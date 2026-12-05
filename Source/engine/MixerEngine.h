@@ -173,7 +173,12 @@ public:
     int findNextFreeSlotInGroup (bool virtualGroup) const noexcept;
     bool isVirtualBus (int bus) const noexcept;
     juce::String borrowedBusName (int slot) const;   // "B5", "B6"... for a (would-be) borrowed slot
-    std::array<int, kNumBuses> getBusDisplayOrder() const;   // A buses, then B1-B4, then borrowed ones
+    std::array<int, kNumBuses> getBusDisplayOrder() const;   // A buses, then B1-B4, then borrowed ones, each group sorted by busRank
+
+    // Where the user dragged each bus within its group (message thread; saved in the session).
+    // All 0 = the default order. moveBus puts `bus` where `toBus` is; both must be in the same group.
+    std::array<int, kNumBuses> busRank {};
+    void moveBus (int bus, int toBus);
 
     // Left-to-right order of the user strips on the desk (message thread; saved in the session).
     // moveStrip puts `strip` where `toStrip` is, shifting the ones between.

@@ -1161,6 +1161,10 @@ std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine
         for (int s : engine.stripOrder)
             order.add (juce::String (s));
         root->setAttribute ("stripOrder", order.joinIntoString (","));
+        juce::StringArray ranks;
+        for (int r : engine.busRank)
+            ranks.add (juce::String (r));
+        root->setAttribute ("busRank", ranks.joinIntoString (","));
     }
 
     if (auto device = engine.getDeviceManager().createStateXml())
@@ -1315,6 +1319,11 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
         }
         for (int i = 0; i < kNumUserStrips; ++i)
             engine.stripOrder[(size_t) i] = ok ? order[(size_t) i] : i;
+
+        // Bus order within each group: sort keys only, so any numbers will do; missing = default order.
+        const auto ranks = juce::StringArray::fromTokens (root.getStringAttribute ("busRank"), ",", "");
+        for (int b = 0; b < kNumBuses; ++b)
+            engine.busRank[(size_t) b] = ranks.size() == kNumBuses ? juce::jlimit (0, 99, ranks[b].getIntValue()) : 0;
     }
 
     // Only strips present in the file are active (version 1 files list exactly the 3 defaults).

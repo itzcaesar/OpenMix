@@ -530,6 +530,38 @@ int main (int argc, char** argv)
         CHECK (fresh.stripOrder[0] == 0 && fresh.stripOrder[7] == 7, "a broken order should fall back to the default");
     });
 
+    run ("Bus order: moving a bus stays within its group, new buses go last, order survives a round trip", []
+    {
+        MixerEngine engine;
+        for (int b = 0; b < kNumBuses; ++b)
+            engine.removeBus (b);
+        for (int b : { 0, 1, 2, 3, 4 })   // A1 A2 A3 | B1 B2
+            engine.addBus (b);
+        const auto active = [&engine]
+        {
+            juce::Array<int> v;
+            for (int b : engine.getBusDisplayOrder())
+                if (engine.getBus (b).active.load())
+                    v.add (b);
+            return v;
+        };
+        CHECK (active() == juce::Array<int> ({ 0, 1, 2, 3, 4 }), "default order changed");
+
+        engine.moveBus (2, 0);   // A3 to the front
+        engine.moveBus (3, 4);   // B1 after B2
+        CHECK (active() == juce::Array<int> ({ 2, 0, 1, 4, 3 }), "buses should move within their group");
+        engine.moveBus (0, 3);   // across groups: refused
+        CHECK (active() == juce::Array<int> ({ 2, 0, 1, 4, 3 }), "a bus should not move to the other group");
+
+        engine.addBus (5);   // B3 goes after the ordered B buses
+        CHECK (active() == juce::Array<int> ({ 2, 0, 1, 4, 3, 5 }), "a new bus should go last in its group");
+
+        const auto xml = Session::createSessionXml (engine, false);
+        MixerEngine fresh;
+        Session::apply (*xml, fresh, false);
+        CHECK (fresh.getBusDisplayOrder() == engine.getBusDisplayOrder(), "bus order not loaded");
+    });
+
     run ("Copy / paste strip: settings come along, source and mute stay, no self-ducking", []
     {
         MixerEngine engine;
