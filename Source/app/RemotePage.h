@@ -221,7 +221,7 @@ footer button[aria-current=page]{background:var(--panel);border-color:var(--edge
 </div>
 <script>
 // Name-plate colours, same order and values as Theme::tapeColours.
-const PLATE=['#55555d','#13808a','#2846c8','#6a2ab8','#c0287f','#7a7a1a','#b0561a','#c42a2a','#267f3c'];
+const PLATE=['#55555d','#13808a','#2846c8','#6a2ab8','#c0287f','#7a7a1a','#b0561a','#c42a2a','#267f3c','#2b2b33','#3b506b','#1e3a8a','#0e9fb8','#4ab3f4','#4338ca','#8b2fc9','#b494f6','#a81c83','#f46890','#8f1d2c','#f46d3b','#e8a317','#6da817','#1fb88a','#734626','#e6dfcc'];
 const MODE_NAMES=['1x','Restart','Loop','Hold'];
 const $=id=>document.getElementById(id);
 let ws=null,state=null,pollTimer=null,activeDrag=null,sbPage=0,selTarget='strip:1',snapArm='',failures=0;
@@ -329,7 +329,7 @@ function syncStrip(parent,st){
     parent.appendChild(el);
   }
   el.dataset.mute=st.mute?'1':'0';el.dataset.solo=st.solo?'1':'0';el.dataset.mono=st.mono?'1':'0';el.dataset.inv=st.invert?'1':'0';
-  const col=PLATE[(st.colour||0)%PLATE.length],pl=el.querySelector('.plate');
+  const col=st.colourHex?('#'+st.colourHex):PLATE[((st.colour||0)%PLATE.length+PLATE.length)%PLATE.length],pl=el.querySelector('.plate');
   pl.style.background=col;pl.style.color=textOn(col);pl.querySelector('span').textContent=st.name;
   syncFader(el,key,st.faderDb);
   if(activeDrag!==key+'g')el.querySelector('.gdb').textContent=fmtDb(st.gainDb);
@@ -360,8 +360,8 @@ function syncBus(parent,bs){
     parent.appendChild(el);
   }
   el.dataset.mute=bs.mute?'1':'0';el.dataset.eq=bs.eqOn?'1':'0';el.dataset.cmp=bs.compOn?'1':'0';el.dataset.norm=bs.normOn?'1':'0';el.dataset.tpl=bs.truePeakLimit?'1':'0';
-  const pl=el.querySelector('.plate');
-  pl.style.background=bs.isVirtual?'#c22e2e':'#7a6c12';pl.style.color='#fff';
+  const pl=el.querySelector('.plate'),bcol=bs.colourHex?('#'+bs.colourHex):(bs.isVirtual?'#c22e2e':'#7a6c12');
+  pl.style.background=bcol;pl.style.color=textOn(bcol);
   pl.querySelector('span').textContent=bs.displayName||bs.name;
   pl.querySelector('small').hidden=!bs.isMonitor;
   syncFader(el,key,bs.faderDb);

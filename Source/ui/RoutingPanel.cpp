@@ -99,12 +99,18 @@ void RoutingPanel::rebuild()
             k.setSkewFactorFromMidPoint (-12.0);
             k.setDoubleClickReturnValue (true, 0.0);
             k.setMouseDragSensitivity (160);
+            k.customRangeHint = "-60 .. +12 dB";
+            k.textFromValueFunction = [] (double v) { return levelText (v) + " dB"; };
+            k.valueFromTextFunction = [] (const juce::String& s)
+            {
+                return s.trim().startsWithIgnoreCase ("-inf") ? -60.0 : s.trim().trimCharactersAtStart ("+ ").getDoubleValue();
+            };
             k.setTitle (from + " to " + engine.getBusName (bus) + " level");
             makeClickable (k);
             k.onValueChange = [this, c]
             {
                 levelDb (*c).store ((float) c->knob->getValue());
-                c->knob->setTooltip (levelText (c->knob->getValue()) + " dB. Double-click or Home for 0 dB.");
+                c->knob->setTooltip (levelText (c->knob->getValue()) + " dB. Right-click to type a value, double-click for 0 dB.");
             };
             addAndMakeVisible (k);
 

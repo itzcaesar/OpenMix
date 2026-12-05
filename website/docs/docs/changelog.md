@@ -5,6 +5,13 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.17 (2026-12-05)
+
+Input strips can be rearranged: drag a strip's name plate sideways and the
+order is saved with the session. Buses get name plate colours and icons like
+strips, with 26 preset colours and a custom colour picker, and most knobs,
+processor handles and Settings lists let you type an exact value.
+
 ## 0.2.16 (2026-12-04)
 
 The phone remote stays live. Once a phone connected, OpenMix's updates to it

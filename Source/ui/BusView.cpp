@@ -20,11 +20,21 @@ BusView::BusView (MixerEngine& e, int i)
     setTitle ("Bus " + engine.getBusName (i));
 
     tape.setText (engine.getBusName (i));
-    tape.setBarColour (Theme::busColour (i));
+    tape.setBarColour (Theme::busBarColour (i, bus.colour));
+    tape.setIcon (bus.icon);
+    tape.onRename = [this] (const juce::String& text)
+    {
+        engine.setBusName (index, text.equalsIgnoreCase (kBusNames[index]) ? juce::String() : text);
+        refreshFromBus();
+        Session::save (engine);
+        if (onLayoutChanged)
+            onLayoutChanged();
+    };
+    tape.onContextMenu = [this] { showBusMenu(); };
     addAndMakeVisible (tape);
 
     menuButton.setTitle ("Bus " + engine.getBusName (i) + " options");
-    menuButton.setTooltip ("Rename, analyser and loudness, monitor, remove bus.");
+    menuButton.setTooltip ("Rename, colour, icon, analyser and loudness, monitor, remove bus.");
     menuButton.onClick = [this] { showBusMenu(); };
     addAndMakeVisible (menuButton);
 
@@ -73,6 +83,7 @@ BusView::BusView (MixerEngine& e, int i)
 
     makeLamp (padButton, "key");
     padButton.onClick = [this] { openVoicePad(); };
+    padButton.onSecondary = [this] { openVoicePad(); };
     padButton.onSpace = [this] { openVoicePad(); };
     addAndMakeVisible (padButton);
 
@@ -98,12 +109,20 @@ BusView::BusView (MixerEngine& e, int i)
     normCombo.addItem ("-23 LUFS", 2);
     normCombo.addItem ("-16 LUFS", 3);
     normCombo.addItem ("-14 LUFS", 4);
+    normCombo.addItem ("Custom...", 5);
     normCombo.setTitle ("Loudness normalisation for bus " + engine.getBusName (i));
-    normCombo.setTooltip ("Pull this bus towards a loudness target (streaming level). Off leaves it alone.");
+    normCombo.setTooltip ("Pull this bus towards a loudness target (streaming level). Right-click or choose Custom to type any LUFS target.");
     makeClickable (normCombo);
+    normCombo.addMouseListener (this, true);
     normCombo.onChange = [this]
     {
         const int id = normCombo.getSelectedId();
+        if (id == 5)
+        {
+            refreshFromBus();
+            showCustomNormTargetPopup();
+            return;
+        }
         if (id <= 1)
         {
             bus.normOn.store (false);
@@ -114,6 +133,7 @@ BusView::BusView (MixerEngine& e, int i)
             bus.normTargetLufs.store (targets[(size_t) (id - 2)]);
             bus.normOn.store (true);
         }
+        Session::save (engine);
         refreshNormGainLabel();
         if (getHeight() > 0)
             resized();
@@ -133,6 +153,7 @@ BusView::BusView (MixerEngine& e, int i)
 
 BusView::~BusView()
 {
+    normCombo.removeMouseListener (this);
     allBuses[(size_t) index] = nullptr;
 }
 
@@ -220,8 +241,30 @@ void BusView::mouseExit (const juce::MouseEvent&)
 
 void BusView::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu() && (e.eventComponent == &normCombo || normCombo.isParentOf (e.eventComponent)))
+    {
+        showCustomNormTargetPopup();
+        return;
+    }
+
     if (e.eventComponent == this)
     {
+        if (e.mods.isPopupMenu())
+        {
+            if (! isSectionCollapsed (SecLimiter) && tpBadgeArea.contains (e.getPosition()))
+            {
+                showCustomTpCeilingPopup();
+                return;
+            }
+            if (! isSectionCollapsed (SecLoudness) && loudnessValueArea.contains (e.getPosition()))
+            {
+                showCustomNormTargetPopup();
+                return;
+            }
+            showBusMenu();
+            return;
+        }
+
         if (! isSectionCollapsed (SecLimiter) && tpBadgeArea.contains (e.getPosition()))
         {
             bus.tpLimitOn.store (! bus.tpLimitOn.load());
@@ -232,6 +275,123 @@ void BusView::mouseDown (const juce::MouseEvent& e)
         if (const int sec = sectionAt (e.getPosition()); sec != 0)
             toggleSection ((SectionBit) sec, e.mods.isAltDown());
     }
+}
+
+void BusView::showCustomNormTargetPopup()
+{
+    const auto anchorRect = normCombo.isVisible() ? normCombo.getScreenBounds() : menuButton.getScreenBounds();
+    juce::Component::SafePointer<BusView> safe (this);
+    showCustomValuePopup (
+        this, anchorRect,
+        "Bus " + busName() + " loudness target",
+        juce::String (bus.normTargetLufs.load(), 1) + " LUFS",
+        "-40 .. -5 LUFS (off)",
+        [safe] (const juce::String& txt)
+        {
+            if (safe == nullptr)
+                return;
+            const auto t = txt.trim();
+            if (t.equalsIgnoreCase ("off"))
+            {
+                safe->bus.normOn.store (false);
+            }
+            else
+            {
+                const float lufs = juce::jlimit (-40.0f, -5.0f, t.getFloatValue());
+                safe->bus.normTargetLufs.store (lufs);
+                safe->bus.normOn.store (true);
+            }
+            Session::save (safe->engine);
+            safe->refreshFromBus();
+            if (safe->getHeight() > 0)
+                safe->resized();
+            safe->repaint();
+            if (safe->onLayoutChanged)
+                safe->onLayoutChanged();
+        },
+        [safe]
+        {
+            if (safe == nullptr)
+                return;
+            safe->bus.normTargetLufs.store (-14.0f);
+            safe->bus.normOn.store (true);
+            Session::save (safe->engine);
+            safe->refreshFromBus();
+            if (safe->getHeight() > 0)
+                safe->resized();
+            safe->repaint();
+            if (safe->onLayoutChanged)
+                safe->onLayoutChanged();
+        });
+}
+
+void BusView::showCustomTpCeilingPopup()
+{
+    const auto anchorRect = (! isSectionCollapsed (SecLimiter) && ! tpBadgeArea.isEmpty())
+                          ? localAreaToGlobal (tpBadgeArea)
+                          : menuButton.getScreenBounds();
+    juce::Component::SafePointer<BusView> safe (this);
+    showCustomValuePopup (
+        this, anchorRect,
+        "Bus " + busName() + " true-peak ceiling",
+        juce::String (bus.tpCeilingDb.load(), 1) + " dBTP",
+        "-24.0 .. -0.1 dBTP",
+        [safe] (const juce::String& txt)
+        {
+            if (safe == nullptr)
+                return;
+            const auto t = txt.trim();
+            if (t.equalsIgnoreCase ("off"))
+            {
+                safe->bus.tpLimitOn.store (false);
+            }
+            else
+            {
+                const float ceil = juce::jlimit (-24.0f, -0.1f, t.getFloatValue());
+                safe->bus.tpCeilingDb.store (ceil);
+                safe->bus.tpLimitOn.store (true);
+            }
+            Session::save (safe->engine);
+            safe->repaint (safe->limiterSectionArea);
+        },
+        [safe]
+        {
+            if (safe == nullptr)
+                return;
+            safe->bus.tpCeilingDb.store (-1.0f);
+            safe->bus.tpLimitOn.store (true);
+            Session::save (safe->engine);
+            safe->repaint (safe->limiterSectionArea);
+        });
+}
+
+void BusView::showCustomDimLevelPopup()
+{
+    const auto anchorRect = monButton.isVisible() ? monButton.getScreenBounds() : menuButton.getScreenBounds();
+    juce::Component::SafePointer<BusView> safe (this);
+    showCustomValuePopup (
+        this, anchorRect,
+        "Monitor dim level",
+        juce::String (engine.monitorDimDb.load(), 1) + " dB",
+        "-60 .. -3 dB",
+        [safe] (const juce::String& txt)
+        {
+            if (safe == nullptr)
+                return;
+            float db = txt.trim().getFloatValue();
+            if (db > 0.0f) db = -db;
+            safe->engine.monitorDimDb.store (juce::jlimit (-60.0f, -3.0f, db));
+            Session::save (safe->engine);
+            safe->refreshFromBus();
+        },
+        [safe]
+        {
+            if (safe == nullptr)
+                return;
+            safe->engine.monitorDimDb.store (-20.0f);
+            Session::save (safe->engine);
+            safe->refreshFromBus();
+        });
 }
 
 void BusView::drainAnalysis()
@@ -390,19 +550,112 @@ void BusView::showBusMenu()
 {
     juce::PopupMenu menu;
     menu.addItem ("Rename bus...", [this] { renameBus(); });
+
+    {
+        juce::PopupMenu colours;
+        {
+            juce::PopupMenu::Item defItem ("Default");
+            defItem.isTicked = (bus.colour == -1);
+            defItem.image = makeColourSwatchDrawable (Theme::busColour (index));
+            defItem.action = [this]
+            {
+                bus.colour = -1;
+                refreshFromBus();
+                Session::save (engine);
+            };
+            colours.addItem (std::move (defItem));
+        }
+        colours.addSeparator();
+        for (int c = 0; c < Theme::numTapeColours; ++c)
+        {
+            juce::PopupMenu::Item item (Theme::tapeColours[c].name);
+            item.isTicked = (bus.colour == c);
+            item.image = makeColourSwatchDrawable (Theme::tapeColour (c));
+            item.action = [this, c]
+            {
+                bus.colour = c;
+                refreshFromBus();
+                Session::save (engine);
+            };
+            colours.addItem (std::move (item));
+        }
+        colours.addSeparator();
+        {
+            const bool isCustom = Theme::isCustomTapeColour (bus.colour);
+            juce::PopupMenu::Item customItem (isCustom
+                                                  ? ("Custom (#" + Theme::busBarColour (index, bus.colour).toDisplayString (false).toUpperCase() + ")...")
+                                                  : juce::String ("Custom colour..."));
+            customItem.isTicked = isCustom;
+            if (isCustom)
+                customItem.image = makeColourSwatchDrawable (Theme::busBarColour (index, bus.colour));
+            customItem.action = [this]
+            {
+                juce::Component::SafePointer<BusView> safe (this);
+                showColourPickerPopup (tape, Theme::busBarColour (index, bus.colour), [safe] (juce::Colour picked)
+                {
+                    if (safe == nullptr)
+                        return;
+                    safe->bus.colour = Theme::packCustomTapeColour (picked);
+                    safe->refreshFromBus();
+                    Session::save (safe->engine);
+                });
+            };
+            colours.addItem (std::move (customItem));
+        }
+        menu.addSubMenu ("Colour", colours);
+    }
+
+    {
+        juce::PopupMenu icons;
+        for (int i = 0; i < StripIcons::count; ++i)
+        {
+            juce::PopupMenu::Item item (StripIcons::name (i));
+            item.isTicked = (bus.icon == i);
+            item.image = StripIcons::makeDrawable (i);
+            item.action = [this, i]
+            {
+                bus.icon = i;
+                refreshFromBus();
+                Session::save (engine);
+            };
+            icons.addItem (std::move (item));
+        }
+        menu.addSubMenu ("Icon", icons);
+    }
+
+    menu.addSeparator();
     menu.addItem ("Analyser and loudness...", [this] { openAnalyser(); });
 
     // Loudness normalisation: a slow gain that pulls this bus towards the target,
     // so a quiet mic and a loud game end up at the same streaming level.
     juce::PopupMenu normMenu;
-    normMenu.addItem ("Off", true, ! bus.normOn.load(), [this] { bus.normOn.store (false); });
+    const float curTarget = bus.normTargetLufs.load();
+    const bool customNorm = bus.normOn.load()
+                         && std::abs (curTarget - (-23.0f)) >= 0.05f
+                         && std::abs (curTarget - (-16.0f)) >= 0.05f
+                         && std::abs (curTarget - (-14.0f)) >= 0.05f;
+    normMenu.addItem ("Off", true, ! bus.normOn.load(), [this]
+    {
+        bus.normOn.store (false);
+        Session::save (engine);
+        refreshFromBus();
+        if (getHeight() > 0) resized();
+        repaint();
+    });
     for (const float target : { -23.0f, -16.0f, -14.0f })
         normMenu.addItem (juce::String ((int) target) + " LUFS", true,
-                          bus.normOn.load() && bus.normTargetLufs.load() == target, [this, target]
+                          bus.normOn.load() && std::abs (curTarget - target) < 0.05f, [this, target]
                           {
                               bus.normTargetLufs.store (target);
                               bus.normOn.store (true);
+                              Session::save (engine);
+                              refreshFromBus();
+                              if (getHeight() > 0) resized();
+                              repaint();
                           });
+    normMenu.addSeparator();
+    normMenu.addItem (customNorm ? ("Custom (" + juce::String (curTarget, 1) + " LUFS)...") : juce::String ("Custom target..."),
+                      true, customNorm, [this] { showCustomNormTargetPopup(); });
     menu.addSubMenu ("Loudness normalisation", normMenu);
     menu.addSeparator();
     // The monitor bus is shown on the strip only by its accent outline and lit name
@@ -414,11 +667,19 @@ void BusView::showBusMenu()
     });
     if (bus.monitor.load())
         menu.addSubMenu ("Monitor controls", monitorMenu());
-    menu.addItem ("True-peak limiter (-1 dBTP)", true, bus.tpLimitOn.load(), [this]
     {
-        bus.tpLimitOn.store (! bus.tpLimitOn.load());
-        Session::save (engine);
-    });
+        const float ceil = bus.tpCeilingDb.load();
+        const auto ceilStr = (std::abs (ceil - std::round (ceil)) < 0.05f
+                                ? juce::String ((int) std::round (ceil))
+                                : juce::String (ceil, 1)) + " dBTP";
+        menu.addItem ("True-peak limiter (" + ceilStr + ")", true, bus.tpLimitOn.load(), [this]
+        {
+            bus.tpLimitOn.store (! bus.tpLimitOn.load());
+            Session::save (engine);
+            repaint (limiterSectionArea);
+        });
+        menu.addItem ("True-peak ceiling...", [this] { showCustomTpCeilingPopup(); });
+    }
     menu.addItem ("Talkback goes to this bus", engine.talkbackStrip.load() >= 0,
                   engine.talkbackBus[(size_t) index].load(), [this]
     {
@@ -495,8 +756,22 @@ juce::PopupMenu BusView::monitorMenu()
     m.addSubMenu ("Alt speakers output (main device)", altMenu);
 
     juce::PopupMenu dimMenu;
+    const float curDim = engine.monitorDimDb.load();
+    bool customDim = true;
     for (const float db : { -10.0f, -20.0f, -30.0f, -40.0f })
-        dimMenu.addItem (juce::String ((int) db) + " dB", true, engine.monitorDimDb.load() == db, [&eng = engine, db] { eng.monitorDimDb.store (db); Session::save (eng); });
+    {
+        const bool match = std::abs (curDim - db) < 0.05f;
+        if (match) customDim = false;
+        dimMenu.addItem (juce::String ((int) db) + " dB", true, match, [&eng = engine, db, safe]
+        {
+            eng.monitorDimDb.store (db);
+            Session::save (eng);
+            if (safe != nullptr) safe->refreshFromBus();
+        });
+    }
+    dimMenu.addSeparator();
+    dimMenu.addItem (customDim ? ("Custom (" + juce::String (curDim, 1) + " dB)...") : juce::String ("Custom level..."),
+                     true, customDim, [safe] { if (safe != nullptr) safe->showCustomDimLevelPopup(); });
     m.addSubMenu ("Dim level", dimMenu);
     return m;
 }
@@ -529,6 +804,8 @@ void BusView::renameBus()
 void BusView::refreshFromBus()
 {
     tape.setText (busName());
+    tape.setBarColour (Theme::busBarColour (index, bus.colour));
+    tape.setIcon (bus.icon);
     setTitle ("Bus " + busName());
     menuButton.setTitle ("Bus " + busName() + " options");
     muteButton.setTitle ("Mute bus " + busName());
@@ -548,10 +825,17 @@ void BusView::refreshFromBus()
     inserts.refresh();
     refreshDevice();
 
-    const int normId = ! bus.normOn.load() ? 1
-        : bus.normTargetLufs.load() == -23.0f ? 2
-        : bus.normTargetLufs.load() == -16.0f ? 3 : 4;
-    normCombo.setSelectedId (normId, juce::dontSendNotification);
+    const float targetLufs = bus.normTargetLufs.load();
+    if (! bus.normOn.load())
+        normCombo.setSelectedId (1, juce::dontSendNotification);
+    else if (std::abs (targetLufs - (-23.0f)) < 0.05f)
+        normCombo.setSelectedId (2, juce::dontSendNotification);
+    else if (std::abs (targetLufs - (-16.0f)) < 0.05f)
+        normCombo.setSelectedId (3, juce::dontSendNotification);
+    else if (std::abs (targetLufs - (-14.0f)) < 0.05f)
+        normCombo.setSelectedId (4, juce::dontSendNotification);
+    else
+        normCombo.setText (juce::String (targetLufs, 1) + " LUFS", juce::dontSendNotification);
     refreshNormGainLabel();
 }
 
@@ -744,6 +1028,10 @@ void BusView::paint (juce::Graphics& g)
         g.drawText (limiting ? "LIMIT" : "GR", grHeadArea.withRight (tpBadgeArea.getX()), juce::Justification::centredLeft);
 
         const bool tpOn = bus.tpLimitOn.load();
+        const float tpCeil = bus.tpCeilingDb.load();
+        const auto tpText = (std::abs (tpCeil - std::round (tpCeil)) < 0.05f
+                                ? juce::String ((int) std::round (tpCeil))
+                                : juce::String (tpCeil, 1)) + " dBTP";
         const auto bf = tpBadgeArea.toFloat().reduced (0.5f);
         g.setColour (tpOn ? t.accent : t.selBg);
         g.fillRoundedRectangle (bf, 2.5f);
@@ -751,7 +1039,7 @@ void BusView::paint (juce::Graphics& g)
         g.drawRoundedRectangle (bf, 2.5f, 1.0f);
         g.setFont (Theme::mono (8.5f));
         g.setColour (tpOn ? t.onAccent : t.textFaint);
-        g.drawText (tpOn ? "-1 dBTP" : "SAFE", tpBadgeArea, juce::Justification::centred);
+        g.drawText (tpOn ? tpText : juce::String ("SAFE"), tpBadgeArea, juce::Justification::centred);
 
         g.setFont (Theme::mono (10.0f));
         g.setColour (limiterReductionDb > 0.05f ? t.text : t.textFaint);

@@ -356,6 +356,8 @@ private:
     void setMode (int m);
     void handleSnapshotClick (int idx, bool forceSave);
     void showSnapshotMenu (int idx);
+    void showCustomAxisPopup (bool isYAxis);
+    void showCustomGlidePopup();
     void timerCallback() override;
     juce::String readout() const;
     std::pair<juce::String, juce::String> readoutLabels() const;

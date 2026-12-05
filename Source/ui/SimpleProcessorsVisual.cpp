@@ -460,7 +460,71 @@ void SimpleEqVisual::mouseExit (const juce::MouseEvent&)
 
 void SimpleEqVisual::mouseDown (const juce::MouseEvent& e)
 {
-    dragging = hitTestNode (e.position);
+    const int hit = hitTestNode (e.position);
+    if (e.mods.isPopupMenu())
+    {
+        if (hit == kNone)
+            return;
+        juce::Component::SafePointer<SimpleEqVisual> safe (this);
+        const auto targetRect = localAreaToGlobal (juce::Rectangle<int> ((int) e.position.x - 10, (int) e.position.y - 10, 20, 20));
+        if (hit == kHpf || hit == kLpf)
+        {
+            const bool isHpf = (hit == kHpf);
+            showCustomValuePopup (
+                this, targetRect,
+                isHpf ? "High-pass cutoff" : "Low-pass cutoff",
+                juce::String (juce::roundToInt (isHpf ? fx.hpfHz.load() : fx.lpfHz.load())) + " Hz",
+                isHpf ? "20 .. 1000 Hz" : "1k .. 20k Hz",
+                [safe, isHpf] (const juce::String& txt)
+                {
+                    if (safe == nullptr) return;
+                    const auto t = txt.trim();
+                    double v = t.getDoubleValue();
+                    if (t.containsIgnoreCase ("k") || (! isHpf && v > 0.0 && v < 100.0)) v *= 1000.0;
+                    if (isHpf) safe->fx.hpfHz.store (std::clamp ((float) v, 20.0f, 1000.0f));
+                    else       safe->fx.lpfHz.store (std::clamp ((float) v, 1000.0f, 20000.0f));
+                    if (safe->notifyEdit) safe->notifyEdit();
+                    safe->repaint();
+                },
+                [safe, isHpf]
+                {
+                    if (safe == nullptr) return;
+                    if (isHpf) safe->fx.hpfHz.store (80.0f);
+                    else       safe->fx.lpfHz.store (18000.0f);
+                    if (safe->notifyEdit) safe->notifyEdit();
+                    safe->repaint();
+                });
+        }
+        else if (hit >= 0 && hit < omx::kEqLegacyBands)
+        {
+            select (hit);
+            showCustomValuePopup (
+                this, targetRect,
+                "Band " + juce::String (hit + 1) + " gain",
+                juce::String (fx.eqDb[(size_t) hit].load(), 1) + " dB",
+                "-24 .. +24 dB",
+                [safe, hit] (const juce::String& txt)
+                {
+                    if (safe == nullptr) return;
+                    safe->fx.eqUsed[(size_t) hit].store (true);
+                    safe->fx.eqBandOn[(size_t) hit].store (true);
+                    safe->fx.eqDb[(size_t) hit].store (std::clamp (txt.trim().trimCharactersAtStart ("+ ").getFloatValue(),
+                                                                   -omx::kEqMaxDb, omx::kEqMaxDb));
+                    if (safe->notifyEdit) safe->notifyEdit();
+                    safe->repaint();
+                },
+                [safe, hit]
+                {
+                    if (safe == nullptr) return;
+                    safe->fx.eqDb[(size_t) hit].store (0.0f);
+                    if (safe->notifyEdit) safe->notifyEdit();
+                    safe->repaint();
+                });
+        }
+        return;
+    }
+
+    dragging = hit;
     hovered = dragging;
     if (dragging >= 0 && dragging < omx::kEqLegacyBands)
         select (dragging);
@@ -749,7 +813,37 @@ void SimpleCompVisual::mouseExit (const juce::MouseEvent&)
 
 void SimpleCompVisual::mouseDown (const juce::MouseEvent& e)
 {
-    dragging = hitTestNode (e.position);
+    const auto hit = hitTestNode (e.position);
+    if (e.mods.isPopupMenu())
+    {
+        const bool editRatio = (hit == Node::Ratio);
+        juce::Component::SafePointer<SimpleCompVisual> safe (this);
+        showCustomValuePopup (
+            this, localAreaToGlobal (juce::Rectangle<int> ((int) e.position.x - 10, (int) e.position.y - 10, 20, 20)),
+            editRatio ? "Compressor ratio" : "Compressor threshold",
+            editRatio ? (juce::String (fx.compRatio.load(), 1) + ":1") : (juce::String (fx.compThresholdDb.load(), 1) + " dB"),
+            editRatio ? "1.0 .. 20.0 : 1" : "-60 .. 0 dB",
+            [safe, editRatio] (const juce::String& txt)
+            {
+                if (safe == nullptr) return;
+                const float v = txt.trim().getFloatValue();
+                if (editRatio) safe->fx.compRatio.store (std::clamp (v, 1.0f, 20.0f));
+                else           safe->fx.compThresholdDb.store (std::clamp (v, -60.0f, 0.0f));
+                if (safe->notifyEdit) safe->notifyEdit();
+                safe->repaint();
+            },
+            [safe, editRatio]
+            {
+                if (safe == nullptr) return;
+                if (editRatio) safe->fx.compRatio.store (3.0f);
+                else           safe->fx.compThresholdDb.store (-18.0f);
+                if (safe->notifyEdit) safe->notifyEdit();
+                safe->repaint();
+            });
+        return;
+    }
+
+    dragging = hit;
     hovered = dragging;
     dragStartY = e.position.y;
     dragStartRatio = fx.compRatio.load();
@@ -926,7 +1020,37 @@ void SimpleGateVisual::mouseExit (const juce::MouseEvent&)
 
 void SimpleGateVisual::mouseDown (const juce::MouseEvent& e)
 {
-    dragging = hitTestNode (e.position);
+    const auto hit = hitTestNode (e.position);
+    if (e.mods.isPopupMenu())
+    {
+        const bool editRange = (hit == Node::Range);
+        juce::Component::SafePointer<SimpleGateVisual> safe (this);
+        showCustomValuePopup (
+            this, localAreaToGlobal (juce::Rectangle<int> ((int) e.position.x - 10, (int) e.position.y - 10, 20, 20)),
+            editRange ? "Gate range" : "Gate threshold",
+            juce::String (editRange ? fx.gateRangeDb.load() : fx.gateThresholdDb.load(), 1) + " dB",
+            "-80 .. 0 dB",
+            [safe, editRange] (const juce::String& txt)
+            {
+                if (safe == nullptr) return;
+                const float v = std::clamp (txt.trim().getFloatValue(), -80.0f, 0.0f);
+                if (editRange) safe->fx.gateRangeDb.store (v);
+                else           safe->fx.gateThresholdDb.store (v);
+                if (safe->notifyEdit) safe->notifyEdit();
+                safe->repaint();
+            },
+            [safe, editRange]
+            {
+                if (safe == nullptr) return;
+                if (editRange) safe->fx.gateRangeDb.store (-40.0f);
+                else           safe->fx.gateThresholdDb.store (-50.0f);
+                if (safe->notifyEdit) safe->notifyEdit();
+                safe->repaint();
+            });
+        return;
+    }
+
+    dragging = hit;
     hovered = dragging;
     dragStartY = e.position.y;
     dragStartRange = fx.gateRangeDb.load();
@@ -1145,6 +1269,35 @@ void SimpleDeEssVisual::mouseExit (const juce::MouseEvent&)
 
 void SimpleDeEssVisual::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu())
+    {
+        const bool editThresh = threshLane.contains (e.position);
+        juce::Component::SafePointer<SimpleDeEssVisual> safe (this);
+        showCustomValuePopup (
+            this, localAreaToGlobal (juce::Rectangle<int> ((int) e.position.x - 10, (int) e.position.y - 10, 20, 20)),
+            editThresh ? "De-esser threshold" : "De-esser max cut",
+            juce::String (editThresh ? fx.deessThresholdDb.load() : fx.deessMaxDb.load(), 1) + " dB",
+            editThresh ? "-60 .. 0 dB" : "0 .. 20 dB",
+            [safe, editThresh] (const juce::String& txt)
+            {
+                if (safe == nullptr) return;
+                const float v = txt.trim().getFloatValue();
+                if (editThresh) safe->fx.deessThresholdDb.store (std::clamp (v, -60.0f, 0.0f));
+                else            safe->fx.deessMaxDb.store (std::clamp (std::abs (v), 0.0f, 20.0f));
+                if (safe->notifyEdit) safe->notifyEdit();
+                safe->repaint();
+            },
+            [safe, editThresh]
+            {
+                if (safe == nullptr) return;
+                if (editThresh) safe->fx.deessThresholdDb.store (-30.0f);
+                else            safe->fx.deessMaxDb.store (10.0f);
+                if (safe->notifyEdit) safe->notifyEdit();
+                safe->repaint();
+            });
+        return;
+    }
+
     if (threshLane.contains (e.position))
         dragging = DragPart::Thresh;
     else if (plot.contains (e.position))
@@ -1308,6 +1461,33 @@ void SimpleDuckVisual::mouseExit (const juce::MouseEvent&)
 
 void SimpleDuckVisual::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu())
+    {
+        juce::Component::SafePointer<SimpleDuckVisual> safe (this);
+        showCustomValuePopup (
+            this, localAreaToGlobal (juce::Rectangle<int> ((int) e.position.x - 10, (int) e.position.y - 10, 20, 20)),
+            "Ducking depth",
+            juce::String (fx.duckDepthDb.load(), 1) + " dB",
+            "-40 .. 0 dB",
+            [safe] (const juce::String& txt)
+            {
+                if (safe == nullptr) return;
+                float v = txt.trim().getFloatValue();
+                if (v > 0.0f) v = -v;
+                safe->fx.duckDepthDb.store (std::clamp (v, -40.0f, 0.0f));
+                if (safe->notifyEdit) safe->notifyEdit();
+                safe->repaint();
+            },
+            [safe]
+            {
+                if (safe == nullptr) return;
+                safe->fx.duckDepthDb.store (-12.0f);
+                if (safe->notifyEdit) safe->notifyEdit();
+                safe->repaint();
+            });
+        return;
+    }
+
     if (plot.contains (e.position))
     {
         dragging = true;
@@ -1442,6 +1622,31 @@ void SimpleReverbVisual::mouseExit (const juce::MouseEvent&)
 
 void SimpleReverbVisual::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu())
+    {
+        juce::Component::SafePointer<SimpleReverbVisual> safe (this);
+        showCustomValuePopup (
+            this, localAreaToGlobal (juce::Rectangle<int> ((int) e.position.x - 10, (int) e.position.y - 10, 20, 20)),
+            "Reverb wet mix",
+            juce::String (juce::roundToInt (fx.reverbMix.load() * 100.0f)) + " %",
+            "0 .. 100 %",
+            [safe] (const juce::String& txt)
+            {
+                if (safe == nullptr) return;
+                safe->fx.reverbMix.store (std::clamp (txt.trim().getFloatValue() * 0.01f, 0.0f, 1.0f));
+                if (safe->notifyEdit) safe->notifyEdit();
+                safe->repaint();
+            },
+            [safe]
+            {
+                if (safe == nullptr) return;
+                safe->fx.reverbMix.store (0.20f);
+                if (safe->notifyEdit) safe->notifyEdit();
+                safe->repaint();
+            });
+        return;
+    }
+
     if (plot.contains (e.position))
     {
         dragging = true;
@@ -1573,6 +1778,31 @@ void SimpleLimiterVisual::mouseExit (const juce::MouseEvent&)
 
 void SimpleLimiterVisual::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu())
+    {
+        juce::Component::SafePointer<SimpleLimiterVisual> safe (this);
+        showCustomValuePopup (
+            this, localAreaToGlobal (juce::Rectangle<int> ((int) e.position.x - 10, (int) e.position.y - 10, 20, 20)),
+            "Limiter ceiling",
+            juce::String (fx.limiterCeilingDb.load(), 1) + " dB",
+            "-24.0 .. -0.1 dB",
+            [safe] (const juce::String& txt)
+            {
+                if (safe == nullptr) return;
+                safe->fx.limiterCeilingDb.store (std::clamp (txt.trim().getFloatValue(), -24.0f, -0.1f));
+                if (safe->notifyEdit) safe->notifyEdit();
+                safe->repaint();
+            },
+            [safe]
+            {
+                if (safe == nullptr) return;
+                safe->fx.limiterCeilingDb.store (-1.0f);
+                if (safe->notifyEdit) safe->notifyEdit();
+                safe->repaint();
+            });
+        return;
+    }
+
     if (plot.contains (e.position))
     {
         dragging = true;
@@ -1726,6 +1956,31 @@ void SimpleDenoiseVisual::paint (juce::Graphics& g)
 
 void SimpleDenoiseVisual::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu())
+    {
+        juce::Component::SafePointer<SimpleDenoiseVisual> safe (this);
+        showCustomValuePopup (
+            this, localAreaToGlobal (juce::Rectangle<int> ((int) e.position.x - 10, (int) e.position.y - 10, 20, 20)),
+            "Noise removal amount",
+            juce::String (juce::roundToInt (fx.denoiseAmount.load() * 100.0f)) + " %",
+            "0 .. 100 %",
+            [safe] (const juce::String& txt)
+            {
+                if (safe == nullptr) return;
+                safe->fx.denoiseAmount.store (std::clamp (txt.trim().getFloatValue() * 0.01f, 0.0f, 1.0f));
+                if (safe->notifyEdit) safe->notifyEdit();
+                safe->repaint();
+            },
+            [safe]
+            {
+                if (safe == nullptr) return;
+                safe->fx.denoiseAmount.store (1.0f);
+                if (safe->notifyEdit) safe->notifyEdit();
+                safe->repaint();
+            });
+        return;
+    }
+
     if (amountLane.contains (e.position) || plot.contains (e.position))
     {
         dragging = true;

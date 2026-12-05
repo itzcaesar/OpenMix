@@ -280,6 +280,11 @@ void ProSuiteVisual::mouseDown (const juce::MouseEvent& e)
         const auto& p = pills[(size_t) pi];
         if (p.target == nullptr || (p.enabledFn && ! p.enabledFn()))
             return;
+        if (e.mods.isPopupMenu())
+        {
+            beginInlineEdit (pi);
+            return;
+        }
         draggingPill = pi;
         dragStartVal = p.target->load();
         dragStartPos = e.position;
@@ -324,7 +329,7 @@ void ProSuiteVisual::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
-    if (plotRect.contains (e.position) && handlePlotMouseDown (e))
+    if (! e.mods.isPopupMenu() && plotRect.contains (e.position) && handlePlotMouseDown (e))
     {
         draggingPlot = true;
         repaint();

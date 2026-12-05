@@ -25,6 +25,205 @@ void makeClickable (juce::Component& c)
 }
 
 //==============================================================================
+// Custom value pop-over & colour selector pop-over
+
+namespace
+{
+    class CustomValuePopupComponent final : public juce::Component
+    {
+    public:
+        CustomValuePopupComponent (juce::String heading, juce::String initial, juce::String hint,
+                                   std::function<void (const juce::String&)> applyFn,
+                                   std::function<void()> resetFn)
+            : title (std::move (heading)), rangeHint (std::move (hint)),
+              onApply (std::move (applyFn)), onReset (std::move (resetFn))
+        {
+            setTitle (title.isNotEmpty() ? title : juce::String ("Set custom value"));
+
+            editor.setFont (Theme::mono (12.5f));
+            editor.setIndents (7, 4);
+            editor.setText (initial, false);
+            editor.setSelectAllWhenFocused (true);
+            editor.setTitle (title.isNotEmpty() ? title : juce::String ("Value"));
+            editor.onReturnKey = [this] { commit(); };
+            editor.onEscapeKey = [this] { closeCallout(); };
+            addAndMakeVisible (editor);
+
+            makeButtonVariant (setButton, "primary");
+            setButton.onClick = [this] { commit(); };
+            addAndMakeVisible (setButton);
+
+            if (onReset != nullptr)
+            {
+                makeButtonVariant (resetButton, "subtle");
+                resetButton.onClick = [this]
+                {
+                    auto fn = onReset;
+                    closeCallout();
+                    if (fn) fn();
+                };
+                addAndMakeVisible (resetButton);
+            }
+
+            setSize (onReset != nullptr ? 248 : 208, 72);
+
+            juce::Component::SafePointer<CustomValuePopupComponent> safe (this);
+            juce::MessageManager::callAsync ([safe]
+            {
+                if (safe != nullptr)
+                {
+                    safe->editor.grabKeyboardFocus();
+                    safe->editor.selectAll();
+                }
+            });
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            const auto& t = Theme::p();
+            g.setFont (Theme::ui (12.0f, true));
+            g.setColour (t.text);
+            g.drawText (title, titleArea, juce::Justification::centredLeft, true);
+
+            if (rangeHint.isNotEmpty() && ! hintArea.isEmpty())
+            {
+                g.setFont (Theme::mono (10.5f));
+                g.setColour (t.textFaint);
+                g.drawText (rangeHint, hintArea, juce::Justification::centredRight, true);
+            }
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (10, 8);
+            auto top = r.removeFromTop (18);
+            if (rangeHint.isNotEmpty())
+            {
+                const int hw = juce::jmin (top.getWidth() / 2,
+                                           juce::GlyphArrangement::getStringWidthInt (Theme::mono (10.5f), rangeHint) + 6);
+                hintArea = top.removeFromRight (hw);
+            }
+            titleArea = top;
+
+            r.removeFromTop (6);
+            auto row = r.removeFromTop (28);
+            if (onReset != nullptr)
+            {
+                resetButton.setBounds (row.removeFromRight (48));
+                row.removeFromRight (5);
+            }
+            setButton.setBounds (row.removeFromRight (44));
+            row.removeFromRight (6);
+            editor.setBounds (row);
+        }
+
+    private:
+        void closeCallout()
+        {
+            if (auto* cb = findParentComponentOfClass<juce::CallOutBox>())
+                cb->dismiss();
+        }
+
+        void commit()
+        {
+            const auto txt = editor.getText().trim();
+            auto fn = onApply;
+            closeCallout();
+            if (txt.isNotEmpty() && fn)
+                fn (txt);
+        }
+
+        juce::String title, rangeHint;
+        std::function<void (const juce::String&)> onApply;
+        std::function<void()> onReset;
+        juce::TextEditor editor;
+        juce::TextButton setButton { "Set" }, resetButton { "Reset" };
+        juce::Rectangle<int> titleArea, hintArea;
+    };
+
+    class ColourPickerPopupComponent final : public juce::Component, private juce::ChangeListener
+    {
+    public:
+        ColourPickerPopupComponent (juce::Colour initial, std::function<void (juce::Colour)> callback)
+            : onPick (std::move (callback)),
+              selector (juce::ColourSelector::showColourAtTop
+                      | juce::ColourSelector::showSliders
+                      | juce::ColourSelector::showColourspace, 4, 6)
+        {
+            selector.setCurrentColour (initial.withAlpha ((juce::uint8) 0xff), juce::dontSendNotification);
+            selector.setColour (juce::ColourSelector::backgroundColourId, Theme::p().panel);
+            selector.setColour (juce::ColourSelector::labelTextColourId, Theme::p().text);
+            selector.addChangeListener (this);
+            addAndMakeVisible (selector);
+            setSize (256, 272);
+        }
+
+        ~ColourPickerPopupComponent() override
+        {
+            selector.removeChangeListener (this);
+        }
+
+        void resized() override
+        {
+            selector.setBounds (getLocalBounds().reduced (4));
+        }
+
+    private:
+        void changeListenerCallback (juce::ChangeBroadcaster*) override
+        {
+            if (onPick)
+                onPick (selector.getCurrentColour().withAlpha ((juce::uint8) 0xff));
+        }
+
+        std::function<void (juce::Colour)> onPick;
+        juce::ColourSelector selector;
+    };
+}
+
+void showCustomValuePopup (juce::Component* anchor,
+                           juce::Rectangle<int> targetScreenBounds,
+                           const juce::String& title,
+                           const juce::String& initialText,
+                           const juce::String& rangeHint,
+                           std::function<void (const juce::String&)> onApply,
+                           std::function<void()> onReset)
+{
+    if (targetScreenBounds.isEmpty() && anchor != nullptr)
+        targetScreenBounds = anchor->getScreenBounds();
+
+    auto popup = std::make_unique<CustomValuePopupComponent> (title, initialText, rangeHint,
+                                                              std::move (onApply), std::move (onReset));
+    juce::CallOutBox::launchAsynchronously (std::move (popup), targetScreenBounds, nullptr);
+}
+
+void showColourPickerPopup (juce::Component& anchor,
+                            juce::Colour initialColour,
+                            std::function<void (juce::Colour)> onColourChanged)
+{
+    auto popup = std::make_unique<ColourPickerPopupComponent> (initialColour, std::move (onColourChanged));
+    juce::CallOutBox::launchAsynchronously (std::move (popup), anchor.getScreenBounds(), nullptr);
+}
+
+std::unique_ptr<juce::Drawable> makeColourSwatchDrawable (juce::Colour colour)
+{
+    juce::Image img (juce::Image::ARGB, 28, 28, true);
+    {
+        juce::Graphics g (img);
+        g.addTransform (juce::AffineTransform::scale (2.0f));
+        const juce::Rectangle<float> box (1.0f, 1.0f, 12.0f, 12.0f);
+        g.setColour (colour.withAlpha (1.0f));
+        g.fillRoundedRectangle (box, 3.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.20f));
+        g.drawRoundedRectangle (box.reduced (1.0f), 2.2f, 0.75f);
+        g.setColour (colour.darker (0.50f).withAlpha (0.90f));
+        g.drawRoundedRectangle (box.reduced (0.35f), 3.0f, 0.85f);
+    }
+    auto d = std::make_unique<juce::DrawableImage>();
+    d->setImage (img);
+    return d;
+}
+
+//==============================================================================
 // LevelMeter
 
 LevelMeter::LevelMeter (std::atomic<float>& l, std::atomic<float>& r,
@@ -207,6 +406,64 @@ bool DbSlider::keyPressed (const juce::KeyPress& k)
     return true;
 }
 
+void DbSlider::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu())
+    {
+        if (isEnabled())
+            showCustomValueEditor();
+        return;
+    }
+    juce::Slider::mouseDown (e);
+}
+
+void DbSlider::showCustomValueEditor()
+{
+    const auto heading = getTitle().isNotEmpty() ? getTitle() : juce::String ("Set value");
+    const auto curText = getTextFromValue (getValue()).trim();
+    const auto hint = customRangeHint.isNotEmpty()
+                    ? customRangeHint
+                    : (getTextFromValue (getMinimum()).trim() + " .. " + getTextFromValue (getMaximum()).trim());
+    const double defVal = isDoubleClickReturnEnabled() ? getDoubleClickReturnValue() : homeValue;
+
+    juce::Component::SafePointer<DbSlider> safe (this);
+    showCustomValuePopup (
+        this, getScreenBounds(), heading, curText, hint,
+        [safe] (const juce::String& text)
+        {
+            if (safe == nullptr)
+                return;
+            if (safe->onCustomText)
+            {
+                safe->onCustomText (text);
+                return;
+            }
+            const auto t = text.trim();
+            double val = 0.0;
+            if ((t.startsWithIgnoreCase ("-inf") || t.equalsIgnoreCase ("inf")) && safe->getMinimum() <= -60.0)
+            {
+                val = safe->getMinimum();
+            }
+            else if (safe->valueFromTextFunction != nullptr)
+            {
+                val = safe->valueFromTextFunction (t);
+            }
+            else
+            {
+                const auto clean = t.trimCharactersAtStart ("+ ");
+                val = clean.getDoubleValue();
+                if (safe->getMaximum() >= 1000.0 && clean.containsIgnoreCase ("k"))
+                    val *= 1000.0;
+            }
+            safe->setValue (juce::jlimit (safe->getMinimum(), safe->getMaximum(), val), juce::sendNotificationSync);
+        },
+        [safe, defVal]
+        {
+            if (safe != nullptr)
+                safe->setValue (juce::jlimit (safe->getMinimum(), safe->getMaximum(), defVal), juce::sendNotificationSync);
+        });
+}
+
 //==============================================================================
 // FaderSection
 
@@ -322,8 +579,13 @@ void FaderSection::paint (juce::Graphics& g)
 
 const char* StripIcons::name (int icon)
 {
-    static const char* const names[count] { "None", "Mic", "Headphones", "Music", "Game", "Chat",
-                                            "Browser", "Media", "Pads", "Guest" };
+    static const char* const names[count] {
+        "None", "Mic", "Headphones", "Music", "Game", "Chat",
+        "Browser", "Media", "Pads", "Guest",
+        "Speaker", "Stream", "Record", "Guitar", "Keys", "Drums",
+        "Phone", "Desktop", "Cable", "Camera", "Podcast", "Alert",
+        "Radio", "Star"
+    };
     return juce::isPositiveAndBelow (icon, count) ? names[icon] : names[0];
 }
 
@@ -332,7 +594,7 @@ void StripIcons::draw (juce::Graphics& g, int icon, juce::Rectangle<float> area,
     if (icon <= 0 || icon >= count)
         return;
     const auto a = area.withSizeKeepingCentre (juce::jmin (area.getWidth(), area.getHeight()), juce::jmin (area.getWidth(), area.getHeight()));
-    const float s = a.getWidth(), x = a.getX(), y = a.getY(), cx = a.getCentreX();
+    const float s = a.getWidth(), x = a.getX(), y = a.getY(), cx = a.getCentreX(), cy = a.getCentreY();
     const float halfPi = juce::MathConstants<float>::halfPi;
     const juce::PathStrokeType stroke (juce::jmax (1.2f, s * 0.1f), juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
     g.setColour (colour);
@@ -393,9 +655,151 @@ void StripIcons::draw (juce::Graphics& g, int icon, juce::Rectangle<float> area,
             p.addCentredArc (cx, y + 0.95f * s, 0.4f * s, 0.42f * s, 0.0f, -halfPi, halfPi, true);
             g.strokePath (p, stroke);
             break;
+        case 10:  // speaker (cone + sound arcs)
+            p.startNewSubPath (x + 0.08f * s, y + 0.36f * s);
+            p.lineTo (x + 0.26f * s, y + 0.36f * s);
+            p.lineTo (x + 0.50f * s, y + 0.14f * s);
+            p.lineTo (x + 0.50f * s, y + 0.86f * s);
+            p.lineTo (x + 0.26f * s, y + 0.64f * s);
+            p.lineTo (x + 0.08f * s, y + 0.64f * s);
+            p.closeSubPath();
+            g.fillPath (p);
+            p.clear();
+            p.addCentredArc (x + 0.52f * s, cy, 0.20f * s, 0.20f * s, 0.0f, 0.45f, 2.69f, true);
+            p.addCentredArc (x + 0.52f * s, cy, 0.36f * s, 0.36f * s, 0.0f, 0.45f, 2.69f, true);
+            g.strokePath (p, stroke);
+            break;
+        case 11:  // stream (broadcast dot + signal waves)
+            g.fillEllipse (cx - 0.11f * s, cy - 0.11f * s, 0.22f * s, 0.22f * s);
+            p.addCentredArc (cx, cy, 0.27f * s, 0.27f * s, 0.0f, 0.6f, 2.54f, true);
+            p.addCentredArc (cx, cy, 0.27f * s, 0.27f * s, 0.0f, -2.54f, -0.6f, true);
+            p.addCentredArc (cx, cy, 0.44f * s, 0.44f * s, 0.0f, 0.65f, 2.49f, true);
+            p.addCentredArc (cx, cy, 0.44f * s, 0.44f * s, 0.0f, -2.49f, -0.65f, true);
+            g.strokePath (p, stroke);
+            break;
+        case 12:  // record (ring + centre disc)
+            p.addEllipse (x + 0.09f * s, y + 0.09f * s, 0.82f * s, 0.82f * s);
+            g.strokePath (p, stroke);
+            g.fillEllipse (x + 0.28f * s, y + 0.28f * s, 0.44f * s, 0.44f * s);
+            break;
+        case 13:  // guitar (body + neck)
+            p.addEllipse (x + 0.08f * s, y + 0.40f * s, 0.52f * s, 0.52f * s);
+            p.startNewSubPath (x + 0.48f * s, y + 0.52f * s);
+            p.lineTo (x + 0.88f * s, y + 0.12f * s);
+            p.startNewSubPath (x + 0.78f * s, y + 0.08f * s);
+            p.lineTo (x + 0.92f * s, y + 0.22f * s);
+            g.strokePath (p, stroke);
+            g.fillEllipse (x + 0.27f * s, y + 0.59f * s, 0.14f * s, 0.14f * s);
+            break;
+        case 14:  // keys (piano keyboard)
+            p.addRoundedRectangle (x + 0.07f * s, y + 0.16f * s, 0.86f * s, 0.68f * s, 0.08f * s);
+            p.startNewSubPath (x + 0.36f * s, y + 0.16f * s);  p.lineTo (x + 0.36f * s, y + 0.84f * s);
+            p.startNewSubPath (x + 0.64f * s, y + 0.16f * s);  p.lineTo (x + 0.64f * s, y + 0.84f * s);
+            g.strokePath (p, stroke);
+            g.fillRect (x + 0.27f * s, y + 0.16f * s, 0.17f * s, 0.40f * s);
+            g.fillRect (x + 0.56f * s, y + 0.16f * s, 0.17f * s, 0.40f * s);
+            break;
+        case 15:  // drums (snare shell + crossed sticks)
+            p.addRoundedRectangle (x + 0.10f * s, y + 0.42f * s, 0.80f * s, 0.46f * s, 0.10f * s);
+            p.startNewSubPath (x + 0.10f * s, y + 0.60f * s);  p.lineTo (x + 0.90f * s, y + 0.60f * s);
+            p.startNewSubPath (x + 0.18f * s, y + 0.10f * s);  p.lineTo (x + 0.68f * s, y + 0.40f * s);
+            p.startNewSubPath (x + 0.82f * s, y + 0.10f * s);  p.lineTo (x + 0.32f * s, y + 0.40f * s);
+            g.strokePath (p, stroke);
+            break;
+        case 16:  // phone (handset)
+            p.startNewSubPath (x + 0.20f * s, y + 0.14f * s);
+            p.lineTo (x + 0.36f * s, y + 0.14f * s);
+            p.lineTo (x + 0.42f * s, y + 0.34f * s);
+            p.lineTo (x + 0.32f * s, y + 0.44f * s);
+            p.quadraticTo (x + 0.42f * s, y + 0.60f * s, x + 0.56f * s, y + 0.68f * s);
+            p.lineTo (x + 0.66f * s, y + 0.58f * s);
+            p.lineTo (x + 0.86f * s, y + 0.64f * s);
+            p.lineTo (x + 0.86f * s, y + 0.80f * s);
+            p.quadraticTo (x + 0.42f * s, y + 0.92f * s, x + 0.14f * s, y + 0.26f * s);
+            p.closeSubPath();
+            g.strokePath (p, stroke);
+            break;
+        case 17:  // desktop (monitor screen + stand)
+            p.addRoundedRectangle (x + 0.08f * s, y + 0.12f * s, 0.84f * s, 0.56f * s, 0.08f * s);
+            p.startNewSubPath (cx, y + 0.68f * s);             p.lineTo (cx, y + 0.88f * s);
+            p.startNewSubPath (x + 0.28f * s, y + 0.88f * s);  p.lineTo (x + 0.72f * s, y + 0.88f * s);
+            g.strokePath (p, stroke);
+            break;
+        case 18:  // cable (audio jack / virtual cable)
+            p.startNewSubPath (x + 0.34f * s, y + 0.10f * s);  p.lineTo (x + 0.34f * s, y + 0.34f * s);
+            p.startNewSubPath (x + 0.66f * s, y + 0.10f * s);  p.lineTo (x + 0.66f * s, y + 0.34f * s);
+            p.addRoundedRectangle (x + 0.22f * s, y + 0.34f * s, 0.56f * s, 0.32f * s, 0.08f * s);
+            p.startNewSubPath (cx, y + 0.66f * s);             p.lineTo (cx, y + 0.92f * s);
+            g.strokePath (p, stroke);
+            break;
+        case 19:  // camera (video camera)
+            p.addRoundedRectangle (x + 0.06f * s, y + 0.24f * s, 0.58f * s, 0.52f * s, 0.09f * s);
+            p.startNewSubPath (x + 0.64f * s, y + 0.40f * s);
+            p.lineTo (x + 0.92f * s, y + 0.26f * s);
+            p.lineTo (x + 0.92f * s, y + 0.74f * s);
+            p.lineTo (x + 0.64f * s, y + 0.60f * s);
+            g.strokePath (p, stroke);
+            break;
+        case 20:  // podcast / waveform
+        {
+            static constexpr float heights[5] { 0.34f, 0.68f, 0.86f, 0.56f, 0.30f };
+            for (int i = 0; i < 5; ++i)
+            {
+                const float bx = x + (0.14f + 0.18f * (float) i) * s;
+                const float bh = heights[i] * s;
+                p.startNewSubPath (bx, cy - bh * 0.5f);
+                p.lineTo (bx, cy + bh * 0.5f);
+            }
+            g.strokePath (p, juce::PathStrokeType (juce::jmax (1.3f, s * 0.11f), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            break;
+        }
+        case 21:  // alert (bell)
+            p.startNewSubPath (x + 0.20f * s, y + 0.70f * s);
+            p.lineTo (x + 0.26f * s, y + 0.42f * s);
+            p.quadraticTo (cx, y + 0.08f * s, x + 0.74f * s, y + 0.42f * s);
+            p.lineTo (x + 0.80f * s, y + 0.70f * s);
+            p.closeSubPath();
+            p.startNewSubPath (x + 0.40f * s, y + 0.84f * s);
+            p.quadraticTo (cx, y + 0.94f * s, x + 0.60f * s, y + 0.84f * s);
+            g.strokePath (p, stroke);
+            break;
+        case 22:  // radio (tuner + antenna)
+            p.addRoundedRectangle (x + 0.08f * s, y + 0.36f * s, 0.84f * s, 0.52f * s, 0.09f * s);
+            p.startNewSubPath (x + 0.24f * s, y + 0.36f * s);
+            p.lineTo (x + 0.74f * s, y + 0.10f * s);
+            g.strokePath (p, stroke);
+            g.fillEllipse (x + 0.60f * s, y + 0.50f * s, 0.20f * s, 0.20f * s);
+            g.fillRect (x + 0.18f * s, y + 0.52f * s, 0.28f * s, 0.08f * s);
+            g.fillRect (x + 0.18f * s, y + 0.66f * s, 0.28f * s, 0.08f * s);
+            break;
+        case 23:  // star
+            p.addStar ({ cx, cy + 0.02f * s }, 5, 0.20f * s, 0.46f * s, 0.0f);
+            g.fillPath (p);
+            break;
         default:
             break;
     }
+}
+
+std::unique_ptr<juce::Drawable> StripIcons::makeDrawable (int icon)
+{
+    if (icon <= 0 || icon >= count)
+        return nullptr;
+
+    juce::Image img (juce::Image::ARGB, 32, 32, true);
+    {
+        juce::Graphics g (img);
+        g.addTransform (juce::AffineTransform::scale (2.0f));
+        const juce::Rectangle<float> chip (0.5f, 0.5f, 15.0f, 15.0f);
+        g.setColour (juce::Colour (0xff26262d));
+        g.fillRoundedRectangle (chip, 3.5f);
+        g.setColour (juce::Colour (0xff585866));
+        g.drawRoundedRectangle (chip.reduced (0.35f), 3.5f, 0.8f);
+        StripIcons::draw (g, icon, chip.reduced (2.4f), juce::Colours::white);
+    }
+    auto d = std::make_unique<juce::DrawableImage>();
+    d->setImage (img);
+    return d;
 }
 
 TapeLabel::TapeLabel (bool canEdit) : editable (canEdit)
@@ -475,9 +879,22 @@ bool TapeLabel::keyPressed (const juce::KeyPress& k)
     return false;
 }
 
-void TapeLabel::mouseDoubleClick (const juce::MouseEvent&)
+void TapeLabel::mouseDown (const juce::MouseEvent& e)
 {
-    if (editable)
+    if (e.mods.isPopupMenu())
+    {
+        if (onContextMenu)
+            onContextMenu();
+        else if (editable)
+            label.showEditor();
+        return;
+    }
+    juce::Component::mouseDown (e);
+}
+
+void TapeLabel::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (editable && ! e.mods.isPopupMenu())
         label.showEditor();
 }
 

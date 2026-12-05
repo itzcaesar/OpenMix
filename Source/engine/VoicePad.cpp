@@ -683,16 +683,24 @@ VoicePadComponent::VoicePadComponent (VoicePadParams& p, const juce::String& own
     }
 
     glideBox.setTitle ("Snapshot glide automation time");
-    glideBox.setTooltip ("Smooth glide time when recalling Voice Pad snapshots.");
+    glideBox.setTooltip ("Smooth glide time when recalling Voice Pad snapshots. Right-click or choose Custom for any duration.");
     glideBox.addItem ("Instant", 1);
     glideBox.addItem ("0.25 s",  2);
     glideBox.addItem ("0.5 s",   3);
     glideBox.addItem ("1.0 s",   4);
     glideBox.addItem ("2.0 s",   5);
     glideBox.addItem ("4.0 s",   6);
+    glideBox.addItem ("Custom...", 7);
     makeClickable (glideBox);
+    glideBox.addMouseListener (this, true);
     glideBox.onChange = [this]
     {
+        if (glideBox.getSelectedId() == 7)
+        {
+            refreshFromParams();
+            showCustomGlidePopup();
+            return;
+        }
         static constexpr float kTimes[6] { 0.0f, 0.25f, 0.5f, 1.0f, 2.0f, 4.0f };
         const int idx = glideBox.getSelectedId() - 1;
         if (juce::isPositiveAndBelow (idx, 6))
@@ -712,6 +720,7 @@ VoicePadComponent::VoicePadComponent (VoicePadParams& p, const juce::String& own
 VoicePadComponent::~VoicePadComponent()
 {
     stopTimer();
+    glideBox.removeMouseListener (this);
     for (auto& sb : snapButtons)
         sb.removeMouseListener (this);
 }
@@ -804,12 +813,15 @@ void VoicePadComponent::refreshFromParams()
     }
 
     const float gSec = params.glideSec.load();
-    const int glideId = gSec < 0.05f ? 1
-                      : gSec < 0.35f ? 2
-                      : gSec < 0.75f ? 3
-                      : gSec < 1.50f ? 4
-                      : gSec < 3.00f ? 5 : 6;
-    glideBox.setSelectedId (glideId, juce::dontSendNotification);
+    static constexpr float kGlidePresets[6] { 0.0f, 0.25f, 0.5f, 1.0f, 2.0f, 4.0f };
+    int glideId = -1;
+    for (int i = 0; i < 6; ++i)
+        if (std::abs (gSec - kGlidePresets[i]) < 0.02f)
+            glideId = i + 1;
+    if (glideId > 0)
+        glideBox.setSelectedId (glideId, juce::dontSendNotification);
+    else
+        glideBox.setText (juce::String (gSec, 2) + " s", juce::dontSendNotification);
 
     setDescription (readout());
     repaint();
@@ -1210,10 +1222,90 @@ bool VoicePadComponent::keyPressed (const juce::KeyPress& k)
     return false;
 }
 
+void VoicePadComponent::showCustomGlidePopup()
+{
+    juce::Component::SafePointer<VoicePadComponent> safe (this);
+    showCustomValuePopup (
+        &glideBox, glideBox.getScreenBounds(),
+        "Snapshot glide time",
+        juce::String (params.glideSec.load(), 2) + " s",
+        "0.0 .. 10.0 s",
+        [safe] (const juce::String& txt)
+        {
+            if (safe == nullptr) return;
+            const auto t = txt.trim();
+            const float sec = t.equalsIgnoreCase ("instant") || t.equalsIgnoreCase ("off")
+                            ? 0.0f
+                            : juce::jlimit (0.0f, 10.0f, t.getFloatValue());
+            safe->params.glideSec.store (sec);
+            safe->refreshFromParams();
+        },
+        [safe]
+        {
+            if (safe == nullptr) return;
+            safe->params.glideSec.store (0.5f);
+            safe->refreshFromParams();
+        });
+}
+
+void VoicePadComponent::showCustomAxisPopup (bool isYAxis)
+{
+    const auto [lblA, lblB] = readoutLabels();
+    auto row = readoutRowArea;
+    const int cellW = (row.getWidth() - 8) / 2;
+    auto cellA = row.removeFromLeft (cellW);
+    row.removeFromLeft (8);
+    auto cellB = row;
+    const auto targetRect = localAreaToGlobal (isYAxis ? cellB : cellA);
+
+    const float curNorm = isYAxis ? (params.y.load() + 1.0f) * 50.0f : params.x.load() * 100.0f;
+    const juce::String heading = (isYAxis ? lblB : lblA) + (isYAxis ? " (0..100%)" : " (-100..+100%)");
+    const juce::String hint    = isYAxis ? "0 .. 100 %" : "-100 .. +100 %";
+    const juce::String initTxt = juce::String (juce::roundToInt (curNorm)) + "%";
+
+    juce::Component::SafePointer<VoicePadComponent> safe (this);
+    showCustomValuePopup (
+        this, targetRect, heading, initTxt, hint,
+        [safe, isYAxis] (const juce::String& txt)
+        {
+            if (safe == nullptr) return;
+            const auto t = txt.trim();
+            float pct = t.trimCharactersAtStart ("+LlRr ").getFloatValue();
+            if (! isYAxis && (t.startsWithIgnoreCase ("L") || t.startsWithIgnoreCase ("lo")))
+                pct = -std::abs (pct);
+            else if (! isYAxis && (t.startsWithIgnoreCase ("R") || t.startsWithIgnoreCase ("hi")))
+                pct = std::abs (pct);
+
+            if (isYAxis)
+            {
+                const float ny = juce::jlimit (-1.0f, 1.0f, (pct / 50.0f) - 1.0f);
+                safe->params.setPosition (safe->params.x.load(), ny);
+            }
+            else
+            {
+                const float nx = juce::jlimit (-1.0f, 1.0f, pct / 100.0f);
+                safe->params.setPosition (nx, safe->params.y.load());
+            }
+            safe->refreshFromParams();
+        },
+        [safe, isYAxis]
+        {
+            if (safe == nullptr) return;
+            if (isYAxis) safe->params.setPosition (safe->params.x.load(), -1.0f);
+            else         safe->params.setPosition (0.0f, safe->params.y.load());
+            safe->refreshFromParams();
+        });
+}
+
 void VoicePadComponent::mouseDown (const juce::MouseEvent& e)
 {
     if (e.mods.isPopupMenu())
     {
+        if (e.eventComponent == &glideBox || glideBox.isParentOf (e.eventComponent))
+        {
+            showCustomGlidePopup();
+            return;
+        }
         for (int s = 0; s < VoicePadParams::numSnapshots; ++s)
         {
             if (e.eventComponent == &snapButtons[(size_t) s])
@@ -1222,6 +1314,17 @@ void VoicePadComponent::mouseDown (const juce::MouseEvent& e)
                 return;
             }
         }
+        if (e.eventComponent == this && readoutRowArea.contains (e.getPosition()))
+        {
+            showCustomAxisPopup (e.getPosition().x >= readoutRowArea.getCentreX());
+            return;
+        }
+        if (e.eventComponent == this && padArea().contains (e.position))
+        {
+            showCustomAxisPopup (false);
+            return;
+        }
+        return;
     }
 
     if (e.eventComponent == this && padArea().contains (e.position))
@@ -1245,6 +1348,13 @@ void VoicePadComponent::mouseUp (const juce::MouseEvent&)
 
 void VoicePadComponent::mouseDoubleClick (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu())
+        return;
+    if (readoutRowArea.contains (e.getPosition()))
+    {
+        showCustomAxisPopup (e.getPosition().x >= readoutRowArea.getCentreX());
+        return;
+    }
     if (padArea().contains (e.position))
     {
         params.setPosition (0.0f, -1.0f);

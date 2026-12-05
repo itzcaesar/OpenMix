@@ -924,24 +924,58 @@ void ProEqVisual::mouseDown (const juce::MouseEvent& e)
                 return;
             case HitZone::HudGain:
                 if (! omx::eqShapeUsesGain ((omx::EqShape) fx.eqShape[sb].load())) return;
+                if (e.mods.isPopupMenu()) { beginInlineEdit (HitZone::HudGain); return; }
                 dragTarget = DragTarget::HudGain;
                 dragStartVal = fx.eqDb[sb].load();
                 dragStartPos = e.position;
                 dragPushedUndo = false;
                 return;
             case HitZone::HudFreq:
+                if (e.mods.isPopupMenu()) { beginInlineEdit (HitZone::HudFreq); return; }
                 dragTarget = DragTarget::HudFreq;
                 dragStartVal = fx.eqHz[sb].load();
                 dragStartPos = e.position;
                 dragPushedUndo = false;
                 return;
             case HitZone::HudQ:
+                if (e.mods.isPopupMenu()) { beginInlineEdit (HitZone::HudQ); return; }
                 dragTarget = DragTarget::HudQ;
                 dragStartVal = fx.eqQ[sb].load();
                 dragStartPos = e.position;
                 dragPushedUndo = false;
                 return;
             case HitZone::HudDynRange:
+                if (e.mods.isPopupMenu())
+                {
+                    if (e.mods.isCtrlDown() && ! fx.eqDynAuto[sb].load())
+                    {
+                        juce::Component::SafePointer<ProEqVisual> safe (this);
+                        showCustomValuePopup (
+                            this, localAreaToGlobal (hzZones.dynRange.toNearestInt()),
+                            "Dynamic threshold", juce::String (fx.eqDynThresholdDb[sb].load(), 1) + " dB", "-60 .. 0 dB",
+                            [safe, sb] (const juce::String& txt)
+                            {
+                                if (safe == nullptr) return;
+                                safe->pushUndo();
+                                safe->fx.eqDynThresholdDb[sb].store (std::clamp (txt.trim().getFloatValue(), -60.0f, 0.0f));
+                                if (safe->notifyEdit) safe->notifyEdit();
+                                safe->repaint();
+                            },
+                            [safe, sb]
+                            {
+                                if (safe == nullptr) return;
+                                safe->pushUndo();
+                                safe->fx.eqDynThresholdDb[sb].store (-24.0f);
+                                if (safe->notifyEdit) safe->notifyEdit();
+                                safe->repaint();
+                            });
+                    }
+                    else
+                    {
+                        beginInlineEdit (HitZone::HudDynRange);
+                    }
+                    return;
+                }
                 dragTarget = e.mods.isCtrlDown() && ! fx.eqDynAuto[sb].load() ? DragTarget::HudDynThresh : DragTarget::HudDynRange;
                 dragStartVal = dragTarget == DragTarget::HudDynThresh ? fx.eqDynThresholdDb[sb].load() : fx.eqDynRangeDb[sb].load();
                 dragStartPos = e.position;
@@ -990,6 +1024,40 @@ void ProEqVisual::mouseDown (const juce::MouseEvent& e)
     }
     if (zone == HitZone::BarHpf && showFilters)
     {
+        if (e.mods.isPopupMenu())
+        {
+            juce::Component::SafePointer<ProEqVisual> safe (this);
+            showCustomValuePopup (
+                this, localAreaToGlobal (barZones.hpf.toNearestInt()),
+                "High-pass filter cutoff",
+                fx.hpfOn.load() ? juce::String (juce::roundToInt (fx.hpfHz.load())) + " Hz" : juce::String ("80 Hz"),
+                "20 .. 1000 Hz (off)",
+                [safe] (const juce::String& txt)
+                {
+                    if (safe == nullptr) return;
+                    const auto t = txt.trim();
+                    if (t.equalsIgnoreCase ("off"))
+                        safe->fx.hpfOn.store (false);
+                    else
+                    {
+                        double v = t.getDoubleValue();
+                        if (t.containsIgnoreCase ("k")) v *= 1000.0;
+                        safe->fx.hpfHz.store (std::clamp ((float) v, 20.0f, 1000.0f));
+                        safe->fx.hpfOn.store (true);
+                    }
+                    if (safe->notifyEdit) safe->notifyEdit();
+                    safe->repaint();
+                },
+                [safe]
+                {
+                    if (safe == nullptr) return;
+                    safe->fx.hpfHz.store (80.0f);
+                    safe->fx.hpfOn.store (false);
+                    if (safe->notifyEdit) safe->notifyEdit();
+                    safe->repaint();
+                });
+            return;
+        }
         fx.hpfOn.store (! fx.hpfOn.load());
         if (notifyEdit) notifyEdit();
         repaint();
@@ -997,6 +1065,40 @@ void ProEqVisual::mouseDown (const juce::MouseEvent& e)
     }
     if (zone == HitZone::BarLpf && showFilters)
     {
+        if (e.mods.isPopupMenu())
+        {
+            juce::Component::SafePointer<ProEqVisual> safe (this);
+            showCustomValuePopup (
+                this, localAreaToGlobal (barZones.lpf.toNearestInt()),
+                "Low-pass filter cutoff",
+                fx.lpfOn.load() ? juce::String (juce::roundToInt (fx.lpfHz.load())) + " Hz" : juce::String ("18000 Hz"),
+                "1k .. 20k Hz (off)",
+                [safe] (const juce::String& txt)
+                {
+                    if (safe == nullptr) return;
+                    const auto t = txt.trim();
+                    if (t.equalsIgnoreCase ("off"))
+                        safe->fx.lpfOn.store (false);
+                    else
+                    {
+                        double v = t.getDoubleValue();
+                        if (t.containsIgnoreCase ("k") || (v > 0.0 && v < 100.0)) v *= 1000.0;
+                        safe->fx.lpfHz.store (std::clamp ((float) v, 1000.0f, 20000.0f));
+                        safe->fx.lpfOn.store (true);
+                    }
+                    if (safe->notifyEdit) safe->notifyEdit();
+                    safe->repaint();
+                },
+                [safe]
+                {
+                    if (safe == nullptr) return;
+                    safe->fx.lpfHz.store (18000.0f);
+                    safe->fx.lpfOn.store (false);
+                    if (safe->notifyEdit) safe->notifyEdit();
+                    safe->repaint();
+                });
+            return;
+        }
         fx.lpfOn.store (! fx.lpfOn.load());
         if (notifyEdit) notifyEdit();
         repaint();
@@ -1031,6 +1133,11 @@ void ProEqVisual::mouseDown (const juce::MouseEvent& e)
     }
     if (zone == HitZone::BarOutGain)
     {
+        if (e.mods.isPopupMenu())
+        {
+            beginInlineEdit (HitZone::BarOutGain);
+            return;
+        }
         dragTarget = DragTarget::BottomOutGain;
         dragStartVal = fx.eqOutputGainDb.load();
         dragStartPos = e.position;
@@ -1041,6 +1148,37 @@ void ProEqVisual::mouseDown (const juce::MouseEvent& e)
     // Node hit-testing inside plot
     bool hitRing = false;
     int node = hitTestNode (e.position, &hitRing);
+
+    if (e.mods.isPopupMenu() && (node == kHpfNode || node == kLpfNode))
+    {
+        const bool isHpf = (node == kHpfNode);
+        juce::Component::SafePointer<ProEqVisual> safe (this);
+        showCustomValuePopup (
+            this, localAreaToGlobal (juce::Rectangle<int> ((int) e.position.x - 8, (int) e.position.y - 8, 16, 16)),
+            isHpf ? "High-pass filter cutoff" : "Low-pass filter cutoff",
+            juce::String (juce::roundToInt (isHpf ? fx.hpfHz.load() : fx.lpfHz.load())) + " Hz",
+            isHpf ? "20 .. 1000 Hz" : "1k .. 20k Hz",
+            [safe, isHpf] (const juce::String& txt)
+            {
+                if (safe == nullptr) return;
+                const auto t = txt.trim();
+                double v = t.getDoubleValue();
+                if (t.containsIgnoreCase ("k") || (! isHpf && v > 0.0 && v < 100.0)) v *= 1000.0;
+                if (isHpf) safe->fx.hpfHz.store (std::clamp ((float) v, 20.0f, 1000.0f));
+                else       safe->fx.lpfHz.store (std::clamp ((float) v, 1000.0f, 20000.0f));
+                if (safe->notifyEdit) safe->notifyEdit();
+                safe->repaint();
+            },
+            [safe, isHpf]
+            {
+                if (safe == nullptr) return;
+                if (isHpf) safe->fx.hpfHz.store (80.0f);
+                else       safe->fx.lpfHz.store (18000.0f);
+                if (safe->notifyEdit) safe->notifyEdit();
+                safe->repaint();
+            });
+        return;
+    }
 
     if (e.mods.isPopupMenu() && node >= 0 && node < omx::kEqBands)
     {

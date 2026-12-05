@@ -80,6 +80,8 @@ struct Bus
     // so renaming a bus can never move it between the Hardware and Virtual
     // groups. Persisted in the session file by Session::save/apply.
     juce::String customName;
+    int colour = -1;   // -1 = slot default (Theme::busColour), 0..numTapeColours-1 = tapeColours, < -1 = custom ARGB
+    int icon   = 0;    // name plate icon (StripIcons), 0 = none
 };
 
 class MixerEngine : private juce::AudioIODeviceCallback
@@ -172,6 +174,11 @@ public:
     bool isVirtualBus (int bus) const noexcept;
     juce::String borrowedBusName (int slot) const;   // "B5", "B6"... for a (would-be) borrowed slot
     std::array<int, kNumBuses> getBusDisplayOrder() const;   // A buses, then B1-B4, then borrowed ones
+
+    // Left-to-right order of the user strips on the desk (message thread; saved in the session).
+    // moveStrip puts `strip` where `toStrip` is, shifting the ones between.
+    std::array<int, kNumUserStrips> stripOrder { 0, 1, 2, 3, 4, 5, 6, 7 };
+    void moveStrip (int strip, int toStrip);
 
     // CPU meter (any thread): audio-thread CPU usage as a percentage of
     // real time, smoothed with an exponential moving average (see
