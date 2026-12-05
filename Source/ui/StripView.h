@@ -69,7 +69,7 @@ public:
     }
     bool isFolded() const noexcept { return isSectionCollapsed (SecFolded); }
     bool isHidden (SectionBit s) const noexcept { return (collapsedMask & (int) s) != 0; }
-    static int foldedWidth() { return 34; }
+    static int foldedWidth() { return 66; }   // room for the real fader with its dB box, and the meter
 
     int getCollapsedMask() const noexcept { return collapsedMask; }
     bool isSectionCollapsed (SectionBit s) const noexcept { return (collapsedMask & (int) s) != 0; }
@@ -146,7 +146,8 @@ private:
     juce::Rectangle<int> inputLegend, processLegend, insertsLegend, sendsLegend,
                          gainLabel, hpfLabel, lpfLabel, latencyArea,
                          clipArea,          // the input CLIP lamp in the INPUT legend (click clears it)
-                         foldedMuteArea;    // the M key of a folded strip
+                         foldedMuteArea,    // the M key of a folded strip
+                         foldedNameArea;    // its name plate: click to unfold, drag sideways to move
     bool clipShown = false;
     float foldedLevelShown = -200.0f;
     void paintFolded (juce::Graphics&);
