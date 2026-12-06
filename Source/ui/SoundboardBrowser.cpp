@@ -567,8 +567,9 @@ public:
         g.setColour (t.line.withAlpha (0.45f));
         g.fillRect (r.removeFromBottom (1));
 
-        auto inner = r.reduced (10, 6);
-        inner.removeFromRight (184);   // Preview + Load button column
+        const bool narrow = getWidth() < 420;
+        auto inner = r.reduced (narrow ? 6 : 10, 6);
+        inner.removeFromRight (narrow ? 112 : 184);   // Preview + Load button column
 
         // Crisp vertical colour bar on the left (matching console tape strips; no circle icon)
         if (s.hasColour)
@@ -636,10 +637,13 @@ public:
 
     void resized() override
     {
-        auto r = getLocalBounds().reduced (10, 11);
-        loadBtn.setBounds (r.removeFromRight (94));
-        r.removeFromRight (6);
-        previewBtn.setBounds (r.removeFromRight (76));
+        const bool narrow = getWidth() < 420;
+        previewBtn.setButtonText (narrow ? "Play" : "Preview");
+        loadBtn.setButtonText (narrow ? "+Pad" : "+ Pad");
+        auto r = getLocalBounds().reduced (narrow ? 6 : 10, 11);
+        loadBtn.setBounds (r.removeFromRight (narrow ? 54 : 94));
+        r.removeFromRight (narrow ? 4 : 6);
+        previewBtn.setBounds (r.removeFromRight (narrow ? 44 : 76));
     }
 
 private:
@@ -667,8 +671,8 @@ SoundboardBrowser::SoundboardBrowser (MixerEngine& e,
     // Search bar & utility buttons
     searchEdit.setFont (Theme::ui (12.5f));
     searchEdit.setIndents (8, 5);
-    searchEdit.setTextToShowWhenEmpty ("Search Myinstants / filter Local, or paste a URL...", Theme::p().textFaint);
-    searchEdit.setTooltip ("Enter a search term, filter Local Cache live, or paste a myinstants.com / direct .mp3 URL.");
+    searchEdit.setTextToShowWhenEmpty ("Search sounds / filter Local, or paste a URL...", Theme::p().textFaint);
+    searchEdit.setTooltip ("Search Myinstants, Wikimedia Commons, or Openverse, filter Local Cache live, or paste an audio/soundboard URL.");
     searchEdit.onTextChange = [this]
     {
         clearSearchButton.setVisible (searchEdit.getText().isNotEmpty());
@@ -722,6 +726,30 @@ SoundboardBrowser::SoundboardBrowser (MixerEngine& e,
         cacheDir.startAsProcess();
     };
     addAndMakeVisible (cacheFolderButton);
+
+    makeButtonVariant (popOutButton, "subtle");
+    popOutButton.setTooltip ("Open the full Soundboard browser in a pop-out window.");
+    popOutButton.onClick = [this] { if (onPopOutCallback) onPopOutCallback(); };
+    addChildComponent (popOutButton);
+
+    sourceBox.addItem ("Myinstants", 1);
+    sourceBox.addItem ("Wikimedia SFX", 2);
+    sourceBox.addItem ("Openverse CC", 3);
+    sourceBox.setSelectedId (1, juce::dontSendNotification);
+    sourceBox.setTooltip ("Choose which online sound library to browse and search.");
+    sourceBox.onChange = [this]
+    {
+        const int id = sourceBox.getSelectedId();
+        activeSource = id == 2 ? MyinstantsClient::Source::Wikimedia
+                     : id == 3 ? MyinstantsClient::Source::Openverse
+                               : MyinstantsClient::Source::Myinstants;
+        if (feedBox.getSelectedId() == kLocalCacheFeedId)
+            feedBox.setSelectedId (kFeedIdBase, juce::dontSendNotification);
+        syncFeedUiSelection();
+        triggerFeedOrSearch (1);
+    };
+    makeClickable (sourceBox);
+    addAndMakeVisible (sourceBox);
 
     // Quick feed bar + full feed ComboBox
     for (int i = 0; i < kQuickFeedCount; ++i)
@@ -835,8 +863,34 @@ SoundboardBrowser::SoundboardBrowser (MixerEngine& e,
     syncFeedUiSelection();
     updateTargetUi();
     setSize (820, 620);
-    triggerFeedOrSearch (1);
     startTimerHz (12);
+}
+
+void SoundboardBrowser::visibilityChanged()
+{
+    if (! initialFetchDone && isShowing())
+    {
+        initialFetchDone = true;
+        triggerFeedOrSearch (1);
+    }
+}
+
+void SoundboardBrowser::setEmbeddedMode (bool embedded, std::function<void()> onPopOut)
+{
+    embeddedMode = embedded;
+    onPopOutCallback = std::move (onPopOut);
+    popOutButton.setVisible (embedded && onPopOutCallback != nullptr);
+    cacheFolderButton.setVisible (! embedded);
+    autoTargetBtn.setVisible (! embedded);
+    fillPageButton.setVisible (! embedded);
+    for (auto& b : quickFeedBtns) b.setVisible (! embedded);
+    for (auto& b : pageButtons) b.setVisible (! embedded);
+    for (auto& s : padSlots) if (s != nullptr) s->setVisible (! embedded);
+    searchButton.setButtonText (embedded ? "Go" : "Search");
+    localFileButton.setButtonText (embedded ? "File..." : "Local file...");
+    stopPreviewButton.setButtonText (embedded ? "Stop" : "Stop preview");
+    resized();
+    repaint();
 }
 
 SoundboardBrowser::~SoundboardBrowser()
@@ -1104,7 +1158,7 @@ void SoundboardBrowser::triggerFeedOrSearch (int newPage)
     if (usingSearchOrUrl && query.isNotEmpty())
     {
         bool directAudio = false;
-        const auto url = MyinstantsClient::resolveInputUrl (query, requestedPage, directAudio);
+        const auto url = MyinstantsClient::resolveInputUrl (activeSource, query, requestedPage, directAudio);
         if (url.isEmpty())
         {
             setStatus ("Enter a search query or an http(s):// Myinstants or MP3 URL.", true);
@@ -1137,7 +1191,7 @@ void SoundboardBrowser::triggerFeedOrSearch (int newPage)
     const int feedIndex = juce::jlimit (0, (int) MyinstantsClient::getFeeds().size() - 1,
                                         feedBox.getSelectedId() - kFeedIdBase);
     const auto& feed = MyinstantsClient::getFeeds()[(size_t) feedIndex];
-    startFetchJob (MyinstantsClient::buildFeedUrl (feed.feed, requestedPage), feed.label, requestedPage, rollbackPage, false);
+    startFetchJob (MyinstantsClient::buildFeedUrl (activeSource, feed.feed, requestedPage), feed.label, requestedPage, rollbackPage, false);
 }
 
 void SoundboardBrowser::loadLocalCacheFeed()
@@ -1480,11 +1534,15 @@ void SoundboardBrowser::lookAndFeelChanged()
 void SoundboardBrowser::paint (juce::Graphics& g)
 {
     const auto& t = Theme::p();
-    g.fillAll (t.window);
+    if (! embeddedMode)
+        g.fillAll (t.window);
 
     // Target pad dock faceplate
-    Theme::drawFaceplate (g, targetCardRect.toFloat());
-    Theme::drawLegend (g, "TARGET PAD & PAGE", targetCardLegend);
+    if (! embeddedMode && ! targetCardRect.isEmpty())
+    {
+        Theme::drawFaceplate (g, targetCardRect.toFloat());
+        Theme::drawLegend (g, "TARGET PAD & PAGE", targetCardLegend);
+    }
 
     // Main results container
     g.setColour (t.selBg);
@@ -1529,6 +1587,53 @@ void SoundboardBrowser::paint (juce::Graphics& g)
 
 void SoundboardBrowser::resized()
 {
+    if (embeddedMode)
+    {
+        auto r = getLocalBounds();
+        targetCardRect = {};
+        targetCardLegend = {};
+
+        auto row1 = r.removeFromTop (26);
+        if (popOutButton.isVisible())
+        {
+            popOutButton.setBounds (row1.removeFromRight (60));
+            row1.removeFromRight (4);
+        }
+        searchButton.setBounds (row1.removeFromRight (38));
+        row1.removeFromRight (4);
+        clearSearchButton.setBounds ({});
+        searchEdit.setBounds (row1);
+
+        r.removeFromTop (4);
+        auto row2 = r.removeFromTop (24);
+        localFileButton.setBounds (row2.removeFromRight (52));
+        row2.removeFromRight (4);
+        const int srcW = juce::jmax (90, row2.getWidth() / 2 - 2);
+        sourceBox.setBounds (row2.removeFromLeft (srcW));
+        row2.removeFromLeft (4);
+        feedBox.setBounds (row2);
+
+        r.removeFromTop (6);
+        auto bottom = r.removeFromBottom (24);
+        stopPreviewButton.setBounds (bottom.removeFromRight (46));
+        bottom.removeFromRight (4);
+        nextPageButton.setBounds (bottom.removeFromRight (40));
+        pageLabel.setBounds (bottom.removeFromRight (32));
+        prevPageButton.setBounds (bottom.removeFromRight (40));
+        bottom.removeFromRight (4);
+        if (cancelJobButton.isVisible())
+        {
+            cancelJobButton.setBounds (bottom.removeFromRight (52));
+            bottom.removeFromRight (4);
+        }
+        statusArea = bottom;
+
+        r.removeFromBottom (4);
+        listFrame = r;
+        list.setBounds (r.reduced (2).withTrimmedTop (busy ? 4 : 2));
+        return;
+    }
+
     auto r = getLocalBounds().reduced (Theme::s3);
 
     // Row 1: Search bar (+ clear when non-empty) + Search + Local file + Cache folder
@@ -1548,9 +1653,11 @@ void SoundboardBrowser::resized()
 
     r.removeFromTop (Theme::s2);
 
-    // Row 2: Quick category pills + full category dropdown
+    // Row 2: Source selector + Quick category pills + full category dropdown
     auto feedRow = r.removeFromTop (26);
-    feedBox.setBounds (feedRow.removeFromRight (168));
+    sourceBox.setBounds (feedRow.removeFromLeft (128));
+    feedRow.removeFromLeft (Theme::s2);
+    feedBox.setBounds (feedRow.removeFromRight (160));
     feedRow.removeFromRight (Theme::s2);
     const int pillGap = 4;
     const int pillW = juce::jmax (54, (feedRow.getWidth() - (kQuickFeedCount - 1) * pillGap) / kQuickFeedCount);

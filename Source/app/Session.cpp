@@ -1415,6 +1415,8 @@ std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine
         {
             root->setAttribute ("groupFader" + juce::String (g), engine.groupFaderDb[(size_t) g].load());
             root->setAttribute ("groupMute" + juce::String (g), engine.groupMute[(size_t) g].load());
+            root->setAttribute ("busGroupFader" + juce::String (g), engine.busGroupFaderDb[(size_t) g].load());
+            root->setAttribute ("busGroupMute" + juce::String (g), engine.busGroupMute[(size_t) g].load());
         }
     }
 
@@ -1455,6 +1457,7 @@ std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine
         xb->setAttribute ("padEnabled", bus.padEnabled.load());
         xb->setAttribute ("note", bus.note);
         xb->setAttribute ("borrowed", bus.borrowed);        // a B bus in a free hardware slot
+        xb->setAttribute ("linkGroup", bus.linkGroup.load());
         xb->setAttribute ("active", bus.active.load());
         xb->setAttribute ("monitor", bus.monitor.load());
         xb->setAttribute ("fader", bus.faderDb.load());
@@ -1497,6 +1500,20 @@ std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine
             if (info.fadeInMs > 0.0f)             xp->setAttribute ("fadeInMs",  info.fadeInMs);
             if (info.fadeOutMs > 0.0f)            xp->setAttribute ("fadeOutMs", info.fadeOutMs);
             if (std::abs (info.pitchSemitones) > 1.0e-3f) xp->setAttribute ("pitchSt", info.pitchSemitones);
+            if (std::abs (info.speed - 1.0f) > 1.0e-3f)   xp->setAttribute ("speed",   info.speed);
+            if (info.reversed)                            xp->setAttribute ("reversed", true);
+            if (info.customBuses)                         xp->setAttribute ("customBuses", true);
+            if (info.busMask != 0)                        xp->setAttribute ("busMask", (int) info.busMask);
+            if (info.duckTarget != -1)                    xp->setAttribute ("duckTarget", info.duckTarget);
+            if (std::abs (info.duckDb + 12.0f) > 0.05f)   xp->setAttribute ("duckDb", info.duckDb);
+            for (const auto& reg : info.regions)
+            {
+                auto* xr = xp->createNewChildElement ("Region");
+                xr->setAttribute ("start",   reg.startSec);
+                xr->setAttribute ("end",     reg.endSec);
+                xr->setAttribute ("speed",   reg.speed);
+                xr->setAttribute ("pitchSt", reg.pitchSemitones);
+            }
         }
     }
 
@@ -1583,6 +1600,8 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
         {
             engine.groupFaderDb[(size_t) g].store ((float) juce::jlimit (-60.0, 12.0, root.getDoubleAttribute ("groupFader" + juce::String (g), 0.0)));
             engine.groupMute[(size_t) g].store (root.getBoolAttribute ("groupMute" + juce::String (g), false));
+            engine.busGroupFaderDb[(size_t) g].store ((float) juce::jlimit (-60.0, 12.0, root.getDoubleAttribute ("busGroupFader" + juce::String (g), 0.0)));
+            engine.busGroupMute[(size_t) g].store (root.getBoolAttribute ("busGroupMute" + juce::String (g), false));
         }
     }
 
@@ -1643,6 +1662,7 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
         bus.padEnabled.store (xb->getBoolAttribute ("padEnabled", true));
         bus.note = xb->getStringAttribute ("note");
         bus.borrowed = bus.active.load() && xb->getBoolAttribute ("borrowed", false) && ! omx::isVirtualBusSlot (b);
+        bus.linkGroup.store (juce::jlimit (0, ChannelStrip::numLinkGroups, xb->getIntAttribute ("linkGroup", 0)));
         bus.monitor.store (xb->getBoolAttribute ("monitor", false));
         anyMonitor = anyMonitor || bus.monitor.load();
         bus.faderDb.store ((float) xb->getDoubleAttribute ("fader", 0.0));
@@ -1738,6 +1758,23 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
                 board.setPadTrim (p, xp->getDoubleAttribute ("trimStart", 0.0), xp->getDoubleAttribute ("trimEnd", 0.0));
                 board.setPadFades (p, (float) xp->getDoubleAttribute ("fadeInMs", 0.0), (float) xp->getDoubleAttribute ("fadeOutMs", 0.0));
                 board.setPadPitch (p, (float) xp->getDoubleAttribute ("pitchSt", 0.0));
+                board.setPadSpeed (p, (float) xp->getDoubleAttribute ("speed", 1.0));
+                board.setPadReversed (p, xp->getBoolAttribute ("reversed", false));
+                board.setPadBuses (p, xp->getBoolAttribute ("customBuses", false),
+                                   (uint32_t) xp->getIntAttribute ("busMask", 0));
+                board.setPadDuck (p, xp->getIntAttribute ("duckTarget", -1),
+                                  (float) xp->getDoubleAttribute ("duckDb", -12.0));
+                std::vector<Soundboard::PadInfo::Region> regs;
+                for (auto* xr : xp->getChildWithTagNameIterator ("Region"))
+                {
+                    Soundboard::PadInfo::Region reg;
+                    reg.startSec       = xr->getDoubleAttribute ("start", 0.0);
+                    reg.endSec         = xr->getDoubleAttribute ("end", 0.0);
+                    reg.speed          = (float) xr->getDoubleAttribute ("speed", 1.0);
+                    reg.pitchSemitones = (float) xr->getDoubleAttribute ("pitchSt", 0.0);
+                    regs.push_back (reg);
+                }
+                board.setPadRegions (p, regs);
             }
             else
                 juce::Logger::writeToLog ("Soundboard pad " + juce::String (p + 1) + ": " + error);

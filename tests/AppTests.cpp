@@ -24,6 +24,7 @@
 #include "app/GlobalHotkeys.h"
 #include "app/MixHistory.h"
 #include "app/UpdateChecker.h"
+#include "ui/UpdatePanel.h"
 #include "app/QrCode.h"
 #include "creator/MediaDecode.h"
 #include "creator/MyinstantsClient.h"
@@ -921,7 +922,8 @@ int main (int argc, char** argv)
 
     run ("Session: scenes round-trip the mix, apply restores strips, buses and presets", []
     {
-        MixerEngine engine;
+        auto enginePtr = std::make_unique<MixerEngine>();
+        auto& engine = *enginePtr;
         auto& strip = engine.getStrip (1);
         strip.faderDb.store (-7.5f);
         strip.sendPre[3].store (true);
@@ -950,7 +952,8 @@ int main (int argc, char** argv)
               <Preset name="Voice" fader="-3" busA1="1"><Processing eqOn="1" eqMid="2.5"/></Preset>
             </StripPresets>
           </OpenMixSession>)");
-        MixerEngine fresh;
+        auto freshPtr = std::make_unique<MixerEngine>();
+        auto& fresh = *freshPtr;
         Session::apply (*xml, fresh, false);
         auto& mic = fresh.getStrip (2);
         CHECK (mic.active.load() && ! fresh.getStrip (0).active.load(), "only listed strips are active");
@@ -964,14 +967,16 @@ int main (int argc, char** argv)
 
         // Version 1 saved buses by position: 0 = A1, 1 = A2, 2 = B1.
         const auto v1 = juce::parseXML (R"(<OpenMixSession><Bus index="2" fader="-9"/></OpenMixSession>)");
-        MixerEngine old;
+        auto oldPtr = std::make_unique<MixerEngine>();
+        auto& old = *oldPtr;
         Session::apply (*v1, old, false);
         CHECK (old.getBus (3).faderDb.load() == -9.0f, "v1 bus 2 should map to B1");
 
         // A 3-band EQ from before lands in bands 1, 4 and 8 and sounds the same.
         const auto oldEq = juce::parseXML (R"(<OpenMixSession version="2"><Strip index="0" active="1" sourceType="0">
               <Processing eqOn="1" eqLow="4" eqMid="-3" eqMidHz="2500" eqHigh="2"/></Strip></OpenMixSession>)");
-        MixerEngine legacy;
+        auto legacyPtr = std::make_unique<MixerEngine>();
+        auto& legacy = *legacyPtr;
         Session::apply (*oldEq, legacy, false);
         const auto& fx = legacy.getStrip (0).fx;
         CHECK (fx.eqDb[0].load() == 4.0f && fx.eqHz[0].load() == 120.0f, "old low shelf");
@@ -1438,6 +1443,22 @@ int main (int argc, char** argv)
                && cachedList[0].hasColour && cachedList[0].colourArgb == 0xffff0000u,
                "cached sound metadata round-trip failed");
         tmpCache.deleteRecursively();
+
+        // Wikimedia Commons JSON, Openverse JSON, and generic HTML audio link extraction.
+        const juce::String wikiJson = R"({"query":{"pages":{"12":{"title":"File:Door_Bell.ogg","imageinfo":[{"url":"https://upload.wikimedia.org/Door_Bell.ogg"}]}}}})";
+        const auto wiki = MyinstantsClient::parseWikimediaJson (wikiJson);
+        CHECK (wiki.size() == 1 && wiki[0].title == "Door Bell" && wiki[0].audioUrl == "https://upload.wikimedia.org/Door_Bell.ogg",
+               "Wikimedia JSON parsing failed");
+
+        const juce::String ovJson = R"({"results":[{"title":"Laser Zap","url":"https://cdn.example.org/zap.mp3","foreign_landing_url":"https://freesound.org/s/1"}]})";
+        const auto ov = MyinstantsClient::parseOpenverseJson (ovJson);
+        CHECK (ov.size() == 1 && ov[0].title == "Laser Zap" && ov[0].audioUrl == "https://cdn.example.org/zap.mp3",
+               "Openverse JSON parsing failed");
+
+        const juce::String genHtml = R"(<html><body><a href="/sfx/ding.wav">Desk Ding</a><audio src="https://cdn.example.org/chime.ogg"></audio></body></html>)";
+        const auto gen = MyinstantsClient::parsePageHtml (genHtml, "https://sfx.example.org", "https://sfx.example.org/pack");
+        CHECK (gen.size() == 2 && gen[0].title == "Desk Ding" && gen[0].audioUrl == "https://sfx.example.org/sfx/ding.wav",
+               "generic HTML audio parsing failed");
     });
 
     run ("Bus VoicePad: persists through scenes/sessions and responds to RemoteCommands", []
@@ -2428,15 +2449,23 @@ int main (int argc, char** argv)
         CHECK (maxPeaks[16] > 0.45f && minPeaks[16] < -0.45f,
                "unexpected waveform peak amplitude: [%.3f, %.3f]", minPeaks[16], maxPeaks[16]);
 
-        // Trim to [0.25s .. 0.75s] (0.50s window), 40ms fades, +12 semitones (2x speed -> ~0.25s = 12,000 samples).
+        // Trim to [0.25s .. 0.75s] (0.50s window), 40ms fades, 2.0x speed (-> ~0.25s = 12,000 samples), +12 st pitch, and reverse.
         sb.setPadTrim (0, 0.25, 0.75);
         sb.setPadFades (0, 40.0f, 40.0f);
         sb.setPadPitch (0, 12.0f);
+        sb.setPadSpeed (0, 2.0f);
+        sb.setPadReversed (0, true);
+        sb.setPadRegions (0, { { 0.25, 0.50, 2.0f, 0.0f }, { 0.50, 0.75, 0.5f, -4.0f } });
 
         const auto info = sb.getPadInfo (0);
         CHECK (std::abs (info.trimStartSec - 0.25) < 1e-4 && std::abs (info.trimEndSec - 0.75) < 1e-4
-               && std::abs (info.fadeInMs - 40.0f) < 1e-3f && std::abs (info.pitchSemitones - 12.0f) < 1e-3f,
-               "PadInfo trim/fade/pitch getters mismatch");
+               && std::abs (info.fadeInMs - 40.0f) < 1e-3f && std::abs (info.pitchSemitones - 12.0f) < 1e-3f
+               && std::abs (info.speed - 2.0f) < 1e-3f && info.reversed && info.regions.size() == 2
+               && std::abs (Soundboard::effectiveSeconds (info) - (0.25 / 4.0 + 0.25 / 1.0)) < 1e-3,
+               "PadInfo trim/fade/pitch/speed/reverse/regions getters mismatch");
+        sb.setPadRegions (0, {});
+        CHECK (std::abs (Soundboard::effectiveSeconds (sb.getPadInfo (0)) - 0.25) < 1e-3,
+               "effectiveSeconds mismatch after clearing regions");
 
         sb.trigger (0);
         std::vector<float> L (256), R (256);
@@ -2458,7 +2487,7 @@ int main (int argc, char** argv)
         }
         // 12,000 samples / 256 = ~46.875 blocks.
         CHECK (activeBlocks >= 44 && activeBlocks <= 50,
-               "expected ~47 blocks for 0.5s window at +12st (2x speed), got %d", activeBlocks);
+               "expected ~47 blocks for 0.5s window at 2.0x speed, got %d", activeBlocks);
         CHECK (firstSampleAbs < 0.02f && midPeakAbs > 0.35f,
                "fade-in should start near zero (%.4f) and reach full level mid-clip (%.4f)", firstSampleAbs, midPeakAbs);
 
@@ -3517,6 +3546,269 @@ int main (int argc, char** argv)
         engB.removeBus (3);
         CHECK (engB.getBus (3).colour == -1 && engB.getBus (3).icon == 0,
                "removeBus must reset bus colour (-1) and icon (0)");
+    });
+
+    run ("Bus DCA link groups: group fader/mute attenuates bus output and round-trips in Session", []
+    {
+        auto eng = std::make_unique<MixerEngine>();
+        eng->prepareOffline (48000.0, 256);
+        eng->getStrip (0).active.store (true);
+        eng->setStripSourceMain (0, 0, 1);
+        eng->getStrip (0).busOn[0].store (true);
+        eng->getBus (0).active.store (true);
+        eng->setBusMainPair (0, 0);
+        eng->getBus (0).linkGroup.store (2);
+        eng->busGroupFaderDb[2].store (-6.0f);
+
+        std::vector<float> inL (256), inR (256);
+        for (int i = 0; i < 256; ++i)
+        {
+            const float s = 0.5f * std::sin (2.0f * juce::MathConstants<float>::pi * 1000.0f * (float) i / 48000.0f);
+            inL[(size_t) i] = s;
+            inR[(size_t) i] = s;
+        }
+        const float* inPtrs[2] { inL.data(), inR.data() };
+        std::vector<float> outL (256, 0.0f), outR (256, 0.0f);
+        float* outPtrs[2] { outL.data(), outR.data() };
+        auto blockPeak = [&] (const std::vector<float>& buf)
+        {
+            float p = 0.0f;
+            for (float v : buf) p = std::max (p, std::abs (v));
+            return p;
+        };
+
+        // Let smoothers settle and verify -6 dB bus DCA reduction vs unity.
+        for (int b = 0; b < 12; ++b)
+            eng->processOfflineBlock (inPtrs, 2, outPtrs, 2, 256);
+        const float peakAtten = blockPeak (outL);
+
+        eng->busGroupFaderDb[2].store (0.0f);
+        for (int b = 0; b < 12; ++b)
+            eng->processOfflineBlock (inPtrs, 2, outPtrs, 2, 256);
+        const float peakUnity = blockPeak (outL);
+
+        CHECK (peakUnity > 0.35f && peakAtten > 0.12f && peakAtten < peakUnity * 0.6f,
+               "bus DCA group -6 dB should halve amplitude (atten=%.3f unity=%.3f)", peakAtten, peakUnity);
+
+        eng->busGroupMute[2].store (true);
+        for (int b = 0; b < 12; ++b)
+            eng->processOfflineBlock (inPtrs, 2, outPtrs, 2, 256);
+        CHECK (blockPeak (outL) < 1e-4f, "bus DCA mute should silence bus (got %.5f)", blockPeak (outL));
+
+        // Session round-trip
+        eng->busGroupMute[2].store (true);
+        eng->busGroupFaderDb[2].store (-9.5f);
+        const auto xml = Session::createSessionXml (*eng);
+        auto eng2 = std::make_unique<MixerEngine>();
+        Session::apply (*xml, *eng2, false);
+        CHECK (eng2->getBus (0).linkGroup.load() == 2
+               && std::abs (eng2->busGroupFaderDb[2].load() - (-9.5f)) < 0.05f
+               && eng2->busGroupMute[2].load(),
+               "Session round-trip failed for Bus DCA link group");
+    });
+
+    run ("Soundboard polish: loop crossfade, custom per-pad bus routing, ducking, Session & Remote sync", []
+    {
+        auto tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                           .getChildFile ("OpenMixTest_SBPolish_" + juce::String (juce::Random::getSystemRandom().nextInt()));
+        tempDir.createDirectory();
+        const auto wavFile = tempDir.getChildFile ("step.wav");
+        {
+            juce::WavAudioFormat wav;
+            if (auto fos = wavFile.createOutputStream())
+            {
+                std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (fos.release(), 48000.0, 2, 16, {}, 0));
+                if (w != nullptr)
+                {
+                    // Smooth ramp +0.6 -> -0.6 across 4800 samples (100 ms): small per-sample delta inside
+                    // the clip (~0.00025), huge 1.20 jump across the loop seam if uncrossfaded.
+                    juce::AudioBuffer<float> buf (2, 4800);
+                    for (int i = 0; i < 4800; ++i)
+                    {
+                        const float v = 0.6f - 1.2f * ((float) i / 4799.0f);
+                        buf.setSample (0, i, v);
+                        buf.setSample (1, i, v);
+                    }
+                    w->writeFromAudioSampleBuffer (buf, 0, 4800);
+                }
+            }
+        }
+
+        auto eng = std::make_unique<MixerEngine>();
+        eng->prepareOffline (48000.0, 256);
+        eng->getBus (0).active.store (true);
+        eng->getBus (1).active.store (true);
+        eng->setBusMainPair (0, 0);
+        eng->setBusMainPair (1, 1);
+
+        juce::String err;
+        CHECK (eng->getSoundboard().loadPad (2, wavFile, err), "loadPad 2 failed: %s", err.toRawUTF8());
+        auto& sb = eng->getSoundboard();
+        sb.setPadMode (2, Soundboard::Loop);
+        sb.setPadColour (2, 3);
+        sb.setPadSpeed (2, 1.5f);
+        sb.setPadPitch (2, 3.0f);
+        sb.setPadReversed (2, true);
+
+        // Route pad 2 ONLY to bus 1 while global busOn routes to bus 0, and duck strip 0 by -12 dB.
+        sb.busOn[0].store (true);
+        sb.busOn[1].store (false);
+        sb.setPadBuses (2, true, (1u << 1));
+        sb.setPadDuck (2, 0, -12.0f);
+
+        eng->getStrip (0).active.store (true);
+        eng->setStripSourceMain (0, 0, 1);
+        eng->getStrip (0).busOn[0].store (true);
+        eng->getStrip (0).busOn[1].store (false);
+
+        sb.trigger (2);
+
+        std::vector<float> inL (256), inR (256);
+        for (int i = 0; i < 256; ++i)
+        {
+            const float s = 0.5f * std::sin (2.0f * juce::MathConstants<float>::pi * 1000.0f * (float) i / 48000.0f);
+            inL[(size_t) i] = s;
+            inR[(size_t) i] = s;
+        }
+        const float* inPtrs[2] { inL.data(), inR.data() };
+        std::vector<float> o0L (256), o0R (256), o1L (256), o1R (256);
+        float* outPtrs[4] { o0L.data(), o0R.data(), o1L.data(), o1R.data() };
+
+        // Run through loop boundary (~4800 samples / 1.5x / 256 ~ 13 blocks) and check both routing, ducking & wrap continuity.
+        float bus1Max = 0.0f;
+        float maxStepDelta = 0.0f;
+        float prevSample = 0.0f;
+        bool hasPrev = false;
+        for (int b = 0; b < 24; ++b)
+        {
+            eng->processOfflineBlock (inPtrs, 2, outPtrs, 4, 256);
+            for (int i = 0; i < 256; ++i)
+            {
+                bus1Max = std::max (bus1Max, std::abs (o1L[(size_t) i]));
+                if (hasPrev && b >= 6)
+                    maxStepDelta = std::max (maxStepDelta, std::abs (o1L[(size_t) i] - prevSample));
+                prevSample = o1L[(size_t) i];
+                hasPrev = true;
+            }
+        }
+        float bus0LastPeak = 0.0f;
+        for (float v : o0L) bus0LastPeak = std::max (bus0LastPeak, std::abs (v));
+        // Strip 0 feeds bus 0 (0.5f before ducking -> ~0.125f with -12 dB ducking); bus 1 gets pad 2 audio!
+        CHECK (bus1Max > 0.25f, "custom pad busMask failed to route pad 2 to bus 1 (peak=%.4f)", bus1Max);
+        CHECK (bus0LastPeak < 0.22f && bus0LastPeak > 0.05f,
+               "pad ducking should attenuate strip 0 (~0.125), got %.4f", bus0LastPeak);
+        // At wrap boundary (-0.6 vs +0.6 would step by 1.2 without crossfade).
+        CHECK (maxStepDelta < 0.15f, "loop crossfade should smooth boundary step (<0.15), got %.4f", maxStepDelta);
+
+        // Phone Remote JSON exposes soundboardDurations, soundboardColours, soundboardTags
+        const auto json = juce::JSON::parse (remoteStateJson (*eng, false));
+        CHECK (json["soundboardDurations"].size() == Soundboard::numPads
+               && (double) json["soundboardDurations"][2] > 0.05
+               && json["soundboardColours"][2].toString().startsWith ("#")
+               && json["soundboardTags"][2].toString().contains ("Loop")
+               && json["soundboardTags"][2].toString().contains ("1.5x")
+               && json["soundboardTags"][2].toString().contains ("+3.0st")
+               && json["soundboardTags"][2].toString().contains ("Rev"),
+               "Remote state JSON missing soundboard durations/colours/tags: %s", json["soundboardTags"][2].toString().toRawUTF8());
+
+        // Session persistence of per-pad custom routing & ducking
+        const auto xml = Session::createSessionXml (*eng);
+        auto eng2 = std::make_unique<MixerEngine>();
+        Session::apply (*xml, *eng2, false);
+        const auto p2 = eng2->getSoundboard().getPadInfo (2);
+        CHECK (p2.customBuses && p2.busMask == (1u << 1) && p2.duckTarget == 0 && std::abs (p2.duckDb + 12.0f) < 0.05f,
+               "Session round-trip failed for pad routing/ducking");
+
+        tempDir.deleteRecursively();
+    });
+
+    run ("GlobalHotkeys: Action::Macro XML persistence and description formatting", []
+    {
+        auto& settings = AppSettings::get();
+        const auto prevXml = settings.hotkeysXml();
+
+        GlobalHotkeys hk;
+        GlobalHotkeys::Binding macro;
+        macro.keys = { 'M', true, false, true, false };
+        macro.action = GlobalHotkeys::Action::Macro;
+        macro.macroName = "Go Live";
+        macro.macroSteps = {
+            { GlobalHotkeys::Action::ToggleMute, 0 },
+            { GlobalHotkeys::Action::RecallScene, 1 },
+            { GlobalHotkeys::Action::PlayPad, 3 }
+        };
+        hk.setBindings ({ macro });
+        hk.save();
+
+        GlobalHotkeys hkLoaded;
+        hkLoaded.load();
+        const auto list = hkLoaded.getBindings();
+        CHECK (list.size() == 1
+               && list[0].action == GlobalHotkeys::Action::Macro
+               && list[0].macroName == "Go Live"
+               && list[0].macroSteps.size() == 3
+               && list[0].macroSteps[1].action == GlobalHotkeys::Action::RecallScene
+               && list[0].macroSteps[1].index == 1
+               && list[0].macroSteps[2].index == 3,
+               "GlobalHotkeys Macro save/load mismatch");
+
+        const auto desc = GlobalHotkeys::describeBinding (list[0], { "Mic" }, { "LiveScene", "BRBScene" });
+        CHECK (desc.contains ("Go Live") && desc.contains ("Mute or unmute Mic") && desc.contains ("BRBScene"),
+               "Macro description mismatch: %s", desc.toRawUTF8());
+
+        settings.setHotkeysXml (prevXml);
+    });
+
+    run ("Updater & MarkdownView: installer/portable relaunch scripts and Markdown block/inline parsing", []
+    {
+        const juce::File fakeSetup ("C:\\Temp\\OpenMix-0.2.33-setup.exe");
+        const juce::File fakeExe ("C:\\Program Files\\OpenMix\\OpenMix.exe");
+        const auto instScript = UpdateInstaller::buildInstallerHelperScript (1234, fakeSetup, fakeExe);
+        CHECK (instScript.contains ("$pidToWait = 1234")
+               && instScript.contains ("Wait-Process -Id $pidToWait")
+               && instScript.contains ("/SILENT")
+               && instScript.contains ("-Wait -PassThru")
+               && instScript.contains ("Start-Process -FilePath $launchExe"),
+               "Installer helper script must wait for PID, run installer silently, and relaunch OpenMix.exe");
+
+        const auto zipScript = UpdateInstaller::buildPortableHelperScript (
+            5678, juce::File ("C:\\Temp\\stage\\OpenMix"), fakeExe.getParentDirectory(), fakeExe,
+            juce::File ("C:\\Temp\\OpenMix.zip"), juce::File ("C:\\Temp\\stage"));
+        CHECK (zipScript.contains ("$pidToWait = 5678")
+               && zipScript.contains ("Wait-Process -Id $pidToWait")
+               && zipScript.contains ("Start-Process -FilePath $exe -WorkingDirectory $dst"),
+               "Portable helper script must wait for PID and relaunch OpenMix.exe");
+
+        const juce::String md =
+            "# OpenMix v0.2.33\n"
+            "\n"
+            "## Highlights\n"
+            "- **Bus DCA** link groups (`Group 1-4`) and [Release page](https://github.com/itzcaesar/OpenMix/releases)\n"
+            "- [x] Fix auto-update relaunch\n"
+            "1. First ordered item\n"
+            "> Note about *smooth* crossfades\n"
+            "---\n"
+            "```\ncmake --build build\n```\n";
+        const auto blocks = MarkdownView::parseMarkdown (md);
+        CHECK (blocks.size() == 8
+               && blocks[0].type == MarkdownView::Block::Heading && blocks[0].level == 1
+               && blocks[1].type == MarkdownView::Block::Heading && blocks[1].level == 2
+               && blocks[2].type == MarkdownView::Block::Bullet && ! blocks[2].isTask
+               && blocks[3].type == MarkdownView::Block::Bullet && blocks[3].isTask && blocks[3].checked
+               && blocks[4].type == MarkdownView::Block::Numbered && blocks[4].ordinal == 1
+               && blocks[5].type == MarkdownView::Block::Quote
+               && blocks[6].type == MarkdownView::Block::Rule
+               && blocks[7].type == MarkdownView::Block::CodeBlock && blocks[7].rawText.contains ("cmake --build"),
+               "MarkdownView::parseMarkdown unexpected block count (%d) or structure", (int) blocks.size());
+
+        bool sawBold = false, sawCode = false, sawLink = false;
+        for (const auto& s : blocks[2].spans)
+        {
+            if (s.style == MarkdownView::Span::Bold && s.text == "Bus DCA") sawBold = true;
+            if (s.style == MarkdownView::Span::Code && s.text == "Group 1-4") sawCode = true;
+            if (s.style == MarkdownView::Span::Link && s.text == "Release page") sawLink = true;
+        }
+        CHECK (sawBold && sawCode && sawLink, "MarkdownView::parseInline missed bold/code/link spans");
     });
 
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);

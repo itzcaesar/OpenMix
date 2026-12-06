@@ -82,6 +82,7 @@ private:
     void showSectionMenu (SectionBit);
     void openProcessorPanel (Processor);
     void openVoicePad();
+    void forLinked (const std::function<void (BusView&)>&);   // other buses sharing the same DCA link group
     void updateKeys();
     void refreshNormGainLabel();
     static bool isVirtualCable (const juce::String& deviceName);
@@ -106,6 +107,7 @@ private:
     int hoveredSection = 0;
     bool inLayout = false;
     bool reordering = false;   // dragging the name plate to move the bus
+    bool linking = false;      // re-entrancy guard while propagating fader/mute to linked buses
     int dragGrabX = 0;         // where in the bus the drag started
     int bayTop = 0;
     FaderSection faderSection;

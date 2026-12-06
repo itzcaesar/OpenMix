@@ -362,6 +362,55 @@ const std::vector<MyinstantsClient::FeedInfo>& MyinstantsClient::getFeeds()
 
 juce::String MyinstantsClient::buildFeedUrl (Feed feed, int page)
 {
+    return buildFeedUrl (Source::Myinstants, feed, page);
+}
+
+juce::String MyinstantsClient::buildFeedUrl (Source source, Feed feed, int page)
+{
+    if (source == Source::Wikimedia)
+    {
+        const char* term = "sound effect";
+        switch (feed)
+        {
+            case Feed::Trending:      term = "sound effect"; break;
+            case Feed::BestOfAllTime: term = "bell chime"; break;
+            case Feed::Recent:        term = "notification"; break;
+            case Feed::Memes:         term = "laugh applause"; break;
+            case Feed::Games:         term = "video game"; break;
+            case Feed::SoundEffects:  term = "explosion whoosh"; break;
+            case Feed::AnimeAndManga: term = "synth"; break;
+            case Feed::Movies:        term = "thunder rain"; break;
+            case Feed::Music:         term = "piano chord"; break;
+            case Feed::Reactions:     term = "drum roll"; break;
+            case Feed::Pranks:        term = "horn siren"; break;
+            case Feed::Viral:         term = "bird nature"; break;
+            case Feed::TikTokTrends:  term = "electronic beat"; break;
+        }
+        return buildSearchUrl (Source::Wikimedia, term, page);
+    }
+
+    if (source == Source::Openverse)
+    {
+        const char* term = "sound effect";
+        switch (feed)
+        {
+            case Feed::Trending:      term = "sound effect"; break;
+            case Feed::BestOfAllTime: term = "chime bell"; break;
+            case Feed::Recent:        term = "ui click"; break;
+            case Feed::Memes:         term = "horn"; break;
+            case Feed::Games:         term = "arcade game"; break;
+            case Feed::SoundEffects:  term = "whoosh impact"; break;
+            case Feed::AnimeAndManga: term = "laser"; break;
+            case Feed::Movies:        term = "cinematic"; break;
+            case Feed::Music:         term = "drum loop"; break;
+            case Feed::Reactions:     term = "applause"; break;
+            case Feed::Pranks:        term = "siren"; break;
+            case Feed::Viral:         term = "comedy"; break;
+            case Feed::TikTokTrends:  term = "bass drop"; break;
+        }
+        return buildSearchUrl (Source::Openverse, term, page);
+    }
+
     if (feed == Feed::Trending && page > 1)
         return appendPageParam (juce::String (kBaseUrl) + "/en/trending/us/", page);
 
@@ -374,8 +423,29 @@ juce::String MyinstantsClient::buildFeedUrl (Feed feed, int page)
 
 juce::String MyinstantsClient::buildSearchUrl (const juce::String& query, int page)
 {
-    const auto escaped = juce::URL::addEscapeChars (query.trim(), true);
-    return appendPageParam (juce::String (kBaseUrl) + "/en/search/?name=" + escaped, page);
+    return buildSearchUrl (Source::Myinstants, query, page);
+}
+
+juce::String MyinstantsClient::buildSearchUrl (Source source, const juce::String& query, int page)
+{
+    const auto q = query.trim();
+    const int p = juce::jmax (1, page);
+    if (source == Source::Wikimedia)
+    {
+        const auto escaped = juce::URL::addEscapeChars ("filetype:audio " + q, true);
+        const int offset = (p - 1) * 25;
+        return "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6"
+               "&gsrsearch=" + escaped + "&gsrlimit=25&gsroffset=" + juce::String (offset)
+             + "&prop=imageinfo&iiprop=url|mime&format=json";
+    }
+    if (source == Source::Openverse)
+    {
+        const auto escaped = juce::URL::addEscapeChars (q, true);
+        return "https://api.openverse.org/v1/audio/?q=" + escaped
+             + "&page=" + juce::String (p) + "&page_size=25&format=json";
+    }
+    const auto escaped = juce::URL::addEscapeChars (q, true);
+    return appendPageParam (juce::String (kBaseUrl) + "/en/search/?name=" + escaped, p);
 }
 
 juce::String MyinstantsClient::resolveRedirectUrl (const juce::String& currentUrl, const juce::String& locationHeader)
@@ -420,6 +490,11 @@ juce::String MyinstantsClient::resolveRedirectUrl (const juce::String& currentUr
 
 juce::String MyinstantsClient::resolveInputUrl (const juce::String& rawInput, int page, bool& isDirectAudio)
 {
+    return resolveInputUrl (Source::Myinstants, rawInput, page, isDirectAudio);
+}
+
+juce::String MyinstantsClient::resolveInputUrl (Source source, const juce::String& rawInput, int page, bool& isDirectAudio)
+{
     isDirectAudio = false;
     auto input = rawInput.trim();
     if (input.isEmpty())
@@ -446,7 +521,7 @@ juce::String MyinstantsClient::resolveInputUrl (const juce::String& rawInput, in
         return appendPageParam (input, page);
     }
 
-    return buildSearchUrl (input, page);
+    return buildSearchUrl (source, input, page);
 }
 
 juce::String MyinstantsClient::decodeHtmlEntities (const juce::String& text)
@@ -635,6 +710,130 @@ std::vector<MyinstantsSound> MyinstantsClient::parsePageHtml (const juce::String
         results.push_back (std::move (sound));
     }
 
+    // 3) Generic HTML audio links (<audio>, <source>, <a href="...mp3|wav|ogg|flac|aiff">) for any webpage URL.
+    if (results.empty())
+    {
+        auto tryAddLink = [&] (const juce::String& rawHref, const juce::String& labelText)
+        {
+            if (! hasSupportedAudioExtension (rawHref))
+                return;
+            const auto audioUrl = resolveUrl (rawHref, baseUrl);
+            if (audioUrl.isEmpty() || ! seenAudioUrls.insert (audioUrl).second)
+                return;
+            auto s = makeDirectSound (audioUrl, decodeHtmlEntities (stripHtmlTags (labelText)).trim());
+            s.pageUrl = sourcePageUrl;
+            s.colourArgb = 0xff5b9ef0;
+            s.hasColour = true;
+            results.push_back (std::move (s));
+        };
+
+        int pos = 0;
+        while (pos < html.length() && results.size() < 60)
+        {
+            const int lt = html.indexOfChar (pos, '<');
+            if (lt < 0) break;
+            const int gt = html.indexOfChar (lt + 1, '>');
+            if (gt < 0) break;
+            const auto tag = html.substring (lt, gt + 1);
+            const auto tagLower = tag.toLowerCase();
+            if (tagLower.startsWith ("<audio") || tagLower.startsWith ("<source"))
+            {
+                tryAddLink (extractAttr (tag, "src"), extractAttr (tag, "title"));
+            }
+            else if (tagLower.startsWith ("<a ") || tagLower.startsWith ("<a\t"))
+            {
+                const auto href = extractAttr (tag, "href");
+                if (hasSupportedAudioExtension (href))
+                {
+                    const int closeA = html.indexOfIgnoreCase (gt + 1, "</a>");
+                    const auto inner = (closeA > gt && closeA - gt < 256) ? html.substring (gt + 1, closeA) : juce::String();
+                    tryAddLink (href, inner.isNotEmpty() ? inner : extractAttr (tag, "title"));
+                }
+            }
+            pos = gt + 1;
+        }
+    }
+
+    return results;
+}
+
+std::vector<MyinstantsSound> MyinstantsClient::parseWikimediaJson (const juce::String& jsonText)
+{
+    std::vector<MyinstantsSound> results;
+    const auto parsed = juce::JSON::parse (jsonText);
+    auto* root = parsed.getDynamicObject();
+    auto* query = root != nullptr ? root->getProperty ("query").getDynamicObject() : nullptr;
+    auto* pages = query != nullptr ? query->getProperty ("pages").getDynamicObject() : nullptr;
+    if (pages == nullptr)
+        return results;
+
+    std::set<juce::String> seen;
+    for (const auto& kv : pages->getProperties())
+    {
+        auto* page = kv.value.getDynamicObject();
+        if (page == nullptr)
+            continue;
+        const auto* infoArr = page->getProperty ("imageinfo").getArray();
+        if (infoArr == nullptr || infoArr->isEmpty())
+            continue;
+        auto* ii = (*infoArr)[0].getDynamicObject();
+        if (ii == nullptr)
+            continue;
+        const auto url = ii->getProperty ("url").toString().trim();
+        if (url.isEmpty() || ! hasSupportedAudioExtension (url) || ! seen.insert (url).second)
+            continue;
+
+        auto title = page->getProperty ("title").toString().trim();
+        if (title.startsWithIgnoreCase ("File:"))
+            title = title.substring (5);
+        title = title.upToLastOccurrenceOf (".", false, false).replaceCharacter ('_', ' ').trim();
+
+        auto sound = makeDirectSound (url, title);
+        sound.pageUrl = "https://commons.wikimedia.org/wiki/" + juce::URL::addEscapeChars (page->getProperty ("title").toString().replaceCharacter (' ', '_'), false);
+        sound.colourArgb = 0xff3ec46d;
+        sound.hasColour = true;
+        results.push_back (std::move (sound));
+    }
+    return results;
+}
+
+std::vector<MyinstantsSound> MyinstantsClient::parseOpenverseJson (const juce::String& jsonText)
+{
+    std::vector<MyinstantsSound> results;
+    const auto parsed = juce::JSON::parse (jsonText);
+    auto* root = parsed.getDynamicObject();
+    const auto* arr = root != nullptr ? root->getProperty ("results").getArray() : nullptr;
+    if (arr == nullptr)
+        return results;
+
+    std::set<juce::String> seen;
+    for (const auto& item : *arr)
+    {
+        auto* obj = item.getDynamicObject();
+        if (obj == nullptr)
+            continue;
+        auto url = obj->getProperty ("url").toString().trim();
+        if (! hasSupportedAudioExtension (url))
+        {
+            if (const auto* alts = obj->getProperty ("alt_files").getArray())
+                for (const auto& alt : *alts)
+                    if (auto* ao = alt.getDynamicObject())
+                        if (const auto altUrl = ao->getProperty ("url").toString().trim(); hasSupportedAudioExtension (altUrl))
+                        {
+                            url = altUrl;
+                            break;
+                        }
+        }
+        if (url.isEmpty() || ! hasSupportedAudioExtension (url) || ! seen.insert (url).second)
+            continue;
+
+        const auto title = obj->getProperty ("title").toString().trim();
+        auto sound = makeDirectSound (url, title);
+        sound.pageUrl = obj->getProperty ("foreign_landing_url").toString().trim();
+        sound.colourArgb = 0xff5b9ef0;
+        sound.hasColour = true;
+        results.push_back (std::move (sound));
+    }
     return results;
 }
 
@@ -784,14 +983,38 @@ bool MyinstantsClient::fetchSoundsFromUrl (const juce::String& url,
     if (! readStreamWithCancel (*stream, mem, kMaxHtmlBytes, cancelFlag, outError))
         return false;
 
-    const auto html = mem.toString();
-    if (html.contains ("cf-browser-verification") || html.contains ("Just a moment..."))
+    const auto body = mem.toString();
+    if (body.contains ("cf-browser-verification") || body.contains ("Just a moment..."))
     {
-        outError = "Myinstants returned an anti-bot challenge page instead of sound listings.";
+        outError = "Source returned an anti-bot challenge page instead of sound listings.";
         return false;
     }
 
-    outSounds = parsePageHtml (html, kBaseUrl, finalUrl);
+    const auto lowerFinal = finalUrl.toLowerCase();
+    if (body.trimStart().startsWithChar ('{'))
+    {
+        if (lowerFinal.contains ("wikimedia.org"))
+            outSounds = parseWikimediaJson (body);
+        else if (lowerFinal.contains ("openverse.org"))
+            outSounds = parseOpenverseJson (body);
+        else
+        {
+            outSounds = parseOpenverseJson (body);
+            if (outSounds.empty())
+                outSounds = parseWikimediaJson (body);
+        }
+        return true;
+    }
+
+    const int schemeEnd = finalUrl.indexOf ("://");
+    int originEnd = finalUrl.length();
+    if (schemeEnd >= 0)
+    {
+        const int slash = finalUrl.indexOfChar (schemeEnd + 3, '/');
+        if (slash >= 0) originEnd = slash;
+    }
+    const auto origin = schemeEnd >= 0 ? finalUrl.substring (0, originEnd) : juce::String (kBaseUrl);
+    outSounds = parsePageHtml (body, origin, finalUrl);
     return true;
 }
 

@@ -1,5 +1,6 @@
 #include "ui/SidebarPanels.h"
 #include "ui/AnalyserPanel.h"
+#include "ui/SoundboardBrowser.h"
 #include "ui/Widgets.h"
 #include "app/Session.h"
 #include "app/AppSettings.h"
@@ -291,6 +292,18 @@ void RoutingGrid::mouseDown (const juce::MouseEvent& e)
     Session::save (engine);
     repaint();
 }
+
+//==============================================================================
+SoundboardBrowserPanel::SoundboardBrowserPanel (MixerEngine& e, SidebarHooks& h) : SidebarPanel (e, h)
+{
+    browser = std::make_unique<SoundboardBrowser> (e, -1, 0, h.onSoundboardChanged);
+    browser->setEmbeddedMode (true, h.openSoundboardBrowser);
+    addAndMakeVisible (*browser);
+}
+
+SoundboardBrowserPanel::~SoundboardBrowserPanel() = default;
+int SoundboardBrowserPanel::preferredHeight (int) const { return 360; }
+void SoundboardBrowserPanel::resized() { if (browser != nullptr) browser->setBounds (getLocalBounds()); }
 
 //==============================================================================
 RecorderPanel::RecorderPanel (MixerEngine& e, SidebarHooks& h) : SidebarPanel (e, h)

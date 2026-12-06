@@ -27,9 +27,18 @@ public:
         Hold    = 3    // play while the pad (or its key) is held
     };
     static constexpr int numModes = 4;
+    static constexpr int maxRegions = 16;
 
     struct PadInfo
     {
+        struct Region
+        {
+            double startSec = 0.0;
+            double endSec = 0.0;
+            float speed = 1.0f;           // 0.25 .. 4.00 x multiplier
+            float pitchSemitones = 0.0f;  // -12 .. +12 semitone offset
+        };
+
         juce::String name, file;
         double seconds = 0.0;
         float volumeDb = 0.0f;
@@ -40,7 +49,43 @@ public:
         float fadeInMs = 0.0f;      // 0 .. 2000 ms
         float fadeOutMs = 0.0f;     // 0 .. 2000 ms
         float pitchSemitones = 0.0f;// -12 .. +12 semitones
+        float speed = 1.0f;         // 0.25 .. 2.00 x playback speed
+        bool reversed = false;
+        bool customBuses = false;
+        uint32_t busMask = 0;       // per-pad bus bits (0..kNumBuses-1) when customBuses is true
+        int duckTarget = -1;        // -1 = off, -2 = all non-talkback strips, 0..kNumStrips-1 = one strip
+        float duckDb = -12.0f;      // -24 .. -3 dB strip attenuation while playing
+        std::vector<Region> regions;
     };
+
+    static constexpr juce::uint32 padAccents[8] {
+        0xfff0a23b, 0xffe5484d, 0xff3ec46d, 0xff5b9ef0,
+        0xffefb3c6, 0xfff3d36b, 0xffa7d7a0, 0xff8f8f9a
+    };
+    static juce::uint32 padAccentArgb (int padIndex, int colourChoice) noexcept
+    {
+        const int ci = colourChoice >= 0 ? (colourChoice % 8) : (juce::jmax (0, padIndex) % 8);
+        return padAccents[(size_t) ci];
+    }
+
+    static double trimmedSeconds (const PadInfo& info) noexcept
+    {
+        if (info.seconds <= 0.0)
+            return 0.0;
+        const double s0 = juce::jlimit (0.0, info.seconds * 0.99, info.trimStartSec);
+        const double s1 = (info.trimEndSec <= 0.0 || info.trimEndSec > info.seconds)
+                            ? info.seconds
+                            : juce::jlimit (s0 + juce::jmin (0.01, info.seconds * 0.01), info.seconds, info.trimEndSec);
+        return std::max (0.0, s1 - s0);
+    }
+
+    static bool isTrimmed (const PadInfo& info) noexcept
+    {
+        return info.seconds > 0.0 && (info.trimStartSec > 0.01
+               || (info.trimEndSec > 0.0 && info.trimEndSec < info.seconds - 0.01));
+    }
+
+    static double effectiveSeconds (const PadInfo& info) noexcept;
 
     Soundboard();
 
@@ -55,6 +100,12 @@ public:
     void setPadTrim (int pad, double startSec, double endSec);
     void setPadFades (int pad, float fadeInMs, float fadeOutMs);
     void setPadPitch (int pad, float semitones);
+    void setPadSpeed (int pad, float speed);
+    void setPadReversed (int pad, bool reversed);
+    void setPadRegions (int pad, const std::vector<PadInfo::Region>& regions);
+    void setPadBuses (int pad, bool custom, uint32_t busMask);
+    void setPadDuck (int pad, int target, float duckDb);
+    float normalizePad (int pad, float targetDbfs = -0.5f);   // returns new volumeDb
     bool getWaveformPeaks (int pad, std::vector<float>& minPeaks, std::vector<float>& maxPeaks, int numPoints) const;
     void trigger (int pad);                     // a press: what it does depends on the pad's mode
     void release (int pad);                     // the press ended (stops a Hold pad)
@@ -74,7 +125,14 @@ public:
     // Returns false if nothing is playing (the caller can skip the mix).
     bool hasActivePads() const noexcept;
     bool hasActivePreview() const noexcept;
+    void getStripDuckGains (std::array<float, kNumStrips>& outGains, int talkStrip) const noexcept;
     bool render (float* left, float* right, int numSamples) noexcept;
+    bool renderToBuses (float* mixL, float* mixR, float* scratchL, float* scratchR,
+                        const std::array<float*, kNumBuses>& busL,
+                        const std::array<float*, kNumBuses>& busR,
+                        const std::array<float, kNumBuses>& defaultBusStartGain,
+                        const std::array<float, kNumBuses>& defaultBusEndGain,
+                        int numSamples) noexcept;
     bool renderPreview (float* left, float* right, int numSamples) noexcept;
 
     std::atomic<float> volumeDb { 0.0f };
@@ -107,10 +165,35 @@ private:
         std::atomic<float> fadeInMs      { 0.0f };
         std::atomic<float> fadeOutMs     { 0.0f };
         std::atomic<float> pitchRatio    { 1.0f };
+        std::atomic<float> speedRatio    { 1.0f };
+        std::atomic<bool>  reversed      { false };
+        std::atomic<bool>  customBuses   { false };
+        std::atomic<uint32_t> busMask    { 0 };
+        std::atomic<int>   duckTarget    { -1 };
+        std::atomic<float> duckDb        { -12.0f };
+
+        struct AudioRegion
+        {
+            float startNorm = 0.0f;
+            float endNorm = 0.0f;
+            float speed = 1.0f;
+            float pitchRatio = 1.0f;
+        };
+        struct RegionTable
+        {
+            int count = 0;
+            std::array<AudioRegion, maxRegions> items {};
+        };
+        std::array<std::unique_ptr<RegionTable>, 2> regionTables;
+        int nextRegionSlot = 0;
+        std::atomic<const RegionTable*> activeRegionTable { nullptr };
 
         // Audio-thread-only playback state (never mutated from message thread)
         uint32_t audioSeenEpoch = 0;
         double playPos = 0.0;
+        double grainPhase = 0.0;
+        double smoothSpeed = 1.0;
+        double smoothPitch = 1.0;
         bool playing = false;
         int fadeOut = 0;                        // samples left of a manual stop fade
     };

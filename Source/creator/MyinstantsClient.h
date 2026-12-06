@@ -20,6 +20,13 @@ struct MyinstantsSound
 class MyinstantsClient
 {
 public:
+    enum class Source
+    {
+        Myinstants = 0,
+        Wikimedia  = 1,
+        Openverse  = 2
+    };
+
     enum class Feed
     {
         Trending = 0,
@@ -46,15 +53,20 @@ public:
 
     static const std::vector<FeedInfo>& getFeeds();
     static juce::String buildFeedUrl (Feed feed, int page = 1);
+    static juce::String buildFeedUrl (Source source, Feed feed, int page = 1);
     static juce::String buildSearchUrl (const juce::String& query, int page = 1);
+    static juce::String buildSearchUrl (Source source, const juce::String& query, int page = 1);
     static juce::String resolveInputUrl (const juce::String& input, int page, bool& isDirectAudio);
+    static juce::String resolveInputUrl (Source source, const juce::String& input, int page, bool& isDirectAudio);
     static juce::String resolveRedirectUrl (const juce::String& currentUrl, const juce::String& locationHeader);
 
-    // Pure HTML parsing (tested offline).
+    // Pure HTML & JSON parsing (tested offline).
     static juce::String decodeHtmlEntities (const juce::String& text);
     static std::vector<MyinstantsSound> parsePageHtml (const juce::String& html,
                                                        const juce::String& baseUrl = "https://www.myinstants.com",
                                                        const juce::String& sourcePageUrl = {});
+    static std::vector<MyinstantsSound> parseWikimediaJson (const juce::String& json);
+    static std::vector<MyinstantsSound> parseOpenverseJson (const juce::String& json);
     static MyinstantsSound makeDirectSound (const juce::String& audioUrl, const juce::String& titleOverride = {});
 
     // Local cache (%APPDATA%\OpenMix\SoundboardCache).

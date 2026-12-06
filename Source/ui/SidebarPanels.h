@@ -18,6 +18,7 @@ struct SidebarHooks
     std::function<void()> newScene;
     std::function<void (int from, int to)> moveScene;
     std::function<void()> toggleRecording, saveReplay, showRecordMenu;
+    std::function<void()> openSoundboardBrowser, onSoundboardChanged;
     std::function<std::shared_ptr<BusAnalysis> (int bus)> analysisFor;
     std::function<void (const juce::String& exe)> giveAppAStrip;
     std::function<void()> editHotkeys;
@@ -93,6 +94,20 @@ private:
 };
 
 // Record and stop with the time and size, the last recordings, and Save replay.
+class SoundboardBrowser;
+
+class SoundboardBrowserPanel : public SidebarPanel
+{
+public:
+    SoundboardBrowserPanel (MixerEngine&, SidebarHooks&);
+    ~SoundboardBrowserPanel() override;
+    int preferredHeight (int width) const override;
+    void resized() override;
+private:
+    void timerCallback() override {}
+    std::unique_ptr<SoundboardBrowser> browser;
+};
+
 class RecorderPanel : public SidebarPanel
 {
 public:

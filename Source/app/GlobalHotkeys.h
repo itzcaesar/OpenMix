@@ -26,7 +26,8 @@ public:
         RecallScene,        // index = scene
         Talkback,           // talkback on while held
         ToggleDim,          // dim the monitor bus on/off
-        RecallPadSnapshot   // index = encodeStripPadSnapshot / encodeBusPadSnapshot (S1..S4)
+        RecallPadSnapshot,  // index = encodeStripPadSnapshot / encodeBusPadSnapshot (S1..S4)
+        Macro               // executes macroSteps in order
     };
 
     static constexpr int kPadSnapBusOffset = 1000;
@@ -58,11 +59,20 @@ public:
         bool isValid() const { return vk != 0; }
     };
 
+    struct MacroStep
+    {
+        Action action = Action::ToggleMute;
+        int index = 0;
+        bool operator== (const MacroStep& o) const noexcept { return action == o.action && index == o.index; }
+    };
+
     struct Binding
     {
         Keys keys;
         Action action = Action::ToggleRecord;
         int index = 0;
+        juce::String macroName;
+        std::vector<MacroStep> macroSteps;
     };
 
     GlobalHotkeys();
@@ -89,6 +99,9 @@ public:
     static juce::String describeAction (Action, int index, const juce::StringArray& stripNames,
                                         const juce::StringArray& sceneNames,
                                         const juce::StringArray& busNames = {});
+    static juce::String describeBinding (const Binding&, const juce::StringArray& stripNames,
+                                         const juce::StringArray& sceneNames,
+                                         const juce::StringArray& busNames = {});
 
     // Hook entry point (internal, hook thread).
     bool handleKey (int vk, bool down);

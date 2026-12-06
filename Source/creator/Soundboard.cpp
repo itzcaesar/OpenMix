@@ -2,6 +2,44 @@
 #include "creator/MediaDecode.h"
 #include <cmath>
 
+double Soundboard::effectiveSeconds (const PadInfo& info) noexcept
+{
+    if (info.seconds <= 0.0)
+        return 0.0;
+    const double s0 = juce::jlimit (0.0, info.seconds * 0.99, info.trimStartSec);
+    const double s1 = (info.trimEndSec <= 0.0 || info.trimEndSec > info.seconds)
+                        ? info.seconds
+                        : juce::jlimit (s0 + juce::jmin (0.01, info.seconds * 0.01), info.seconds, info.trimEndSec);
+    const double baseSpeed = (double) juce::jlimit (0.25f, 2.0f, info.speed);
+    if (info.regions.empty() || s1 <= s0)
+        return std::max (0.0, s1 - s0) / baseSpeed;
+
+    std::vector<double> cuts { s0, s1 };
+    for (const auto& r : info.regions)
+    {
+        if (r.endSec > s0 && r.startSec < s1 && r.endSec > r.startSec)
+        {
+            cuts.push_back (juce::jlimit (s0, s1, r.startSec));
+            cuts.push_back (juce::jlimit (s0, s1, r.endSec));
+        }
+    }
+    std::sort (cuts.begin(), cuts.end());
+    cuts.erase (std::unique (cuts.begin(), cuts.end(), [] (double a, double b) { return std::abs (a - b) < 1.0e-6; }), cuts.end());
+
+    double total = 0.0;
+    for (size_t i = 0; i + 1 < cuts.size(); ++i)
+    {
+        const double mid = 0.5 * (cuts[i] + cuts[i + 1]);
+        double mul = 1.0;
+        for (const auto& r : info.regions)
+            if (mid >= r.startSec && mid <= r.endSec && r.endSec > r.startSec)
+                mul = (double) juce::jlimit (0.25f, 4.0f, r.speed);
+        const double segRate = juce::jlimit (0.25, 4.0, baseSpeed * mul);
+        total += (cuts[i + 1] - cuts[i]) / segRate;
+    }
+    return total;
+}
+
 Soundboard::Soundboard()
 {
     formats.registerBasicFormats();   // WAV, AIFF, FLAC, Ogg Vorbis, MP3 (JUCE_USE_MP3AUDIOFORMAT)
@@ -31,6 +69,39 @@ void Soundboard::syncPadAtomics (Pad& pad) noexcept
     pad.fadeOutMs.store (juce::jlimit (0.0f, 2000.0f, pad.info.fadeOutMs), std::memory_order_relaxed);
     pad.pitchRatio.store (std::pow (2.0f, juce::jlimit (-12.0f, 12.0f, pad.info.pitchSemitones) / 12.0f),
                           std::memory_order_relaxed);
+    pad.speedRatio.store (juce::jlimit (0.25f, 2.0f, pad.info.speed), std::memory_order_relaxed);
+    pad.reversed.store   (pad.info.reversed, std::memory_order_relaxed);
+    pad.customBuses.store (pad.info.customBuses, std::memory_order_relaxed);
+    pad.busMask.store     (pad.info.busMask, std::memory_order_relaxed);
+    pad.duckTarget.store  (pad.info.duckTarget, std::memory_order_relaxed);
+    pad.duckDb.store      (juce::jlimit (-24.0f, -3.0f, pad.info.duckDb), std::memory_order_relaxed);
+
+    const int nextTbl = pad.nextRegionSlot;
+    pad.nextRegionSlot = (pad.nextRegionSlot + 1) % 2;
+    if (dur > 1.0e-4 && ! pad.info.regions.empty())
+    {
+        if (pad.regionTables[(size_t) nextTbl] == nullptr)
+            pad.regionTables[(size_t) nextTbl] = std::make_unique<Pad::RegionTable>();
+        auto& tbl = *pad.regionTables[(size_t) nextTbl];
+        tbl.count = 0;
+        for (const auto& r : pad.info.regions)
+        {
+            if (tbl.count >= maxRegions)
+                break;
+            if (r.endSec <= r.startSec + 1.0e-3)
+                continue;
+            auto& dst = tbl.items[(size_t) tbl.count++];
+            dst.startNorm  = (float) juce::jlimit (0.0, 1.0, r.startSec / dur);
+            dst.endNorm    = (float) juce::jlimit (0.0, 1.0, r.endSec / dur);
+            dst.speed      = juce::jlimit (0.25f, 4.0f, r.speed);
+            dst.pitchRatio = std::pow (2.0f, juce::jlimit (-12.0f, 12.0f, r.pitchSemitones) / 12.0f);
+        }
+        pad.activeRegionTable.store (tbl.count > 0 ? &tbl : nullptr, std::memory_order_release);
+    }
+    else
+    {
+        pad.activeRegionTable.store (nullptr, std::memory_order_release);
+    }
 }
 
 void Soundboard::makePlayable (Pad& pad, double targetRate)
@@ -108,6 +179,9 @@ bool Soundboard::decodeToPad (Pad& pad, const juce::File& file, juce::String& er
     pad.info.fadeInMs = 0.0f;
     pad.info.fadeOutMs = 0.0f;
     pad.info.pitchSemitones = 0.0f;
+    pad.info.speed = 1.0f;
+    pad.info.reversed = false;
+    pad.info.regions.clear();
     syncPadAtomics (pad);
 
     makePlayable (pad, rate);
@@ -222,6 +296,132 @@ void Soundboard::setPadPitch (int index, float semitones)
     auto& pad = pads[(size_t) index];
     pad.info.pitchSemitones = juce::jlimit (-12.0f, 12.0f, semitones);
     syncPadAtomics (pad);
+}
+
+void Soundboard::setPadSpeed (int index, float speedVal)
+{
+    if (! juce::isPositiveAndBelow (index, numPads))
+        return;
+    const juce::ScopedLock sl (metaLock);
+    auto& pad = pads[(size_t) index];
+    pad.info.speed = juce::jlimit (0.25f, 2.0f, speedVal);
+    syncPadAtomics (pad);
+}
+
+void Soundboard::setPadReversed (int index, bool rev)
+{
+    if (! juce::isPositiveAndBelow (index, numPads))
+        return;
+    const juce::ScopedLock sl (metaLock);
+    auto& pad = pads[(size_t) index];
+    pad.info.reversed = rev;
+    syncPadAtomics (pad);
+}
+
+void Soundboard::setPadRegions (int index, const std::vector<PadInfo::Region>& regions)
+{
+    if (! juce::isPositiveAndBelow (index, numPads))
+        return;
+    const juce::ScopedLock sl (metaLock);
+    auto& pad = pads[(size_t) index];
+    pad.info.regions.clear();
+    const double dur = pad.info.seconds;
+    for (const auto& r : regions)
+    {
+        if ((int) pad.info.regions.size() >= maxRegions)
+            break;
+        PadInfo::Region clean = r;
+        if (dur > 0.0)
+        {
+            clean.startSec = juce::jlimit (0.0, dur, r.startSec);
+            clean.endSec   = juce::jlimit (clean.startSec, dur, r.endSec);
+        }
+        clean.speed = juce::jlimit (0.25f, 4.0f, r.speed);
+        clean.pitchSemitones = juce::jlimit (-12.0f, 12.0f, r.pitchSemitones);
+        if (clean.endSec > clean.startSec + 1.0e-3)
+            pad.info.regions.push_back (clean);
+    }
+    syncPadAtomics (pad);
+}
+
+void Soundboard::setPadBuses (int index, bool custom, uint32_t mask)
+{
+    if (! juce::isPositiveAndBelow (index, numPads))
+        return;
+    const juce::ScopedLock sl (metaLock);
+    auto& pad = pads[(size_t) index];
+    pad.info.customBuses = custom;
+    pad.info.busMask = mask & ((1u << kNumBuses) - 1u);
+    syncPadAtomics (pad);
+}
+
+void Soundboard::setPadDuck (int index, int target, float duckDb)
+{
+    if (! juce::isPositiveAndBelow (index, numPads))
+        return;
+    const juce::ScopedLock sl (metaLock);
+    auto& pad = pads[(size_t) index];
+    pad.info.duckTarget = (target == -2 || juce::isPositiveAndBelow (target, kNumStrips)) ? target : -1;
+    pad.info.duckDb = juce::jlimit (-24.0f, -3.0f, duckDb);
+    syncPadAtomics (pad);
+}
+
+void Soundboard::getStripDuckGains (std::array<float, kNumStrips>& outGains, int talkStrip) const noexcept
+{
+    outGains.fill (1.0f);
+    for (const auto& pad : pads)
+    {
+        const bool isStarting = pad.command.load (std::memory_order_relaxed) == 1;
+        const bool isActive = pad.playingFlag.load (std::memory_order_relaxed) || isStarting;
+        if (! isActive)
+            continue;
+        const int tgt = pad.duckTarget.load (std::memory_order_relaxed);
+        if (tgt == -1)
+            continue;
+        const float g = juce::Decibels::decibelsToGain (pad.duckDb.load (std::memory_order_relaxed), -60.0f);
+        if (tgt == -2)
+        {
+            for (int s = 0; s < kNumStrips; ++s)
+                if (s != talkStrip)
+                    outGains[(size_t) s] = juce::jmin (outGains[(size_t) s], g);
+        }
+        else if (juce::isPositiveAndBelow (tgt, kNumStrips))
+        {
+            outGains[(size_t) tgt] = juce::jmin (outGains[(size_t) tgt], g);
+        }
+    }
+}
+
+float Soundboard::normalizePad (int index, float targetDbfs)
+{
+    if (! juce::isPositiveAndBelow (index, numPads))
+        return 0.0f;
+    const juce::ScopedLock sl (metaLock);
+    auto& pad = pads[(size_t) index];
+    const int total = pad.original.getNumSamples();
+    const int chs = pad.original.getNumChannels();
+    if (total <= 0 || chs <= 0)
+        return pad.info.volumeDb;
+
+    const float t0 = pad.trimStartNorm.load (std::memory_order_relaxed);
+    const float t1 = pad.trimEndNorm.load (std::memory_order_relaxed);
+    const int s0 = juce::jlimit (0, total - 1, (int) std::floor (t0 * (float) total));
+    const int s1 = juce::jlimit (s0 + 1, total, (int) std::ceil (t1 * (float) total));
+
+    float peak = 0.0f;
+    for (int c = 0; c < chs; ++c)
+    {
+        const auto range = juce::FloatVectorOperations::findMinAndMax (pad.original.getReadPointer (c) + s0, s1 - s0);
+        peak = juce::jmax (peak, -range.getStart(), range.getEnd());
+    }
+    if (peak <= 1.0e-6f)
+        return pad.info.volumeDb;
+
+    const float peakDb = juce::Decibels::gainToDecibels (peak, -60.0f);
+    const float newDb = juce::jlimit (-60.0f, 12.0f, targetDbfs - peakDb);
+    pad.info.volumeDb = newDb;
+    pad.gainLin.store (juce::Decibels::decibelsToGain (newDb, -60.0f));
+    return newDb;
 }
 
 bool Soundboard::getWaveformPeaks (int index, std::vector<float>& minPeaks, std::vector<float>& maxPeaks, int numPoints) const
@@ -352,6 +552,7 @@ bool Soundboard::renderPad (Pad& pad, float* left, float* right, int numSamples)
     {
         pad.audioSeenEpoch = curEpoch;
         pad.playPos = 0.0;
+        pad.grainPhase = 0.0;
         pad.fadeOut = 0;
         pad.playing = false;
     }
@@ -365,10 +566,13 @@ bool Soundboard::renderPad (Pad& pad, float* left, float* right, int numSamples)
     const int regStart = totalLen > 0 ? juce::jlimit (0, totalLen - 1, (int) std::floor (t0 * (float) totalLen)) : 0;
     const int regEnd   = totalLen > 0 ? juce::jlimit (regStart + 1, totalLen, (int) std::ceil (t1 * (float) totalLen)) : 0;
     const double regLen = (double) juce::jmax (1, regEnd - regStart);
+    const bool rev = pad.reversed.load (std::memory_order_relaxed);
+    const double startPos = rev ? (double) (regEnd - 1) : (double) regStart;
 
     if (const int cmd = pad.command.exchange (0, std::memory_order_acq_rel); cmd == 1)
     {
-        pad.playPos = (double) regStart;
+        pad.playPos = startPos;
+        pad.grainPhase = 0.0;
         pad.fadeOut = 0;
         pad.playing = (totalLen > 0 && regEnd > regStart);
     }
@@ -387,15 +591,23 @@ bool Soundboard::renderPad (Pad& pad, float* left, float* right, int numSamples)
 
     const float padGain = pad.gainLin.load (std::memory_order_relaxed);
     const bool loop = pad.mode.load (std::memory_order_relaxed) == Loop;
-    const double step = (double) juce::jlimit (0.25f, 4.0f, pad.pitchRatio.load (std::memory_order_relaxed));
+    const double basePitch = (double) juce::jlimit (0.5f, 2.0f, pad.pitchRatio.load (std::memory_order_relaxed));
+    const double baseSpeed = (double) juce::jlimit (0.25f, 2.0f, pad.speedRatio.load (std::memory_order_relaxed));
+    const auto* rt = pad.activeRegionTable.load (std::memory_order_acquire);
+    const bool hasRegions = (rt != nullptr && rt->count > 0);
+    const double dir = rev ? -1.0 : 1.0;
     const double fadeInSamps  = (double) pad.fadeInMs.load  (std::memory_order_relaxed) * 0.001 * curRate;
     const double fadeOutSamps = (double) pad.fadeOutMs.load (std::memory_order_relaxed) * 0.001 * curRate;
 
     const float* srcL = clip->getReadPointer (0);
     const float* srcR = clip->getReadPointer (1);
+    const double loopFade = (loop && regLen >= 64.0)
+                          ? juce::jmin (curRate * 0.015, regLen * 0.25)
+                          : 0.0;
 
-    // Vectorized fast-path when unpitched, no fades active, and integer-aligned
-    if (std::abs (step - 1.0) < 1.0e-6 && fadeInSamps < 1.0 && fadeOutSamps < 1.0 && pad.fadeOut == 0
+    // Vectorized fast-path when unpitched, 1.0x speed, forward, no regions, no fades active, non-looping (or tiny), and integer-aligned
+    if (! rev && ! hasRegions && loopFade < 8.0 && std::abs (baseSpeed - 1.0) < 1.0e-5 && std::abs (basePitch - 1.0) < 1.0e-5
+        && fadeInSamps < 1.0 && fadeOutSamps < 1.0 && pad.fadeOut == 0
         && std::abs (pad.playPos - std::round (pad.playPos)) < 1.0e-6)
     {
         int posInt = juce::jlimit (regStart, regEnd, (int) std::llround (pad.playPos));
@@ -422,23 +634,116 @@ bool Soundboard::renderPad (Pad& pad, float* left, float* right, int numSamples)
     }
     else
     {
-        if (pad.playPos < (double) regStart)
-            pad.playPos = (double) regStart;
+        pad.playPos = juce::jlimit ((double) regStart, (double) (regEnd - 1), pad.playPos);
+        const double grainLen = juce::jmax (64.0, curRate * 0.045);
+        const double grainStep = 1.0 / grainLen;
+        const double smoothAlpha = juce::jmin (1.0, 1.0 / (0.006 * curRate));
+        constexpr double twoPi = 6.28318530717958647692;
+
+        auto regionParamsAt = [&] (double pos, double& outSpeed, double& outPitch) noexcept
+        {
+            outSpeed = baseSpeed;
+            outPitch = basePitch;
+            if (! hasRegions || totalLen <= 0)
+                return;
+            const float norm = (float) (pos / (double) totalLen);
+            for (int r = rt->count - 1; r >= 0; --r)
+            {
+                const auto& item = rt->items[(size_t) r];
+                if (norm >= item.startNorm && norm <= item.endNorm)
+                {
+                    outSpeed = juce::jlimit (0.25, 4.0, baseSpeed * (double) item.speed);
+                    outPitch = juce::jlimit (0.25, 4.0, basePitch * (double) item.pitchRatio);
+                    return;
+                }
+            }
+        };
+
+        if (pad.fadeOut == 0 && (pad.playPos == startPos))
+            regionParamsAt (pad.playPos, pad.smoothSpeed, pad.smoothPitch);
+
+        auto readInterp = [&] (double pos, float& outL, float& outR) noexcept
+        {
+            const double clamped = juce::jlimit ((double) regStart, (double) (regEnd - 1), pos);
+            const int i0 = juce::jlimit (0, totalLen - 1, (int) clamped);
+            const int i1 = juce::jmin (totalLen - 1, i0 + 1);
+            const float frac = (float) juce::jlimit (0.0, 1.0, clamped - (double) i0);
+            outL = srcL[i0] + frac * (srcL[i1] - srcL[i0]);
+            outR = srcR[i0] + frac * (srcR[i1] - srcR[i0]);
+        };
 
         for (int i = 0; i < numSamples && pad.playing; ++i)
         {
-            const int i0 = juce::jlimit (0, totalLen - 1, (int) pad.playPos);
-            const int i1 = juce::jmin (totalLen - 1, i0 + 1);
-            const float frac = (float) juce::jlimit (0.0, 1.0, pad.playPos - (double) i0);
+            double targetSpeed = baseSpeed, targetPitch = basePitch;
+            if (hasRegions)
+            {
+                regionParamsAt (pad.playPos, targetSpeed, targetPitch);
+                pad.smoothSpeed += smoothAlpha * (targetSpeed - pad.smoothSpeed);
+                pad.smoothPitch += smoothAlpha * (targetPitch - pad.smoothPitch);
+            }
+            else
+            {
+                pad.smoothSpeed = baseSpeed;
+                pad.smoothPitch = basePitch;
+            }
+            const double speed = pad.smoothSpeed;
+            const double pitchFactor = pad.smoothPitch;
+            const double grainDelta = dir * (pitchFactor - speed);
 
-            const float sL = srcL[i0] + frac * (srcL[i1] - srcL[i0]);
-            const float sR = srcR[i0] + frac * (srcR[i1] - srcR[i0]);
+            float sL = 0.0f, sR = 0.0f;
+            if (std::abs (grainDelta) < 1.0e-4)
+            {
+                readInterp (pad.playPos, sL, sR);
+            }
+            else
+            {
+                const double phA = pad.grainPhase;
+                double phB = phA + 0.5;
+                if (phB >= 1.0) phB -= 1.0;
 
+                const float wA = 0.5f * (1.0f - (float) std::cos (twoPi * phA));
+                const float wB = 1.0f - wA;
+
+                float aL = 0.0f, aR = 0.0f, bL = 0.0f, bR = 0.0f;
+                readInterp (pad.playPos + (phA - 0.5) * grainLen * grainDelta, aL, aR);
+                readInterp (pad.playPos + (phB - 0.5) * grainLen * grainDelta, bL, bR);
+                sL = aL * wA + bL * wB;
+                sR = aR * wA + bR * wB;
+
+                pad.grainPhase += grainStep;
+                if (pad.grainPhase >= 1.0)
+                    pad.grainPhase -= 1.0;
+            }
+
+            if (loopFade >= 8.0)
+            {
+                if (! rev && pad.playPos >= (double) regEnd - loopFade)
+                {
+                    const double offsetIntoFade = pad.playPos - ((double) regEnd - loopFade);
+                    const float t = juce::jlimit (0.0f, 1.0f, (float) (offsetIntoFade / loopFade));
+                    float mL = 0.0f, mR = 0.0f;
+                    readInterp ((double) regStart + offsetIntoFade, mL, mR);
+                    sL += (mL - sL) * t;
+                    sR += (mR - sR) * t;
+                }
+                else if (rev && pad.playPos <= (double) regStart + loopFade)
+                {
+                    const double offsetIntoFade = ((double) regStart + loopFade) - pad.playPos;
+                    const float t = juce::jlimit (0.0f, 1.0f, (float) (offsetIntoFade / loopFade));
+                    float mL = 0.0f, mR = 0.0f;
+                    readInterp ((double) (regEnd - 1) - offsetIntoFade, mL, mR);
+                    sL += (mL - sL) * t;
+                    sR += (mR - sR) * t;
+                }
+            }
+
+            const double elapsedOut = (rev ? (double) (regEnd - 1) - pad.playPos : pad.playPos - (double) regStart) / speed;
+            const double remainOut  = (rev ? pad.playPos - (double) regStart : (double) (regEnd - 1) - pad.playPos) / speed;
             float env = 1.0f;
             if (fadeInSamps >= 1.0)
-                env = juce::jmin (env, (float) ((pad.playPos - (double) regStart) / fadeInSamps));
+                env = juce::jmin (env, (float) (elapsedOut / fadeInSamps));
             if (fadeOutSamps >= 1.0)
-                env = juce::jmin (env, (float) (((double) regEnd - pad.playPos) / fadeOutSamps));
+                env = juce::jmin (env, (float) (remainOut / fadeOutSamps));
 
             bool stopAfter = false;
             if (pad.fadeOut > 0)
@@ -452,16 +757,31 @@ bool Soundboard::renderPad (Pad& pad, float* left, float* right, int numSamples)
             left[i]  += sL * (padGain * env);
             right[i] += sR * (padGain * env);
 
-            pad.playPos += step;
+            pad.playPos += dir * speed;
             if (stopAfter)
             {
                 pad.playing = false;
                 break;
             }
-            if (pad.playPos >= (double) regEnd)
+            if (! rev && pad.playPos >= (double) regEnd)
             {
                 if (loop)
-                    pad.playPos = (double) regStart + std::fmod (pad.playPos - (double) regStart, regLen);
+                {
+                    const double fadeLen = loopFade >= 8.0 ? loopFade : 0.0;
+                    const double period  = juce::jmax (1.0, regLen - fadeLen);
+                    pad.playPos = (double) regStart + fadeLen + std::fmod (pad.playPos - (double) regEnd, period);
+                }
+                else
+                    pad.playing = false;
+            }
+            else if (rev && pad.playPos < (double) regStart)
+            {
+                if (loop)
+                {
+                    const double fadeLen = loopFade >= 8.0 ? loopFade : 0.0;
+                    const double period  = juce::jmax (1.0, regLen - fadeLen);
+                    pad.playPos = (double) (regEnd - 1) - fadeLen - std::fmod ((double) regStart - pad.playPos, period);
+                }
                 else
                     pad.playing = false;
             }
@@ -470,7 +790,7 @@ bool Soundboard::renderPad (Pad& pad, float* left, float* right, int numSamples)
 
     pad.playingFlag.store (pad.playing, std::memory_order_relaxed);
     const float prog = pad.playing
-                     ? (float) juce::jlimit (0.0, 1.0, (pad.playPos - (double) regStart) / regLen)
+                     ? (float) juce::jlimit (0.0, 1.0, (rev ? ((double) (regEnd - 1) - pad.playPos) : (pad.playPos - (double) regStart)) / regLen)
                      : 0.0f;
     pad.progress.store (prog, std::memory_order_relaxed);
     return true;
@@ -513,6 +833,148 @@ bool Soundboard::render (float* left, float* right, int numSamples) noexcept
     if (pr > peakR.load()) peakR.store (pr);
     rmsL.store (rmsMeterL.push (left, numSamples));
     rmsR.store (rmsMeterR.push (right, numSamples));
+    return any;
+}
+
+bool Soundboard::renderToBuses (float* mixL, float* mixR, float* scratchL, float* scratchR,
+                                const std::array<float*, kNumBuses>& busL,
+                                const std::array<float*, kNumBuses>& busR,
+                                const std::array<float, kNumBuses>& defaultBusStartGain,
+                                const std::array<float, kNumBuses>& defaultBusEndGain,
+                                int numSamples) noexcept
+{
+    bool anyCustom = false;
+    for (const auto& pad : pads)
+    {
+        if (pad.customBuses.load (std::memory_order_relaxed)
+            && (pad.playing || pad.command.load (std::memory_order_relaxed) != 0))
+        {
+            anyCustom = true;
+            break;
+        }
+    }
+
+    if (! anyCustom)
+    {
+        if (! render (mixL, mixR, numSamples))
+            return false;
+
+        for (int b = 0; b < kNumBuses; ++b)
+        {
+            if (busL[(size_t) b] == nullptr || busR[(size_t) b] == nullptr)
+                continue;
+            const float gs = defaultBusStartGain[(size_t) b];
+            const float ge = defaultBusEndGain[(size_t) b];
+            if (gs == 0.0f && ge == 0.0f)
+                continue;
+            const float inv = numSamples > 1 ? 1.0f / (float) (numSamples - 1) : 0.0f;
+            float* dL = busL[(size_t) b];
+            float* dR = busR[(size_t) b];
+            if (std::abs (gs - ge) < 1.0e-6f)
+            {
+                juce::FloatVectorOperations::addWithMultiply (dL, mixL, gs, numSamples);
+                juce::FloatVectorOperations::addWithMultiply (dR, mixR, gs, numSamples);
+            }
+            else
+            {
+                for (int i = 0; i < numSamples; ++i)
+                {
+                    const float w = gs + (ge - gs) * ((float) i * inv);
+                    dL[i] += mixL[i] * w;
+                    dR[i] += mixR[i] * w;
+                }
+            }
+        }
+        return true;
+    }
+
+    // At least one playing pad uses per-pad bus routing: render each active pad into
+    // scratch and route it individually while still summing everything into mixL/mixR.
+    gain.setTargetValue (juce::Decibels::decibelsToGain (volumeDb.load (std::memory_order_relaxed), -60.0f));
+    const float gStart = gain.getCurrentValue();
+    const bool smoothingGain = gain.isSmoothing();
+    gain.skip (numSamples);
+    const float gEnd = gain.getCurrentValue();
+    const float inv = numSamples > 1 ? 1.0f / (float) (numSamples - 1) : 0.0f;
+
+    bool any = false;
+    for (auto& pad : pads)
+    {
+        juce::FloatVectorOperations::clear (scratchL, numSamples);
+        juce::FloatVectorOperations::clear (scratchR, numSamples);
+        if (! renderPad (pad, scratchL, scratchR, numSamples))
+            continue;
+        any = true;
+
+        if (smoothingGain)
+        {
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const float g = gStart + (gEnd - gStart) * ((float) i * inv);
+                scratchL[i] *= g;
+                scratchR[i] *= g;
+            }
+        }
+        else if (gEnd != 1.0f)
+        {
+            juce::FloatVectorOperations::multiply (scratchL, gEnd, numSamples);
+            juce::FloatVectorOperations::multiply (scratchR, gEnd, numSamples);
+        }
+
+        juce::FloatVectorOperations::add (mixL, scratchL, numSamples);
+        juce::FloatVectorOperations::add (mixR, scratchR, numSamples);
+
+        const bool isCustom = pad.customBuses.load (std::memory_order_relaxed);
+        const uint32_t mask = pad.busMask.load (std::memory_order_relaxed);
+        for (int b = 0; b < kNumBuses; ++b)
+        {
+            if (busL[(size_t) b] == nullptr || busR[(size_t) b] == nullptr)
+                continue;
+            float* dL = busL[(size_t) b];
+            float* dR = busR[(size_t) b];
+            if (isCustom)
+            {
+                if ((mask & (1u << b)) != 0)
+                {
+                    juce::FloatVectorOperations::add (dL, scratchL, numSamples);
+                    juce::FloatVectorOperations::add (dR, scratchR, numSamples);
+                }
+            }
+            else
+            {
+                const float gs = defaultBusStartGain[(size_t) b];
+                const float ge = defaultBusEndGain[(size_t) b];
+                if (gs == 0.0f && ge == 0.0f)
+                    continue;
+                if (std::abs (gs - ge) < 1.0e-6f)
+                {
+                    juce::FloatVectorOperations::addWithMultiply (dL, scratchL, gs, numSamples);
+                    juce::FloatVectorOperations::addWithMultiply (dR, scratchR, gs, numSamples);
+                }
+                else
+                {
+                    for (int i = 0; i < numSamples; ++i)
+                    {
+                        const float w = gs + (ge - gs) * ((float) i * inv);
+                        dL[i] += scratchL[i] * w;
+                        dR[i] += scratchR[i] * w;
+                    }
+                }
+            }
+        }
+    }
+
+    if (any)
+    {
+        const auto rangeL = juce::FloatVectorOperations::findMinAndMax (mixL, numSamples);
+        const auto rangeR = juce::FloatVectorOperations::findMinAndMax (mixR, numSamples);
+        const float pl = juce::jmax (-rangeL.getStart(), rangeL.getEnd());
+        const float pr = juce::jmax (-rangeR.getStart(), rangeR.getEnd());
+        if (pl > peakL.load()) peakL.store (pl);
+        if (pr > peakR.load()) peakR.store (pr);
+        rmsL.store (rmsMeterL.push (mixL, numSamples));
+        rmsR.store (rmsMeterR.push (mixR, numSamples));
+    }
     return any;
 }
 

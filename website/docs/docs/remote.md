@@ -40,9 +40,10 @@ Phone Remote 2.0 adapts automatically to 1-column phones and 2-column tablets/la
   ring, corner labels and live coordinate readout) for any strip or bus, plus
   **Snapshots (`S1`-`S4`)** with **Save** / **Clear** arming and **Glide**
   timing (`Instant`-`4 s`).
-- **Soundboard:** pages `A-D`, mode badges (`1x`, `Restart`, `Loop`, `Hold` with
-  real press-and-hold touch release), live playback progress bars, volume, and
-  `Stop all`.
+- **Soundboard:** pages `A-D` (10 pads per page), pad accent colour bars,
+  effective duration and modifier badges (`Loop`, `1.5x`, `+3.0st`, `Rev`,
+  `Hold` with real press-and-hold touch release), live playback progress bars,
+  volume, and `Stop all`.
 - **Scenes:** one-tap recall, with the active scene highlighted.
 
 The same port exposes the HTTP/WebSocket API (pass header `X-OpenMix-Pin: <PIN>`

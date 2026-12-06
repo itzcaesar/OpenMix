@@ -715,6 +715,8 @@ void MixerEngine::removeBus (int b)
     bus.colour = -1;
     bus.icon = 0;
     bus.borrowed = false;
+    bus.linkGroup.store (0);
+    bus.groupDb.store (0.0f);
     bus.fx.eqOn.store (false);   bus.fx.resetEq();
     bus.fx.compOn.store (false); bus.fx.compThresholdDb.store (-18.0f); bus.fx.compRatio.store (3.0f);
     bus.fx.compKneeDb.store (6.0f);
@@ -1423,10 +1425,16 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     for (auto& buf : directBuffers) buf.setSize (2, maxBlock);
     for (auto& buf : sourceBuffers) buf.setSize (2, maxBlock);
     soundBuffer.setSize (2, maxBlock);
+    soundScratchBuffer.setSize (2, maxBlock);
     mixRecordBuffer.setSize (2, maxBlock);
     soundboard.prepare (sr);
     if (replay.isEnabled())
         replay.configure (sr, replay.getSeconds());
+    for (auto& dg : soundboardDuckGain)
+    {
+        dg.reset (sr, 0.03);
+        dg.setCurrentAndTargetValue (1.0f);
+    }
     for (auto& g : soundSend)
     {
         g.reset (sr, 0.02);
@@ -1589,7 +1597,12 @@ void MixerEngine::processBusTask (int b, int n) noexcept
         busCompMix[(size_t) b].skip (n);
         busTpMix[(size_t) b].setTargetValue (bus.tpLimitOn.load (std::memory_order_relaxed) ? 1.0f : 0.0f);
         busTpMix[(size_t) b].skip (n);
-        busGain[(size_t) b].setTargetValue (bus.mute.load (std::memory_order_relaxed) ? 0.0f : dbToGain (bus.faderDb.load (std::memory_order_relaxed)));
+        const int busGrp = bus.linkGroup.load (std::memory_order_relaxed);
+        const bool busGrpMute = busGrp > 0 && busGrp <= ChannelStrip::numLinkGroups
+                                && busGroupMute[(size_t) busGrp].load (std::memory_order_relaxed);
+        busGain[(size_t) b].setTargetValue ((bus.mute.load (std::memory_order_relaxed) || busGrpMute) ? 0.0f
+                                            : dbToGain (bus.faderDb.load (std::memory_order_relaxed)
+                                                        + bus.groupDb.load (std::memory_order_relaxed)));
         busGain[(size_t) b].skip (n);
         const bool isMonitor = bus.monitor.load (std::memory_order_relaxed);
         monitorDimGain[(size_t) b].setTargetValue (isMonitor && monitorDim.load (std::memory_order_relaxed) ? dbToGain (monitorDimDb.load (std::memory_order_relaxed)) : 1.0f);
@@ -1705,7 +1718,12 @@ void MixerEngine::processBusTask (int b, int n) noexcept
     }
 
     auto& g = busGain[(size_t) b];
-    g.setTargetValue (bus.mute.load() ? 0.0f : dbToGain (bus.faderDb.load()));
+    const int busGrp = bus.linkGroup.load (std::memory_order_relaxed);
+    const bool busGrpMute = busGrp > 0 && busGrp <= ChannelStrip::numLinkGroups
+                            && busGroupMute[(size_t) busGrp].load (std::memory_order_relaxed);
+    g.setTargetValue ((bus.mute.load (std::memory_order_relaxed) || busGrpMute) ? 0.0f
+                      : dbToGain (bus.faderDb.load (std::memory_order_relaxed)
+                                  + bus.groupDb.load (std::memory_order_relaxed)));
     if (g.isSmoothing())
     {
         const float start = g.getCurrentValue();
@@ -1956,6 +1974,29 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
                      },
                      &stripCtx, heavyStrips >= 2);
 
+    // Soundboard pad ducking: smooth attenuation on targeted strip(s) while ducking pads play.
+    std::array<float, kNumStrips> sbDuckTargets {};
+    soundboard.getStripDuckGains (sbDuckTargets, talkStrip);
+    for (int s = 0; s < kNumStrips; ++s)
+    {
+        auto& dg = soundboardDuckGain[(size_t) s];
+        dg.setTargetValue (sbDuckTargets[(size_t) s]);
+        if (! dg.isSmoothing() && std::abs (dg.getCurrentValue() - 1.0f) < 1.0e-6f)
+            continue;
+        if (! strips[(size_t) s]->active.load (std::memory_order_relaxed))
+        {
+            dg.skip (n);
+            continue;
+        }
+        const float startG = dg.getCurrentValue();
+        dg.skip (n);
+        const float endG = dg.getCurrentValue();
+        stripBuffers[(size_t) s].applyGainRamp (0, 0, n, startG, endG);
+        stripBuffers[(size_t) s].applyGainRamp (1, 0, n, startG, endG);
+        preBuffers[(size_t) s].applyGainRamp (0, 0, n, startG, endG);
+        preBuffers[(size_t) s].applyGainRamp (1, 0, n, startG, endG);
+    }
+
     const bool recordMix = recorder.isRecording();
     if (recordMix)
         mixRecordBuffer.clear (0, n);
@@ -2059,27 +2100,32 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
         }
     }
 
-    // Soundboard: mixed into its buses like a strip, with smoothed sends.
-    bool soundPlaying = false;
-    if (soundboard.hasActivePads())
-    {
-        soundBuffer.clear (0, n);
-        soundPlaying = soundboard.render (soundBuffer.getWritePointer (0), soundBuffer.getWritePointer (1), n);
-    }
+    // Soundboard: mixed into active buses (default global sends, or per-pad custom bus routing).
+    std::array<float*, kNumBuses> sbBusL {}, sbBusR {};
+    std::array<float, kNumBuses> defaultStartGain {}, defaultEndGain {};
+    const bool sbHasPads = soundboard.hasActivePads();
     for (int b = 0; b < kNumBuses; ++b)
     {
         auto& g = soundSend[(size_t) b];
-        g.setTargetValue (soundPlaying && buses[(size_t) b].active.load (std::memory_order_relaxed) && soundboard.busOn[b].load (std::memory_order_relaxed) ? 1.0f : 0.0f);
-        if (! g.isSmoothing() && g.getTargetValue() == 0.0f)
-            continue;
-        const float startGain = g.getCurrentValue();
+        const bool busActive = buses[(size_t) b].active.load (std::memory_order_relaxed);
+        g.setTargetValue (sbHasPads && busActive && soundboard.busOn[b].load (std::memory_order_relaxed) ? 1.0f : 0.0f);
+        defaultStartGain[(size_t) b] = g.getCurrentValue();
         g.skip (n);
-        const float endGain = g.getCurrentValue();
-        if (soundPlaying)
+        defaultEndGain[(size_t) b] = g.getCurrentValue();
+        if (busActive)
         {
-            busBuffer.addFromWithRamp (b * 2,     0, soundBuffer.getReadPointer (0), n, startGain, endGain);
-            busBuffer.addFromWithRamp (b * 2 + 1, 0, soundBuffer.getReadPointer (1), n, startGain, endGain);
+            sbBusL[(size_t) b] = busBuffer.getWritePointer (b * 2);
+            sbBusR[(size_t) b] = busBuffer.getWritePointer (b * 2 + 1);
         }
+    }
+    bool soundPlaying = false;
+    if (sbHasPads)
+    {
+        soundBuffer.clear (0, n);
+        soundPlaying = soundboard.renderToBuses (
+            soundBuffer.getWritePointer (0), soundBuffer.getWritePointer (1),
+            soundScratchBuffer.getWritePointer (0), soundScratchBuffer.getWritePointer (1),
+            sbBusL, sbBusR, defaultStartGain, defaultEndGain, n);
     }
 
     if (recordMix)
@@ -2126,6 +2172,22 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
                 busBuffer.addFrom (mon * 2 + 1, 0, soundBuffer.getReadPointer (1), n);
             }
         }
+    }
+
+    // Update each active bus's DCA group contribution before dispatching bus waves.
+    for (int b = 0; b < kNumBuses; ++b)
+    {
+        auto& bus = buses[(size_t) b];
+        if (! bus.active.load (std::memory_order_relaxed))
+        {
+            bus.groupDb.store (0.0f, std::memory_order_relaxed);
+            continue;
+        }
+        const int grp = bus.linkGroup.load (std::memory_order_relaxed);
+        bus.groupDb.store (grp <= 0 || grp > ChannelStrip::numLinkGroups ? 0.0f
+                           : busGroupMute[(size_t) grp].load (std::memory_order_relaxed) ? -200.0f
+                           : busGroupFaderDb[(size_t) grp].load (std::memory_order_relaxed),
+                           std::memory_order_relaxed);
     }
 
     // Process buses in topological waves so independent buses execute in parallel.

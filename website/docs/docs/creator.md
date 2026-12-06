@@ -46,7 +46,8 @@ app, so pick combinations it doesn't use (for example with Ctrl+Alt).
   you hold the keys, muted when you let go), recall a Voice Pad snapshot
   (`S1`–`S4`) on any strip or bus, play a soundboard pad, stop
   all sounds, start or stop recording, save the replay, switch to a scene,
-  **talkback** (while you hold the keys) and **dim** the monitor bus.
+  **talkback** (while you hold the keys), **dim** the monitor bus, or create a
+  **Macro** (multi-action) hotkey chaining several steps onto one shortcut.
 - Keys sent by other software (macro tools, remote desktop) are ignored
   on purpose.
 
@@ -85,20 +86,18 @@ app, so pick combinations it doesn't use (for example with Ctrl+Alt).
 A bar along the bottom of the window (the header's **Soundboard** button
 shows or hides it).
 
-- 32 pads for WAV, MP3, FLAC, Ogg, AIFF or Windows Media Foundation audio
-  (M4A, AAC, etc.) up to 60 seconds, in four pages (**A**–**D**) of 8. Click a
-  pad, or press 1–8 anywhere in OpenMix, to play the page shown. Pads fire as
-  soon as you press. A page key shows a dot while one of its pads plays on
+- 40 pads for WAV, MP3, FLAC, Ogg, AIFF or Windows Media Foundation audio
+  (M4A, AAC, etc.) up to 60 seconds, in four pages (**A**–**D**) of 10. Click a
+  pad, or press `1–9` and `0` anywhere in OpenMix, to play the page shown. Pads
+  fire as soon as you press. A page key shows a dot while one of its pads plays on
   another page.
-- Click **Browse...** on the soundboard bar (or **View > Soundboard browser...**,
-  or right-click a pad > **Browse Myinstants...**) to open the **Soundboard
-  Browser**:
-    - Use quick category pills (**Trending**, **Best**, **Memes**, **Games**,
-      **SFX**, **Anime**, **Local**) or the category dropdown, search by
-      keyword, filter the local cache live as you type, paste a direct
-      Myinstants/audio URL, or load an audio file straight from disk via
-      **Local file...**.
-    - See all 8 slots on Pages **A**–**D** at a glance in the **Target Pad &
+- Click **Browse...** on the soundboard, use the embedded **Soundboard Browser**
+  panel right inside the sidebar (with a **Pop out** button to open it larger),
+  or right-click a pad > **Browse Myinstants...**:
+    - Search across **Myinstants**, **Wikimedia Commons**, **Openverse (CC)**,
+      and the **Local** cache, paste a direct audio or web page URL, or load an
+      audio file straight from disk via **Local file...**.
+    - See all 10 slots on Pages **A**–**D** at a glance in the **Target Pad &
       Page** dock: click any tile to target/replace it (or keep **Auto next
       empty** lit), double-click a tile to audition it, or click **Fill N empty**
       with live progress and **Cancel** support.
@@ -107,16 +106,22 @@ shows or hides it).
       to your hardware monitor bus—or the first active, unmuted hardware bus
       `A1`–`A4`—never into virtual `B` buses).
 - Drop audio files on a pad to load it (several files fill the following
-  pads), or anywhere on the bar to fill the page's empty pads.
-- Right-click a pad (or M) to load, rename, clear, open **Edit trim, fade &
-  pitch...** (interactive waveform view with draggable `IN`/`OUT` trim handles,
-  `0–2000 ms` fade-in/out ramps, `-12..+12` semitone pitch/speed shift and live
-  playhead), or set its:
+  pads), or anywhere on the soundboard to fill the page's empty pads.
+- Right-click a pad (or `M`) to load, rename, clear, open **Edit sound (trim,
+  speed, pitch)...** (interactive waveform view with draggable `IN`/`OUT` trim
+  handles, `0–2000 ms` fade-in/out ramps, **Normalize** (`-0.5 dBFS`), independent
+  **Pitch** (`-12..+12 st`) and **Speed** (`0.25–2.0x`), **Reverse**, up to 16
+  per-waveform **Sections** with custom speed/pitch curves, mode selector,
+  per-pad **Play on** bus override, and per-pad **Duck strips** target/depth),
+  or set its:
     - **Volume** (before the soundboard volume);
     - **Mode:** *Play once* (press again to stop, with a short fade),
-      *Restart* (press again to start over), *Loop* (until pressed again)
-      or *Hold to play* (plays while the pad, its key or its hotkey is held);
-    - **Colour** (the bar along the bottom of the pad).
+      *Restart* (press again to start over), *Loop* (seamless 15 ms boundary
+      crossfade until pressed again) or *Hold to play* (plays while the pad,
+      its key or its hotkey is held);
+    - **Colour** (the bar along the bottom of the pad);
+    - **Play on (override)** and **Duck strips while playing** (to dip music or a
+      mic automatically while a sound plays).
 - While a pad plays, its bottom bar shows how far it has got.
 - Its own volume and meter, and **Play on** keys for the buses it plays on
   (A1 and B1 by default, so you and your stream both hear it).

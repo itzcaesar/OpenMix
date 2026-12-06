@@ -5,6 +5,16 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.33 (2026-12-06)
+
+Added Bus DCA link groups (**Bus Group 1–4** + Fader groups Bus tab), independent
+soundboard **Pitch**, **Speed**, **Reverse**, **Normalize**, waveform speed/pitch
+sections, per-pad bus routing & strip ducking, loop crossfades, and Phone Remote
+duration/colour/badge sync; moved **Soundboard Browser** into the sidebar with
+Wikimedia Commons & Openverse CC sources; added multi-action **Macro** hotkeys,
+titled menu section headers, reliable post-update relaunch, and a resizable
+Markdown release notes viewer in the update modal.
+
 ## 0.2.32 (2026-12-06)
 
 Folded strips and buses include input/output selectors (and EQ/Comp on folded

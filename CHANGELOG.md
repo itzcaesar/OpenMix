@@ -4,6 +4,45 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.33] - 2026-12-06
+
+### Added
+
+- **Bus DCA Link Groups:** buses can now be assigned to independent **Bus Group 1–4** DCA groups
+  from their context menu so faders and mutes move together, alongside a **Bus Groups** master
+  view inside the **Fader groups** dialog (`MixerEngine` + `Session` persistence).
+- **Soundboard Editor Sections, Pitch/Speed & Normalize:** separated **Pitch** (`±12 st`) and
+  **Speed** (`0.25–2.0x`) controls, **Reverse** playback, **Normalize** (`-0.5 dBFS`), playback
+  **Mode** buttons, and up to 16 waveform **Sections** with per-section speed and pitch overrides,
+  plus live pad tooltips and effective-length under-text.
+- **Per-Pad Bus Routing & Strip Ducking:** soundboard pads can optionally override the global
+  **Play on** buses with a custom bus mask and smoothly duck a chosen strip (or all non-talkback
+  strips) while playing (`Soundboard` editor, pad menu, and `session.xml`).
+- **Sidebar Soundboard Browser & Expanded Sources:** replaced the default sidebar **Scenes** card
+  with the embedded **Soundboard Browser** (with a **Pop out** button) and added **Wikimedia
+  Commons**, **Openverse CC**, and direct HTML audio link extraction.
+- **Macro / Multi-Action Hotkeys:** chain multiple actions (mute/unmute, recall scene, play pad,
+  toggle record/dim, Voice Pad snapshots) onto a single global hotkey with a visual **Macro Builder**
+  and XML persistence.
+- **Rich Markdown Update Modal:** replaced the plain text release notes box with a scrollable
+  Markdown viewer supporting headings, task/bullet/numbered lists, blockquotes, code blocks, inline
+  formatting, clickable URLs, package size chips, and one-click note copying.
+
+### Changed
+
+- **Phone Remote Soundboard Sync & Context Menus:** Phone Remote pads now display effective
+  duration, pad accent colour bars, and active modifier tags (`Loop`, `1.5x`, `+3.0st`, `Rev`),
+  and strip/bus/soundboard context menus now have titled section separators for faster scanning.
+
+### Fixed
+
+- **In-App Updater Relaunch:** installer and portable ZIP updates now launch via a detached helper
+  script that waits for OpenMix to close, runs setup silently to completion (or retries file swaps),
+  and reliably relaunches `OpenMix.exe`.
+- **Soundboard Loop Crossfade & Pad 10 Shortcut:** added a 15 ms loop boundary crossfade to
+  prevent clicks on looping pads, fixed the 10th pad key hint (`Key 0`), and heap-allocated multi-engine
+  test fixtures to stay clear of stack limits.
+
 ## [0.2.32] - 2026-12-06
 
 ### Added

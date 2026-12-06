@@ -85,6 +85,8 @@ struct Bus
     juce::String note;   // free text shown on the name plate's tooltip (message thread)
     int colour = -1;   // -1 = slot default (Theme::busColour), 0..numTapeColours-1 = tapeColours, < -1 = custom ARGB
     int icon   = 0;    // name plate icon (StripIcons), 0 = none
+    std::atomic<int>   linkGroup { 0 };     // 0 = none, 1..4 = fader link group (DCA), independent of strips
+    std::atomic<float> groupDb { 0.0f };    // active DCA group offset / -200 dB when group muted (audio thread)
 };
 
 class MixerEngine : private juce::AudioIODeviceCallback
@@ -177,9 +179,11 @@ public:
     // with talkbackBus set, before its mute and fader, so a host can talk to the guests'
     // headphones with the mic muted on the stream.
     // Fader groups (DCA, any thread): each link group's master fader and mute, applied on top of
-    // the members' own faders (ChannelStrip::groupDb). Index 0 = no group, unused.
+    // the members' own faders (ChannelStrip::groupDb / Bus::groupDb). Index 0 = no group, unused.
     std::array<std::atomic<float>, ChannelStrip::numLinkGroups + 1> groupFaderDb {};
     std::array<std::atomic<bool>,  ChannelStrip::numLinkGroups + 1> groupMute {};
+    std::array<std::atomic<float>, ChannelStrip::numLinkGroups + 1> busGroupFaderDb {};
+    std::array<std::atomic<bool>,  ChannelStrip::numLinkGroups + 1> busGroupMute {};
 
     std::atomic<bool> talkbackOn { false };
     std::atomic<int>  talkbackStrip { -1 };
@@ -347,7 +351,8 @@ private:
     std::array<juce::SmoothedValue<float>, kNumBuses> soundSend;
 
     std::array<juce::AudioBuffer<float>, kNumStrips> stripBuffers, preBuffers, sourceBuffers, directBuffers;
-    juce::AudioBuffer<float> busBuffer, soundBuffer, talkBuffer;
+    juce::AudioBuffer<float> busBuffer, soundBuffer, soundScratchBuffer, talkBuffer;
+    std::array<juce::SmoothedValue<float>, kNumStrips> soundboardDuckGain;
     std::array<juce::SmoothedValue<float>, kNumBuses> talkGain;
     std::array<omx::TruePeakLimiter, kNumBuses> busTp;
     std::array<juce::SmoothedValue<float>, kNumBuses> busTpMix, monitorDimGain, monitorMonoMix;

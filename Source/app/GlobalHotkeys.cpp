@@ -117,7 +117,8 @@ void GlobalHotkeys::setBindings (std::vector<Binding> b)
     {
         const std::lock_guard<std::mutex> l (lock);
         for (const auto& old : bindings)
-            if (old.action == Action::PushToTalk && std::find (held.begin(), held.end(), old.keys.vk) != held.end())
+            if ((old.action == Action::PushToTalk || old.action == Action::Talkback || old.action == Action::Macro)
+                && std::find (held.begin(), held.end(), old.keys.vk) != held.end())
                 release.push_back (old);
         bindings = std::move (b);
         held.clear();
@@ -200,10 +201,10 @@ bool GlobalHotkeys::handleKey (int vk, bool down)
     else if (auto it = std::find (held.begin(), held.end(), vk); it != held.end())
     {
         held.erase (it);
-        // Releases matter for push-to-talk only. Matched by key, since the modifiers may already
-        // be up.
+        // Releases matter for push-to-talk, talkback, and macros containing hold steps.
+        // Matched by key, since the modifiers may already be up.
         for (const auto& b : bindings)
-            if (b.keys.vk == vk && b.action == Action::PushToTalk)
+            if (b.keys.vk == vk && (b.action == Action::PushToTalk || b.action == Action::Talkback || b.action == Action::Macro))
                 juce::MessageManager::callAsync ([this, b, a = alive] { if (*a && onAction) onAction (b, false); });
     }
     return false;
@@ -281,8 +282,32 @@ juce::String GlobalHotkeys::describeAction (Action a, int index, const juce::Str
                                       : "Input " + juce::String (target + 1);
             return "Recall Voice Pad " + sLabel + " on " + stName;
         }
+        case Action::Macro:
+            return "Macro";
     }
     return {};
+}
+
+juce::String GlobalHotkeys::describeBinding (const Binding& b, const juce::StringArray& stripNames,
+                                             const juce::StringArray& sceneNames,
+                                             const juce::StringArray& busNames)
+{
+    if (b.action != Action::Macro)
+        return describeAction (b.action, b.index, stripNames, sceneNames, busNames);
+
+    juce::StringArray stepTexts;
+    for (int i = 0; i < (int) b.macroSteps.size() && i < 3; ++i)
+        stepTexts.add (describeAction (b.macroSteps[(size_t) i].action, b.macroSteps[(size_t) i].index,
+                                       stripNames, sceneNames, busNames));
+    juce::String summary = stepTexts.joinIntoString (" + ");
+    if ((int) b.macroSteps.size() > 3)
+        summary << " (+" << juce::String ((int) b.macroSteps.size() - 3) << " more)";
+    if (summary.isEmpty())
+        summary = "no actions";
+
+    if (b.macroName.trim().isNotEmpty())
+        return "Macro \"" + b.macroName.trim() + "\" (" + summary + ")";
+    return "Macro: " + summary;
 }
 
 //==============================================================================
@@ -301,10 +326,23 @@ void GlobalHotkeys::load()
             b.keys.shift = e->getBoolAttribute ("shift");
             b.keys.alt = e->getBoolAttribute ("alt");
             b.keys.win = e->getBoolAttribute ("win");
-            b.action = (Action) juce::jlimit (0, (int) Action::RecallPadSnapshot, e->getIntAttribute ("action"));
+            b.action = (Action) juce::jlimit (0, (int) Action::Macro, e->getIntAttribute ("action"));
             b.index = e->getIntAttribute ("index");
+            b.macroName = e->getStringAttribute ("name");
             if (eightPerPage && b.action == Action::PlayPad)
                 b.index = Soundboard::padFromEightPerPage (b.index);
+            if (b.action == Action::Macro)
+            {
+                for (auto* xs : e->getChildWithTagNameIterator ("Step"))
+                {
+                    MacroStep step;
+                    step.action = (Action) juce::jlimit (0, (int) Action::RecallPadSnapshot, xs->getIntAttribute ("action"));
+                    step.index  = xs->getIntAttribute ("index");
+                    if (eightPerPage && step.action == Action::PlayPad)
+                        step.index = Soundboard::padFromEightPerPage (step.index);
+                    b.macroSteps.push_back (step);
+                }
+            }
             if (b.keys.isValid())
                 loaded.push_back (b);
         }
@@ -326,6 +364,17 @@ void GlobalHotkeys::save() const
         e->setAttribute ("win", b.keys.win);
         e->setAttribute ("action", (int) b.action);
         e->setAttribute ("index", b.index);
+        if (b.action == Action::Macro)
+        {
+            if (b.macroName.isNotEmpty())
+                e->setAttribute ("name", b.macroName);
+            for (const auto& step : b.macroSteps)
+            {
+                auto* xs = e->createNewChildElement ("Step");
+                xs->setAttribute ("action", (int) step.action);
+                xs->setAttribute ("index", step.index);
+            }
+        }
     }
     AppSettings::get().setHotkeysXml (root.toString (juce::XmlElement::TextFormat().singleLine()));
 }
