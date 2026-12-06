@@ -1577,12 +1577,20 @@ void SettingsPanel::runAsioRegsvr (bool unregister)
         updateAsioDriverUi();
         return;
     }
+    WCHAR sysDir[MAX_PATH] {};
+    juce::String regsvr = "regsvr32.exe";
+    if (GetSystemDirectoryW (sysDir, MAX_PATH) > 0)
+    {
+        const auto full = juce::File (juce::String (sysDir)).getChildFile ("regsvr32.exe");
+        if (full.existsAsFile())
+            regsvr = full.getFullPathName();
+    }
     const juce::String args = (unregister ? "/u /s \"" : "/s \"") + dllFile.getFullPathName() + "\"";
     SHELLEXECUTEINFOW sei {};
     sei.cbSize = sizeof (sei);
     sei.fMask = SEE_MASK_NOCLOSEPROCESS;
     sei.lpVerb = L"runas";
-    sei.lpFile = L"regsvr32.exe";
+    sei.lpFile = regsvr.toWideCharPointer();
     sei.lpParameters = args.toWideCharPointer();
     sei.nShow = SW_HIDE;
     if (ShellExecuteExW (&sei) && sei.hProcess != nullptr)

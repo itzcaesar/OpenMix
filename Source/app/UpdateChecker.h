@@ -73,6 +73,8 @@ public:
     // Writes the helper script and launches it (detached) for either Inno Setup installer or portable ZIP,
     // ensuring OpenMix is cleanly closed, updated, and relaunched afterwards.
     static bool launchDownloadedUpdate (const juce::File& downloadedFile, bool isInstaller, juce::String& error);
+    static bool launchDetachedScript (const juce::File& scriptFile, juce::String& error);
+    static juce::String buildRestartHelperScript (juce::uint32 pid, const juce::File& currentExe);
     static juce::String buildInstallerHelperScript (juce::uint32 pid, const juce::File& setupFile, const juce::File& currentExe);
     static juce::String buildPortableHelperScript (juce::uint32 pid, const juce::File& payloadDir,
                                                    const juce::File& targetDir, const juce::File& currentExe,

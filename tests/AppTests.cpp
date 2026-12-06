@@ -3795,6 +3795,31 @@ int main (int argc, char** argv)
                && zipScript.contains ("Start-Process -FilePath $exe -WorkingDirectory $dst"),
                "Portable helper script must wait for PID and relaunch OpenMix.exe");
 
+        const auto restartScript = UpdateInstaller::buildRestartHelperScript (9999, fakeExe);
+        CHECK (restartScript.contains ("$pidToWait = 9999")
+               && restartScript.contains ("Wait-Process -Id $pidToWait")
+               && restartScript.contains ("Start-Process -FilePath $exe -WorkingDirectory $dst"),
+               "Restart helper script must wait for PID and relaunch OpenMix.exe");
+
+        // End-to-end Win32 detached PowerShell helper execution check (verifies creation flags
+        // don't combine DETACHED_PROCESS + CREATE_NO_WINDOW and actually execute the .ps1).
+        {
+            const auto tmpDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                    .getChildFile ("OpenMixTest_Updater_" + juce::String (juce::Random::getSystemRandom().nextInt()));
+            tmpDir.createDirectory();
+            const auto scr = tmpDir.getChildFile ("probe.ps1");
+            const auto out = tmpDir.getChildFile ("ran.txt");
+            scr.replaceWithText ("Set-Content -Path '" + out.getFullPathName().replace ("'", "''") + "' -Value 'ok'\n"
+                                 "Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue\n");
+            juce::String err;
+            CHECK (UpdateInstaller::launchDetachedScript (scr, err), "launchDetachedScript failed: %s", err.toRawUTF8());
+            for (int w = 0; w < 60 && ! out.existsAsFile(); ++w)
+                juce::Thread::sleep (100);
+            CHECK (out.existsAsFile() && out.loadFileAsString().trim() == "ok",
+                   "Detached updater helper PowerShell script did not execute cleanly");
+            tmpDir.deleteRecursively();
+        }
+
         const juce::String md =
             "# OpenMix v0.2.33\n"
             "\n"
