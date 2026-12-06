@@ -4,6 +4,20 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.35] - 2026-12-06
+
+### Fixed
+
+- **In-App Updater & Settings App-Restart Relaunch:** removed the conflicting `DETACHED_PROCESS`
+  flag when spawning `CREATE_NO_WINDOW` PowerShell helper scripts (`UpdateInstaller::launchDetachedScript`),
+  which caused `powershell.exe` on Windows 10/11 to exit silently before launching the downloaded
+  setup or portable swapper, and unified `MainComponent::restartApp()` onto the same detached
+  full-path System32 helper (`buildRestartHelperScript`) instead of pipe-inherited `juce::ChildProcess`.
+- **System Tool Paths & Child-Arg Guards:** resolved `cmd.exe` and `regsvr32.exe` from the Windows
+  System32 directory via `GetSystemDirectoryW` before elevated `ShellExecuteExW` calls in
+  `RemoteServer::allowThroughFirewall()` and ASIO driver registration, guarded child CLI argument
+  bounds in `Main.cpp`, and cleared stale installer/script files in `OpenMixUpdate` before downloading.
+
 ## [0.2.34] - 2026-12-06
 
 ### Changed

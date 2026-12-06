@@ -5,6 +5,15 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.35 (2026-12-06)
+
+Fixed the Windows 10/11 `CreateProcessW` flag conflict (`DETACHED_PROCESS | CREATE_NO_WINDOW`)
+so the in-app updater reliably starts the installer/portable swapper and
+relaunches OpenMix, unified `restartApp()` onto the same System32-resolved
+detached helper, resolved `cmd.exe`/`regsvr32.exe` from System32 for elevated
+firewall and ASIO actions, guarded child-process argument bounds, and cleaned up
+stale update installers automatically.
+
 ## 0.2.34 (2026-12-06)
 
 Hid visible scrollbars across the Soundboard Browser, sidebar, console desk, and

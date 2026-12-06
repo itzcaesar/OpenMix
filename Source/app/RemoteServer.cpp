@@ -343,16 +343,24 @@ bool RemoteServer::allowThroughFirewall()
     const juce::String args = "/c netsh advfirewall firewall delete rule name=all program=\"" + exe + "\" >nul & "
                               "netsh advfirewall firewall add rule name=\"OpenMix Remote\" dir=in action=allow "
                               "program=\"" + exe + "\" enable=yes profile=any";
+    WCHAR sysDir[MAX_PATH] {};
+    juce::String cmdExe = "cmd.exe";
+    if (GetSystemDirectoryW (sysDir, MAX_PATH) > 0)
+    {
+        const auto full = juce::File (juce::String (sysDir)).getChildFile ("cmd.exe");
+        if (full.existsAsFile())
+            cmdExe = full.getFullPathName();
+    }
     SHELLEXECUTEINFOW sei {};
     sei.cbSize = sizeof (sei);
     sei.fMask = SEE_MASK_NOCLOSEPROCESS;
     sei.lpVerb = L"runas";
-    sei.lpFile = L"cmd.exe";
+    sei.lpFile = cmdExe.toWideCharPointer();
     sei.lpParameters = args.toWideCharPointer();
     sei.nShow = SW_HIDE;
     if (! ShellExecuteExW (&sei) || sei.hProcess == nullptr)
         return false;   // UAC declined
-    WaitForSingleObject (sei.hProcess, 10000);
+    WaitForSingleObject (sei.hProcess, 15000);
     DWORD code = 1;
     GetExitCodeProcess (sei.hProcess, &code);
     CloseHandle (sei.hProcess);

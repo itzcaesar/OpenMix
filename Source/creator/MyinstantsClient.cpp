@@ -14,7 +14,7 @@ namespace
     // Wikimedia and Openverse require a descriptive application User-Agent (generic desktop
     // Chrome UAs are throttled with HTTP 429 by Wikimedia APIs).
     constexpr const char* kApiUserAgentHeaders =
-        "User-Agent: OpenMix/0.2.34 (https://github.com/itzcaesar/OpenMix)\r\n"
+        "User-Agent: OpenMix/0.2.35 (https://github.com/itzcaesar/OpenMix)\r\n"
         "Accept: application/json,*/*";
     constexpr juce::int64 kMaxHtmlBytes = 4 * 1024 * 1024;
     constexpr juce::int64 kMaxAudioBytes = 20 * 1024 * 1024;

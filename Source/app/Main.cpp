@@ -71,7 +71,9 @@ public:
             // OpenMix.exe --probe-plugin "<plugin file>"
             const auto args = juce::StringArray::fromTokens (commandLine, true);
             const int i = args.indexOf (PluginScanner::probeFlag);
-            setApplicationReturnValue (PluginScanner::runChildProbe (args[i + 1].unquoted()));
+            setApplicationReturnValue (i >= 0 && i + 1 < args.size()
+                                           ? PluginScanner::runChildProbe (args[i + 1].unquoted())
+                                           : 2);
             quit();
             return;
         }
@@ -81,9 +83,16 @@ public:
             // OpenMix.exe --scan-plugin "<plugin file>" "<output xml>"
             const auto args = juce::StringArray::fromTokens (commandLine, true);
             const int i = args.indexOf (PluginScanner::childFlag);
-            const auto file = args[i + 1].unquoted();
-            const auto output = juce::File (args[i + 2].unquoted());
-            setApplicationReturnValue (PluginScanner::runChildScan (file, output));
+            if (i >= 0 && i + 2 < args.size())
+            {
+                const auto file = args[i + 1].unquoted();
+                const auto output = juce::File (args[i + 2].unquoted());
+                setApplicationReturnValue (PluginScanner::runChildScan (file, output));
+            }
+            else
+            {
+                setApplicationReturnValue (2);
+            }
             quit();
             return;
         }

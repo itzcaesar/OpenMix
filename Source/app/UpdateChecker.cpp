@@ -296,47 +296,76 @@ namespace
     {
         return s.replace ("'", "''");
     }
+}
 
-    bool launchDetachedPowerShell (const juce::File& scriptFile, juce::String& error)
+bool UpdateInstaller::launchDetachedScript (const juce::File& scriptFile, juce::String& error)
+{
+   #ifdef _WIN32
+    WCHAR sysDir[MAX_PATH] {};
+    juce::String psExe = "powershell.exe";
+    if (GetSystemDirectoryW (sysDir, MAX_PATH) > 0)
     {
-       #ifdef _WIN32
-        const juce::String cmdLine =
-            "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \""
-            + scriptFile.getFullPathName() + "\"";
-        const wchar_t* wide = cmdLine.toWideCharPointer();
-        std::vector<wchar_t> cmdBuf (wide, wide + std::wcslen (wide) + 1);
-
-        STARTUPINFOW si {};
-        si.cb = sizeof (si);
-        si.dwFlags = STARTF_USESHOWWINDOW;
-        si.wShowWindow = SW_HIDE;
-        PROCESS_INFORMATION pi {};
-        if (! CreateProcessW (nullptr, cmdBuf.data(), nullptr, nullptr, FALSE,
-                              DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
-                              nullptr, scriptFile.getParentDirectory().getFullPathName().toWideCharPointer(),
-                              &si, &pi))
-        {
-            error = "Could not launch update helper process (Windows error "
-                  + juce::String ((int) GetLastError()) + ").";
-            return false;
-        }
-        CloseHandle (pi.hThread);
-        CloseHandle (pi.hProcess);
-        return true;
-       #else
-        juce::StringArray cmd {
-            "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
-            "-File", scriptFile.getFullPathName()
-        };
-        juce::ChildProcess helper;
-        if (! helper.start (cmd, 0))
-        {
-            error = "Could not launch update helper process.";
-            return false;
-        }
-        return true;
-       #endif
+        const auto full = juce::File (juce::String (sysDir))
+                              .getChildFile ("WindowsPowerShell\\v1.0\\powershell.exe");
+        if (full.existsAsFile())
+            psExe = full.getFullPathName();
     }
+
+    const juce::String cmdLine =
+        "\"" + psExe + "\" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \""
+        + scriptFile.getFullPathName() + "\"";
+    const wchar_t* wide = cmdLine.toWideCharPointer();
+    std::vector<wchar_t> cmdBuf (wide, wide + std::wcslen (wide) + 1);
+
+    STARTUPINFOW si {};
+    si.cb = sizeof (si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi {};
+    // Note: never combine DETACHED_PROCESS with CREATE_NO_WINDOW on PowerShell 5.1;
+    // on Windows 10/11 that causes CreateProcessW to succeed while powershell.exe exits silently before running the script.
+    if (! CreateProcessW (nullptr, cmdBuf.data(), nullptr, nullptr, FALSE,
+                          CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
+                          nullptr, scriptFile.getParentDirectory().getFullPathName().toWideCharPointer(),
+                          &si, &pi))
+    {
+        error = "Could not launch update helper process (Windows error "
+              + juce::String ((int) GetLastError()) + ").";
+        return false;
+    }
+    CloseHandle (pi.hThread);
+    CloseHandle (pi.hProcess);
+    return true;
+   #else
+    juce::StringArray cmd {
+        "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
+        "-File", scriptFile.getFullPathName()
+    };
+    juce::ChildProcess helper;
+    if (! helper.start (cmd, 0))
+    {
+        error = "Could not launch update helper process.";
+        return false;
+    }
+    return true;
+   #endif
+}
+
+juce::String UpdateInstaller::buildRestartHelperScript (juce::uint32 pid, const juce::File& currentExe)
+{
+    const auto exeDir = currentExe.getParentDirectory();
+    return
+        "param()\n"
+        "$ErrorActionPreference = 'Continue'\n"
+        "$pidToWait = " + juce::String ((juce::int64) pid) + "\n"
+        "$exe = '" + psEscape (currentExe.getFullPathName()) + "'\n"
+        "$dst = '" + psEscape (exeDir.getFullPathName()) + "'\n"
+        "if ($pidToWait -gt 0) { Wait-Process -Id $pidToWait -Timeout 60 -ErrorAction SilentlyContinue }\n"
+        "Start-Sleep -Milliseconds 350\n"
+        "if (Test-Path $exe) {\n"
+        "    Start-Process -FilePath $exe -WorkingDirectory $dst\n"
+        "}\n"
+        "Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue\n";
 }
 
 juce::String UpdateInstaller::buildInstallerHelperScript (juce::uint32 pid, const juce::File& setupFile,
@@ -451,7 +480,7 @@ bool UpdateInstaller::launchDownloadedUpdate (const juce::File& downloadedFile, 
             error = "Could not write installer launcher script.";
             return false;
         }
-        return launchDetachedPowerShell (scriptFile, error);
+        return launchDetachedScript (scriptFile, error);
     }
 
     // Portable zip self-update: verify and extract in C++ first, then spawn a detached PowerShell
@@ -508,7 +537,7 @@ bool UpdateInstaller::launchDownloadedUpdate (const juce::File& downloadedFile, 
         return false;
     }
 
-    return launchDetachedPowerShell (scriptFile, error);
+    return launchDetachedScript (scriptFile, error);
 }
 
 bool UpdateInstaller::saveDownload (juce::InputStream& in, const juce::File& target,
@@ -589,6 +618,9 @@ void UpdateInstaller::run()
 
     const auto root = UpdateChecker::getStagingRoot();
     root.createDirectory();
+    for (const auto& stale : root.findChildFiles (juce::File::findFiles, false))
+        if (stale.hasFileExtension ("exe;zip;ps1"))
+            stale.deleteFile();
     const auto targetFile = root.getChildFile (fileNm);
     targetFile.deleteFile();
 

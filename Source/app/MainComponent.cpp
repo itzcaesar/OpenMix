@@ -4284,14 +4284,22 @@ void MainComponent::applyLock()
 // so a half-loaded mix is never possible. A hidden PowerShell waits for this process to exit.
 void MainComponent::restartApp()
 {
-    const auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName();
-    juce::StringArray cmd { "powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-Command",
-                            "Wait-Process -Id " + juce::String ((juce::int64) GetCurrentProcessId())
-                                + " -Timeout 60 -ErrorAction SilentlyContinue; Start-Process -FilePath '"
-                                + exe.replace ("'", "''") + "'" };
-    juce::ChildProcess relauncher;   // not killed when this object goes away
-    if (! relauncher.start (cmd, 0))
+    const auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+    const auto root = UpdateChecker::getStagingRoot();
+    root.createDirectory();
+    const auto scriptFile = root.getChildFile ("restart-openmix.ps1");
+
+    juce::uint32 pid = 0;
+   #ifdef _WIN32
+    pid = (juce::uint32) GetCurrentProcessId();
+   #endif
+
+    juce::String err;
+    if (! scriptFile.replaceWithText (UpdateInstaller::buildRestartHelperScript (pid, exe))
+        || ! UpdateInstaller::launchDetachedScript (scriptFile, err))
+    {
         showNote ("Couldn't restart OpenMix by itself. Close it and open it again.");
+    }
     juce::JUCEApplication::getInstance()->systemRequestedQuit();
 }
 
