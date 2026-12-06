@@ -1,4 +1,4 @@
-﻿# OpenMix
+# OpenMix
 
 A free, open-source audio mixer for Windows. Put your mic, other devices, single apps
 (Spotify, a game, Discord) or everything an output device plays on their own strips, clean
@@ -16,8 +16,8 @@ them up, and send a separate mix to your headphones, the stream and the call.
 - **Inputs:** up to 8 regular strips plus a dedicated **Virtual Cable** strip. Each strip takes a
   channel of your audio interface (ASIO, WASAPI or DirectSound), any other Windows input, one
   app's audio, or everything an output device plays.
-- **Voice processing on every strip & bus:** RNNoise and DeepFilterNet 3 noise removal (plus a
-  low-latency DeepFilterNet 3 model), per-strip direct monitoring, a click-for-breakdown latency readout,
+- **Voice processing on every strip & bus:** RNNoise and DeepFilterNet 3 noise removal,
+  per-strip direct monitoring, a click-for-breakdown latency readout,
   Pro-Suite gate, filters, 16-band Pro-Q 4 dynamic/M-S parametric EQ (with slopes up to
   96 dB/oct), 6-style compressor (including Pro-C 3 style `TTM` 3-band upward/downward
   compression and 0–200% Mix), wideband/listen de-esser, ducking with Hold, bright/HPF stereo
@@ -111,7 +111,7 @@ to `OpenMix.exe` and press F5.
 | `installer/` | Inno Setup installer and the signing script |
 | `docs/`, `website/` | Design notes, [code signing](docs/SIGNING.md), the [virtual driver plan](docs/VIRTUAL_DRIVER_PLAN.md), and the user guide source |
 
-**Releases:** push a version tag (`git tag v0.2.35`, `git push origin v0.2.35`). CI builds and
+**Releases:** push a version tag (`git tag v0.2.36`, `git push origin v0.2.36`). CI builds and
 tests the app and attaches the zip and installer to a GitHub release.
 
 ## License

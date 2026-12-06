@@ -1871,7 +1871,6 @@ void SimpleDenoiseVisual::paint (juce::Graphics& g)
     const bool unavail = fx.denoiseUnavailable.load();
     const bool loading = fx.denoiseLoading.load();
     const bool deepFilter = fx.denoiseModel.load() != (int) omx::Denoiser::Model::RNNoise;
-    const bool deepLow = fx.denoiseModel.load() == (int) omx::Denoiser::Model::DeepFilterNetLowLatency;
     const bool active = fx.denoiseOn.load() && ! unavail;
     const int pct = juce::roundToInt (fx.denoiseAmount.load() * 100.0f);
     const int voicePct = juce::roundToInt (fx.voiceProbability.load() * 100.0f);
@@ -1879,7 +1878,7 @@ void SimpleDenoiseVisual::paint (juce::Graphics& g)
     auto inner = drawVisualFrame (g, getLocalBounds(),
         {
             { "MODEL", unavail ? (deepFilter ? "NO MODEL" : "ERR")
-                                : loading ? "LOADING" : deepLow ? "DFN3 LL" : deepFilter ? "DFN3" : "RNNoise", ! unavail && ! loading },
+                                : loading ? "LOADING" : deepFilter ? "DFN3" : "RNNoise", ! unavail && ! loading },
             { "AMT",   juce::String (pct) + "%", active },
             { "ACT",   active ? (juce::String (voicePct) + "%") : "--", active && voicePct >= 40 },
             { "LAT",   juce::String (fx.denoiseLatencyMs.load()) + " ms", false }

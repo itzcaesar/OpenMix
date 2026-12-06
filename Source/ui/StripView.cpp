@@ -989,11 +989,7 @@ void StripView::showLatencyBreakdown()
     juce::PopupMenu menu;
     menu.addSectionHeader ("Latency: " + displayName());
     if (fx.denoiseOn.load())
-    {
-        const bool deep = fx.denoiseModel.load() != (int) omx::Denoiser::Model::RNNoise;
-        menu.addItem (-1, "Noise removal: " + juce::String (fx.denoiseLatencyMs.load()) + " ms"
-                          + (deep ? " (low latency model cuts this)" : ""), false);
-    }
+        menu.addItem (-1, "Noise removal: " + juce::String (fx.denoiseLatencyMs.load()) + " ms", false);
     if (fx.gateOn.load())
         menu.addItem (-1, "Gate lookahead: " + ms (lookahead (fx.gateLookaheadMs.load())), false);
     if (fx.compOn.load())

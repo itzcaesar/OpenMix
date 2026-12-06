@@ -31,24 +31,21 @@ namespace omx
 
     namespace
     {
-        constexpr const wchar_t* deepFilterModelNames[2] { L"DeepFilterNet3_onnx.tar.gz", L"DeepFilterNet3_ll_onnx.tar.gz" };
+        constexpr wchar_t deepFilterModelName[] = L"DeepFilterNet3_onnx.tar.gz";
         constexpr wchar_t deepFilterLibraryName[] = L"df.dll";
         std::atomic<bool> deepFilterLibraryAvailable { false };
-        std::atomic<bool> deepFilterModelAvailable[2] { false, false };
+        std::atomic<bool> deepFilterModelAvailable { false };
 
-        std::filesystem::path getDeepFilterModelPath (int variant)
+        std::filesystem::path getDeepFilterModelPath()
         {
            #if defined(_WIN32) && OPENMIX_DEEPFILTERNET_ENABLED
             wchar_t appData[MAX_PATH] {};
             const DWORD length = GetEnvironmentVariableW (L"APPDATA", appData, MAX_PATH);
             if (length > 0 && length < MAX_PATH)
-                return std::filesystem::path (appData) / L"OpenMix" / L"Models" / deepFilterModelNames[variant != 0 ? 1 : 0];
+                return std::filesystem::path (appData) / L"OpenMix" / L"Models" / deepFilterModelName;
            #endif
-            (void) variant;
             return {};
         }
-
-        int variantOf (Denoiser::Model m) noexcept { return m == Denoiser::Model::DeepFilterNetLowLatency ? 1 : 0; }
 
         std::filesystem::path getDeepFilterLibraryPath()
         {
@@ -128,6 +125,9 @@ namespace omx
     }
 
     Denoiser::Denoiser()
+        : deepInputQueue (std::make_unique<DeepFrame[]> (deepFrameQueueSize)),
+          deepOutputQueue (std::make_unique<DeepFrame[]> (deepFrameQueueSize)),
+          deepDryHistory (std::make_unique<DeepFrame[]> (deepDryHistorySize))
     {
         refreshDeepFilterNetAvailability();
        #if defined(_WIN32) && OPENMIX_DEEPFILTERNET_ENABLED
@@ -182,29 +182,25 @@ namespace omx
         if (model == Model::RNNoise)
             return isAvailable();
         return deepFilterLibraryAvailable.load (std::memory_order_acquire)
-            && deepFilterModelAvailable[variantOf (model)].load (std::memory_order_acquire)
+            && deepFilterModelAvailable.load (std::memory_order_acquire)
             && ! deepFilterFailed.load (std::memory_order_acquire);
     }
 
-    const wchar_t* Denoiser::deepFilterModelFileName (Model m) noexcept
+    const wchar_t* Denoiser::deepFilterModelFileName (Model) noexcept
     {
-        return deepFilterModelNames[variantOf (m)];
+        return deepFilterModelName;
     }
 
     bool Denoiser::isDeepFilterNetLoading() const noexcept
     {
-        return (isAvailable (Model::DeepFilterNet) || isAvailable (Model::DeepFilterNetLowLatency)) && ! isDeepFilterNetReady();
+        return isAvailable (Model::DeepFilterNet) && ! isDeepFilterNetReady();
     }
 
     void Denoiser::refreshDeepFilterNetAvailability() noexcept
     {
        #if defined(_WIN32) && OPENMIX_DEEPFILTERNET_ENABLED
         std::error_code ec;
-        for (int v = 0; v < 2; ++v)
-        {
-            ec.clear();
-            deepFilterModelAvailable[v].store (std::filesystem::is_regular_file (getDeepFilterModelPath (v), ec), std::memory_order_release);
-        }
+        deepFilterModelAvailable.store (std::filesystem::is_regular_file (getDeepFilterModelPath(), ec), std::memory_order_release);
         ec.clear();
         deepFilterLibraryAvailable.store (std::filesystem::is_regular_file (getDeepFilterLibraryPath(), ec), std::memory_order_release);
        #else
@@ -220,7 +216,7 @@ namespace omx
         const int algorithmLatency = deepFilterModelLatency48k.load (std::memory_order_relaxed);
         if (! resampling)
             return deepDelay48k() + algorithmLatency;
-        const int deepLatency48k = deepLead.load (std::memory_order_relaxed) * frameSize + algorithmLatency;
+        const int deepLatency48k = deepFilterLeadFrames * frameSize + algorithmLatency;
         return (int) std::lround ((outStartOffset + deepLatency48k) * upStep) + 9;
     }
 
@@ -272,7 +268,10 @@ namespace omx
         pos = 0;
         lastVoice = 0.0f;
         deepAudioSequence = 0;
-        deepOnTime = 0;
+        deepLoadRequested = false;
+        deepEnqueueStarted = false;
+        deepWetValidFrom = 0;
+        deepWetBlendGain = 0.0f;
         deepLoadedFrame = ~(uint64_t) 0;
         deepAudioGeneration = deepGeneration.fetch_add (1, std::memory_order_acq_rel) + 1;
         deepFilterVoice.store (0.0f, std::memory_order_relaxed);
@@ -292,9 +291,8 @@ namespace omx
     {
         if (isDeepFilter (model))
         {
-            deepAudioVariant = variantOf (model);
             enqueueDeepFilterFrame (numCh);   // resampling path: whole-frame lead
-            const auto lead = (uint64_t) deepLead.load (std::memory_order_relaxed);
+            constexpr uint64_t lead = (uint64_t) deepFilterLeadFrames;
             if (deepAudioSequence < lead)
                 std::memset (blend, 0, sizeof (blend));
             else
@@ -324,7 +322,6 @@ namespace omx
         frame.sequence = sequence;
         frame.generation = deepAudioGeneration;
         frame.channels = numCh;
-        frame.variant = deepAudioVariant;
 
         for (int k = 0; k < frameSize; ++k)
         {
@@ -332,6 +329,29 @@ namespace omx
             frame.samples[1][k] = numCh == 1 ? frame.samples[0][k] : frameIn[1][k] / 32768.0f;
         }
         deepDryHistory[sequence % deepDryHistorySize] = frame;
+        deepDesiredChannels.store (numCh, std::memory_order_release);
+
+        // Hold queue writes while the ONNX model is cold-loading so the worker does not wake
+        // into a backlogged queue of stale frames or trip sequence-reset thrashing.
+        if (! deepFilterReady.load (std::memory_order_acquire))
+        {
+            deepEnqueueStarted = false;
+            if (! deepLoadRequested)
+            {
+                deepLoadRequested = true;
+                signalDeepFilterWorker();
+            }
+            return;
+        }
+
+        if (! deepEnqueueStarted)
+        {
+            const auto latencySamples = deepFilterModelLatency48k.load (std::memory_order_relaxed);
+            const uint64_t dryDelayFrames = (uint64_t) ((latencySamples + frameSize - 1) / frameSize);
+            deepEnqueueStarted = true;
+            deepWetValidFrom = sequence + dryDelayFrames;
+            deepWetBlendGain = 0.0f;
+        }
 
         const auto write = deepInputWrite.load (std::memory_order_relaxed);
         const auto read = deepInputRead.load (std::memory_order_acquire);
@@ -345,7 +365,6 @@ namespace omx
 
     void Denoiser::loadDeepFilterOutputFrame (float amount, uint64_t target) noexcept
     {
-        const int lead = deepLead.load (std::memory_order_relaxed);
         const uint64_t generation = deepAudioGeneration;
         const auto latencySamples = deepFilterModelLatency48k.load (std::memory_order_relaxed);
         const uint64_t dryDelayFrames = (uint64_t) ((latencySamples + frameSize - 1) / frameSize);
@@ -380,44 +399,56 @@ namespace omx
             ++read;
         deepOutputRead.store (read, std::memory_order_release);
 
-        // The worker missed this frame: once it had been keeping up, give it one more frame of
-        // lead for good (this frame plays dry). Misses while the model loads don't count.
-        if (hasWet)
-            deepOnTime = std::min (deepOnTime + 1, deepFilterSettleFrames);
-        else if (deepFilterReady.load (std::memory_order_acquire) && deepOnTime >= deepFilterSettleFrames
-                 && lead < deepFilterMaxLeadFrames)
-        {
-            deepLead.store (lead + 1, std::memory_order_relaxed);
-            deepOnTime = 0;
-        }
-
         if (dry == nullptr)
         {
             std::memset (blend, 0, sizeof (blend));
+            deepWetBlendGain = 0.0f;
             return;
         }
 
+        const bool wetReady = hasWet && deepEnqueueStarted && target >= deepWetValidFrom;
+        if (! wetReady)
+        {
+            deepWetBlendGain = 0.0f;
+            for (int c = 0; c < 2; ++c)
+            {
+                const int sourceChannel = c < dry->channels ? c : 0;
+                for (int k = 0; k < frameSize; ++k)
+                    blend[c][k] = dry->samples[sourceChannel][k];
+            }
+            lastVoice = deepFilterVoice.load (std::memory_order_relaxed);
+            return;
+        }
+
+        const float fadeStart = deepWetBlendGain;
+        const float fadeStep = fadeStart < 1.0f ? (1.0f - fadeStart) / (float) frameSize : 0.0f;
         for (int c = 0; c < 2; ++c)
         {
             const int sourceChannel = c < dry->channels ? c : 0;
-            const int wetChannel = hasWet && c < wetFrame.channels ? c : 0;
-            for (int k = 0; k < frameSize; ++k)
+            const int wetChannel = c < wetFrame.channels ? c : 0;
+            if (fadeStep == 0.0f)
             {
-                const float drySample = dry->samples[sourceChannel][k];
-                const float wetSample = hasWet ? wetFrame.samples[wetChannel][k] : drySample;
-                blend[c][k] = amount * wetSample + (1.0f - amount) * drySample;
+                for (int k = 0; k < frameSize; ++k)
+                {
+                    const float drySample = dry->samples[sourceChannel][k];
+                    const float wetSample = wetFrame.samples[wetChannel][k];
+                    blend[c][k] = amount * wetSample + (1.0f - amount) * drySample;
+                }
+            }
+            else
+            {
+                for (int k = 0; k < frameSize; ++k)
+                {
+                    const float wetMix = amount * (fadeStart + fadeStep * (float) (k + 1));
+                    const float drySample = dry->samples[sourceChannel][k];
+                    const float wetSample = wetFrame.samples[wetChannel][k];
+                    blend[c][k] = wetMix * wetSample + (1.0f - wetMix) * drySample;
+                }
             }
         }
-
-        if (hasWet)
-        {
-            deepFilterVoice.store (wetFrame.voice, std::memory_order_relaxed);
-            lastVoice = wetFrame.voice;
-        }
-        else
-        {
-            lastVoice = deepFilterVoice.load (std::memory_order_relaxed);
-        }
+        deepWetBlendGain = 1.0f;
+        deepFilterVoice.store (wetFrame.voice, std::memory_order_relaxed);
+        lastVoice = wetFrame.voice;
     }
 
     void Denoiser::deepFilterWorkerLoop() noexcept
@@ -425,24 +456,67 @@ namespace omx
        #if defined(_WIN32) && OPENMIX_DEEPFILTERNET_ENABLED
         DeepFilterApi api;
         void* state = nullptr;
-        int modelChannels = 0, modelVariant = -1;
+        int modelChannels = 0;
         uint64_t modelGeneration = std::numeric_limits<uint64_t>::max();
         uint64_t expectedSequence = 0;
+        bool hasExpectedSequence = false;
 
         auto destroyState = [&]
         {
+            deepFilterReady.store (false, std::memory_order_release);
             if (state != nullptr && api.free != nullptr)
                 api.free (state);
             state = nullptr;
             modelChannels = 0;
-            deepFilterReady.store (false, std::memory_order_release);
+            hasExpectedSequence = false;
+        };
+
+        auto ensureState = [&] (int channels) -> bool
+        {
+            if (api.library == nullptr)
+            {
+                if (! api.load (getDeepFilterLibraryPath()))
+                {
+                    deepFilterFailed.store (true, std::memory_order_release);
+                    return false;
+                }
+            }
+
+            if (state != nullptr && channels == modelChannels)
+                return true;
+
+            if (state != nullptr)
+                destroyState();
+
+            const auto modelPath = toUtf8 (getDeepFilterModelPath().wstring());
+            if (modelPath.empty())
+            {
+                deepFilterFailed.store (true, std::memory_order_release);
+                return false;
+            }
+            state = api.create (modelPath.c_str(), (uint32_t) channels, 100.0f);
+            if (state == nullptr || api.frameLength (state) != frameSize)
+            {
+                destroyState();
+                deepFilterFailed.store (true, std::memory_order_release);
+                return false;
+            }
+            modelChannels = channels;
+            modelGeneration = deepGeneration.load (std::memory_order_acquire);
+            hasExpectedSequence = false;
+            deepFilterModelLatency48k.store ((int) api.latency (state), std::memory_order_release);
+            deepFilterReady.store (true, std::memory_order_release);
+            return true;
         };
 
         while (! deepFilterStop.load (std::memory_order_acquire))
         {
+            const int wantedChannels = deepDesiredChannels.load (std::memory_order_acquire);
             const auto read = deepInputRead.load (std::memory_order_relaxed);
             const auto write = deepInputWrite.load (std::memory_order_acquire);
-            if (read >= write)
+            const bool needPreload = wantedChannels > 0 && (state == nullptr || wantedChannels != modelChannels);
+
+            if (read >= write && ! needPreload)
             {
                 if (deepFilterWakeEvent != nullptr)
                 {
@@ -461,54 +535,36 @@ namespace omx
                 continue;
             }
 
+            if (needPreload)
+            {
+                if (! ensureState (wantedChannels))
+                    break;
+                if (read >= write)
+                    continue;
+            }
+
             DeepFrame frame = deepInputQueue[read % deepFrameQueueSize];
             deepInputRead.store (read + 1, std::memory_order_release);
 
-            if (api.library == nullptr)
+            // Drop queued frames left behind before a reset() on the audio thread.
+            if (frame.generation != deepGeneration.load (std::memory_order_acquire))
+                continue;
+
+            if (frame.channels != modelChannels && ! ensureState (frame.channels))
+                break;
+
+            if (frame.generation != modelGeneration)
             {
-                if (! api.load (getDeepFilterLibraryPath()))
+                if (! api.reset (state))
                 {
                     deepFilterFailed.store (true, std::memory_order_release);
                     break;
                 }
-            }
-
-            if (frame.generation != modelGeneration || frame.channels != modelChannels)
-            {
-                if (state != nullptr && (frame.channels != modelChannels || frame.variant != modelVariant))
-                    destroyState();
-
-                if (state == nullptr)
-                {
-                    const auto modelPath = toUtf8 (getDeepFilterModelPath (frame.variant).wstring());
-                    if (modelPath.empty())
-                    {
-                        deepFilterFailed.store (true, std::memory_order_release);
-                        break;
-                    }
-                    state = api.create (modelPath.c_str(), (uint32_t) frame.channels, 100.0f);
-                    if (state == nullptr || api.frameLength (state) != frameSize)
-                    {
-                        destroyState();
-                        deepFilterFailed.store (true, std::memory_order_release);
-                        break;
-                    }
-                    modelChannels = frame.channels;
-                    modelVariant = frame.variant;
-                    deepFilterModelLatency48k.store ((int) api.latency (state), std::memory_order_release);
-                    deepFilterReady.store (true, std::memory_order_release);
-                }
-                else if (! api.reset (state))
-                {
-                    deepFilterFailed.store (true, std::memory_order_release);
-                    break;
-                }
-
                 modelGeneration = frame.generation;
-                expectedSequence = frame.sequence;
+                hasExpectedSequence = false;
             }
 
-            if (frame.sequence != expectedSequence && ! api.reset (state))
+            if (hasExpectedSequence && frame.sequence != expectedSequence && ! api.reset (state))
             {
                 deepFilterFailed.store (true, std::memory_order_release);
                 break;
@@ -542,6 +598,7 @@ namespace omx
             }
 
             expectedSequence = frame.sequence + 1;
+            hasExpectedSequence = true;
         }
 
         destroyState();
@@ -555,12 +612,11 @@ namespace omx
         return process (left, right, numSamples, amount, mono, Model::RNNoise);
     }
 
-    // 48 kHz DeepFilterNet: input frames go to the worker as they fill; output plays deepDelay48k()
-    // samples behind the input, picking each wet frame up when playback reaches it.
-    float Denoiser::processDeepFilter48k (float* const* data, int numCh, int numSamples, float amount, bool mono, Model model) noexcept
+    // 48 kHz DeepFilterNet: input frames go to the worker as they fill; output plays a constant
+    // deepDelay48k() samples behind the input so frames never repeat or shift PDC mid-speech.
+    float Denoiser::processDeepFilter48k (float* const* data, int numCh, int numSamples, float amount, bool mono) noexcept
     {
-        deepAudioVariant = variantOf (model);
-        int delay = deepDelay48k();
+        const int delay = deepDelay48k();
         for (int i = 0; i < numSamples; ++i)
         {
             const int64_t outIndex = (int64_t) (deepAudioSequence * frameSize) + pos - delay;
@@ -573,7 +629,6 @@ namespace omx
                 {
                     deepLoadedFrame = frame;
                     loadDeepFilterOutputFrame (amount, frame);
-                    delay = deepDelay48k();   // grows if the worker was late
                 }
             }
 
@@ -605,7 +660,7 @@ namespace omx
         const int numCh = mono ? 1 : 2;
 
         if (! resampling && isDeepFilter (model))
-            return processDeepFilter48k (data, numCh, numSamples, amount, mono, model);
+            return processDeepFilter48k (data, numCh, numSamples, amount, mono);
 
         if (! resampling)
         {

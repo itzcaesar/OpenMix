@@ -11,11 +11,10 @@
 // blend happens in the 48 kHz domain so wet and dry stay aligned. getLatency() reports the
 // selected model's total delay for latency compensation. Model storage stays off the callback.
 //
-// DeepFilterNet: at 48 kHz a finished frame is played one audio block later (at least 3 ms),
-// so the delay is one frame plus that slack plus the model's lookahead. At other rates the
-// worker gets a whole frame. If it is late once things have settled, the delay grows by one
-// frame (up to 2 more) and stays there, so a slow machine trades 10 ms for no more gaps.
-// The low-latency model has no lookahead (10 ms instead of 30 ms).
+// DeepFilterNet: at 48 kHz a finished frame is played with a fixed worker lead (two whole
+// frames plus deepSlack, at least 13 ms after frame completion) plus the model's lookahead.
+// At other rates the pipeline runs in the 48 kHz domain inside the resampler. All delays stay
+// constant after prepare() so playback never repeats frames or shifts PDC mid-speech.
 
 #include <atomic>
 #include <array>
@@ -36,17 +35,17 @@ namespace omx
     class Denoiser
     {
     public:
-        enum class Model : int { RNNoise = 0, DeepFilterNet = 1, DeepFilterNetLowLatency = 2 };
-        static constexpr int numModels = 3;
+        enum class Model : int { RNNoise = 0, DeepFilterNet = 1 };
+        static constexpr int numModels = 2;
         static constexpr bool isDeepFilter (Model m) noexcept { return m != Model::RNNoise; }
 
         static constexpr int frameSize = 480;
         static constexpr int latency48k = 2 * frameSize;   // RNNoise frame + its overlap-add frame
-        static constexpr int deepFilterMinLeadFrames = 2, deepFilterMaxLeadFrames = 4;
-        static constexpr int deepFilterSettleFrames = 50;   // on-time frames before a late one counts
+        static constexpr int deepFilterLeadFrames = 3;
+        static constexpr int deepFilterDefaultModelLatency48k = 3 * frameSize;   // DeepFilterNet 3 lookahead
 
-        // Frames the DeepFilterNet worker is given (any thread).
-        int getDeepFilterLeadFrames() const noexcept { return deepLead.load (std::memory_order_relaxed); }
+        // Fixed worker lead in frames for DeepFilterNet (any thread).
+        int getDeepFilterLeadFrames() const noexcept { return deepFilterLeadFrames; }
 
         Denoiser();
         ~Denoiser();
@@ -58,7 +57,7 @@ namespace omx
         bool isDeepFilterNetReady() const noexcept { return deepFilterReady.load (std::memory_order_acquire); }
         bool isDeepFilterNetLoading() const noexcept;
         static void refreshDeepFilterNetAvailability() noexcept;
-        static const wchar_t* deepFilterModelFileName (Model) noexcept;   // file name in the Models folder
+        static const wchar_t* deepFilterModelFileName (Model = Model::DeepFilterNet) noexcept;   // file name in the Models folder
         bool isResampling() const noexcept { return resampling; }
 
         // Delay this adds at the current sample rate, in samples (exact at 48 kHz, within one
@@ -76,21 +75,20 @@ namespace omx
         {
             uint64_t sequence = 0, generation = 0;
             int channels = 1;
-            int variant = 0;   // 0 = DeepFilterNet 3, 1 = low latency
             float voice = 0.0f;
             float samples[2][frameSize] {};
         };
 
-        static constexpr uint64_t deepFrameQueueSize = 32;
-        static constexpr uint64_t deepDryHistorySize = 32;
+        static constexpr uint64_t deepFrameQueueSize = 64;
+        static constexpr uint64_t deepDryHistorySize = 64;
 
         void runFrame (int numCh, float amount, Model model) noexcept;   // frame48 -> blend48
         void ensureDeepFilterThreadStarted() noexcept;
         void signalDeepFilterWorker() noexcept;
         void enqueueDeepFilterFrame (int numCh) noexcept;
         void loadDeepFilterOutputFrame (float amount, uint64_t target) noexcept;   // frame target -> blend
-        float processDeepFilter48k (float* const* data, int numCh, int numSamples, float amount, bool mono, Model) noexcept;
-        int deepDelay48k() const noexcept { return (deepLead.load (std::memory_order_relaxed) - 1) * frameSize + deepSlack; }
+        float processDeepFilter48k (float* const* data, int numCh, int numSamples, float amount, bool mono) noexcept;
+        int deepDelay48k() const noexcept { return (deepFilterLeadFrames - 1) * frameSize + deepSlack; }
         void deepFilterWorkerLoop() noexcept;
 
         DenoiseState* states[2] {};
@@ -105,9 +103,10 @@ namespace omx
 
         // DeepFilterNet C-API inference runs away from the audio callback. Bounded SPSC
         // frame queues keep the callback allocation-free and let the worker absorb model jitter.
-        std::array<DeepFrame, deepFrameQueueSize> deepInputQueue {};
-        std::array<DeepFrame, deepFrameQueueSize> deepOutputQueue {};
-        std::array<DeepFrame, deepDryHistorySize> deepDryHistory {};
+        // Heap-allocated once at construction so callers can construct Denoiser on normal stacks.
+        std::unique_ptr<DeepFrame[]> deepInputQueue;
+        std::unique_ptr<DeepFrame[]> deepOutputQueue;
+        std::unique_ptr<DeepFrame[]> deepDryHistory;
         std::atomic<uint64_t> deepInputWrite { 0 }, deepInputRead { 0 };
         std::atomic<uint64_t> deepOutputWrite { 0 }, deepOutputRead { 0 };
         std::atomic<uint64_t> deepGeneration { 0 };
@@ -115,11 +114,13 @@ namespace omx
         std::atomic<bool> deepFilterStop { false };
         std::atomic<bool> deepFilterThreadStarted { false };
         std::atomic<float> deepFilterVoice { 0.0f };
-        std::atomic<int> deepFilterModelLatency48k { frameSize };
-        std::atomic<int> deepLead { deepFilterMinLeadFrames };
+        std::atomic<int> deepFilterModelLatency48k { deepFilterDefaultModelLatency48k };
+        std::atomic<int> deepDesiredChannels { 0 };
         uint64_t deepAudioSequence = 0, deepAudioGeneration = 0;
-        int deepAudioVariant = 0;
-        int deepOnTime = 0;   // on-time wet frames since the last reset
+        bool deepLoadRequested = false;
+        bool deepEnqueueStarted = false;
+        uint64_t deepWetValidFrom = 0;
+        float deepWetBlendGain = 0.0f;
         int deepSlack = frameSize;   // 48 kHz: samples between a frame finishing and being played
         uint64_t deepLoadedFrame = ~(uint64_t) 0;   // frame now in blend (48 kHz path)
         std::thread deepFilterThread;

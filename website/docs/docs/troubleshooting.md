@@ -1,13 +1,12 @@
-﻿# Troubleshooting & known limits
+# Troubleshooting & known limits
 
 ## Lowering latency
 
 Click a strip's **LATENCY** readout to see where its delay comes from, then:
 
 - **Noise removal** is usually the biggest part. RNNoise adds 20 ms.
-  DeepFilterNet 3 adds about 43 ms and **DeepFilterNet 3 (low latency)**
-  about 23 ms at 48 kHz with 128-sample buffers; larger buffers add up to
-  7 ms more.
+  DeepFilterNet 3 adds a constant 53 ms at 48 kHz with 128-sample buffers
+  (up to 60 ms on larger buffers).
 - **Direct monitoring** (three-dot strip menu) lets your headphones hear the
   mic before any processing, so you don't hear yourself late, while the
   stream and call still get the processed sound.
@@ -22,7 +21,7 @@ Click a strip's **LATENCY** readout to see where its delay comes from, then:
 - Use small device buffers (ASIO, or `WASAPI Low-Lat`): the main device
   line in the breakdown shows its input, output and buffer delay.
 
-## Known limits (v0.2.35)
+## Known limits (v0.2.36)
 
 Read these before using OpenMix live. They are honest limits, not bugs
 to work around silently.

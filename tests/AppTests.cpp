@@ -378,17 +378,17 @@ int main (int argc, char** argv)
         a.automix.store (true);
         a.linkGroup.store (2);
         a.directMonitor.store (true);
-        a.fx.denoiseModel.store ((int) omx::Denoiser::Model::DeepFilterNetLowLatency);
+        a.fx.denoiseModel.store ((int) omx::Denoiser::Model::DeepFilterNet);
         auto copied = Session::copyStrip (engine, 0);
         engine.addStrip();
         Session::pasteStrip (*copied, engine, 1);
         auto& b = engine.getStrip (1);
         CHECK (b.syncDelayMs.load() == 120.0f && b.automix.load() && b.linkGroup.load() == 2, "strip settings lost in copy");
         CHECK (b.directMonitor.load(), "direct monitoring lost in copy");
-        CHECK (b.fx.denoiseModel.load() == (int) omx::Denoiser::Model::DeepFilterNetLowLatency, "low latency model lost in copy");
+        CHECK (b.fx.denoiseModel.load() == (int) omx::Denoiser::Model::DeepFilterNet, "DeepFilterNet model lost in copy");
 
         const auto xml = juce::parseXML (R"(<OpenMixSession version="2" talkbackStrip="1" monitorAltPair="1" monitorDimDb="-30">
-            <Strip index="0" active="1" syncDelayMs="5000" linkGroup="9"/>
+            <Strip index="0" active="1" syncDelayMs="5000" linkGroup="9"><Processing denoiseModel="2"/></Strip>
             <Bus name="B1" active="1" tpLimit="1" tpCeiling="-2" talkback="1"/></OpenMixSession>)");
         MixerEngine fresh;
         Session::apply (*xml, fresh, false);
@@ -397,6 +397,8 @@ int main (int argc, char** argv)
         CHECK (fresh.getBus (3).tpLimitOn.load() && fresh.getBus (3).tpCeilingDb.load() == -2.0f, "true-peak limiter not loaded");
         CHECK (fresh.getStrip (0).syncDelayMs.load() == ChannelStrip::maxSyncDelayMs, "sync delay not clamped");
         CHECK (fresh.getStrip (0).linkGroup.load() == ChannelStrip::numLinkGroups, "link group not clamped");
+        CHECK (fresh.getStrip (0).fx.denoiseModel.load() == (int) omx::Denoiser::Model::DeepFilterNet,
+               "legacy denoiseModel=2 did not map to DeepFilterNet");
 
         fresh.removeStrip (1);
         CHECK (fresh.talkbackStrip.load() == -1, "removing the talkback mic left it set");
@@ -3112,7 +3114,7 @@ int main (int argc, char** argv)
 
         st.fx.denoiseOn.store (true);
         st.fx.denoiseAmount.store (0.78f);
-        st.fx.denoiseModel.store (2);
+        st.fx.denoiseModel.store ((int) omx::Denoiser::Model::DeepFilterNet);
 
         auto renderOffscreen = [] (juce::Component& c, int w, int h)
         {

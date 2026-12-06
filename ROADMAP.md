@@ -104,8 +104,7 @@ Built-in so the basics work without third-party plugins:
 - [x] RMS alongside peak on the meters (solid bar inside the peak ladder, on strips, buses and the soundboard)
 - [x] Loudness normalisation per bus: slow gain towards -14 / -16 / -23 LUFS, clamped to +/-12 dB, saved with the session and scenes
 - [x] Built-in neural-network denoise: RNNoise (light, 10 ms frames, any sample rate)
-- [x] DeepFilterNet 3 as a "high quality" option (more CPU, adds latency; external model archive), plus the
-      low-latency DeepFilterNet 3 model (no lookahead) and a sub-frame worker lead (about 43 ms / 23 ms at 128 samples)
+- [x] DeepFilterNet 3 as a "high quality" option (more CPU, adds fixed latency via external model archive; about 53–60 ms)
 - [x] Built-in pitch correction & voice changer (`Pitch Correction` built-in plugin: FFT-YIN + TD-PSOLA with phase-aligned `Mix`; `Voice Changer` built-in plugin: AM Radio, Megaphone, Walkie-Talkie, Telephone, Intercom, Lo-Fi Bitcrush)
 - [x] Replay buffer: keep the last 30-120 s of one bus in RAM, save on Ctrl+Shift+S
 - [x] Soundboard: 32 pads across 4 pages (WAV/MP3/FLAC/Ogg/AIFF + MediaFoundation M4A/AAC), keys 1-8, own volume and bus sends, plus built-in Myinstants browser & local cache
