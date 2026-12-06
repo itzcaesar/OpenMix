@@ -168,16 +168,21 @@ int main()
         CHECK (! bridge.isMono(), "two channels should read as stereo");
     });
 
-    run ("Denoiser: DeepFilterNet delay at 48 kHz is one frame plus one block (at least 3 ms)", []
+    run ("Denoiser: DeepFilterNet delay at 48 kHz is fixed lead plus model lookahead", []
     {
-        omx::Denoiser small, big;
+        omx::Denoiser small, big, resampled;
         small.prepare (48000.0, 128);
         big.prepare (48000.0, 512);
-        const int model = 480;   // lookahead before a model reports its own
-        CHECK (small.getLatency (omx::Denoiser::Model::DeepFilterNet) == 480 + 144 + model,
+        resampled.prepare (44100.0, 128);
+        const int model = omx::Denoiser::deepFilterDefaultModelLatency48k;
+        CHECK (omx::Denoiser::numModels == 2, "expected 2 denoise models, got %d", omx::Denoiser::numModels);
+        CHECK (small.getDeepFilterLeadFrames() == 3, "expected 3 fixed lead frames, got %d", small.getDeepFilterLeadFrames());
+        CHECK (small.getLatency (omx::Denoiser::Model::DeepFilterNet) == 960 + 144 + model,
                "128-sample blocks: got %d", small.getLatency (omx::Denoiser::Model::DeepFilterNet));
-        CHECK (big.getLatency (omx::Denoiser::Model::DeepFilterNet) == 960 + model,
+        CHECK (big.getLatency (omx::Denoiser::Model::DeepFilterNet) == 960 + 480 + model,
                "large blocks keep the full frame: got %d", big.getLatency (omx::Denoiser::Model::DeepFilterNet));
+        CHECK (resampled.getLatency (omx::Denoiser::Model::DeepFilterNet) > resampled.getLatency (omx::Denoiser::Model::RNNoise),
+               "resampled DeepFilterNet latency should stay above RNNoise");
     });
 
     run ("ClockBridge: shared WASAPI back-to-back double-quantum pulls stay xrun-free", []

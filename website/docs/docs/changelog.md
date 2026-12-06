@@ -5,6 +5,13 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.36 (2026-12-07)
+
+Consolidated noise removal onto a single **DeepFilterNet 3** model alongside
+**RNNoise** (automatically mapping older `low latency` session settings cleanly),
+and fixed the DeepFilterNet double-voice and dropout issues with constant worker
+buffering, clean ONNX cold-load synchronization, and clickless dry/wet transitions.
+
 ## 0.2.35 (2026-12-06)
 
 Fixed the Windows 10/11 `CreateProcessW` flag conflict (`DETACHED_PROCESS | CREATE_NO_WINDOW`)

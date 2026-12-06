@@ -4,6 +4,24 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.36] - 2026-12-07
+
+### Changed
+
+- **Single DeepFilterNet 3 Model (`Denoiser`, NR panel):** removed the separate
+  `DeepFilterNet 3 (low latency)` option (`DeepFilterNet3_ll_onnx.tar.gz`) and consolidated
+  on the single pinned `DeepFilterNet 3` (`DeepFilterNet3_onnx.tar.gz`) model (`numModels = 2`).
+  Legacy sessions or presets saved with `denoiseModel="2"` map cleanly to `DeepFilterNet 3`.
+
+### Fixed
+
+- **DeepFilterNet Double-Voice & Dropouts (`Denoiser`):** eliminated dynamic mid-playback lead
+  bumps that jumped sample playback indices backwards by 10 ms and shifted PDC latency mid-speech,
+  replaced them with a constant 3-frame worker lead (`deepFilterLeadFrames = 3`) and matching
+  default `3 * frameSize` lookahead, gated queue writes during ONNX cold-load to prevent overflow
+  and repeated STFT resets, masked initial zeroed STFT fill frames cleanly, added smooth dry/wet
+  crossfading, and moved the 64-frame SPSC queues to constructor heap allocation.
+
 ## [0.2.35] - 2026-12-06
 
 ### Fixed
