@@ -1181,6 +1181,7 @@ MainComponent::MainComponent()
     }
 
     sidebar.onLayoutChanged = [this] { resized(); };
+    console->soundboard.setSidebarMode (true);
     sidebar.addSection ("soundboard", "Soundboard", console->soundboard,
                         [this] (int w) { return console->soundboard.preferredHeight (w); }, AppSettings::get().soundboardShown());
     auto addPanel = [this] (const char* id, const char* title, std::unique_ptr<SidebarPanel> p, bool shown)
@@ -4642,18 +4643,25 @@ void MainComponent::resized()
     }
 
     // Scene stepper in the middle of what's left.
-    const int sceneW = juce::jlimit (120, 220, header.getWidth() - 2 * h - 2 * 56 - 4 * Theme::s1);
-    const int stepperW = h + Theme::s1 + sceneW + Theme::s1 + h + Theme::s2 + 56 + Theme::s1 + 56;
-    auto stepper = header.withSizeKeepingCentre (juce::jmin (stepperW, header.getWidth()), h);
-    scenePrevButton.setBounds (stepper.removeFromLeft (h));
-    stepper.removeFromLeft (Theme::s1);
-    sceneButton.setBounds (stepper.removeFromLeft (sceneW));
-    stepper.removeFromLeft (Theme::s1);
-    sceneNextButton.setBounds (stepper.removeFromLeft (h));
-    stepper.removeFromLeft (Theme::s2);
-    sceneStoreButton.setBounds (stepper.removeFromLeft (56));
-    stepper.removeFromLeft (Theme::s1);
-    sceneNewButton.setBounds (stepper.removeFromLeft (56));
+    const int minStepperW = 2 * h + 80 + 2 * 56 + 4 * Theme::s1 + Theme::s2;
+    const bool showStepper = header.getWidth() >= minStepperW;
+    for (auto* b : std::initializer_list<juce::Component*> { &scenePrevButton, &sceneButton, &sceneNextButton, &sceneStoreButton, &sceneNewButton })
+        b->setVisible (showStepper);
+    if (showStepper)
+    {
+        const int sceneW = juce::jlimit (80, 220, header.getWidth() - 2 * h - 2 * 56 - 4 * Theme::s1 - Theme::s2);
+        const int stepperW = h + Theme::s1 + sceneW + Theme::s1 + h + Theme::s2 + 56 + Theme::s1 + 56;
+        auto stepper = header.withSizeKeepingCentre (juce::jmin (stepperW, header.getWidth()), h);
+        scenePrevButton.setBounds (stepper.removeFromLeft (h));
+        stepper.removeFromLeft (Theme::s1);
+        sceneButton.setBounds (stepper.removeFromLeft (sceneW));
+        stepper.removeFromLeft (Theme::s1);
+        sceneNextButton.setBounds (stepper.removeFromLeft (h));
+        stepper.removeFromLeft (Theme::s2);
+        sceneStoreButton.setBounds (stepper.removeFromLeft (56));
+        stepper.removeFromLeft (Theme::s1);
+        sceneNewButton.setBounds (stepper.removeFromLeft (56));
+    }
     r.removeFromTop (Theme::s2);
 
     if (showBanner)
@@ -4692,23 +4700,29 @@ void MainComponent::resized()
     r.removeFromBottom (Theme::s2);
 
     // Sidebar: shown when wanted and the desk still fits beside it (else the window is too
-    // narrow and it steps aside, unless it was opened by hand there).
+    // narrow and it steps aside, unless it was opened by hand there). When a widened sidebar
+    // would crowd a narrowed window, fit it back toward minW before hiding or cramping the desk.
     {
         auto& animator = juce::Desktop::getInstance().getAnimator();
         animator.cancelAnimation (&consoleView, false);
         animator.cancelAnimation (&sidebarView, false);
         sidebarView.setAlpha (1.0f);
-        const int sideW = SideBar::width();
-        const bool room = r.getWidth() - sideW >= console->minimumWidth();
-        if (room)
+        const int prefSideW = SideBar::width();
+        const int minDeskW = console->minimumWidth();
+        const int margin = 2 * Theme::s2;
+        const bool roomAtMin = r.getWidth() - SideBar::minW - margin >= minDeskW;
+        if (r.getWidth() - prefSideW - margin >= minDeskW)
             sidebarPinned = false;
-        const bool show = AppSettings::get().sidebarShown() && (room || sidebarPinned);
+        const bool show = AppSettings::get().sidebarShown() && (roomAtMin || sidebarPinned);
         sidebarView.setVisible (show);
         soundboardButton.setToggleState (show, juce::dontSendNotification);
         if (show)
         {
+            const int sideW = roomAtMin
+                ? juce::jlimit (SideBar::minW, prefSideW, r.getWidth() - minDeskW - margin)
+                : juce::jmin (prefSideW, juce::jmax (SideBar::minW, (r.getWidth() - margin) * 58 / 100));
             // A panel floating clear of the desk, the header, the status bar and the window's edge.
-            const auto area = r.removeFromRight (sideW + Theme::s2).withTrimmedRight (Theme::s2);
+            const auto area = r.removeFromRight (juce::jmin (sideW, r.getWidth() - Theme::s2) + Theme::s2).withTrimmedRight (Theme::s2);
             r.removeFromRight (Theme::s2);
             sidebarView.setBounds (area);
             const int contentH = sidebar.contentHeight (area.getWidth());

@@ -5,6 +5,13 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.37 (2026-12-07)
+
+Fixed the sidebar Soundboard collapsing its pads when widened past ~`400 px`
+(`SoundboardPanel::setSidebarMode`), clamped sidebar width and header stepper
+cleanly on narrow windows, and prevented page indicator truncation in compact
+browser footers.
+
 ## 0.2.36 (2026-12-07)
 
 Consolidated noise removal onto a single **DeepFilterNet 3** model alongside

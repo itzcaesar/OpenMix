@@ -1629,12 +1629,15 @@ void SoundboardBrowser::resized()
         r.removeFromBottom (4);
 
         auto navRow = r.removeFromBottom (22);
-        stopPreviewButton.setBounds (navRow.removeFromRight (48));
+        const int btnW = navRow.getWidth() < 260 ? 42 : 48;
+        stopPreviewButton.setBounds (navRow.removeFromRight (btnW));
         navRow.removeFromRight (4);
-        nextPageButton.setBounds (navRow.removeFromRight (48));
+        nextPageButton.setBounds (navRow.removeFromRight (btnW));
         navRow.removeFromRight (4);
-        prevPageButton.setBounds (navRow.removeFromLeft (48));
+        prevPageButton.setBounds (navRow.removeFromLeft (btnW));
         navRow.removeFromLeft (4);
+        pageLabel.setBorderSize ({ 0, 0, 0, 0 });
+        pageLabel.setMinimumHorizontalScale (0.7f);
         pageLabel.setBounds (navRow);
 
         r.removeFromBottom (4);

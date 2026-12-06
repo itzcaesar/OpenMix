@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(OpenMix VERSION 0.2.36 LANGUAGES C CXX)
+project(OpenMix VERSION 0.2.37 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -217,6 +217,7 @@ add_library(OpenMixShared STATIC
     Source/ui/FloatingMeters.cpp
     Source/ui/SidebarPanels.cpp
     Source/ui/SoundboardBrowser.cpp
+    Source/ui/SoundboardPanel.cpp
     Source/ui/UpdatePanel.cpp
     Source/ui/Widgets.cpp
     Source/ui/OpenMixLookAndFeel.cpp)
@@ -299,7 +300,6 @@ target_sources(OpenMix PRIVATE
     Source/ui/SettingsPanel.cpp
     Source/ui/TrayIcon.cpp
     Source/ui/AnalyserPanel.cpp
-    Source/ui/SoundboardPanel.cpp
     Source/ui/HotkeysPanel.cpp)
 
 target_include_directories(OpenMix PRIVATE Source)
