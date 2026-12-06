@@ -157,6 +157,7 @@ private:
 
         std::atomic<int> command { 0 };         // 1 = start, 2 = stop (message -> audio)
         std::atomic<bool> playingFlag { false };// audio -> UI
+        std::atomic<bool> stoppingFlag { false };// true while manual 5 ms stop fade is running
         std::atomic<float> progress { 0.0f };   // audio -> UI
         std::atomic<float> gainLin { 1.0f };    // message -> audio (from info.volumeDb)
         std::atomic<int> mode { OneShot };      // message -> audio

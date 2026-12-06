@@ -51,8 +51,8 @@ HotkeysPanel::HotkeysPanel (GlobalHotkeys& h, juce::StringArray strips, juce::Ar
     setFocusContainerType (FocusContainerType::keyboardFocusContainer);
 
     view.setViewedComponent (&list, false);
-    view.setScrollBarsShown (true, false);
-    view.setScrollBarThickness (8);
+    view.setScrollBarsShown (false, false, true, false);
+    view.setScrollBarThickness (0);
     addAndMakeVisible (view);
 
     addButton.setTooltip ("Pick what the hotkey does, then press its keys.");
@@ -197,7 +197,8 @@ namespace
             addAndMakeVisible (nameEdit);
 
             view.setViewedComponent (&listComp, false);
-            view.setScrollBarsShown (true, false);
+            view.setScrollBarsShown (false, false, true, false);
+            view.setScrollBarThickness (0);
             addAndMakeVisible (view);
 
             addStepBtn.setButtonText ("+ Add step");

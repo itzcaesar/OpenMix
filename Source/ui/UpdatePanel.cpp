@@ -698,7 +698,8 @@ MarkdownView::MarkdownView()
 {
     content = std::make_unique<Content>();
     viewport.setViewedComponent (content.get(), false);
-    viewport.setScrollBarsShown (true, false);
+    viewport.setScrollBarsShown (false, false, true, false);
+    viewport.setScrollBarThickness (0);
     addAndMakeVisible (viewport);
 }
 

@@ -483,7 +483,11 @@ void Soundboard::trigger (int index)
         return;
 
     auto& pad = pads[(size_t) index];
-    pad.command.store (pad.mode.load() != Restart && pad.playingFlag.load() ? 2 : 1, std::memory_order_release);
+    const bool activelyPlaying = pad.playingFlag.load (std::memory_order_relaxed)
+                              && ! pad.stoppingFlag.load (std::memory_order_relaxed);
+    const int cmd = (pad.mode.load (std::memory_order_relaxed) != Restart && activelyPlaying) ? 2 : 1;
+    pad.stoppingFlag.store (cmd == 2, std::memory_order_relaxed);
+    pad.command.store (cmd, std::memory_order_release);
 }
 
 void Soundboard::release (int index)
@@ -574,16 +578,19 @@ bool Soundboard::renderPad (Pad& pad, float* left, float* right, int numSamples)
         pad.playPos = startPos;
         pad.grainPhase = 0.0;
         pad.fadeOut = 0;
+        pad.stoppingFlag.store (false, std::memory_order_relaxed);
         pad.playing = (totalLen > 0 && regEnd > regStart);
     }
     else if (cmd == 2 && pad.playing && pad.fadeOut == 0)
     {
         pad.fadeOut = stopFadeSamples;
+        pad.stoppingFlag.store (true, std::memory_order_relaxed);
     }
 
     if (! pad.playing || totalLen <= 0 || clip == nullptr)
     {
         pad.playing = false;
+        pad.stoppingFlag.store (false, std::memory_order_relaxed);
         pad.playingFlag.store (false, std::memory_order_relaxed);
         pad.progress.store (0.0f, std::memory_order_relaxed);
         return false;
@@ -789,6 +796,8 @@ bool Soundboard::renderPad (Pad& pad, float* left, float* right, int numSamples)
     }
 
     pad.playingFlag.store (pad.playing, std::memory_order_relaxed);
+    if (! pad.playing)
+        pad.stoppingFlag.store (false, std::memory_order_relaxed);
     const float prog = pad.playing
                      ? (float) juce::jlimit (0.0, 1.0, (rev ? ((double) (regEnd - 1) - pad.playPos) : (pad.playPos - (double) regStart)) / regLen)
                      : 0.0f;

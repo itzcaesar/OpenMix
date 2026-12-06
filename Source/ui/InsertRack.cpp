@@ -74,8 +74,8 @@ InsertRack::InsertRack (MixerEngine& e, PluginChain& c)
     }
 
     view.setViewedComponent (list.get(), false);
-    view.setScrollBarsShown (true, false);
-    view.setScrollBarThickness (6);
+    view.setScrollBarsShown (false, false, true, false);
+    view.setScrollBarThickness (0);
     addAndMakeVisible (view);
 
     updateRows();

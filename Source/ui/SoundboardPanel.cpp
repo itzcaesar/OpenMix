@@ -164,10 +164,19 @@ SoundboardPanel::SoundboardPanel (MixerEngine& e)
         auto* p = pad.get();
         pad->onClick = [this, p]
         {
-            if (board.getPadInfo (p->index).file.isEmpty())
+            if (p->name.isEmpty())
                 loadPad (p->index);
             else
+            {
+                const bool willRestart = (p->mode == Soundboard::Restart || ! p->playing);
                 board.trigger (p->index);
+                if (willRestart)
+                {
+                    p->playing = true;
+                    p->progress = 0.0f;
+                    p->repaint();
+                }
+            }
         };
         pad->onRelease = [this, p] { board.release (p->index); };
         pad->onSecondary = [this, p] { showPadMenu (p->index); };
@@ -817,7 +826,15 @@ namespace
                     tag << (reg.pitchSemitones > 0.0f ? " +" : " ") << juce::String (reg.pitchSemitones, 1) << "st";
                 g.setFont (Theme::ui (9.5f, true));
                 g.setColour (bandCol.brighter (0.35f));
-                g.drawText (tag, band.reduced (3, 2).withTrimmedTop (14).removeFromTop (14), juce::Justification::centredLeft, true);
+                g.drawText (tag, band.reduced (4, 3).removeFromBottom (14), juce::Justification::centred, true);
+
+                if (sel)
+                {
+                    // Visible drag grips on section left/right edges
+                    g.setColour (bandCol.brighter (0.45f));
+                    g.fillRoundedRectangle (rx0 - 2.0f, wf.getCentreY() - 9.0f, 4.0f, 18.0f, 2.0f);
+                    g.fillRoundedRectangle (rx1 - 2.0f, wf.getCentreY() - 9.0f, 4.0f, 18.0f, 2.0f);
+                }
             }
 
             // Min/max waveform columns
@@ -1028,48 +1045,105 @@ namespace
             if (! waveArea.toFloat().expanded (6.0f, 0.0f).contains (e.position))
                 return;
 
-            // Check selected section edges first, then section bodies, then IN/OUT trim handles.
-            if (juce::isPositiveAndBelow (selectedRegion, (int) regions.size()))
+            // 1. Prioritize direct clicks on top IN/OUT handle tabs so trim handles are always reachable.
+            const float tx0 = secToX (trimStart), tx1 = secToX (trimEnd);
+            const auto wf = waveArea.toFloat();
+            const juce::Rectangle<float> inTab (tx0, wf.getY(), 28.0f, 18.0f);
+            const juce::Rectangle<float> outTab (tx1 - 28.0f, wf.getY(), 28.0f, 18.0f);
+            if (inTab.contains (e.position))
             {
-                const auto& reg = regions[(size_t) selectedRegion];
+                dragHandle = 0;
+                applyWaveDrag (e.position.x);
+                return;
+            }
+            if (outTab.contains (e.position))
+            {
+                dragHandle = 1;
+                applyWaveDrag (e.position.x);
+                return;
+            }
+
+            // 2. Check sections (edges resize [2/3], body moves the whole section sideways [4]).
+            auto tryPickSection = [&] (int rIdx) -> bool
+            {
+                const auto& reg = regions[(size_t) rIdx];
                 const float rx0 = secToX (reg.startSec);
                 const float rx1 = secToX (reg.endSec);
-                if (std::abs (e.position.x - rx0) <= 6.0f && std::abs (e.position.x - rx0) <= std::abs (e.position.x - secToX (trimStart)))
-                {
-                    dragHandle = 2;
-                    applyWaveDrag (e.position.x);
-                    return;
-                }
-                if (std::abs (e.position.x - rx1) <= 6.0f && std::abs (e.position.x - rx1) <= std::abs (e.position.x - secToX (trimEnd)))
-                {
-                    dragHandle = 3;
-                    applyWaveDrag (e.position.x);
-                    return;
-                }
-            }
-
-            const float d0 = std::abs (e.position.x - secToX (trimStart));
-            const float d1 = std::abs (e.position.x - secToX (trimEnd));
-            if (d0 > 8.0f && d1 > 8.0f)
-            {
                 const double clickSec = xToSec (e.position.x);
-                for (int rIdx = (int) regions.size() - 1; rIdx >= 0; --rIdx)
+                if (std::abs (e.position.x - rx0) <= 8.0f)
                 {
-                    if (clickSec >= regions[(size_t) rIdx].startSec && clickSec <= regions[(size_t) rIdx].endSec)
-                    {
-                        selectedRegion = rIdx;
-                        const float rx0 = secToX (regions[(size_t) rIdx].startSec);
-                        const float rx1 = secToX (regions[(size_t) rIdx].endSec);
-                        dragHandle = (std::abs (e.position.x - rx0) <= 8.0f) ? 2 : (std::abs (e.position.x - rx1) <= 8.0f) ? 3 : -1;
-                        syncSectionUi();
-                        repaint();
-                        return;
-                    }
+                    selectedRegion = rIdx;
+                    dragHandle = 2;
+                    syncSectionUi();
+                    applyWaveDrag (e.position.x);
+                    return true;
                 }
-            }
+                if (std::abs (e.position.x - rx1) <= 8.0f)
+                {
+                    selectedRegion = rIdx;
+                    dragHandle = 3;
+                    syncSectionUi();
+                    applyWaveDrag (e.position.x);
+                    return true;
+                }
+                if (clickSec >= reg.startSec && clickSec <= reg.endSec)
+                {
+                    selectedRegion = rIdx;
+                    dragHandle = 4;
+                    dragAnchorSec = clickSec;
+                    dragOrigStart = reg.startSec;
+                    dragOrigEnd   = reg.endSec;
+                    syncSectionUi();
+                    repaint();
+                    return true;
+                }
+                return false;
+            };
 
+            if (juce::isPositiveAndBelow (selectedRegion, (int) regions.size()) && tryPickSection (selectedRegion))
+                return;
+
+            for (int rIdx = (int) regions.size() - 1; rIdx >= 0; --rIdx)
+                if (rIdx != selectedRegion && tryPickSection (rIdx))
+                    return;
+
+            // 3. Fallback: nearest IN/OUT trim line.
+            const float d0 = std::abs (e.position.x - tx0);
+            const float d1 = std::abs (e.position.x - tx1);
             dragHandle = (d0 <= d1) ? 0 : 1;
             applyWaveDrag (e.position.x);
+        }
+
+        void mouseMove (const juce::MouseEvent& e) override
+        {
+            if (! waveArea.toFloat().expanded (6.0f, 0.0f).contains (e.position))
+            {
+                setMouseCursor (juce::MouseCursor::NormalCursor);
+                return;
+            }
+            const float tx0 = secToX (trimStart), tx1 = secToX (trimEnd);
+            if (std::abs (e.position.x - tx0) <= 6.0f || std::abs (e.position.x - tx1) <= 6.0f)
+            {
+                setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+                return;
+            }
+            const double sec = xToSec (e.position.x);
+            for (int rIdx = (int) regions.size() - 1; rIdx >= 0; --rIdx)
+            {
+                const auto& reg = regions[(size_t) rIdx];
+                if (std::abs (e.position.x - secToX (reg.startSec)) <= 8.0f
+                    || std::abs (e.position.x - secToX (reg.endSec)) <= 8.0f)
+                {
+                    setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+                    return;
+                }
+                if (sec >= reg.startSec && sec <= reg.endSec)
+                {
+                    setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+                    return;
+                }
+            }
+            setMouseCursor (juce::MouseCursor::NormalCursor);
         }
 
         void mouseDrag (const juce::MouseEvent& e) override
@@ -1120,13 +1194,24 @@ namespace
                 trimEnd = juce::jlimit (trimStart + minGap, duration, sec);
                 board.setPadTrim (index, trimStart, trimEnd >= duration - 1.0e-3 ? 0.0 : trimEnd);
             }
-            else if ((dragHandle == 2 || dragHandle == 3) && juce::isPositiveAndBelow (selectedRegion, (int) regions.size()))
+            else if ((dragHandle == 2 || dragHandle == 3 || dragHandle == 4) && juce::isPositiveAndBelow (selectedRegion, (int) regions.size()))
             {
                 auto& reg = regions[(size_t) selectedRegion];
                 if (dragHandle == 2)
+                {
                     reg.startSec = juce::jlimit (0.0, reg.endSec - minGap, sec);
-                else
+                }
+                else if (dragHandle == 3)
+                {
                     reg.endSec = juce::jlimit (reg.startSec + minGap, duration, sec);
+                }
+                else
+                {
+                    const double span = juce::jmax (minGap, dragOrigEnd - dragOrigStart);
+                    const double nextStart = juce::jlimit (0.0, std::max (0.0, duration - span), dragOrigStart + (sec - dragAnchorSec));
+                    reg.startSec = nextStart;
+                    reg.endSec = nextStart + span;
+                }
                 board.setPadRegions (index, regions);
                 refreshSectionListLabel();
             }
@@ -1201,6 +1286,7 @@ namespace
         int index;
         std::function<void()> onEdit;
         double duration = 1.0, trimStart = 0.0, trimEnd = 1.0;
+        double dragAnchorSec = 0.0, dragOrigStart = 0.0, dragOrigEnd = 0.0;
         std::vector<Soundboard::PadInfo::Region> regions;
         int selectedRegion = -1;
         int dragHandle = -1;

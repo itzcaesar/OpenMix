@@ -4,6 +4,28 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.34] - 2026-12-06
+
+### Changed
+
+- **Scrollbar-Free UI:** hid visible scrollbars across the Soundboard Browser, console desk,
+  sidebar, Settings, Update modal, Hotkeys, and Insert rack while preserving full mouse-wheel and
+  keyboard scrolling.
+- **Instant Soundboard Playback:** kept soundboard bus sends ready at unity gain so triggered pads
+  play immediately from sample 0 without a 20 ms fade-in ramp, refined stop-fade retriggering, and
+  removed lock contention on pad click.
+- **Draggable Sound Editor Sections:** sections in **Edit sound** can now be moved sideways by
+  dragging anywhere inside their body or resized via edge grips, with bottom-aligned labels clear of
+  the `IN`/`OUT` tabs.
+- **Sidebar Browser Footer Layout:** split the embedded Soundboard Browser pagination row and status
+  line cleanly so page numbers and track counts never overlap.
+
+### Fixed
+
+- **Wikimedia Commons (HTTP 429) & Openverse CC (HTTP 401):** sent an application `User-Agent` to
+  Wikimedia/Openverse APIs, lowered Openverse `page_size` to 20 for anonymous requests, and fixed
+  browser error messages to report the active source instead of defaulting to Myinstants.
+
 ## [0.2.33] - 2026-12-06
 
 ### Added

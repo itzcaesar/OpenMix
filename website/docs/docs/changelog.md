@@ -5,6 +5,15 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.34 (2026-12-06)
+
+Hid visible scrollbars across the Soundboard Browser, sidebar, console desk, and
+dialogs while keeping mouse-wheel scrolling; made soundboard pad triggering
+instant from sample 0; made waveform sections in the sound editor draggable by
+their body and edges; split the compact sidebar browser pagination/status
+footer; and fixed Wikimedia Commons (429), Openverse CC (401), and source
+error messages.
+
 ## 0.2.33 (2026-12-06)
 
 Added Bus DCA link groups (**Bus Group 1–4** + Fader groups Bus tab), independent

@@ -814,10 +814,15 @@ SoundboardBrowser::SoundboardBrowser (MixerEngine& e,
         addAndMakeVisible (*padSlots[(size_t) s]);
     }
 
-    // ListBox
+    // ListBox (hide scrollbars visually while allowing mouse-wheel and keyboard scrolling)
     list.setRowHeight (54);
     list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
     list.setColour (juce::ListBox::outlineColourId, juce::Colours::transparentBlack);
+    if (auto* vp = list.getViewport())
+    {
+        vp->setScrollBarsShown (false, false, true, false);
+        vp->setScrollBarThickness (0);
+    }
     addAndMakeVisible (list);
 
     // Bottom bar
@@ -1614,19 +1619,23 @@ void SoundboardBrowser::resized()
         feedBox.setBounds (row2);
 
         r.removeFromTop (6);
-        auto bottom = r.removeFromBottom (24);
-        stopPreviewButton.setBounds (bottom.removeFromRight (46));
-        bottom.removeFromRight (4);
-        nextPageButton.setBounds (bottom.removeFromRight (40));
-        pageLabel.setBounds (bottom.removeFromRight (32));
-        prevPageButton.setBounds (bottom.removeFromRight (40));
-        bottom.removeFromRight (4);
+        auto statusRow = r.removeFromBottom (18);
         if (cancelJobButton.isVisible())
         {
-            cancelJobButton.setBounds (bottom.removeFromRight (52));
-            bottom.removeFromRight (4);
+            cancelJobButton.setBounds (statusRow.removeFromRight (52));
+            statusRow.removeFromRight (4);
         }
-        statusArea = bottom;
+        statusArea = statusRow;
+        r.removeFromBottom (4);
+
+        auto navRow = r.removeFromBottom (22);
+        stopPreviewButton.setBounds (navRow.removeFromRight (48));
+        navRow.removeFromRight (4);
+        nextPageButton.setBounds (navRow.removeFromRight (48));
+        navRow.removeFromRight (4);
+        prevPageButton.setBounds (navRow.removeFromLeft (48));
+        navRow.removeFromLeft (4);
+        pageLabel.setBounds (navRow);
 
         r.removeFromBottom (4);
         listFrame = r;

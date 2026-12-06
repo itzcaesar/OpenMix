@@ -111,7 +111,7 @@ to `OpenMix.exe` and press F5.
 | `installer/` | Inno Setup installer and the signing script |
 | `docs/`, `website/` | Design notes, [code signing](docs/SIGNING.md), the [virtual driver plan](docs/VIRTUAL_DRIVER_PLAN.md), and the user guide source |
 
-**Releases:** push a version tag (`git tag v0.2.33`, `git push origin v0.2.33`). CI builds and
+**Releases:** push a version tag (`git tag v0.2.34`, `git push origin v0.2.34`). CI builds and
 tests the app and attaches the zip and installer to a GitHub release.
 
 ## License

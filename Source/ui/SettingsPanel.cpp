@@ -337,8 +337,8 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
     }
 
     viewport.setViewedComponent (&content, false);
-    viewport.setScrollBarsShown (true, false);
-    viewport.setScrollBarThickness (8);
+    viewport.setScrollBarsShown (false, false, true, false);
+    viewport.setScrollBarThickness (0);
     addAndMakeVisible (viewport);
 
     auto& s = AppSettings::get();
