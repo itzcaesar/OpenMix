@@ -1026,6 +1026,7 @@ void StripView::showLatencyBreakdown()
 void StripView::showStripMenu()
 {
     juce::PopupMenu menu;
+    menu.addSectionHeader ("Identity");
     menu.addItem ("Rename", [this] { tape.showInlineEditor(); });
 
     juce::PopupMenu colours;
@@ -1088,6 +1089,7 @@ void StripView::showStripMenu()
     menu.addSubMenu ("Icon", icons);
 
     menu.addSeparator();
+    menu.addSectionHeader ("Signal & Monitoring");
     menu.addItem ("Mono", true, strip.mono.load(), [this]
     {
         strip.mono.store (! strip.mono.load());
@@ -1126,6 +1128,7 @@ void StripView::showStripMenu()
         });
     menu.addSubMenu ("Link group (fader and mute move together)", groups);
     menu.addSeparator();
+    menu.addSectionHeader ("Routing & Talkback");
 
     // Mix-minus: this strip is a caller; the chosen bus gets everyone but them.
     juce::PopupMenu minus;
@@ -1146,6 +1149,7 @@ void StripView::showStripMenu()
         Session::save (engine);
     });
     menu.addSeparator();
+    menu.addSectionHeader ("Presets & Templates");
 
     // Strip presets live here now (no PRESET section on the strip): save the
     // current settings under a name, or recall / delete a saved one.
@@ -1207,6 +1211,9 @@ void StripView::showStripMenu()
     menu.addSubMenu ("Duck this strip", duck);
     menu.addItem ("Copy strip", [this] { copyStrip(); });
     menu.addItem (selected ? "Paste strip to the selected strips" : "Paste strip", stripClipboard != nullptr, false, [this] { pasteStrip(); });
+
+    menu.addSeparator();
+    menu.addSectionHeader ("Appearance & Desk");
 
     {
         juce::PopupMenu secs;

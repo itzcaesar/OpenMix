@@ -70,8 +70,13 @@ public:
     std::function<void (double progress, juce::int64 received, juce::int64 total, const juce::String& status)> onProgress;
     std::function<void (bool ok, const juce::String& message, bool shouldQuitNow)> onComplete;
 
-    // Writes the portable-swap helper script and launches it (detached) or launches setup.exe.
+    // Writes the helper script and launches it (detached) for either Inno Setup installer or portable ZIP,
+    // ensuring OpenMix is cleanly closed, updated, and relaunched afterwards.
     static bool launchDownloadedUpdate (const juce::File& downloadedFile, bool isInstaller, juce::String& error);
+    static juce::String buildInstallerHelperScript (juce::uint32 pid, const juce::File& setupFile, const juce::File& currentExe);
+    static juce::String buildPortableHelperScript (juce::uint32 pid, const juce::File& payloadDir,
+                                                   const juce::File& targetDir, const juce::File& currentExe,
+                                                   const juce::File& zipFile, const juce::File& stageDir);
 
     // Writes `in` to `target` and closes the file before returning, so it can be run straight away.
     // Fails (with `error` set) on a read/write error or a file under 100 KB.

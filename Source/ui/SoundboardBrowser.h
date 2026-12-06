@@ -23,6 +23,7 @@ public:
 
     void setTargetPad (int targetPad, int page);
     void refreshTargetPads();
+    void setEmbeddedMode (bool embedded, std::function<void()> onPopOut = {});
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -41,6 +42,7 @@ private:
     juce::Component* refreshComponentForRow (int row, bool selected, juce::Component* existing) override;
     void listBoxItemDoubleClicked (int row, const juce::MouseEvent&) override;
 
+    void visibilityChanged() override;
     void timerCallback() override;
 
     void selectFeedByIndex (int feedIndex);
@@ -88,10 +90,16 @@ private:
     juce::TextButton searchButton { "Search" };
     juce::TextButton localFileButton { "Local file..." };
     juce::TextButton cacheFolderButton { "Cache folder" };
+    juce::TextButton popOutButton { "Pop out" };
 
     static constexpr int kQuickFeedCount = 7;   // Trending, Best, Memes, Games, SFX, Anime, Local Cache
     std::array<juce::TextButton, kQuickFeedCount> quickFeedBtns;
+    juce::ComboBox sourceBox;
     juce::ComboBox feedBox;
+    MyinstantsClient::Source activeSource = MyinstantsClient::Source::Myinstants;
+    bool embeddedMode = false;
+    bool initialFetchDone = false;
+    std::function<void()> onPopOutCallback;
 
     // Visual 8-slot page & pad target dock
     std::array<juce::TextButton, 4> pageButtons;

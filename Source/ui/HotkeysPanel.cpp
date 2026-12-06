@@ -72,7 +72,7 @@ HotkeysPanel::~HotkeysPanel()
 
 juce::String HotkeysPanel::actionText (const GlobalHotkeys::Binding& b) const
 {
-    return GlobalHotkeys::describeAction (b.action, b.index, stripNames, sceneNames, busNames);
+    return GlobalHotkeys::describeBinding (b, stripNames, sceneNames, busNames);
 }
 
 void HotkeysPanel::rebuild()
@@ -117,65 +117,270 @@ void HotkeysPanel::rebuild()
     repaint();
 }
 
+namespace
+{
+    void populateSingleActionsMenu (juce::PopupMenu& menu,
+                                    const juce::StringArray& stripNames, const juce::Array<int>& activeStrips,
+                                    const juce::StringArray& sceneNames, const juce::StringArray& busNames,
+                                    const juce::Array<int>& activeBuses,
+                                    const std::function<void (GlobalHotkeys::Action, int)>& onPick)
+    {
+        using A = GlobalHotkeys::Action;
+        juce::PopupMenu mute, ptt, padSnaps, pads, scenes;
+        for (int s : activeStrips)
+        {
+            mute.addItem (stripNames[s], [onPick, s] { onPick (A::ToggleMute, s); });
+            ptt.addItem  (stripNames[s], [onPick, s] { onPick (A::PushToTalk, s); });
+
+            juce::PopupMenu sMenu;
+            for (int sn = 0; sn < 4; ++sn)
+            {
+                const int enc = GlobalHotkeys::encodeStripPadSnapshot (s, sn);
+                sMenu.addItem ("Snapshot S" + juce::String (sn + 1), [onPick, enc] { onPick (A::RecallPadSnapshot, enc); });
+            }
+            padSnaps.addSubMenu (stripNames[s], sMenu);
+        }
+        if (! activeBuses.isEmpty())
+        {
+            if (! activeStrips.isEmpty())
+                padSnaps.addSeparator();
+            for (int b : activeBuses)
+            {
+                const juce::String bLabel = juce::isPositiveAndBelow (b, busNames.size()) ? busNames[b] : ("Bus " + juce::String (b + 1));
+                juce::PopupMenu bMenu;
+                for (int sn = 0; sn < 4; ++sn)
+                {
+                    const int enc = GlobalHotkeys::encodeBusPadSnapshot (b, sn);
+                    bMenu.addItem ("Snapshot S" + juce::String (sn + 1), [onPick, enc] { onPick (A::RecallPadSnapshot, enc); });
+                }
+                padSnaps.addSubMenu ("Bus " + bLabel, bMenu);
+            }
+        }
+        menu.addSubMenu ("Mute or unmute", mute);
+        menu.addSubMenu ("Push to talk (muted when you let go)", ptt);
+        menu.addSubMenu ("Recall Voice Pad snapshot (S1-S4)", padSnaps);
+        menu.addSeparator();
+        for (int p = 0; p < Soundboard::numPads; ++p)
+        {
+            if (p > 0 && p % Soundboard::padsPerPage == 0)
+                pads.addColumnBreak();
+            pads.addItem ("Pad " + juce::String (p + 1), [onPick, p] { onPick (A::PlayPad, p); });
+        }
+        menu.addSubMenu ("Play soundboard pad", pads);
+        menu.addItem ("Stop all sounds", [onPick] { onPick (A::StopSounds, 0); });
+        menu.addSeparator();
+        menu.addItem ("Start or stop recording", [onPick] { onPick (A::ToggleRecord, 0); });
+        menu.addItem ("Save replay", [onPick] { onPick (A::SaveReplay, 0); });
+        menu.addSeparator();
+        menu.addItem ("Talkback (while held)", [onPick] { onPick (A::Talkback, 0); });
+        menu.addItem ("Dim the monitor bus", [onPick] { onPick (A::ToggleDim, 0); });
+        menu.addSeparator();
+        if (sceneNames.isEmpty())
+            scenes.addItem ("No scenes yet (save one from the Scene menu in the header)", false, false, nullptr);
+        for (int i = 0; i < sceneNames.size(); ++i)
+            scenes.addItem (sceneNames[i], [onPick, i] { onPick (A::RecallScene, i); });
+        menu.addSubMenu ("Recall scene", scenes);
+    }
+
+    class MacroBuilderPanel final : public juce::Component
+    {
+    public:
+        MacroBuilderPanel (const juce::StringArray& strips, const juce::Array<int>& actStrips,
+                           const juce::StringArray& scenes, const juce::StringArray& buses,
+                           const juce::Array<int>& actBuses,
+                           std::function<void (const juce::String& name, std::vector<GlobalHotkeys::MacroStep>)> onAccept)
+            : stripNames (strips), activeStrips (actStrips), sceneNames (scenes),
+              busNames (buses), activeBuses (actBuses), accept (std::move (onAccept))
+        {
+            nameEdit.setTextToShowWhenEmpty ("Macro name (optional, e.g. Go live)", Theme::p().textFaint);
+            nameEdit.setFont (Theme::ui (13.0f));
+            addAndMakeVisible (nameEdit);
+
+            view.setViewedComponent (&listComp, false);
+            view.setScrollBarsShown (true, false);
+            addAndMakeVisible (view);
+
+            addStepBtn.setButtonText ("+ Add step");
+            makeButtonVariant (addStepBtn, "subtle");
+            addStepBtn.onClick = [this]
+            {
+                juce::PopupMenu menu;
+                populateSingleActionsMenu (menu, stripNames, activeStrips, sceneNames, busNames, activeBuses,
+                                           [this] (GlobalHotkeys::Action a, int idx)
+                                           {
+                                               steps.push_back ({ a, idx });
+                                               rebuild();
+                                           });
+                menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (addStepBtn));
+            };
+            addAndMakeVisible (addStepBtn);
+
+            saveBtn.setButtonText ("Assign keys...");
+            makeButtonVariant (saveBtn, "primary");
+            saveBtn.setEnabled (false);
+            saveBtn.onClick = [this]
+            {
+                if (steps.empty())
+                    return;
+                auto cb = accept;
+                auto name = nameEdit.getText().trim();
+                auto outSteps = steps;
+                if (auto* box = findParentComponentOfClass<juce::CallOutBox>())
+                    box->exitModalState (0);
+                if (cb)
+                    cb (name, std::move (outSteps));
+            };
+            addAndMakeVisible (saveBtn);
+
+            setSize (420, 320);
+            rebuild();
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            const auto& t = Theme::p();
+            g.fillAll (t.panel);
+            g.setFont (Theme::ui (13.5f, true));
+            g.setColour (t.text);
+            g.drawText ("Build a multi-action macro", titleArea, juce::Justification::centredLeft);
+
+            g.setColour (t.well);
+            g.fillRoundedRectangle (listWell.toFloat(), Theme::controlRadius);
+            g.setColour (t.line);
+            g.drawRoundedRectangle (listWell.toFloat().reduced (0.5f), Theme::controlRadius, 1.0f);
+
+            if (steps.empty())
+            {
+                g.setFont (Theme::ui (12.0f));
+                g.setColour (t.textDim);
+                g.drawFittedText ("Click \"+ Add step\" below to chain actions (e.g. mute mic + recall scene + play sound).",
+                                  listWell.reduced (14), juce::Justification::centred, 3);
+            }
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (12);
+            titleArea = r.removeFromTop (22);
+            r.removeFromTop (6);
+            nameEdit.setBounds (r.removeFromTop (28));
+            r.removeFromTop (8);
+
+            auto bot = r.removeFromBottom (28);
+            addStepBtn.setBounds (bot.removeFromLeft (110));
+            saveBtn.setBounds (bot.removeFromRight (120));
+            r.removeFromBottom (8);
+
+            listWell = r;
+            view.setBounds (r.reduced (4));
+            const int w = view.getMaximumVisibleWidth();
+            const int rowH = 30;
+            listComp.setSize (w, juce::jmax (1, (int) stepRows.size() * rowH));
+            for (int i = 0; i < (int) stepRows.size(); ++i)
+                stepRows[(size_t) i]->setBounds (2, i * rowH, w - 4, rowH);
+        }
+
+    private:
+        struct StepRow : public juce::Component
+        {
+            StepRow (const juce::String& labelText)
+            {
+                label.setText (labelText, juce::dontSendNotification);
+                label.setFont (Theme::ui (12.5f));
+                addAndMakeVisible (label);
+                up.setButtonText ("Up");
+                del.setButtonText ("Remove");
+                makeButtonVariant (up, "subtle");
+                makeButtonVariant (del, "subtle");
+                addAndMakeVisible (up);
+                addAndMakeVisible (del);
+            }
+            void resized() override
+            {
+                auto r = getLocalBounds().reduced (2);
+                del.setBounds (r.removeFromRight (64));
+                r.removeFromRight (4);
+                up.setBounds (r.removeFromRight (38));
+                r.removeFromRight (6);
+                label.setBounds (r);
+            }
+            juce::Label label;
+            juce::TextButton up, del;
+        };
+
+        void rebuild()
+        {
+            stepRows.clear();
+            for (int i = 0; i < (int) steps.size(); ++i)
+            {
+                const auto& st = steps[(size_t) i];
+                const juce::String txt = juce::String (i + 1) + ". "
+                                       + GlobalHotkeys::describeAction (st.action, st.index, stripNames, sceneNames, busNames);
+                auto row = std::make_unique<StepRow> (txt);
+                row->up.setEnabled (i > 0);
+                row->up.onClick = [this, i]
+                {
+                    if (i > 0)
+                    {
+                        std::swap (steps[(size_t) i], steps[(size_t) i - 1]);
+                        rebuild();
+                    }
+                };
+                row->del.onClick = [this, i]
+                {
+                    steps.erase (steps.begin() + i);
+                    rebuild();
+                };
+                listComp.addAndMakeVisible (*row);
+                stepRows.push_back (std::move (row));
+            }
+            saveBtn.setEnabled (! steps.empty());
+            resized();
+            repaint();
+        }
+
+        juce::StringArray stripNames, sceneNames, busNames;
+        juce::Array<int> activeStrips, activeBuses;
+        std::function<void (const juce::String&, std::vector<GlobalHotkeys::MacroStep>)> accept;
+        std::vector<GlobalHotkeys::MacroStep> steps;
+        juce::TextEditor nameEdit;
+        juce::Viewport view;
+        juce::Component listComp;
+        std::vector<std::unique_ptr<StepRow>> stepRows;
+        juce::TextButton addStepBtn, saveBtn;
+        juce::Rectangle<int> titleArea, listWell;
+    };
+}
+
 void HotkeysPanel::showAddMenu()
 {
     using A = GlobalHotkeys::Action;
-    auto add = [this] (A action, int index) { capture ({ {}, action, index }, -1); };
+    auto add = [this] (A action, int index) { capture ({ {}, action, index, {}, {} }, -1); };
 
-    juce::PopupMenu menu, mute, ptt, padSnaps, pads, scenes;
-    for (int s : activeStrips)
+    juce::PopupMenu menu;
+    populateSingleActionsMenu (menu, stripNames, activeStrips, sceneNames, busNames, activeBuses, add);
+    menu.addSeparator();
+    menu.addItem ("Macro (multiple actions)...", [this]
     {
-        mute.addItem (stripNames[s], [add, s] { add (A::ToggleMute, s); });
-        ptt.addItem (stripNames[s], [add, s] { add (A::PushToTalk, s); });
-
-        juce::PopupMenu sMenu;
-        for (int sn = 0; sn < 4; ++sn)
-        {
-            const int enc = GlobalHotkeys::encodeStripPadSnapshot (s, sn);
-            sMenu.addItem ("Snapshot S" + juce::String (sn + 1), [add, enc] { add (A::RecallPadSnapshot, enc); });
-        }
-        padSnaps.addSubMenu (stripNames[s], sMenu);
-    }
-    if (! activeBuses.isEmpty())
-    {
-        if (! activeStrips.isEmpty())
-            padSnaps.addSeparator();
-        for (int b : activeBuses)
-        {
-            const juce::String bLabel = juce::isPositiveAndBelow (b, busNames.size()) ? busNames[b] : ("Bus " + juce::String (b + 1));
-            juce::PopupMenu bMenu;
-            for (int sn = 0; sn < 4; ++sn)
+        juce::Component::SafePointer<HotkeysPanel> safe (this);
+        auto panel = std::make_unique<MacroBuilderPanel> (
+            stripNames, activeStrips, sceneNames, busNames, activeBuses,
+            [safe] (const juce::String& name, std::vector<GlobalHotkeys::MacroStep> steps)
             {
-                const int enc = GlobalHotkeys::encodeBusPadSnapshot (b, sn);
-                bMenu.addItem ("Snapshot S" + juce::String (sn + 1), [add, enc] { add (A::RecallPadSnapshot, enc); });
-            }
-            padSnaps.addSubMenu ("Bus " + bLabel, bMenu);
-        }
-    }
-    menu.addSubMenu ("Mute or unmute", mute);
-    menu.addSubMenu ("Push to talk (muted when you let go)", ptt);
-    menu.addSubMenu ("Recall Voice Pad snapshot (S1-S4)", padSnaps);
-    menu.addSeparator();
-    for (int p = 0; p < Soundboard::numPads; ++p)
-    {
-        if (p > 0 && p % Soundboard::padsPerPage == 0)
-            pads.addColumnBreak();
-        pads.addItem ("Pad " + juce::String (p + 1), [add, p] { add (A::PlayPad, p); });
-    }
-    menu.addSubMenu ("Play soundboard pad", pads);
-    menu.addItem ("Stop all sounds", [add] { add (A::StopSounds, 0); });
-    menu.addSeparator();
-    menu.addItem ("Start or stop recording", [add] { add (A::ToggleRecord, 0); });
-    menu.addItem ("Save replay", [add] { add (A::SaveReplay, 0); });
-    menu.addSeparator();
-    menu.addItem ("Talkback (while held)", [add] { add (A::Talkback, 0); });
-    menu.addItem ("Dim the monitor bus", [add] { add (A::ToggleDim, 0); });
-    menu.addSeparator();
-    if (sceneNames.isEmpty())
-        scenes.addItem ("No scenes yet (save one from the Scene menu in the header)", false, false, nullptr);
-    for (int i = 0; i < sceneNames.size(); ++i)
-        scenes.addItem (sceneNames[i], [add, i] { add (A::RecallScene, i); });
-    menu.addSubMenu ("Recall scene", scenes);
+                if (safe == nullptr)
+                    return;
+                GlobalHotkeys::Binding b;
+                b.action = A::Macro;
+                b.macroName = name;
+                b.macroSteps = std::move (steps);
+                safe->capture (std::move (b), -1);
+            });
+        auto* top = getTopLevelComponent();
+        juce::CallOutBox::launchAsynchronously (std::move (panel),
+                                                top != nullptr ? top->getLocalArea (&addButton, addButton.getLocalBounds())
+                                                               : addButton.getScreenBounds(),
+                                                top);
+    });
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (addButton));
 }

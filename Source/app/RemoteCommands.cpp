@@ -328,6 +328,10 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters)
     juce::Array<juce::var> padNames;
     juce::Array<juce::var> padModes;
     juce::Array<juce::var> padProgress;
+    juce::Array<juce::var> padDurations;
+    juce::Array<juce::var> padColours;
+    juce::Array<juce::var> padTags;
+    static const char* const sbModeShort[] { "", "Restart", "Loop", "Hold" };
     for (int p = 0; p < Soundboard::numPads; ++p)
     {
         const auto info = engine.getSoundboard().getPadInfo (p);
@@ -335,11 +339,27 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters)
         padNames.add (info.name);
         padModes.add (info.mode);
         padProgress.add ((double) engine.getSoundboard().getProgress (p));
+        padDurations.add (Soundboard::effectiveSeconds (info));
+        padColours.add ("#" + juce::String::toHexString ((int) (Soundboard::padAccentArgb (p, info.colour) & 0x00ffffffu)).paddedLeft ('0', 6));
+
+        juce::StringArray tags;
+        if (info.mode > 0 && info.mode < 4)
+            tags.add (sbModeShort[info.mode]);
+        if (std::abs (info.speed - 1.0f) >= 0.01f)
+            tags.add (juce::String (info.speed, 2).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") + "x");
+        if (std::abs (info.pitchSemitones) >= 0.05f)
+            tags.add ((info.pitchSemitones > 0.0f ? "+" : "") + juce::String (info.pitchSemitones, 1) + "st");
+        if (info.reversed)
+            tags.add ("Rev");
+        padTags.add (tags.joinIntoString (juce::String::fromUTF8 (" \xc2\xb7 ")));
     }
     root->setProperty ("soundboardPlaying", pads);
     root->setProperty ("soundboardNames", padNames);
     root->setProperty ("soundboardModes", padModes);
     root->setProperty ("soundboardProgress", padProgress);
+    root->setProperty ("soundboardDurations", padDurations);
+    root->setProperty ("soundboardColours", padColours);
+    root->setProperty ("soundboardTags", padTags);
     root->setProperty ("soundboardVolumeDb", (double) engine.getSoundboard().volumeDb.load());
 
     juce::Array<juce::var> scenes;

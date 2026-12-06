@@ -117,9 +117,12 @@ Feeds are saved with the session and in scenes.
 
 ## Bus menu
 
-The three-dot menu: rename the bus, analyser, loudness normalisation,
-monitor bus (where solo plays) and its monitor controls, true-peak
-limiter, talkback to this bus, remove the bus.
+The three-dot menu is grouped by section headers: rename the bus, colour and
+icon, **Show on this bus**, analyser, loudness normalisation, monitor bus
+(where solo plays) and its monitor controls, true-peak limiter, **Link group**
+(`Bus Group 1–4`, faders and mutes move together and connect to the **Bus
+Groups** view inside **Mixer > Fader groups**), talkback to this bus, collapsible
+sections, and remove the bus.
 
 ## Output and routing best practices
 

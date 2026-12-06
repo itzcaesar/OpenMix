@@ -134,11 +134,22 @@ UpdateReleaseInfo UpdateChecker::parseReleaseAtom (const juce::String& atomText)
     if (auto* updated = entry->getChildByName ("updated"))
         info.publishedAt = updated->getAllSubText().upToFirstOccurrenceOf ("T", false, false);
 
-    // The feed carries the notes as HTML: keep the text, one line per block.
+    // The feed carries the notes as HTML: convert common blocks/inline formatting to Markdown.
     if (auto* content = entry->getChildByName ("content"))
     {
         juce::String html = content->getAllSubText();
-        for (auto* blockEnd : { "</p>", "</li>", "</h2>", "</h3>", "<br>" })
+        html = html.replace ("<h1", "\n# <h1").replace ("<h2", "\n## <h2").replace ("<h3", "\n### <h3")
+                   .replace ("<h4", "\n#### <h4").replace ("<li", "\n- <li")
+                   .replace ("<blockquote>", "\n> ").replace ("</blockquote>", "\n")
+                   .replace ("<pre><code>", "\n```\n").replace ("</code></pre>", "\n```\n")
+                   .replace ("<pre>", "\n```\n").replace ("</pre>", "\n```\n")
+                   .replace ("<code>", "`").replace ("</code>", "`")
+                   .replace ("<strong>", "**").replace ("</strong>", "**")
+                   .replace ("<b>", "**").replace ("</b>", "**")
+                   .replace ("<em>", "*").replace ("</em>", "*")
+                   .replace ("<i>", "*").replace ("</i>", "*")
+                   .replace ("<hr>", "\n---\n").replace ("<hr/>", "\n---\n").replace ("<hr />", "\n---\n");
+        for (auto* blockEnd : { "</p>", "</li>", "</h1>", "</h2>", "</h3>", "</h4>", "<br>", "<br/>", "<br />" })
             html = html.replace (blockEnd, "\n");
         juce::String text;
         bool inTag = false;
@@ -279,6 +290,134 @@ void UpdateInstaller::cancel()
     stopThread (5000);
 }
 
+namespace
+{
+    juce::String psEscape (const juce::String& s)
+    {
+        return s.replace ("'", "''");
+    }
+
+    bool launchDetachedPowerShell (const juce::File& scriptFile, juce::String& error)
+    {
+       #ifdef _WIN32
+        const juce::String cmdLine =
+            "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \""
+            + scriptFile.getFullPathName() + "\"";
+        const wchar_t* wide = cmdLine.toWideCharPointer();
+        std::vector<wchar_t> cmdBuf (wide, wide + std::wcslen (wide) + 1);
+
+        STARTUPINFOW si {};
+        si.cb = sizeof (si);
+        si.dwFlags = STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_HIDE;
+        PROCESS_INFORMATION pi {};
+        if (! CreateProcessW (nullptr, cmdBuf.data(), nullptr, nullptr, FALSE,
+                              DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
+                              nullptr, scriptFile.getParentDirectory().getFullPathName().toWideCharPointer(),
+                              &si, &pi))
+        {
+            error = "Could not launch update helper process (Windows error "
+                  + juce::String ((int) GetLastError()) + ").";
+            return false;
+        }
+        CloseHandle (pi.hThread);
+        CloseHandle (pi.hProcess);
+        return true;
+       #else
+        juce::StringArray cmd {
+            "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
+            "-File", scriptFile.getFullPathName()
+        };
+        juce::ChildProcess helper;
+        if (! helper.start (cmd, 0))
+        {
+            error = "Could not launch update helper process.";
+            return false;
+        }
+        return true;
+       #endif
+    }
+}
+
+juce::String UpdateInstaller::buildInstallerHelperScript (juce::uint32 pid, const juce::File& setupFile,
+                                                           const juce::File& currentExe)
+{
+    // Wait for OpenMix to exit cleanly first, run the Inno Setup installer silently and wait for it
+    // to finish, then relaunch the updated OpenMix.exe (looking up Uninstall InstallLocation first
+    // in case the user customized the folder during install).
+    return
+        "param()\n"
+        "$ErrorActionPreference = 'Continue'\n"
+        "$pidToWait = " + juce::String ((juce::int64) pid) + "\n"
+        "$setup = '" + psEscape (setupFile.getFullPathName()) + "'\n"
+        "$exe = '" + psEscape (currentExe.getFullPathName()) + "'\n"
+        "if ($pidToWait -gt 0) { Wait-Process -Id $pidToWait -Timeout 30 -ErrorAction SilentlyContinue }\n"
+        "Start-Sleep -Milliseconds 350\n"
+        "$exitCode = 1\n"
+        "try {\n"
+        "    $proc = Start-Process -FilePath $setup -ArgumentList '/SP-','/SILENT','/CLOSEAPPLICATIONS','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru -ErrorAction Stop\n"
+        "    if ($null -ne $proc) { $exitCode = $proc.ExitCode }\n"
+        "} catch {\n"
+        "    $exitCode = 1\n"
+        "}\n"
+        "if ($exitCode -eq 0) {\n"
+        "    $launchExe = $exe\n"
+        "    foreach ($regPath in @(\n"
+        "        'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{6B0F4C1E-8C2B-4F5B-9B65-4E0D8E7A51C3}_is1',\n"
+        "        'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{6B0F4C1E-8C2B-4F5B-9B65-4E0D8E7A51C3}_is1',\n"
+        "        'HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{6B0F4C1E-8C2B-4F5B-9B65-4E0D8E7A51C3}_is1'\n"
+        "    )) {\n"
+        "        if (Test-Path $regPath) {\n"
+        "            $loc = (Get-ItemProperty -Path $regPath -Name InstallLocation -ErrorAction SilentlyContinue).InstallLocation\n"
+        "            if ($loc) {\n"
+        "                $cand = Join-Path $loc 'OpenMix.exe'\n"
+        "                if (Test-Path $cand) { $launchExe = $cand; break }\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "    if (Test-Path $launchExe) {\n"
+        "        Start-Sleep -Milliseconds 350\n"
+        "        Start-Process -FilePath $launchExe -WorkingDirectory (Split-Path -Path $launchExe -Parent)\n"
+        "    }\n"
+        "    Remove-Item -Path $setup -Force -ErrorAction SilentlyContinue\n"
+        "}\n"
+        "Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue\n";
+}
+
+juce::String UpdateInstaller::buildPortableHelperScript (juce::uint32 pid, const juce::File& payloadDir,
+                                                          const juce::File& targetDir, const juce::File& currentExe,
+                                                          const juce::File& zipFile, const juce::File& stageDir)
+{
+    return
+        "param()\n"
+        "$ErrorActionPreference = 'Stop'\n"
+        "$pidToWait = " + juce::String ((juce::int64) pid) + "\n"
+        "$src = '" + psEscape (payloadDir.getFullPathName()) + "'\n"
+        "$dst = '" + psEscape (targetDir.getFullPathName()) + "'\n"
+        "$exe = '" + psEscape (currentExe.getFullPathName()) + "'\n"
+        "$zip = '" + psEscape (zipFile.getFullPathName()) + "'\n"
+        "$stage = '" + psEscape (stageDir.getFullPathName()) + "'\n"
+        "if ($pidToWait -gt 0) { Wait-Process -Id $pidToWait -Timeout 30 -ErrorAction SilentlyContinue }\n"
+        "Start-Sleep -Milliseconds 350\n"
+        "$copied = $false\n"
+        "for ($attempt = 0; $attempt -lt 20; $attempt++) {\n"
+        "    try {\n"
+        "        Copy-Item -Path (Join-Path $src '*') -Destination $dst -Recurse -Force -ErrorAction Stop\n"
+        "        $copied = $true\n"
+        "        break\n"
+        "    } catch {\n"
+        "        Start-Sleep -Milliseconds 250\n"
+        "    }\n"
+        "}\n"
+        "if ($copied -and (Test-Path $exe)) {\n"
+        "    Start-Sleep -Milliseconds 250\n"
+        "    Start-Process -FilePath $exe -WorkingDirectory $dst\n"
+        "}\n"
+        "Remove-Item -Path $stage -Recurse -Force -ErrorAction SilentlyContinue\n"
+        "Remove-Item -Path $zip -Force -ErrorAction SilentlyContinue\n"
+        "Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue\n";
+}
+
 bool UpdateInstaller::launchDownloadedUpdate (const juce::File& downloadedFile, bool isInstaller, juce::String& error)
 {
     if (! downloadedFile.existsAsFile())
@@ -287,6 +426,15 @@ bool UpdateInstaller::launchDownloadedUpdate (const juce::File& downloadedFile, 
         return false;
     }
 
+    const auto exeFile = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+    const auto root = UpdateChecker::getStagingRoot();
+    root.createDirectory();
+
+    juce::uint32 pid = 0;
+   #ifdef _WIN32
+    pid = (juce::uint32) GetCurrentProcessId();
+   #endif
+
     if (isInstaller)
     {
         if (! hasMagic (downloadedFile, 'M', 'Z'))
@@ -294,12 +442,16 @@ bool UpdateInstaller::launchDownloadedUpdate (const juce::File& downloadedFile, 
             error = "Downloaded installer file appears invalid.";
             return false;
         }
-        if (! downloadedFile.startAsProcess ("/SP- /SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS"))
+
+        // Launch the installer via a detached helper that waits for OpenMix to quit, runs
+        // setup silently to completion, and then relaunches the updated OpenMix.exe.
+        const auto scriptFile = root.getChildFile ("apply-installer.ps1");
+        if (! scriptFile.replaceWithText (buildInstallerHelperScript (pid, downloadedFile, exeFile)))
         {
-            error = "Could not start the installer.";
+            error = "Could not write installer launcher script.";
             return false;
         }
-        return true;
+        return launchDetachedPowerShell (scriptFile, error);
     }
 
     // Portable zip self-update: verify and extract in C++ first, then spawn a detached PowerShell
@@ -317,7 +469,6 @@ bool UpdateInstaller::launchDownloadedUpdate (const juce::File& downloadedFile, 
         return false;
     }
 
-    const auto root = UpdateChecker::getStagingRoot();
     const auto stageDir = root.getChildFile ("staged");
     stageDir.deleteRecursively();
     stageDir.createDirectory();
@@ -349,50 +500,15 @@ bool UpdateInstaller::launchDownloadedUpdate (const juce::File& downloadedFile, 
         return false;
     }
 
-    const auto exeFile = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
     const auto targetDir = exeFile.getParentDirectory();
     const auto scriptFile = root.getChildFile ("apply-update.ps1");
-
-    auto psEscape = [] (const juce::String& s) { return s.replace ("'", "''"); };
-
-    juce::uint32 pid = 0;
-   #ifdef _WIN32
-    pid = (juce::uint32) GetCurrentProcessId();
-   #endif
-
-    const juce::String script =
-        "param()\n"
-        "$ErrorActionPreference = 'Stop'\n"
-        "$pidToWait = " + juce::String ((juce::int64) pid) + "\n"
-        "$src = '" + psEscape (payloadDir.getFullPathName()) + "'\n"
-        "$dst = '" + psEscape (targetDir.getFullPathName()) + "'\n"
-        "$exe = '" + psEscape (exeFile.getFullPathName()) + "'\n"
-        "$zip = '" + psEscape (downloadedFile.getFullPathName()) + "'\n"
-        "$stage = '" + psEscape (stageDir.getFullPathName()) + "'\n"
-        "if ($pidToWait -gt 0) { Wait-Process -Id $pidToWait -Timeout 30 -ErrorAction SilentlyContinue }\n"
-        "Start-Sleep -Milliseconds 350\n"
-        "Copy-Item -Path (Join-Path $src '*') -Destination $dst -Recurse -Force\n"
-        "Start-Process -FilePath $exe\n"
-        "Remove-Item -Path $stage -Recurse -Force -ErrorAction SilentlyContinue\n"
-        "Remove-Item -Path $zip -Force -ErrorAction SilentlyContinue\n";
-
-    if (! scriptFile.replaceWithText (script))
+    if (! scriptFile.replaceWithText (buildPortableHelperScript (pid, payloadDir, targetDir, exeFile, downloadedFile, stageDir)))
     {
         error = "Could not write update helper script.";
         return false;
     }
 
-    juce::StringArray cmd {
-        "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
-        "-File", scriptFile.getFullPathName()
-    };
-    juce::ChildProcess helper;
-    if (! helper.start (cmd, 0))
-    {
-        error = "Could not launch update helper process.";
-        return false;
-    }
-    return true;
+    return launchDetachedPowerShell (scriptFile, error);
 }
 
 bool UpdateInstaller::saveDownload (juce::InputStream& in, const juce::File& target,

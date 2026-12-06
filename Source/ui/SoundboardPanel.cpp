@@ -2,12 +2,7 @@
 #include "ui/Theme.h"
 #include "ui/OpenMixLookAndFeel.h"
 
-// Pad colours (the bar along the bottom of a loaded pad). A pad without its own colour takes
-// one by position.
-static constexpr juce::uint32 padAccents[] {
-    0xfff0a23b, 0xffe5484d, 0xff3ec46d, 0xff5b9ef0,
-    0xffefb3c6, 0xfff3d36b, 0xffa7d7a0, 0xff8f8f9a
-};
+// Pad colour names (the palette lives in Soundboard::padAccentArgb so desktop & Remote match).
 static const char* const padColourNames[] { "Orange", "Red", "Green", "Blue", "Pink", "Yellow", "Sage", "Grey" };
 static const char* const modeNames[] { "Play once", "Restart", "Loop", "Hold to play" };
 static const char* const modeShort[] { "", "Restart", "Loop", "Hold" };
@@ -35,10 +30,10 @@ public:
     std::function<void()> onSecondary, onRelease;
     int index = 0;
     juce::String name;
-    double seconds = 0.0;
-    int mode = Soundboard::OneShot, colour = -1;
-    float volumeDb = 0.0f, progress = 0.0f;
-    bool playing = false;
+    double seconds = 0.0, rawSeconds = 0.0;
+    int mode = Soundboard::OneShot, colour = -1, regionCount = 0;
+    float volumeDb = 0.0f, pitchSemitones = 0.0f, speed = 1.0f, fadeInMs = 0.0f, fadeOutMs = 0.0f, progress = 0.0f;
+    bool playing = false, trimmed = false, reversed = false, customBuses = false, ducking = false;
 
     void mouseDown (const juce::MouseEvent& e) override
     {
@@ -71,7 +66,7 @@ public:
         auto r = getLocalBounds().toFloat().reduced (0.5f);
         const bool empty = name.isEmpty();
         const int key = (index % Soundboard::padsPerPage + 1) % 10;   // 1-9, then 0
-        const auto padColour = juce::Colour (padAccents[(size_t) (colour >= 0 ? colour % 8 : index % 8)]);
+        const auto padColour = juce::Colour (Soundboard::padAccentArgb (index, colour));
 
         if (empty)
         {
@@ -133,6 +128,12 @@ public:
             juce::String detail = juce::String (seconds, 1) + " s";
             if (mode != Soundboard::OneShot) detail << juce::String::fromUTF8 (" \xc2\xb7 ") << modeShort[mode];
             if (std::abs (volumeDb) >= 0.05f) detail << juce::String::fromUTF8 (" \xc2\xb7 ") << (volumeDb > 0 ? "+" : "") << juce::String (volumeDb, 1) << " dB";
+            if (std::abs (pitchSemitones) >= 0.05f) detail << juce::String::fromUTF8 (" \xc2\xb7 ") << (pitchSemitones > 0 ? "+" : "") << juce::String (pitchSemitones, 1) << " st";
+            if (std::abs (speed - 1.0f) >= 0.01f) detail << juce::String::fromUTF8 (" \xc2\xb7 ") << juce::String (speed, 2) << "x";
+            if (regionCount > 0) detail << juce::String::fromUTF8 (" \xc2\xb7 ") << regionCount << (regionCount == 1 ? " sec" : " secs");
+            if (reversed) detail << juce::String::fromUTF8 (" \xc2\xb7 Rev");
+            if (customBuses) detail << juce::String::fromUTF8 (" \xc2\xb7 Route");
+            if (ducking) detail << juce::String::fromUTF8 (" \xc2\xb7 Duck");
             detail << juce::String::fromUTF8 (" \xc2\xb7 Key ") << key;
             g.setColour (playing ? t.onAccent.withAlpha (0.8f) : t.textFaint);
             g.setFont (Theme::mono (10.0f));
@@ -247,19 +248,70 @@ void SoundboardPanel::refresh()
         auto& pad = *pads[(size_t) slot];
         pad.index = i;
         pad.name = info.name;
-        pad.seconds = info.seconds;
+        pad.rawSeconds = info.seconds;
+        pad.seconds = Soundboard::effectiveSeconds (info);
+        pad.trimmed = Soundboard::isTrimmed (info);
         pad.mode = info.mode;
         pad.colour = info.colour;
         pad.volumeDb = info.volumeDb;
+        pad.pitchSemitones = info.pitchSemitones;
+        pad.speed = info.speed;
+        pad.fadeInMs = info.fadeInMs;
+        pad.fadeOutMs = info.fadeOutMs;
+        pad.reversed = info.reversed;
+        pad.customBuses = info.customBuses;
+        pad.ducking = info.duckTarget != -1;
+        pad.regionCount = (int) info.regions.size();
         pad.playing = board.isPlaying (i);
-        const juce::String key (slot + 1);
+        const juce::String key ((slot + 1) % 10);
         pad.setTitle (info.name.isEmpty() ? "Pad " + juce::String (i + 1) + ", empty. Press Enter to load a sound."
                                           : "Pad " + juce::String (i + 1) + ", " + info.name + ", " + modeNames[info.mode]);
-        pad.setTooltip (info.name.isEmpty()
-            ? juce::String ("Load a sound (WAV, MP3, FLAC, Ogg, up to 60 s), or drop a file here.")
-            : info.mode == Soundboard::Hold ? "Hold the pad or key " + key + " to play. Right-click (or M) for volume, mode, colour and more."
-            : info.mode == Soundboard::Restart ? "Click or press " + key + " to play from the start. Right-click (or M) for volume, mode, colour and more."
-            : "Click or press " + key + " to play, again to stop. Right-click (or M) for volume, mode, colour and more.");
+        if (info.name.isEmpty())
+        {
+            pad.setTooltip ("Load a sound (WAV, MP3, FLAC, Ogg, up to 60 s), or drop a file here.");
+        }
+        else
+        {
+            const juce::String dot = juce::String::fromUTF8 (" \xc2\xb7 ");
+            juce::String tip = info.name + " (" + juce::String (pad.seconds, 1) + " s";
+            if (pad.trimmed)
+                tip << ", trimmed from " << juce::String (info.seconds, 1) << " s";
+            tip << ")" << dot << modeNames[info.mode];
+            if (std::abs (info.volumeDb) >= 0.05f)
+                tip << dot << (info.volumeDb > 0.0f ? "+" : "") << juce::String (info.volumeDb, 1) << " dB";
+            if (std::abs (info.pitchSemitones) >= 0.05f)
+                tip << dot << "Pitch " << (info.pitchSemitones > 0.0f ? "+" : "") << juce::String (info.pitchSemitones, 1) << " st";
+            if (std::abs (info.speed - 1.0f) >= 0.01f)
+                tip << dot << "Speed " << juce::String (info.speed, 2) << "x";
+            if (info.fadeInMs >= 1.0f)
+                tip << dot << "Fade in " << juce::roundToInt (info.fadeInMs) << " ms";
+            if (info.fadeOutMs >= 1.0f)
+                tip << dot << "Fade out " << juce::roundToInt (info.fadeOutMs) << " ms";
+            if (info.reversed)
+                tip << dot << "Reversed";
+            if (info.customBuses)
+            {
+                juce::StringArray busNames;
+                for (int b : engine.getBusDisplayOrder())
+                    if (engine.getBus (b).active.load() && (info.busMask & (1u << b)) != 0)
+                        busNames.add (engine.getBusName (b));
+                tip << dot << "Play on: " << (busNames.isEmpty() ? juce::String ("None") : busNames.joinIntoString (", "));
+            }
+            if (info.duckTarget != -1)
+            {
+                const juce::String tgtName = info.duckTarget == -2 ? juce::String ("All other strips")
+                                                                   : engine.getStripName (info.duckTarget);
+                tip << dot << "Ducks " << tgtName << " (" << juce::String ((int) std::round (info.duckDb)) << " dB)";
+            }
+            if (! info.regions.empty())
+                tip << dot << juce::String ((int) info.regions.size()) << (info.regions.size() == 1 ? " speed/pitch section" : " speed/pitch sections");
+            tip << "\n";
+            tip << (info.mode == Soundboard::Hold ? "Hold the pad or key " + key + " to play."
+                    : info.mode == Soundboard::Restart ? "Click or press " + key + " to play from the start."
+                    : "Click or press " + key + " to play, again to stop.");
+            tip << " Right-click (or M) for sound editor, volume, mode and colour.";
+            pad.setTooltip (tip);
+        }
         pad.repaint();
     }
 
@@ -453,14 +505,16 @@ namespace
     class PadTrimEditor final : public juce::Component, private juce::Timer
     {
     public:
-        PadTrimEditor (Soundboard& sb, int padIdx, std::function<void()> onChangeFn)
-            : board (sb), index (padIdx), onEdit (std::move (onChangeFn))
+        PadTrimEditor (MixerEngine& eng, int padIdx, std::function<void()> onChangeFn)
+            : engine (eng), board (eng.getSoundboard()), index (padIdx), onEdit (std::move (onChangeFn))
         {
             const auto info = board.getPadInfo (index);
             duration = std::max (0.01, info.seconds);
             trimStart = juce::jlimit (0.0, duration * 0.99, info.trimStartSec);
             trimEnd   = (info.trimEndSec <= 0.0 || info.trimEndSec > duration) ? duration
                       : juce::jmax (trimStart + 0.01, info.trimEndSec);
+            regions   = info.regions;
+            selectedRegion = regions.empty() ? -1 : 0;
 
             board.getWaveformPeaks (index, minPeaks, maxPeaks, 260);
 
@@ -468,6 +522,18 @@ namespace
             makeButtonVariant (playBtn, "primary");
             playBtn.onClick = [this] { board.trigger (index); };
             addAndMakeVisible (playBtn);
+
+            normBtn.setButtonText ("Normalize");
+            normBtn.setTooltip ("Set pad volume so the trimmed peak hits -0.5 dBFS.");
+            makeButtonVariant (normBtn, "subtle");
+            normBtn.onClick = [this]
+            {
+                const float db = board.normalizePad (index);
+                volSlider.setValue (db, juce::dontSendNotification);
+                notify();
+                repaint();
+            };
+            addAndMakeVisible (normBtn);
 
             resetBtn.setButtonText ("Reset");
             makeButtonVariant (resetBtn, "subtle");
@@ -478,9 +544,22 @@ namespace
                 board.setPadTrim (index, 0.0, 0.0);
                 board.setPadFades (index, 0.0f, 0.0f);
                 board.setPadPitch (index, 0.0f);
+                board.setPadSpeed (index, 1.0f);
+                board.setPadReversed (index, false);
+                board.setPadVolume (index, 0.0f);
+                board.setPadBuses (index, false, 0u);
+                board.setPadDuck (index, -1, -12.0f);
+                regions.clear();
+                selectedRegion = -1;
+                board.setPadRegions (index, regions);
+                volSlider.setValue (0.0, juce::dontSendNotification);
                 pitchSlider.setValue (0.0, juce::dontSendNotification);
+                speedSlider.setValue (1.0, juce::dontSendNotification);
                 fadeInSlider.setValue (0.0, juce::dontSendNotification);
                 fadeOutSlider.setValue (0.0, juce::dontSendNotification);
+                reverseBtn.setToggleState (false, juce::dontSendNotification);
+                syncRouteAndDuckUi();
+                syncSectionUi();
                 notify();
                 repaint();
             };
@@ -498,15 +577,196 @@ namespace
 
             setupRow (volSlider,     -60.0,   12.0,  0.5, info.volumeDb,       " dB", 0.0);
             setupRow (pitchSlider,   -12.0,   12.0,  0.1, info.pitchSemitones, " st", 0.0);
+            setupRow (speedSlider,     0.25,   2.0, 0.05, info.speed,          " x",  1.0);
             setupRow (fadeInSlider,    0.0, 2000.0,  5.0, info.fadeInMs,       " ms", 0.0);
             setupRow (fadeOutSlider,   0.0, 2000.0,  5.0, info.fadeOutMs,      " ms", 0.0);
 
             volSlider.onValueChange     = [this] { board.setPadVolume (index, (float) volSlider.getValue()); notify(); };
             pitchSlider.onValueChange   = [this] { board.setPadPitch  (index, (float) pitchSlider.getValue()); notify(); repaint(); };
+            speedSlider.onValueChange   = [this] { board.setPadSpeed  (index, (float) speedSlider.getValue()); notify(); repaint(); };
             fadeInSlider.onValueChange  = [this] { board.setPadFades  (index, (float) fadeInSlider.getValue(), (float) fadeOutSlider.getValue()); notify(); repaint(); };
             fadeOutSlider.onValueChange = [this] { board.setPadFades  (index, (float) fadeInSlider.getValue(), (float) fadeOutSlider.getValue()); notify(); repaint(); };
 
-            setSize (510, 326);
+            for (int m = 0; m < Soundboard::numModes; ++m)
+            {
+                auto& b = modeBtns[(size_t) m];
+                b.setButtonText (m == 0 ? "Once" : modeShort[m]);
+                makeLamp (b, "key");
+                b.setToggleState (info.mode == m, juce::dontSendNotification);
+                b.onClick = [this, m]
+                {
+                    board.setPadMode (index, m);
+                    for (int k = 0; k < Soundboard::numModes; ++k)
+                        modeBtns[(size_t) k].setToggleState (k == m, juce::dontSendNotification);
+                    notify();
+                };
+                addAndMakeVisible (b);
+            }
+
+            reverseBtn.setButtonText ("Reverse");
+            reverseBtn.setTooltip ("Play the trimmed region backwards.");
+            makeLamp (reverseBtn, "accent");
+            reverseBtn.setToggleState (info.reversed, juce::dontSendNotification);
+            reverseBtn.onClick = [this]
+            {
+                board.setPadReversed (index, reverseBtn.getToggleState());
+                notify();
+                repaint();
+            };
+            addAndMakeVisible (reverseBtn);
+
+            sectionBox.setTitle ("Speed / pitch sections");
+            sectionBox.setTooltip ("Choose a section to edit its speed, pitch, or drag its edges on the waveform.");
+            sectionBox.onChange = [this]
+            {
+                const int sel = sectionBox.getSelectedId() - 1;
+                selectedRegion = juce::isPositiveAndBelow (sel, (int) regions.size()) ? sel : -1;
+                syncSectionUi();
+                repaint();
+            };
+            addAndMakeVisible (sectionBox);
+
+            addSecBtn.setButtonText ("+ Section");
+            addSecBtn.setTooltip ("Add a new speed/pitch section on the waveform.");
+            makeButtonVariant (addSecBtn, "primary");
+            addSecBtn.onClick = [this]
+            {
+                if ((int) regions.size() >= Soundboard::maxRegions)
+                    return;
+                const double span = std::max (0.05, trimEnd - trimStart);
+                Soundboard::PadInfo::Region reg;
+                if (regions.empty())
+                {
+                    reg.startSec = trimStart + span * 0.20;
+                    reg.endSec   = trimStart + span * 0.50;
+                    reg.speed    = 1.50f;
+                }
+                else
+                {
+                    const auto& last = regions.back();
+                    reg.startSec = juce::jlimit (trimStart, trimEnd - span * 0.15, last.endSec);
+                    reg.endSec   = juce::jlimit (reg.startSec + span * 0.12, trimEnd, reg.startSec + span * 0.30);
+                    reg.speed    = (last.speed >= 1.05f) ? 0.65f : 1.50f;
+                }
+                regions.push_back (reg);
+                selectedRegion = (int) regions.size() - 1;
+                board.setPadRegions (index, regions);
+                syncSectionUi();
+                notify();
+                repaint();
+            };
+            addAndMakeVisible (addSecBtn);
+
+            delSecBtn.setButtonText ("Delete");
+            delSecBtn.setTooltip ("Remove the selected speed/pitch section.");
+            makeButtonVariant (delSecBtn, "subtle");
+            delSecBtn.onClick = [this]
+            {
+                if (! juce::isPositiveAndBelow (selectedRegion, (int) regions.size()))
+                    return;
+                regions.erase (regions.begin() + selectedRegion);
+                selectedRegion = regions.empty() ? -1 : juce::jmin (selectedRegion, (int) regions.size() - 1);
+                board.setPadRegions (index, regions);
+                syncSectionUi();
+                notify();
+                repaint();
+            };
+            addAndMakeVisible (delSecBtn);
+
+            setupRow (secSpeedSlider, 0.25, 2.50, 0.05, 1.0, " x",  1.0);
+            setupRow (secPitchSlider, -12.0, 12.0, 0.1, 0.0, " st", 0.0);
+            secSpeedSlider.onValueChange = [this]
+            {
+                if (! juce::isPositiveAndBelow (selectedRegion, (int) regions.size()))
+                    return;
+                regions[(size_t) selectedRegion].speed = (float) secSpeedSlider.getValue();
+                board.setPadRegions (index, regions);
+                refreshSectionListLabel();
+                notify();
+                repaint();
+            };
+            secPitchSlider.onValueChange = [this]
+            {
+                if (! juce::isPositiveAndBelow (selectedRegion, (int) regions.size()))
+                    return;
+                regions[(size_t) selectedRegion].pitchSemitones = (float) secPitchSlider.getValue();
+                board.setPadRegions (index, regions);
+                refreshSectionListLabel();
+                notify();
+                repaint();
+            };
+
+            // Per-pad bus routing ("Route") & strip ducking ("Duck")
+            routeDefaultBtn.setButtonText ("Default");
+            routeDefaultBtn.setTooltip ("Use the Soundboard's global Play On bus buttons.");
+            makeLamp (routeDefaultBtn, "key");
+            routeDefaultBtn.onClick = [this]
+            {
+                const auto cur = board.getPadInfo (index);
+                board.setPadBuses (index, false, cur.busMask);
+                syncRouteAndDuckUi();
+                notify();
+            };
+            addAndMakeVisible (routeDefaultBtn);
+
+            for (int b : engine.getBusDisplayOrder())
+            {
+                if (! engine.getBus (b).active.load())
+                    continue;
+                activeBusOrder.push_back (b);
+                auto btn = std::make_unique<StripKey> (engine.getBusName (b));
+                makeLamp (*btn, "key");
+                btn->onClick = [this, b]
+                {
+                    const auto cur = board.getPadInfo (index);
+                    uint32_t mask = cur.customBuses ? cur.busMask : 0u;
+                    if (! cur.customBuses)
+                    {
+                        for (int bb = 0; bb < kNumBuses; ++bb)
+                            if (board.busOn[bb].load())
+                                mask |= (1u << bb);
+                    }
+                    mask ^= (1u << b);
+                    board.setPadBuses (index, true, mask);
+                    syncRouteAndDuckUi();
+                    notify();
+                };
+                addAndMakeVisible (*btn);
+                routeBusBtns.push_back (std::move (btn));
+            }
+
+            duckTargetBox.addItem ("Off", 1);
+            duckTargetBox.addItem ("All other strips", 2);
+            for (int s : engine.getStripDisplayOrder())
+                if (engine.getStrip (s).active.load())
+                    duckTargetBox.addItem (engine.getStripName (s), 10 + s);
+            duckTargetBox.onChange = [this]
+            {
+                const int id = duckTargetBox.getSelectedId();
+                const int tgt = (id == 2) ? -2 : (id >= 10 ? id - 10 : -1);
+                const float db = duckDbBox.getSelectedId() > 0 ? -(float) duckDbBox.getSelectedId() : -12.0f;
+                board.setPadDuck (index, tgt, db);
+                duckDbBox.setEnabled (tgt != -1);
+                notify();
+            };
+            addAndMakeVisible (duckTargetBox);
+
+            for (const int db : { 6, 9, 12, 18, 24 })
+                duckDbBox.addItem ("-" + juce::String (db) + " dB", db);
+            duckDbBox.onChange = [this]
+            {
+                const int id = duckTargetBox.getSelectedId();
+                const int tgt = (id == 2) ? -2 : (id >= 10 ? id - 10 : -1);
+                if (tgt == -1)
+                    return;
+                board.setPadDuck (index, tgt, -(float) duckDbBox.getSelectedId());
+                notify();
+            };
+            addAndMakeVisible (duckDbBox);
+
+            syncRouteAndDuckUi();
+            syncSectionUi();
+            setSize (530, 566);
             startTimerHz (30);
         }
 
@@ -536,6 +796,30 @@ namespace
             g.setColour (t.accent.withAlpha (0.09f));
             g.fillRect (juce::Rectangle<float> (x0, wf.getY() + 1.0f, std::max (1.0f, x1 - x0), wf.getHeight() - 2.0f));
 
+            // Per-section speed/pitch bands
+            for (int rIdx = 0; rIdx < (int) regions.size(); ++rIdx)
+            {
+                const auto& reg = regions[(size_t) rIdx];
+                const float rx0 = secToX (reg.startSec);
+                const float rx1 = secToX (reg.endSec);
+                const bool sel = (rIdx == selectedRegion);
+                const juce::Colour bandCol = reg.speed > 1.02f ? juce::Colour (0xfff0a23b)
+                                           : reg.speed < 0.98f ? juce::Colour (0xff4aa8f0)
+                                                               : juce::Colour (0xffa87df4);
+                const juce::Rectangle<float> band (rx0, wf.getY() + 1.0f, std::max (4.0f, rx1 - rx0), wf.getHeight() - 2.0f);
+                g.setColour (bandCol.withAlpha (sel ? 0.24f : 0.13f));
+                g.fillRect (band);
+                g.setColour (bandCol.withAlpha (sel ? 0.95f : 0.45f));
+                g.drawRect (band, sel ? 1.5f : 1.0f);
+
+                juce::String tag = "#" + juce::String (rIdx + 1) + " " + juce::String (reg.speed, 2) + "x";
+                if (std::abs (reg.pitchSemitones) >= 0.05f)
+                    tag << (reg.pitchSemitones > 0.0f ? " +" : " ") << juce::String (reg.pitchSemitones, 1) << "st";
+                g.setFont (Theme::ui (9.5f, true));
+                g.setColour (bandCol.brighter (0.35f));
+                g.drawText (tag, band.reduced (3, 2).withTrimmedTop (14).removeFromTop (14), juce::Justification::centredLeft, true);
+            }
+
             // Min/max waveform columns
             const int n = (int) minPeaks.size();
             for (int i = 0; i < n; ++i)
@@ -548,26 +832,32 @@ namespace
                 g.fillRect (px, std::min (yTop, yBot), 1.3f, std::max (1.5f, std::abs (yBot - yTop)));
             }
 
-            // Fade-in & fade-out envelope lines
-            const float fiSec = (float) fadeInSlider.getValue() * 0.001f;
-            const float foSec = (float) fadeOutSlider.getValue() * 0.001f;
+            // Fade-in & fade-out envelope lines (oriented along playback direction)
+            const float spd = (float) juce::jlimit (0.25, 2.0, speedSlider.getValue());
+            const float fiSec = (float) fadeInSlider.getValue() * 0.001f * spd;
+            const float foSec = (float) fadeOutSlider.getValue() * 0.001f * spd;
+            const bool rev = reverseBtn.getToggleState();
             g.setColour (t.meterLow.withAlpha (0.85f));
             if (fiSec > 0.005f)
             {
-                const float fxEnd = juce::jmin (x1, secToX (trimStart + fiSec));
-                g.drawLine (x0, wf.getBottom() - 2.0f, fxEnd, wf.getY() + 2.0f, 1.6f);
+                if (! rev)
+                    g.drawLine (x0, wf.getBottom() - 2.0f, juce::jmin (x1, secToX (trimStart + fiSec)), wf.getY() + 2.0f, 1.6f);
+                else
+                    g.drawLine (x1, wf.getBottom() - 2.0f, juce::jmax (x0, secToX (trimEnd - fiSec)), wf.getY() + 2.0f, 1.6f);
             }
             if (foSec > 0.005f)
             {
-                const float fxStart = juce::jmax (x0, secToX (trimEnd - foSec));
-                g.drawLine (fxStart, wf.getY() + 2.0f, x1, wf.getBottom() - 2.0f, 1.6f);
+                if (! rev)
+                    g.drawLine (juce::jmax (x0, secToX (trimEnd - foSec)), wf.getY() + 2.0f, x1, wf.getBottom() - 2.0f, 1.6f);
+                else
+                    g.drawLine (juce::jmin (x1, secToX (trimStart + foSec)), wf.getY() + 2.0f, x0, wf.getBottom() - 2.0f, 1.6f);
             }
 
             // Playhead while playing
             if (board.isPlaying (index))
             {
                 const float prog = board.getProgress (index);
-                const float playX = x0 + prog * (x1 - x0);
+                const float playX = rev ? (x1 - prog * (x1 - x0)) : (x0 + prog * (x1 - x0));
                 g.setColour (juce::Colours::white.withAlpha (0.9f));
                 g.fillRect (playX - 0.75f, wf.getY() + 1.0f, 1.5f, wf.getHeight() - 2.0f);
             }
@@ -592,16 +882,22 @@ namespace
             // Time summary below waveform
             g.setFont (Theme::mono (11.0f));
             g.setColour (t.textDim);
-            const double activeLen = std::max (0.0, trimEnd - trimStart) / std::pow (2.0, pitchSlider.getValue() / 12.0);
+            auto curInfo = info;
+            curInfo.trimStartSec = trimStart;
+            curInfo.trimEndSec = trimEnd >= duration - 1.0e-3 ? 0.0 : trimEnd;
+            curInfo.speed = (float) speedSlider.getValue();
+            curInfo.regions = regions;
+            const double activeLen = Soundboard::effectiveSeconds (curInfo);
             g.drawText ("In " + juce::String (trimStart, 2) + "s   Out " + juce::String (trimEnd, 2)
-                        + "s   Length " + juce::String (activeLen, 2) + "s (of " + juce::String (duration, 2) + "s)",
+                        + "s   Length " + juce::String (activeLen, 2) + "s (of " + juce::String (duration, 2) + "s)"
+                        + (rev ? "   [REV]" : ""),
                         timeReadoutArea, juce::Justification::centredLeft);
 
             // Row labels
             g.setFont (Theme::ui (12.0f));
             g.setColour (t.textDim);
-            const char* labels[4] { "Volume", "Pitch / Speed", "Fade In", "Fade Out" };
-            for (int r = 0; r < 4; ++r)
+            const char* labels[11] { "Volume", "Pitch", "Speed", "Fade In", "Fade Out", "Mode", "Sections", "Sec Speed", "Sec Pitch", "Play on", "Duck" };
+            for (int r = 0; r < 11; ++r)
                 g.drawText (labels[r], rowLabelAreas[(size_t) r], juce::Justification::centredLeft);
         }
 
@@ -609,9 +905,11 @@ namespace
         {
             auto r = getLocalBounds().reduced (14);
             auto top = r.removeFromTop (26);
-            resetBtn.setBounds (top.removeFromRight (64));
+            resetBtn.setBounds (top.removeFromRight (60));
             top.removeFromRight (6);
-            playBtn.setBounds (top.removeFromRight (84));
+            normBtn.setBounds (top.removeFromRight (78));
+            top.removeFromRight (6);
+            playBtn.setBounds (top.removeFromRight (80));
             top.removeFromRight (8);
             headerArea = top;
 
@@ -621,14 +919,67 @@ namespace
             timeReadoutArea = r.removeFromTop (18);
             r.removeFromTop (8);
 
-            DbSlider* sliders[4] { &volSlider, &pitchSlider, &fadeInSlider, &fadeOutSlider };
-            for (int i = 0; i < 4; ++i)
+            DbSlider* sliders[5] { &volSlider, &pitchSlider, &speedSlider, &fadeInSlider, &fadeOutSlider };
+            for (int i = 0; i < 5; ++i)
             {
                 auto row = r.removeFromTop (28);
-                rowLabelAreas[(size_t) i] = row.removeFromLeft (96);
+                rowLabelAreas[(size_t) i] = row.removeFromLeft (84);
                 sliders[i]->setBounds (row);
                 r.removeFromTop (4);
             }
+            auto modeRow = r.removeFromTop (28);
+            rowLabelAreas[5] = modeRow.removeFromLeft (84);
+            reverseBtn.setBounds (modeRow.removeFromRight (78));
+            modeRow.removeFromRight (8);
+            const int mw = (modeRow.getWidth() - 12) / Soundboard::numModes;
+            for (int m = 0; m < Soundboard::numModes; ++m)
+            {
+                modeBtns[(size_t) m].setBounds (m == Soundboard::numModes - 1 ? modeRow : modeRow.removeFromLeft (mw));
+                if (m < Soundboard::numModes - 1)
+                    modeRow.removeFromLeft (4);
+            }
+
+            r.removeFromTop (8);
+            auto secRow = r.removeFromTop (28);
+            rowLabelAreas[6] = secRow.removeFromLeft (84);
+            delSecBtn.setBounds (secRow.removeFromRight (64));
+            secRow.removeFromRight (6);
+            addSecBtn.setBounds (secRow.removeFromRight (84));
+            secRow.removeFromRight (6);
+            sectionBox.setBounds (secRow);
+
+            r.removeFromTop (4);
+            auto ssRow = r.removeFromTop (28);
+            rowLabelAreas[7] = ssRow.removeFromLeft (84);
+            secSpeedSlider.setBounds (ssRow);
+
+            r.removeFromTop (4);
+            auto spRow = r.removeFromTop (28);
+            rowLabelAreas[8] = spRow.removeFromLeft (84);
+            secPitchSlider.setBounds (spRow);
+
+            r.removeFromTop (6);
+            auto rtRow = r.removeFromTop (26);
+            rowLabelAreas[9] = rtRow.removeFromLeft (84);
+            routeDefaultBtn.setBounds (rtRow.removeFromLeft (64));
+            if (! routeBusBtns.empty())
+            {
+                rtRow.removeFromLeft (4);
+                const int bw = juce::jmax (36, (rtRow.getWidth() - 4 * ((int) routeBusBtns.size() - 1)) / (int) routeBusBtns.size());
+                for (size_t i = 0; i < routeBusBtns.size(); ++i)
+                {
+                    routeBusBtns[i]->setBounds (i + 1 == routeBusBtns.size() ? rtRow : rtRow.removeFromLeft (bw));
+                    if (i + 1 < routeBusBtns.size())
+                        rtRow.removeFromLeft (4);
+                }
+            }
+
+            r.removeFromTop (4);
+            auto dkRow = r.removeFromTop (26);
+            rowLabelAreas[10] = dkRow.removeFromLeft (84);
+            duckDbBox.setBounds (dkRow.removeFromRight (88));
+            dkRow.removeFromRight (6);
+            duckTargetBox.setBounds (dkRow);
         }
 
         void mouseDown (const juce::MouseEvent& e) override
@@ -676,8 +1027,47 @@ namespace
 
             if (! waveArea.toFloat().expanded (6.0f, 0.0f).contains (e.position))
                 return;
+
+            // Check selected section edges first, then section bodies, then IN/OUT trim handles.
+            if (juce::isPositiveAndBelow (selectedRegion, (int) regions.size()))
+            {
+                const auto& reg = regions[(size_t) selectedRegion];
+                const float rx0 = secToX (reg.startSec);
+                const float rx1 = secToX (reg.endSec);
+                if (std::abs (e.position.x - rx0) <= 6.0f && std::abs (e.position.x - rx0) <= std::abs (e.position.x - secToX (trimStart)))
+                {
+                    dragHandle = 2;
+                    applyWaveDrag (e.position.x);
+                    return;
+                }
+                if (std::abs (e.position.x - rx1) <= 6.0f && std::abs (e.position.x - rx1) <= std::abs (e.position.x - secToX (trimEnd)))
+                {
+                    dragHandle = 3;
+                    applyWaveDrag (e.position.x);
+                    return;
+                }
+            }
+
             const float d0 = std::abs (e.position.x - secToX (trimStart));
             const float d1 = std::abs (e.position.x - secToX (trimEnd));
+            if (d0 > 8.0f && d1 > 8.0f)
+            {
+                const double clickSec = xToSec (e.position.x);
+                for (int rIdx = (int) regions.size() - 1; rIdx >= 0; --rIdx)
+                {
+                    if (clickSec >= regions[(size_t) rIdx].startSec && clickSec <= regions[(size_t) rIdx].endSec)
+                    {
+                        selectedRegion = rIdx;
+                        const float rx0 = secToX (regions[(size_t) rIdx].startSec);
+                        const float rx1 = secToX (regions[(size_t) rIdx].endSec);
+                        dragHandle = (std::abs (e.position.x - rx0) <= 8.0f) ? 2 : (std::abs (e.position.x - rx1) <= 8.0f) ? 3 : -1;
+                        syncSectionUi();
+                        repaint();
+                        return;
+                    }
+                }
+            }
+
             dragHandle = (d0 <= d1) ? 0 : 1;
             applyWaveDrag (e.position.x);
         }
@@ -721,32 +1111,117 @@ namespace
             const double sec = xToSec (x);
             const double minGap = std::min (0.02, duration * 0.02);
             if (dragHandle == 0)
+            {
                 trimStart = juce::jlimit (0.0, trimEnd - minGap, sec);
+                board.setPadTrim (index, trimStart, trimEnd >= duration - 1.0e-3 ? 0.0 : trimEnd);
+            }
             else if (dragHandle == 1)
+            {
                 trimEnd = juce::jlimit (trimStart + minGap, duration, sec);
+                board.setPadTrim (index, trimStart, trimEnd >= duration - 1.0e-3 ? 0.0 : trimEnd);
+            }
+            else if ((dragHandle == 2 || dragHandle == 3) && juce::isPositiveAndBelow (selectedRegion, (int) regions.size()))
+            {
+                auto& reg = regions[(size_t) selectedRegion];
+                if (dragHandle == 2)
+                    reg.startSec = juce::jlimit (0.0, reg.endSec - minGap, sec);
+                else
+                    reg.endSec = juce::jlimit (reg.startSec + minGap, duration, sec);
+                board.setPadRegions (index, regions);
+                refreshSectionListLabel();
+            }
 
-            board.setPadTrim (index, trimStart, trimEnd >= duration - 1.0e-3 ? 0.0 : trimEnd);
             notify();
             repaint();
         }
 
+        void refreshSectionListLabel()
+        {
+            sectionBox.clear (juce::dontSendNotification);
+            if (regions.empty())
+            {
+                sectionBox.addItem ("No sections (click + Section)", 1);
+                sectionBox.setSelectedId (1, juce::dontSendNotification);
+                return;
+            }
+            for (int i = 0; i < (int) regions.size(); ++i)
+            {
+                const auto& r = regions[(size_t) i];
+                juce::String lbl = "#" + juce::String (i + 1) + " (" + juce::String (r.startSec, 1) + "-" + juce::String (r.endSec, 1)
+                                 + "s" + juce::String::fromUTF8 (" \xc2\xb7 ") + juce::String (r.speed, 2) + "x)";
+                sectionBox.addItem (lbl, i + 1);
+            }
+            if (juce::isPositiveAndBelow (selectedRegion, (int) regions.size()))
+                sectionBox.setSelectedId (selectedRegion + 1, juce::dontSendNotification);
+        }
+
+        void syncSectionUi()
+        {
+            refreshSectionListLabel();
+            const bool hasSel = juce::isPositiveAndBelow (selectedRegion, (int) regions.size());
+            sectionBox.setEnabled (! regions.empty());
+            delSecBtn.setEnabled (hasSel);
+            addSecBtn.setEnabled ((int) regions.size() < Soundboard::maxRegions);
+            secSpeedSlider.setEnabled (hasSel);
+            secPitchSlider.setEnabled (hasSel);
+            if (hasSel)
+            {
+                const auto& r = regions[(size_t) selectedRegion];
+                secSpeedSlider.setValue (r.speed, juce::dontSendNotification);
+                secPitchSlider.setValue (r.pitchSemitones, juce::dontSendNotification);
+            }
+            else
+            {
+                secSpeedSlider.setValue (1.0, juce::dontSendNotification);
+                secPitchSlider.setValue (0.0, juce::dontSendNotification);
+            }
+        }
+
+        void syncRouteAndDuckUi()
+        {
+            const auto cur = board.getPadInfo (index);
+            routeDefaultBtn.setToggleState (! cur.customBuses, juce::dontSendNotification);
+            for (size_t i = 0; i < activeBusOrder.size() && i < routeBusBtns.size(); ++i)
+            {
+                const int b = activeBusOrder[i];
+                const bool on = cur.customBuses && ((cur.busMask & (1u << b)) != 0);
+                routeBusBtns[i]->setToggleState (on, juce::dontSendNotification);
+            }
+            const int tgtId = (cur.duckTarget == -2) ? 2 : (cur.duckTarget >= 0 ? 10 + cur.duckTarget : 1);
+            duckTargetBox.setSelectedId (tgtId, juce::dontSendNotification);
+            const int roundedDb = juce::roundToInt (std::abs (cur.duckDb));
+            duckDbBox.setSelectedId (duckDbBox.indexOfItemId (roundedDb) >= 0 ? roundedDb : 12, juce::dontSendNotification);
+            duckDbBox.setEnabled (cur.duckTarget != -1);
+        }
+
         void notify() { if (onEdit) onEdit(); }
 
+        MixerEngine& engine;
         Soundboard& board;
         int index;
         std::function<void()> onEdit;
         double duration = 1.0, trimStart = 0.0, trimEnd = 1.0;
+        std::vector<Soundboard::PadInfo::Region> regions;
+        int selectedRegion = -1;
         int dragHandle = -1;
         bool wasPlaying = false;
         std::vector<float> minPeaks, maxPeaks;
 
-        juce::TextButton playBtn, resetBtn;
-        DbSlider volSlider     { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
-        DbSlider pitchSlider   { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
-        DbSlider fadeInSlider  { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
-        DbSlider fadeOutSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+        juce::TextButton playBtn, normBtn, resetBtn, reverseBtn, addSecBtn, delSecBtn;
+        StripKey routeDefaultBtn { "Default" };
+        std::vector<int> activeBusOrder;
+        std::vector<std::unique_ptr<StripKey>> routeBusBtns;
+        juce::ComboBox sectionBox, duckTargetBox, duckDbBox;
+        std::array<juce::TextButton, Soundboard::numModes> modeBtns;
+        DbSlider volSlider      { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+        DbSlider pitchSlider    { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+        DbSlider speedSlider    { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+        DbSlider fadeInSlider   { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+        DbSlider fadeOutSlider  { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+        DbSlider secSpeedSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+        DbSlider secPitchSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
         juce::Rectangle<int> headerArea, waveArea, timeReadoutArea;
-        std::array<juce::Rectangle<int>, 4> rowLabelAreas;
+        std::array<juce::Rectangle<int>, 11> rowLabelAreas;
     };
 }
 
@@ -756,7 +1231,7 @@ void SoundboardPanel::showPadEditor (int index)
     {
         if (p->index == index)
         {
-            auto editor = std::make_unique<PadTrimEditor> (board, index, [this]
+            auto editor = std::make_unique<PadTrimEditor> (engine, index, [this]
             {
                 refresh();
                 if (onChanged) onChanged();
@@ -780,13 +1255,76 @@ void SoundboardPanel::showPadMenu (int index)
     for (int c = 0; c < 8; ++c)
         colours.addItem (padColourNames[c], true, info.colour == c, [this, index, c, changed] { board.setPadColour (index, c); changed(); });
 
+    menu.addSectionHeader ("Sound");
     menu.addItem (loaded ? "Replace sound..." : "Load sound...", [this, index] { loadPad (index); });
     menu.addItem ("Browse Myinstants...", [this, index] { if (onOpenBrowser) onOpenBrowser (index, page); });
-    menu.addItem ("Edit trim, fade & pitch...", loaded, false, [this, index] { showPadEditor (index); });
+    menu.addItem ("Edit sound (trim, speed, pitch)...", loaded, false, [this, index] { showPadEditor (index); });
     menu.addItem ("Rename...", loaded, false, [this, index] { renamePad (index); });
+    menu.addSeparator();
+    menu.addSectionHeader ("Playback & Look");
     menu.addItem ("Volume...", loaded, false, [this, index] { showPadVolume (index); });
     menu.addSubMenu ("Mode", modes, loaded);
     menu.addSubMenu ("Colour", colours, loaded);
+    {
+        juce::PopupMenu routeMenu;
+        routeMenu.addItem ("Use Soundboard default", true, ! info.customBuses, [this, index, info, changed]
+        {
+            board.setPadBuses (index, false, info.busMask);
+            changed();
+        });
+        routeMenu.addSeparator();
+        for (int b : engine.getBusDisplayOrder())
+        {
+            if (! engine.getBus (b).active.load())
+                continue;
+            const bool on = info.customBuses && ((info.busMask & (1u << b)) != 0);
+            routeMenu.addItem (engine.getBusName (b), true, on, [this, index, b, info, changed]
+            {
+                uint32_t mask = info.customBuses ? info.busMask : 0u;
+                if (! info.customBuses)
+                {
+                    for (int bb = 0; bb < kNumBuses; ++bb)
+                        if (board.busOn[bb].load())
+                            mask |= (1u << bb);
+                }
+                mask ^= (1u << b);
+                board.setPadBuses (index, true, mask);
+                changed();
+            });
+        }
+        menu.addSubMenu ("Play on (override)", routeMenu, loaded);
+    }
+    {
+        juce::PopupMenu duckMenu;
+        duckMenu.addItem ("Off", true, info.duckTarget == -1, [this, index, info, changed]
+        {
+            board.setPadDuck (index, -1, info.duckDb);
+            changed();
+        });
+        duckMenu.addItem ("All other strips", true, info.duckTarget == -2, [this, index, info, changed]
+        {
+            board.setPadDuck (index, -2, info.duckDb);
+            changed();
+        });
+        duckMenu.addSeparator();
+        for (int s : engine.getStripDisplayOrder())
+            if (engine.getStrip (s).active.load())
+                duckMenu.addItem (engine.getStripName (s), true, info.duckTarget == s, [this, index, s, info, changed]
+                {
+                    board.setPadDuck (index, s, info.duckDb);
+                    changed();
+                });
+        duckMenu.addSeparator();
+        duckMenu.addSectionHeader ("Ducking level");
+        for (const int db : { 6, 9, 12, 18, 24 })
+            duckMenu.addItem ("-" + juce::String (db) + " dB", info.duckTarget != -1,
+                              std::abs (info.duckDb + (float) db) < 0.5f, [this, index, db, info, changed]
+            {
+                board.setPadDuck (index, info.duckTarget == -1 ? -2 : info.duckTarget, -(float) db);
+                changed();
+            });
+        menu.addSubMenu ("Duck strips while playing", duckMenu, loaded);
+    }
     menu.addSeparator();
     menu.addItem ("Clear", loaded, false, [this, index, changed] { board.clearPad (index); changed(); });
 

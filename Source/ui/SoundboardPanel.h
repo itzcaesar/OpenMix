@@ -19,6 +19,7 @@ public:
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
     void refresh();
+    int getPage() const noexcept { return page; }
 
     // Keys 1-9 and 0 play the current page's pads (also called by the main window). releaseKeys()
     // ends Hold pads whose key was let go; call it from keyStateChanged.

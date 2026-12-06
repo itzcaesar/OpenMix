@@ -114,9 +114,11 @@ input[type=range]::-moz-range-thumb{width:22px;height:36px;border:1px solid var(
 .pads{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
 @media (min-width:640px){.pads{grid-template-columns:repeat(5,1fr)}}
 .pad{position:relative;min-height:76px;padding:8px 8px 12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;overflow:hidden;word-break:break-word}
-.pad small{font:500 12px var(--mono);color:var(--dim)}
+.pad small{font:500 11px var(--mono);color:var(--dim)}
 .pad.on small{color:var(--onamber)}
 .pad.empty{color:var(--dim);font-weight:500}
+.pad .bar{position:absolute;left:0;right:0;bottom:0;height:4px}
+.pad.on .bar,.pad.empty .bar{display:none}
 .prog{position:absolute;left:0;bottom:0;height:4px;width:0;background:var(--onamber)}
 .scenes{display:grid;gap:8px}
 @media (min-width:520px){.scenes{grid-template-columns:1fr 1fr}}
@@ -513,12 +515,12 @@ function renderSoundboard(){
   const vol=state.soundboardVolumeDb??0;
   setSlider($('sbVol'),'sbVol',vol);
   if(activeDrag!=='sbVol')$('sbVolDb').textContent=fmtDb(vol);
-  const grid=$('pads'),names=state.soundboardNames||[],playing=state.soundboardPlaying||[],modes=state.soundboardModes||[],prog=state.soundboardProgress||[];
+  const grid=$('pads'),names=state.soundboardNames||[],playing=state.soundboardPlaying||[],modes=state.soundboardModes||[],prog=state.soundboardProgress||[],durs=state.soundboardDurations||[],cols=state.soundboardColours||[],tags=state.soundboardTags||[];
   if(grid.children.length!==10){
     grid.innerHTML='';
     for(let i=0;i<10;i++){
       const b=document.createElement('button');b.className='pad';
-      b.innerHTML='<span class="pn"></span><small></small><i class="prog" aria-hidden="true"></i>';
+      b.innerHTML='<span class="pn"></span><small></small><i class="bar" aria-hidden="true"></i><i class="prog" aria-hidden="true"></i>';
       const n=()=>sbPage*10+i+1,play=()=>cmd('/openmix/soundboard/'+n()+'/play',1),rel=()=>cmd('/openmix/soundboard/'+n()+'/release',1);
       b.addEventListener('pointerdown',e=>{b.setPointerCapture(e.pointerId);play();});
       b.addEventListener('pointerup',rel);b.addEventListener('pointercancel',rel);
@@ -531,7 +533,10 @@ function renderSoundboard(){
     const idx=sbPage*10+i,b=grid.children[i],has=!!(names[idx]&&names[idx].length);
     b.classList.toggle('on',!!playing[idx]);b.classList.toggle('empty',!has);
     b.querySelector('.pn').textContent=has?names[idx]:'Pad '+(idx+1);
-    b.querySelector('small').textContent=has?(MODE_NAMES[modes[idx]||0]||'1x'):'Empty';
+    const dur=durs[idx]>0?durs[idx].toFixed(1)+'s':'';
+    const sub=has?[dur,tags[idx]||(MODE_NAMES[modes[idx]||0]||'')].filter(Boolean).join(' \u00b7 '):'Empty';
+    b.querySelector('small').textContent=sub;
+    b.querySelector('.bar').style.background=cols[idx]||'var(--amber)';
     b.querySelector('.prog').style.width=playing[idx]?Math.round((prog[idx]||0)*100)+'%':'0';
     b.setAttribute('aria-label',(has?names[idx]:'Empty pad '+(idx+1))+(playing[idx]?', playing':''));
   }

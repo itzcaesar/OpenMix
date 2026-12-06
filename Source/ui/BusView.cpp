@@ -47,7 +47,12 @@ BusView::BusView (MixerEngine& e, int i)
     muteButton.setClickingTogglesState (true);
     muteButton.setTitle ("Mute bus " + engine.getBusName (i));
     muteButton.setTooltip ("Mute everything going out of " + engine.getBusName (i) + ".");
-    muteButton.onClick = [this] { bus.mute.store (muteButton.getToggleState()); };
+    muteButton.onClick = [this]
+    {
+        const bool muted = muteButton.getToggleState();
+        bus.mute.store (muted);
+        forLinked ([muted] (BusView& o) { o.muteButton.setToggleState (muted, juce::sendNotification); });
+    };
     addAndMakeVisible (muteButton);
 
     makeLamp (monButton, "key");
@@ -66,7 +71,17 @@ BusView::BusView (MixerEngine& e, int i)
     };
     addAndMakeVisible (monButton);
 
-    faderSection.fader.onValueChange = [this] { bus.faderDb.store ((float) faderSection.fader.getValue()); };
+    faderSection.fader.onValueChange = [this]
+    {
+        const float before = bus.faderDb.load();
+        const float next = (float) faderSection.fader.getValue();
+        bus.faderDb.store (next);
+        forLinked ([d = next - before] (BusView& o)
+        {
+            auto& f = o.faderSection.fader;
+            f.setValue (juce::jlimit (f.getMinimum(), f.getMaximum(), f.getValue() + d), juce::sendNotificationSync);
+        });
+    };
     addAndMakeVisible (faderSection);
 
     // Processing keys: click opens the settings, Space switches on/off (same as on a strip).
@@ -157,6 +172,19 @@ BusView::~BusView()
 {
     normCombo.removeMouseListener (this);
     allBuses[(size_t) index] = nullptr;
+}
+
+void BusView::forLinked (const std::function<void (BusView&)>& fn)
+{
+    if (linking)
+        return;
+    const juce::ScopedValueSetter<bool> guard (linking, true);
+    const int group = bus.linkGroup.load();
+    if (group <= 0)
+        return;
+    for (auto* v : allBuses)
+        if (v != nullptr && v != this && v->isVisible() && v->bus.linkGroup.load() == group)
+            fn (*v);
 }
 
 int BusView::sectionAt (juce::Point<int> p) const
@@ -696,6 +724,7 @@ void BusView::refreshNormGainLabel()
 void BusView::showBusMenu()
 {
     juce::PopupMenu menu;
+    menu.addSectionHeader ("Identity");
     menu.addItem ("Rename bus...", [this] { renameBus(); });
 
     {
@@ -796,6 +825,7 @@ void BusView::showBusMenu()
     menu.addItem (bus.note.isEmpty() ? "Add a note..." : "Edit note...", [this] { editNote(); });
 
     menu.addSeparator();
+    menu.addSectionHeader ("Audio & Loudness");
     menu.addItem ("Analyser and loudness...", [this] { openAnalyser(); });
 
     // Loudness normalisation: a slow gain that pulls this bus towards the target,
@@ -830,6 +860,7 @@ void BusView::showBusMenu()
                       true, customNorm, [this] { showCustomNormTargetPopup(); });
     menu.addSubMenu ("Loudness normalisation", normMenu);
     menu.addSeparator();
+    menu.addSectionHeader ("Monitor & Talkback");
     // The monitor bus is shown on the strip only by its accent outline and lit name
     // bar -- there is no "monitor" text on the strip itself.
     menu.addItem ("Monitor bus", true, bus.monitor.load(), [this]
@@ -858,6 +889,18 @@ void BusView::showBusMenu()
         engine.talkbackBus[(size_t) index].store (! engine.talkbackBus[(size_t) index].load());
         Session::save (engine);
     });
+    {
+        juce::PopupMenu groups;
+        for (int g = 0; g <= ChannelStrip::numLinkGroups; ++g)
+            groups.addItem (g == 0 ? juce::String ("None") : "Bus Group " + juce::String (g), true, bus.linkGroup.load() == g, [this, g]
+            {
+                bus.linkGroup.store (g);
+                Session::save (engine);
+            });
+        menu.addSubMenu ("Link group (fader and mute move together)", groups);
+    }
+    menu.addSeparator();
+    menu.addSectionHeader ("Appearance & Desk");
     {
         juce::PopupMenu secs;
         secs.addItem ("Processing", true, ! isSectionCollapsed (SecProcessing), [this] { toggleSection (SecProcessing); });

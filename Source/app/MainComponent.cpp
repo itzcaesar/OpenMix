@@ -1160,6 +1160,8 @@ MainComponent::MainComponent()
     sidebarHooks.toggleRecording = [this] { toggleRecording(); };
     sidebarHooks.showRecordMenu  = [this] { showRecordMenu(); };
     sidebarHooks.saveReplay  = [this] { saveReplay(); };
+    sidebarHooks.openSoundboardBrowser = [this] { showSoundboardBrowser (-1, console->soundboard.getPage()); };
+    sidebarHooks.onSoundboardChanged   = [this] { console->soundboard.refresh(); Session::save (engine); };
     sidebarHooks.analysisFor = [this] (int b) -> std::shared_ptr<BusAnalysis>
     {
         return juce::isPositiveAndBelow (b, kNumBuses) ? console->buses[(size_t) b]->getAnalysis() : nullptr;
@@ -1168,6 +1170,15 @@ MainComponent::MainComponent()
     sidebarHooks.editHotkeys = [this] { showHotkeys(); };
     sidebarHooks.stripNames  = [this] { return stripNames(); };
     sidebarHooks.sceneNames  = [this] { return sceneNames(); };
+
+    // Migrate default sidebar from Scenes to Soundboard Browser once for existing users.
+    if (AppSettings::get().floatingValue ("sidebar_v2_browser").isEmpty())
+    {
+        AppSettings::get().setFloatingValue ("sidebar_v2_browser", "1");
+        const auto prevShown = AppSettings::get().floatingValue ("sidebar_shown");
+        if (prevShown == "soundboard,scenes" || prevShown == "scenes")
+            AppSettings::get().setFloatingValue ("sidebar_shown", prevShown == "scenes" ? "browser" : "soundboard,browser");
+    }
 
     sidebar.onLayoutChanged = [this] { resized(); };
     sidebar.addSection ("soundboard", "Soundboard", console->soundboard,
@@ -1179,7 +1190,8 @@ MainComponent::MainComponent()
         sidebar.addSection (id, title, *raw, [raw] (int w) { return raw->preferredHeight (w); }, shown);
         sidebarPanels.push_back (std::move (p));
     };
-    addPanel ("scenes",   "Scenes",         std::make_unique<ScenesPanel>      (engine, sidebarHooks), true);
+    addPanel ("browser",  "Soundboard browser", std::make_unique<SoundboardBrowserPanel> (engine, sidebarHooks), true);
+    addPanel ("scenes",   "Scenes",             std::make_unique<ScenesPanel>            (engine, sidebarHooks), false);
     addPanel ("recorder", "Recorder",       std::make_unique<RecorderPanel>    (engine, sidebarHooks), false);
     addPanel ("routing",  "Routing",        std::make_unique<RoutingGrid>      (engine, sidebarHooks), false);
     addPanel ("loudness", "Loudness",       std::make_unique<LoudnessPanel>    (engine, sidebarHooks), false);
@@ -1991,9 +2003,11 @@ void MainComponent::showUpdateDialog()
     o.dialogBackgroundColour = Theme::p().window;
     o.escapeKeyTriggersCloseButton = true;
     o.useNativeTitleBar = false;
-    o.resizable = false;
+    o.resizable = true;
     o.componentToCentreAround = this;
     updateWindow = o.launchAsync();
+    if (updateWindow != nullptr)
+        updateWindow->setResizeLimits (460, 360, 1100, 860);
 }
 
 void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
@@ -2174,6 +2188,8 @@ uint64_t fastMixHash (const MixerEngine& engine) noexcept
     {
         hashFloat (h, engine.groupFaderDb[(size_t) g].load());
         hashCombine (h, (uint64_t) engine.groupMute[(size_t) g].load());
+        hashFloat (h, engine.busGroupFaderDb[(size_t) g].load());
+        hashCombine (h, (uint64_t) engine.busGroupMute[(size_t) g].load());
     }
     hashCombine (h, (uint64_t) engine.monitorDim.load());
     hashCombine (h, (uint64_t) engine.monitorMono.load());
@@ -3503,70 +3519,87 @@ void MainComponent::showSceneMenu()
 void MainComponent::handleHotkey (const GlobalHotkeys::Binding& b, bool down)
 {
     using A = GlobalHotkeys::Action;
-    auto strip = [&]() -> ChannelStrip* { return juce::isPositiveAndBelow (b.index, kNumStrips) ? &engine.getStrip (b.index) : nullptr; };
-
-    switch (b.action)
+    auto runSingle = [&] (A action, int idx)
     {
-        case A::ToggleMute:
-            if (! down) return;
-            if (auto* s = strip()) s->mute.store (! s->mute.load());
-            break;
+        auto strip = [&]() -> ChannelStrip* { return juce::isPositiveAndBelow (idx, kNumStrips) ? &engine.getStrip (idx) : nullptr; };
 
-        case A::PushToTalk:
-            // Open while the key is held, muted again when it's released.
-            if (auto* s = strip()) s->mute.store (! down);
-            break;
-
-        case A::PlayPad:
-            if (down) engine.getSoundboard().trigger (b.index);
-            else      engine.getSoundboard().release (b.index);   // ends a Hold pad
-            return;
-
-        case A::StopSounds:
-            if (down) engine.getSoundboard().stopAll();
-            return;
-
-        case A::ToggleRecord:
-            if (down) toggleRecording();
-            return;
-
-        case A::SaveReplay:
-            if (down) saveReplay();
-            return;
-
-        case A::RecallScene:
-            if (down) recallScene (b.index);
-            return;
-
-        case A::Talkback:
-            engine.talkbackOn.store (down);
-            break;
-
-        case A::ToggleDim:
-            if (! down) return;
-            engine.monitorDim.store (! engine.monitorDim.load());
-            break;
-
-        case A::RecallPadSnapshot:
+        switch (action)
         {
-            if (! down) return;
-            bool isBus = false;
-            int idx = 0, snap = 0;
-            GlobalHotkeys::decodePadSnapshot (b.index, isBus, idx, snap);
-            if (! juce::isPositiveAndBelow (snap, VoicePadParams::numSnapshots))
-                return;
-            if (isBus)
+            case A::ToggleMute:
+                if (! down) return;
+                if (auto* s = strip()) s->mute.store (! s->mute.load());
+                break;
+
+            case A::PushToTalk:
+                // Open while the key is held, muted again when it's released.
+                if (auto* s = strip()) s->mute.store (! down);
+                break;
+
+            case A::PlayPad:
+                if (down) engine.getSoundboard().trigger (idx);
+                else      engine.getSoundboard().release (idx);   // ends a Hold pad
+                break;
+
+            case A::StopSounds:
+                if (down) engine.getSoundboard().stopAll();
+                break;
+
+            case A::ToggleRecord:
+                if (down) toggleRecording();
+                break;
+
+            case A::SaveReplay:
+                if (down) saveReplay();
+                break;
+
+            case A::RecallScene:
+                if (down) recallScene (idx);
+                break;
+
+            case A::Talkback:
+                engine.talkbackOn.store (down);
+                break;
+
+            case A::ToggleDim:
+                if (! down) return;
+                engine.monitorDim.store (! engine.monitorDim.load());
+                break;
+
+            case A::RecallPadSnapshot:
             {
-                if (juce::isPositiveAndBelow (idx, kNumBuses) && engine.getBus (idx).active.load())
-                    engine.getBus (idx).pad.triggerSnapshot (snap);
+                if (! down) return;
+                bool isBus = false;
+                int target = 0, snap = 0;
+                GlobalHotkeys::decodePadSnapshot (idx, isBus, target, snap);
+                if (! juce::isPositiveAndBelow (snap, VoicePadParams::numSnapshots))
+                    return;
+                if (isBus)
+                {
+                    if (juce::isPositiveAndBelow (target, kNumBuses) && engine.getBus (target).active.load())
+                        engine.getBus (target).pad.triggerSnapshot (snap);
+                }
+                else
+                {
+                    if (juce::isPositiveAndBelow (target, kNumStrips) && engine.getStrip (target).active.load())
+                        engine.getStrip (target).pad.triggerSnapshot (snap);
+                }
+                break;
             }
-            else
-            {
-                if (juce::isPositiveAndBelow (idx, kNumStrips) && engine.getStrip (idx).active.load())
-                    engine.getStrip (idx).pad.triggerSnapshot (snap);
-            }
-            break;
+
+            case A::Macro:
+                break;
         }
+    };
+
+    if (b.action == A::Macro)
+    {
+        for (const auto& step : b.macroSteps)
+            if (step.action != A::Macro)
+                runSingle (step.action, step.index);
+    }
+    else
+    {
+        runSingle (b.action, b.index);
     }
 
     engine.externalChanges.fetch_add (1);   // mute changes show on the strip
@@ -3755,6 +3788,15 @@ namespace
 
         explicit FaderGroupsPanel (MixerEngine& e) : engine (e)
         {
+            makeLamp (stripModeBtn, "key");
+            makeLamp (busModeBtn,   "key");
+            stripModeBtn.setButtonText ("Strip Groups");
+            busModeBtn.setButtonText   ("Bus Groups");
+            stripModeBtn.onClick = [this] { busMode = false; timerCallback(); resized(); repaint(); };
+            busModeBtn.onClick   = [this] { busMode = true;  timerCallback(); resized(); repaint(); };
+            addAndMakeVisible (stripModeBtn);
+            addAndMakeVisible (busModeBtn);
+
             for (int g = 1; g <= ChannelStrip::numLinkGroups; ++g)
             {
                 auto& c = cols[(size_t) g - 1];
@@ -3765,14 +3807,22 @@ namespace
                 c.fader.setTextValueSuffix (" dB");
                 c.fader.setTitle ("Group " + juce::String (g) + " fader");
                 c.fader.setValue (engine.groupFaderDb[(size_t) g].load(), juce::dontSendNotification);
-                c.fader.onValueChange = [this, g, &c] { engine.groupFaderDb[(size_t) g].store ((float) c.fader.getValue()); };
+                c.fader.onValueChange = [this, g, &c]
+                {
+                    (busMode ? engine.busGroupFaderDb[(size_t) g] : engine.groupFaderDb[(size_t) g])
+                        .store ((float) c.fader.getValue());
+                };
                 addAndMakeVisible (c.fader);
 
                 makeLamp (c.mute, "mutekey");
                 c.mute.setClickingTogglesState (true);
                 c.mute.setTitle ("Mute group " + juce::String (g));
                 c.mute.setToggleState (engine.groupMute[(size_t) g].load(), juce::dontSendNotification);
-                c.mute.onClick = [this, g, &c] { engine.groupMute[(size_t) g].store (c.mute.getToggleState()); };
+                c.mute.onClick = [this, g, &c]
+                {
+                    (busMode ? engine.busGroupMute[(size_t) g] : engine.groupMute[(size_t) g])
+                        .store (c.mute.getToggleState());
+                };
                 addAndMakeVisible (c.mute);
 
                 makeLamp (c.spill, "key");
@@ -3781,7 +3831,7 @@ namespace
                 c.spill.setTooltip ("Show only this group's strips on the desk. Click again to show every strip.");
                 c.spill.onClick = [this, g]
                 {
-                    if (getSpill && setSpill)
+                    if (! busMode && getSpill && setSpill)
                         setSpill (getSpill() == g ? 0 : g);
                     timerCallback();
                 };
@@ -3792,7 +3842,7 @@ namespace
         }
 
         static int preferredWidth()  { return ChannelStrip::numLinkGroups * 96 + 24; }
-        static int preferredHeight() { return 410; }
+        static int preferredHeight() { return 440; }
 
         void paint (juce::Graphics& g) override
         {
@@ -3800,22 +3850,30 @@ namespace
             g.fillAll (t.window);
             g.setFont (Theme::ui (10.0f));
             g.setColour (t.textDim);
-            g.drawFittedText ("Put strips in a group from their menu (Link group). A group fader moves all its "
-                              "strips together, on top of their own faders.", hint, juce::Justification::centredLeft, 2);
+            g.drawFittedText (busMode
+                                  ? "Put buses in a group from their menu (Link group). A bus group fader moves all its "
+                                    "buses together, on top of their own faders."
+                                  : "Put strips in a group from their menu (Link group). A group fader moves all its "
+                                    "strips together, on top of their own faders.",
+                              hint, juce::Justification::centredLeft, 2);
             for (int i = 0; i < ChannelStrip::numLinkGroups; ++i)
             {
                 const auto& c = cols[(size_t) i];
-                Theme::drawLegend (g, "Group " + juce::String (i + 1), c.legend);
+                Theme::drawLegend (g, (busMode ? "Bus Group " : "Group ") + juce::String (i + 1), c.legend);
                 g.setFont (Theme::ui (10.0f));
                 g.setColour (c.members.isEmpty() ? t.textFaint : t.textDim);
-                g.drawFittedText (c.members.isEmpty() ? juce::String ("No strips") : c.members, c.namesArea,
-                                  juce::Justification::centredTop, 3);
+                g.drawFittedText (c.members.isEmpty() ? juce::String (busMode ? "No buses" : "No strips") : c.members,
+                                  c.namesArea, juce::Justification::centredTop, 3);
             }
         }
 
         void resized() override
         {
             auto r = getLocalBounds().reduced (12);
+            auto tabs = r.removeFromTop (24);
+            stripModeBtn.setBounds (tabs.removeFromLeft (tabs.getWidth() / 2).reduced (0, 0));
+            busModeBtn.setBounds   (tabs.withTrimmedLeft (4));
+            r.removeFromTop (6);
             hint = r.removeFromTop (30);
             r.removeFromTop (6);
             const int w = r.getWidth() / ChannelStrip::numLinkGroups;
@@ -3825,8 +3883,16 @@ namespace
                 c.legend = col.removeFromTop (22);
                 c.namesArea = col.removeFromTop (40);
                 c.mute.setBounds (col.removeFromBottom (24));
-                col.removeFromBottom (4);
-                c.spill.setBounds (col.removeFromBottom (24));
+                if (! busMode)
+                {
+                    col.removeFromBottom (4);
+                    c.spill.setVisible (true);
+                    c.spill.setBounds (col.removeFromBottom (24));
+                }
+                else
+                {
+                    c.spill.setVisible (false);
+                }
                 col.removeFromBottom (6);
                 c.fader.setBounds (col);
             }
@@ -3835,21 +3901,34 @@ namespace
     private:
         void timerCallback() override
         {
+            stripModeBtn.setToggleState (! busMode, juce::dontSendNotification);
+            busModeBtn.setToggleState   (busMode,   juce::dontSendNotification);
             bool changed = false;
             for (int g = 1; g <= ChannelStrip::numLinkGroups; ++g)
             {
                 auto& c = cols[(size_t) g - 1];
                 juce::StringArray names;
-                for (int s : engine.getStripDisplayOrder())
-                    if (engine.getStrip (s).active.load() && engine.getStrip (s).linkGroup.load() == g)
-                        names.add (engine.getStripName (s));
+                if (busMode)
+                {
+                    for (int b : engine.getBusDisplayOrder())
+                        if (engine.getBus (b).active.load() && engine.getBus (b).linkGroup.load() == g)
+                            names.add (engine.getBusName (b));
+                }
+                else
+                {
+                    for (int s : engine.getStripDisplayOrder())
+                        if (engine.getStrip (s).active.load() && engine.getStrip (s).linkGroup.load() == g)
+                            names.add (engine.getStripName (s));
+                }
                 const auto text = names.joinIntoString (", ");
                 changed |= text != c.members;
                 c.members = text;
+                const float faderVal = (busMode ? engine.busGroupFaderDb[(size_t) g] : engine.groupFaderDb[(size_t) g]).load();
+                const bool muteVal   = (busMode ? engine.busGroupMute[(size_t) g]    : engine.groupMute[(size_t) g]).load();
                 if (! c.fader.isMouseButtonDown())
-                    c.fader.setValue (engine.groupFaderDb[(size_t) g].load(), juce::dontSendNotification);
-                c.mute.setToggleState (engine.groupMute[(size_t) g].load(), juce::dontSendNotification);
-                c.spill.setToggleState (getSpill && getSpill() == g, juce::dontSendNotification);
+                    c.fader.setValue (faderVal, juce::dontSendNotification);
+                c.mute.setToggleState (muteVal, juce::dontSendNotification);
+                c.spill.setToggleState (! busMode && getSpill && getSpill() == g, juce::dontSendNotification);
             }
             if (changed)
                 repaint();
@@ -3863,6 +3942,8 @@ namespace
             juce::String members;
         };
         MixerEngine& engine;
+        StripKey stripModeBtn, busModeBtn;
+        bool busMode = false;
         std::array<Column, ChannelStrip::numLinkGroups> cols;
         juce::Rectangle<int> hint;
     };
