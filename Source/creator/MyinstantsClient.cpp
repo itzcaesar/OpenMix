@@ -11,8 +11,29 @@ namespace
         "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
         "(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36\r\n"
         "Accept-Language: en-US,en;q=0.9";
+    // Wikimedia and Openverse require a descriptive application User-Agent (generic desktop
+    // Chrome UAs are throttled with HTTP 429 by Wikimedia APIs).
+    constexpr const char* kApiUserAgentHeaders =
+        "User-Agent: OpenMix/0.2.34 (https://github.com/itzcaesar/OpenMix)\r\n"
+        "Accept: application/json,*/*";
     constexpr juce::int64 kMaxHtmlBytes = 4 * 1024 * 1024;
     constexpr juce::int64 kMaxAudioBytes = 20 * 1024 * 1024;
+
+    bool isApiUserAgentHost (const juce::String& url)
+    {
+        const auto low = url.toLowerCase();
+        return low.contains ("wikimedia.org") || low.contains ("wikipedia.org") || low.contains ("openverse.org");
+    }
+
+    juce::String sourceLabelForUrl (const juce::String& url)
+    {
+        const auto low = url.toLowerCase();
+        if (low.contains ("wikimedia.org")) return "Wikimedia Commons";
+        if (low.contains ("openverse.org")) return "Openverse";
+        if (low.contains ("myinstants.com")) return "Myinstants";
+        const auto domain = juce::URL (url).getDomain();
+        return domain.isNotEmpty() ? domain : juce::String ("Sound source");
+    }
 
     juce::String appendPageParam (const juce::String& url, int page)
     {
@@ -52,7 +73,7 @@ namespace
             juce::StringPairArray responseHeaders;
             const auto opts = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
                                   .withConnectionTimeoutMs (timeoutMs)
-                                  .withExtraHeaders (kUserAgentHeaders)
+                                  .withExtraHeaders (isApiUserAgentHost (currentUrl) ? kApiUserAgentHeaders : kUserAgentHeaders)
                                   .withStatusCode (&statusCode)
                                   .withResponseHeaders (&responseHeaders)
                                   .withNumRedirectsToFollow (0);
@@ -433,16 +454,17 @@ juce::String MyinstantsClient::buildSearchUrl (Source source, const juce::String
     if (source == Source::Wikimedia)
     {
         const auto escaped = juce::URL::addEscapeChars ("filetype:audio " + q, true);
-        const int offset = (p - 1) * 25;
+        const int offset = (p - 1) * 20;
         return "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6"
-               "&gsrsearch=" + escaped + "&gsrlimit=25&gsroffset=" + juce::String (offset)
+               "&gsrsearch=" + escaped + "&gsrlimit=20&gsroffset=" + juce::String (offset)
              + "&prop=imageinfo&iiprop=url|mime&format=json";
     }
     if (source == Source::Openverse)
     {
         const auto escaped = juce::URL::addEscapeChars (q, true);
+        // Openverse anonymous API limits page_size to <= 20 (higher values return HTTP 401).
         return "https://api.openverse.org/v1/audio/?q=" + escaped
-             + "&page=" + juce::String (p) + "&page_size=25&format=json";
+             + "&page=" + juce::String (p) + "&page_size=20&format=json";
     }
     const auto escaped = juce::URL::addEscapeChars (q, true);
     return appendPageParam (juce::String (kBaseUrl) + "/en/search/?name=" + escaped, p);
@@ -964,18 +986,19 @@ bool MyinstantsClient::fetchSoundsFromUrl (const juce::String& url,
         outError = "Cancelled.";
         return false;
     }
+    const auto srcName = sourceLabelForUrl (finalUrl.isNotEmpty() ? finalUrl : url);
     if (stream == nullptr)
     {
         outError = statusCode == 403 || statusCode == 429
-                 ? "Myinstants temporarily blocked the request (HTTP " + juce::String (statusCode) + ")."
+                 ? srcName + " temporarily limited the request (HTTP " + juce::String (statusCode) + ")."
                  : (statusCode != 0
-                    ? "Myinstants returned HTTP " + juce::String (statusCode) + "."
-                    : "Couldn't connect to Myinstants (check your internet connection).");
+                    ? srcName + " returned HTTP " + juce::String (statusCode) + "."
+                    : "Couldn't connect to " + srcName + " (check your internet connection).");
         return false;
     }
     if (statusCode != 0 && statusCode != 200)
     {
-        outError = "Myinstants returned HTTP " + juce::String (statusCode) + ".";
+        outError = srcName + " returned HTTP " + juce::String (statusCode) + ".";
         return false;
     }
 

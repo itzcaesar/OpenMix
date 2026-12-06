@@ -111,7 +111,8 @@ shows or hides it).
   speed, pitch)...** (interactive waveform view with draggable `IN`/`OUT` trim
   handles, `0–2000 ms` fade-in/out ramps, **Normalize** (`-0.5 dBFS`), independent
   **Pitch** (`-12..+12 st`) and **Speed** (`0.25–2.0x`), **Reverse**, up to 16
-  per-waveform **Sections** with custom speed/pitch curves, mode selector,
+  draggable per-waveform **Sections** (drag edges to resize or drag body to move)
+  with custom speed/pitch curves, mode selector,
   per-pad **Play on** bus override, and per-pad **Duck strips** target/depth),
   or set its:
     - **Volume** (before the soundboard volume);

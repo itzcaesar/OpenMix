@@ -1435,10 +1435,12 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
         dg.reset (sr, 0.03);
         dg.setCurrentAndTargetValue (1.0f);
     }
-    for (auto& g : soundSend)
+    for (int b = 0; b < kNumBuses; ++b)
     {
+        auto& g = soundSend[(size_t) b];
         g.reset (sr, 0.02);
-        g.setCurrentAndTargetValue (0.0f);
+        const bool on = buses[(size_t) b].active.load (std::memory_order_relaxed) && soundboard.busOn[b].load (std::memory_order_relaxed);
+        g.setCurrentAndTargetValue (on ? 1.0f : 0.0f);
     }
     talkBuffer.setSize (2, maxBlock);
     automixer.reset();
@@ -2101,6 +2103,8 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
     }
 
     // Soundboard: mixed into active buses (default global sends, or per-pad custom bus routing).
+    // Keep soundSend active at 1.0f whenever a bus is routed so sample 0 of every trigger plays
+    // immediately without a 20 ms fade-in attack ramp.
     std::array<float*, kNumBuses> sbBusL {}, sbBusR {};
     std::array<float, kNumBuses> defaultStartGain {}, defaultEndGain {};
     const bool sbHasPads = soundboard.hasActivePads();
@@ -2108,7 +2112,7 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
     {
         auto& g = soundSend[(size_t) b];
         const bool busActive = buses[(size_t) b].active.load (std::memory_order_relaxed);
-        g.setTargetValue (sbHasPads && busActive && soundboard.busOn[b].load (std::memory_order_relaxed) ? 1.0f : 0.0f);
+        g.setTargetValue (busActive && soundboard.busOn[b].load (std::memory_order_relaxed) ? 1.0f : 0.0f);
         defaultStartGain[(size_t) b] = g.getCurrentValue();
         g.skip (n);
         defaultEndGain[(size_t) b] = g.getCurrentValue();

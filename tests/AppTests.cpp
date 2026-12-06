@@ -1459,6 +1459,11 @@ int main (int argc, char** argv)
         const auto gen = MyinstantsClient::parsePageHtml (genHtml, "https://sfx.example.org", "https://sfx.example.org/pack");
         CHECK (gen.size() == 2 && gen[0].title == "Desk Ding" && gen[0].audioUrl == "https://sfx.example.org/sfx/ding.wav",
                "generic HTML audio parsing failed");
+
+        const auto ovSearch = MyinstantsClient::buildSearchUrl (MyinstantsClient::Source::Openverse, "bell", 1);
+        const auto wmSearch = MyinstantsClient::buildSearchUrl (MyinstantsClient::Source::Wikimedia, "bell", 1);
+        CHECK (ovSearch.contains ("page_size=20") && wmSearch.contains ("gsrlimit=20"),
+               "Openverse page_size must be <= 20 for anonymous API and Wikimedia limit 20");
     });
 
     run ("Bus VoicePad: persists through scenes/sessions and responds to RemoteCommands", []
@@ -3710,6 +3715,17 @@ int main (int argc, char** argv)
                && json["soundboardTags"][2].toString().contains ("+3.0st")
                && json["soundboardTags"][2].toString().contains ("Rev"),
                "Remote state JSON missing soundboard durations/colours/tags: %s", json["soundboardTags"][2].toString().toRawUTF8());
+
+        // Instant block-0 attack test on default bus routing: after idle blocks, triggering pad 3 must emit sample 0 without a 20 ms ramp-in.
+        sb.stopAll();
+        for (int b = 0; b < 6; ++b)
+            eng->processOfflineBlock (inPtrs, 2, outPtrs, 4, 256);
+        CHECK (sb.loadPad (3, wavFile, err), "loadPad 3 failed");
+        sb.busOn[0].store (true);
+        eng->getStrip (0).busOn[0].store (false);
+        sb.trigger (3);
+        eng->processOfflineBlock (inPtrs, 2, outPtrs, 4, 256);
+        CHECK (o0L[0] > 0.4f, "Soundboard sample 0 should play instantaneously without fade-in ramp (got %.4f)", o0L[0]);
 
         // Session persistence of per-pad custom routing & ducking
         const auto xml = Session::createSessionXml (*eng);

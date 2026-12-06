@@ -1077,8 +1077,8 @@ MainComponent::MainComponent()
             if (safe != nullptr)
                 safe->showFirstRunHints();
         });
-    consoleView.setScrollBarsShown (true, true);
-    consoleView.setScrollBarThickness (8);
+    consoleView.setScrollBarsShown (false, false, true, true);
+    consoleView.setScrollBarThickness (0);
     addAndMakeVisible (consoleView);
 
     engine.getDeviceManager().addChangeListener (this);
@@ -1147,8 +1147,8 @@ MainComponent::MainComponent()
     console->soundboard.onChanged = [this] { Session::save (engine); };
     console->soundboard.onOpenBrowser = [this] (int pad, int page) { showSoundboardBrowser (pad, page); };
     sidebarView.setViewedComponent (&sidebar, false);
-    sidebarView.setScrollBarsShown (true, false);
-    sidebarView.setScrollBarThickness (8);
+    sidebarView.setScrollBarsShown (false, false, true, false);
+    sidebarView.setScrollBarThickness (0);
     addChildComponent (sidebarView);
     // Sidebar sections. The soundboard and scenes show at first; right-click a title for the rest.
     sidebarHooks.recallScene = [this] (int i) { recallScene (i); };
@@ -1341,8 +1341,8 @@ public:
         setFocusContainerType (FocusContainerType::keyboardFocusContainer);
         content.setFocusContainerType (FocusContainerType::keyboardFocusContainer);
         viewport.setViewedComponent (&content, false);
-        viewport.setScrollBarsShown (true, false);
-        viewport.setScrollBarThickness (8);
+        viewport.setScrollBarsShown (false, false, true, false);
+        viewport.setScrollBarThickness (0);
         addAndMakeVisible (viewport);
 
         rescanButton.setTooltip ("Rescan for newly connected audio interfaces or USB devices.");
@@ -3180,11 +3180,7 @@ void MainComponent::setSidebarShown (bool shown, bool animate)
     auto& animator = juce::Desktop::getInstance().getAnimator();
     const auto consoleTo = consoleView.getBounds();
     consoleView.setBounds (consoleFrom);
-    // Mid-slide the desk is laid out for its final width, so the frame would flash a scrollbar.
-    consoleView.setScrollBarsShown (false, false);
     animator.animateComponent (&consoleView, consoleTo, 1.0f, 180, false, 1.0, 0.4);
-    juce::Component::SafePointer<MainComponent> safe (this);
-    juce::Timer::callAfterDelay (220, [safe] { if (safe != nullptr) safe->consoleView.setScrollBarsShown (true, true); });
     if (sidebarView.isVisible())
     {
         const auto to = sidebarView.getBounds();
