@@ -1421,9 +1421,19 @@ void SoundboardPanel::showPadMenu (int index)
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target));
 }
 
+void SoundboardPanel::setSidebarMode (bool inSidebar)
+{
+    if (sidebarMode == inSidebar)
+        return;
+    sidebarMode = inSidebar;
+    resized();
+    repaint();
+}
+
 void SoundboardPanel::paint (juce::Graphics& g)
 {
-    if (getWidth() >= getHeight())
+    const bool columnLayout = sidebarMode || getWidth() < minWidth;
+    if (! columnLayout)
         Theme::drawFaceplate (g, getLocalBounds().toFloat());   // the bar; in the sidebar it sits on the sidebar itself
     Theme::drawLegend (g, "Page " + juce::String (pageNames[page]) + " (keys 1-0)", padsLegend);
     Theme::drawLegend (g, "Volume", volumeLegend);
@@ -1433,11 +1443,16 @@ void SoundboardPanel::paint (juce::Graphics& g)
 namespace
 {
     constexpr int sbRowH = 28, sbPadH = 52, sbKeyW = 60, sbLegendH = 16;
-    // Play on: one bus per row (a list) up to 4, two per row past that.
-    int sendsPerRow (int visibleSends) { return visibleSends > 4 ? 2 : 1; }
-    int sendRows (int visibleSends, int)
+    // Play on: one bus per row when narrow up to 4 buses; two per row past 4 or in wider sidebars.
+    int sendsPerRow (int visibleSends, int width)
     {
-        const int perRow = sendsPerRow (visibleSends);
+        if (width >= 380 && visibleSends >= 2)
+            return visibleSends > 4 ? 3 : 2;
+        return visibleSends > 4 ? 2 : 1;
+    }
+    int sendRows (int visibleSends, int width)
+    {
+        const int perRow = sendsPerRow (visibleSends, width);
         return juce::jmax (1, (visibleSends + perRow - 1) / perRow);
     }
 }
@@ -1458,12 +1473,14 @@ int SoundboardPanel::preferredHeight (int width) const
 
 void SoundboardPanel::resized()
 {
-    auto r = getLocalBounds().reduced (getHeight() > getWidth() ? 0 : Theme::s3);
+    const bool columnLayout = sidebarMode || getWidth() < minWidth;
+    auto r = getLocalBounds().reduced (columnLayout ? 0 : Theme::s3);
     constexpr int rowH = 28;
 
-    if (getHeight() > getWidth())
+    tape.setVisible (! columnLayout);
+    if (columnLayout)
     {
-        // Sidebar column: everything top to bottom. The sidebar's title names it, so no plate.
+        // Sidebar column: always keep stacked column layout regardless of sidebar width.
         tape.setBounds ({});
         {
             auto pagesRow = r.removeFromTop (24);
@@ -1498,7 +1515,7 @@ void SoundboardPanel::resized()
         int visibleSends = 0;
         for (auto& b : sendButtons)
             visibleSends += b.isVisible() ? 1 : 0;
-        const int perRow = sendsPerRow (visibleSends);
+        const int perRow = sendsPerRow (visibleSends, r.getWidth());
         const int keyW = (r.getWidth() - (perRow - 1) * Theme::s1) / perRow;
         auto sendsArea = r.removeFromTop (sendRows (visibleSends, r.getWidth()) * (24 + Theme::s1));
         int col = 0;

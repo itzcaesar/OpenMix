@@ -15,6 +15,7 @@
 #include "ui/OpenMixLookAndFeel.h"
 #include "ui/InsertRack.h"
 #include "ui/RoutingPanel.h"
+#include "ui/SoundboardPanel.h"
 #include "ui/SoundboardBrowser.h"
 #include "ui/ProEqVisual.h"
 #include "ui/ProProcessorsVisual.h"
@@ -3852,6 +3853,37 @@ int main (int argc, char** argv)
             if (s.style == MarkdownView::Span::Link && s.text == "Release page") sawLink = true;
         }
         CHECK (sawBold && sawCode && sawLink, "MarkdownView::parseInline missed bold/code/link spans");
+    });
+
+    run ("SoundboardPanel: wide sidebar stays in column layout without collapsing pads", []
+    {
+        MixerEngine engine;
+        engine.addBus (true);
+        SoundboardPanel sb (engine);
+        sb.setSidebarMode (true);
+
+        for (int w : { 220, 340, 480, 536 })
+        {
+            const int h = sb.preferredHeight (w);
+            CHECK (h > 300, "preferredHeight unexpectedly tiny (%d) at width %d", h, w);
+            sb.setSize (w, h);
+            sb.resized();
+
+            int padCount = 0;
+            for (int c = 0; c < sb.getNumChildComponents(); ++c)
+            {
+                auto* child = sb.getChildComponent (c);
+                if (child->isVisible() && child->getHeight() == 52 && child->getWidth() > 40)
+                    ++padCount;
+            }
+            CHECK (padCount == Soundboard::padsPerPage,
+                   "expected %d visible pads in %dx%d sidebar column layout, got %d",
+                   Soundboard::padsPerPage, w, h, padCount);
+
+            juce::Image img (juce::Image::ARGB, w, h, true);
+            juce::Graphics g (img);
+            sb.paintEntireComponent (g, true);
+        }
     });
 
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);

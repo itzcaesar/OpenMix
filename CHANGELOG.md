@@ -4,6 +4,17 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.37] - 2026-12-07
+
+### Fixed
+
+- **Sidebar Soundboard & Narrow-Window Layout (`SoundboardPanel`, `MainComponent`, `SoundboardBrowser`):**
+  replaced `getHeight() > getWidth()` layout inference with explicit `SoundboardPanel::setSidebarMode(true)`
+  so widening the sidebar past ~`400 px` no longer flips the embedded soundboard into horizontal bar
+  mode or collapses its 8 pad buttons and bus send labels; added responsive sidebar width clamping and
+  header stepper hiding when the window narrows; and prevented `pageLabel` truncation in narrow embedded
+  browser footers.
+
 ## [0.2.36] - 2026-12-07
 
 ### Changed

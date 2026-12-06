@@ -33,6 +33,7 @@ public:
 
     static int barHeight() { return 112; }   // room for name, page keys and Stop all
     static constexpr int minWidth = 720;
+    void setSidebarMode (bool inSidebar);
     int preferredHeight (int width) const;   // the sidebar (column) layout at this width
 
 private:
@@ -57,6 +58,7 @@ private:
     juce::TextButton stopButton { "Stop all" };
     std::array<StripKey, Soundboard::numPads / Soundboard::padsPerPage> pageButtons;
     int page = 0;
+    bool sidebarMode = false;
     std::array<int, Soundboard::padsPerPage> keyHeld {};    // pad index + 1 while its key (1-9, 0) is down (ignores key repeat)
     std::unique_ptr<juce::FileChooser> chooser;
     juce::Rectangle<int> padsLegend, volumeLegend, sendsLegend;
