@@ -23,7 +23,8 @@ stands:
 | **Per-app routing**: Spotify, a game or Discord on its own strip without changing the Windows default device | 3 | Done |
 | Capture what any output device plays, no virtual cable | 3 | Done (device loopback + zero-cable Desktop exclude-self process loopback) |
 | Auto-ducking (music dips when you talk), with any strip as the sidechain | 4 | Done |
-| Soundboard with hotkeys | 4 | Done (global hotkeys, waveform trim/fade/pitch editor, Myinstants browser) |
+| Soundboard with hotkeys | 4 | Done (40 pads across A-D, global hotkeys, waveform trim/fade/pitch editor, Myinstants browser) |
+| Sidebar Media Player & Cinema video window | 4, 8 | Done (playlists/queue, WSOLA pitch/speed, DJ crossfade, Auto-LUFS, DMCA Safe, Trim/Sections editor, remote control) |
 | Multitrack recording plus a **replay buffer** ("save the last 60 s") | 4 | Done (WAV + lossless FLAC, 3.8 GB WAV rollover, disk guard, wait-free replay) |
 | Scenes: snapshot the whole mixer and switch with a hotkey | 6 | Done (crossfade + per-game/app foreground auto-switching + `.openmix` Rig Bundles) |
 | Routing matrix with bus-to-bus feeds, and undo / redo of mix changes | 6 | Done |
@@ -107,7 +108,8 @@ Built-in so the basics work without third-party plugins:
 - [x] DeepFilterNet 3 as a "high quality" option (more CPU, adds fixed latency via external model archive; about 53–60 ms)
 - [x] Built-in pitch correction & voice changer (`Pitch Correction` built-in plugin: FFT-YIN + TD-PSOLA with phase-aligned `Mix`; `Voice Changer` built-in plugin: AM Radio, Megaphone, Walkie-Talkie, Telephone, Intercom, Lo-Fi Bitcrush)
 - [x] Replay buffer: keep the last 30-120 s of one bus in RAM, save on Ctrl+Shift+S
-- [x] Soundboard: 32 pads across 4 pages (WAV/MP3/FLAC/Ogg/AIFF + MediaFoundation M4A/AAC), keys 1-8, own volume and bus sends, plus built-in Myinstants browser & local cache
+- [x] Soundboard: 40 pads across 4 pages (WAV/MP3/FLAC/Ogg/AIFF + MediaFoundation M4A/AAC), keys 1-9 and 0, own volume and bus sends, plus built-in Myinstants browser & local cache
+- [x] Media Player & Cinema: sidebar **Media Player** tab with hardware/software video playback, portrait orientation, 5.1/7.1 downmix, pop-out Cinema window, playlists/M3U8 & drag-reorder Queue, dual-deck crossfade, WSOLA pitch/speed, Auto-LUFS, DMCA Safe (`B` bus mute), Trim/Sections/A–B Loop editor, and track-to-Soundboard drag slicing
 - [x] Spectrum analyzer per bus (FFT on a UI-side FIFO copy, never on the audio thread)
 - [x] Per-strip HPF/LPF (20 Hz-1 kHz / 1-20 kHz) with on/off, before the EQ; saved in sessions and strip presets
 - [x] Per-strip presets: save/recall a strip's sound under a name (missing plugins skipped on recall)
