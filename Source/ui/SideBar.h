@@ -337,17 +337,141 @@ private:
     int widthAtDown = 0, dropY = -1;
 };
 
-// The sidebar's scrolling frame: a panel that floats clear of the window's edges, with rounded
-// corners and an outline. The SideBar inside draws on it.
-class SidebarFrame : public juce::Viewport
+// The sidebar's tabbed frame: floats clear of the window's edges with a pinned top tab bar
+// ("Soundboard" | "Media Player"), scrolling body for Soundboard/utility sections on Tab 0,
+// full-height Media Player workspace on Tab 1, and optional mini now-playing bar when on Tab 0.
+class SidebarFrame : public juce::Component,
+                     public juce::DragAndDropContainer,
+                     public juce::DragAndDropTarget
 {
 public:
     static constexpr float radius = 8.0f;
+    static constexpr int tabBarH = 30;
+    static constexpr int miniBarH = 44;
+
+    std::function<void (int)> onTabChanged;
+    std::function<void()> onWidthChanged;
+    std::function<bool()> isMediaPlayingFn;
+
+    SidebarFrame()
+    {
+        addAndMakeVisible (viewport);
+        for (int i = 0; i < 2; ++i)
+        {
+            auto& btn = tabButtons[(size_t) i];
+            btn.setButtonText (i == 0 ? "Soundboard" : "Media Player");
+            btn.setClickingTogglesState (false);
+            btn.setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            btn.onClick = [this, i] { setActiveTab (i); };
+            addAndMakeVisible (btn);
+        }
+    }
+
+    void setViewedComponent (juce::Component* comp, bool del) { viewport.setViewedComponent (comp, del); }
+    void setScrollBarsShown (bool v, bool h, bool wheelV = true, bool wheelH = false) { viewport.setScrollBarsShown (v, h, wheelV, wheelH); }
+    void setScrollBarThickness (int t) { viewport.setScrollBarThickness (t); }
+    int getScrollBarThickness() const { return viewport.getScrollBarThickness(); }
+
+    void setMediaContent (juce::Component* media, juce::Component* mini)
+    {
+        mediaContent = media;
+        miniBar = mini;
+        if (mediaContent != nullptr) addChildComponent (mediaContent);
+        if (miniBar != nullptr)      addChildComponent (miniBar);
+        updateVisibility();
+        resized();
+    }
+
+    void setActiveTab (int tab)
+    {
+        const int clamped = juce::jlimit (0, 1, tab);
+        if (activeTabIndex != clamped)
+        {
+            activeTabIndex = clamped;
+            updateVisibility();
+            resized();
+            repaint();
+            if (onTabChanged)
+                onTabChanged (activeTabIndex);
+        }
+    }
+
+    int activeTab() const noexcept { return activeTabIndex; }
+
+    int viewportAvailableHeight (int frameHeight) const noexcept
+    {
+        int h = frameHeight - tabBarH - 6;
+        if (activeTabIndex == 0 && miniBar != nullptr && showMiniBar)
+            h -= (miniBarH + 6);
+        return juce::jmax (80, h);
+    }
+
+    void setShowMiniBar (bool show)
+    {
+        if (showMiniBar == show) return;
+        showMiniBar = show;
+        updateVisibility();
+        resized();
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        auto top = r.removeFromTop (tabBarH).reduced (8, 4);
+        const int half = (top.getWidth() - 4) / 2;
+        tabButtons[0].setBounds (top.removeFromLeft (half));
+        top.removeFromLeft (4);
+        tabButtons[1].setBounds (top);
+
+        if (activeTabIndex == 0)
+        {
+            if (miniBar != nullptr && showMiniBar)
+            {
+                auto mb = r.removeFromBottom (miniBarH + 6).reduced (8, 0).withTrimmedBottom (6);
+                miniBar->setBounds (mb);
+            }
+            viewport.setBounds (r);
+        }
+        else if (mediaContent != nullptr)
+        {
+            mediaContent->setBounds (r.withTrimmedLeft (SideBar::edgeW).reduced (SideBar::pad, 6));
+        }
+    }
 
     void paint (juce::Graphics& g) override
     {
-        g.setColour (Theme::p().panel);
+        const auto& t = Theme::p();
+        g.setColour (t.panel);
         g.fillRoundedRectangle (getLocalBounds().toFloat(), radius);
+
+        g.setColour (t.line);
+        g.fillRect (8, tabBarH - 1, getWidth() - 16, 1);
+
+        for (int i = 0; i < 2; ++i)
+        {
+            const bool active = (i == activeTabIndex);
+            auto b = tabButtons[(size_t) i].getBounds().toFloat();
+            g.setColour (active ? t.accent : t.selBg);
+            g.fillRoundedRectangle (b, 4.0f);
+            g.setColour (active ? t.accentEdge : t.line);
+            g.drawRoundedRectangle (b.reduced (0.5f), 4.0f, 1.0f);
+
+            g.setColour (active ? t.onAccent : t.textDim);
+            g.setFont (Theme::ui (11.5f, active));
+            g.drawText (tabButtons[(size_t) i].getButtonText(), b, juce::Justification::centred);
+
+            if (i == 1 && ! active && isMediaPlayingFn && isMediaPlayingFn())
+            {
+                g.setColour (t.accent);
+                g.fillEllipse (b.getRight() - 10.0f, b.getCentreY() - 3.0f, 6.0f, 6.0f);
+            }
+        }
+
+        if (edgeHover || resizingEdge)
+        {
+            g.setColour (t.accent.withAlpha (0.7f));
+            g.fillRect (1, 0, 2, getHeight());
+        }
     }
 
     void paintOverChildren (juce::Graphics& g) override
@@ -355,4 +479,76 @@ public:
         g.setColour (Theme::p().line);
         g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), radius, 1.0f);
     }
+
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        const bool edge = e.x < SideBar::edgeW + 2;
+        if (edge != edgeHover)
+        {
+            edgeHover = edge;
+            setMouseCursor (edge ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+            repaint();
+        }
+    }
+
+    void mouseExit (const juce::MouseEvent&) override
+    {
+        if (edgeHover) { edgeHover = false; setMouseCursor (juce::MouseCursor::NormalCursor); repaint(); }
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        resizingEdge = e.x < SideBar::edgeW + 2;
+        widthAtDown = SideBar::width();
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (! resizingEdge) return;
+        const int w = juce::jlimit (SideBar::minW, SideBar::maxW, widthAtDown - e.getDistanceFromDragStartX());
+        if (w != SideBar::width())
+        {
+            AppSettings::get().setFloatingValue ("sidebar_width", juce::String (w));
+            if (onWidthChanged)
+                onWidthChanged();
+        }
+    }
+
+    void mouseUp (const juce::MouseEvent&) override { resizingEdge = false; }
+
+    bool isInterestedInDragSource (const SourceDetails& d) override
+    {
+        return d.description.toString().startsWith ("omx_track:");
+    }
+
+    void itemDragMove (const SourceDetails& d) override
+    {
+        if (activeTabIndex == 1 && tabButtons[0].getBounds().contains (d.localPosition))
+            setActiveTab (0);
+    }
+
+    void itemDropped (const SourceDetails&) override {}
+
+private:
+    class TabButton : public juce::TextButton
+    {
+    public:
+        void paintButton (juce::Graphics&, bool, bool) override {}   // drawn by SidebarFrame cleanly
+    };
+
+    void updateVisibility()
+    {
+        viewport.setVisible (activeTabIndex == 0);
+        if (mediaContent != nullptr) mediaContent->setVisible (activeTabIndex == 1);
+        if (miniBar != nullptr)      miniBar->setVisible (activeTabIndex == 0 && showMiniBar);
+    }
+
+    juce::Viewport viewport;
+    std::array<TabButton, 2> tabButtons;
+    juce::Component* mediaContent = nullptr;
+    juce::Component* miniBar = nullptr;
+    int activeTabIndex = 0;
+    bool showMiniBar = false;
+    bool edgeHover = false, resizingEdge = false;
+    int widthAtDown = 0;
 };

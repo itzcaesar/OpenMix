@@ -5,6 +5,15 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.38 (2026-12-07)
+
+Added an advanced **Media Player** tab to the right sidebar alongside **Soundboard**
+(with a compact `MiniNowPlayingBar`, pop-out **Cinema** video window, playlists/queue with
+drag-to-reorder, dual-deck crossfades, WSOLA pitch/speed, Auto-LUFS, DMCA-Safe stream
+bus muting, selectable Auto-Duck depth, trim/fades/sections/A–B loop editor, surround 5.1/7.1
+downmix, portrait rotation, `.openmix` Rig Bundle packaging, track-to-pad drag slicing,
+and a Phone Remote **Media** view with artwork & section cues).
+
 ## 0.2.37 (2026-12-07)
 
 Fixed the sidebar Soundboard collapsing its pads when widened past ~`400 px`

@@ -284,6 +284,10 @@ juce::String GlobalHotkeys::describeAction (Action a, int index, const juce::Str
         }
         case Action::Macro:
             return "Macro";
+        case Action::MediaPlayPause:  return "Media player: play or pause";
+        case Action::MediaNext:       return "Media player: next track";
+        case Action::MediaPrev:       return "Media player: previous track";
+        case Action::MediaDmcaToggle: return "Media player: toggle DMCA safe (headphone-only)";
     }
     return {};
 }
@@ -326,7 +330,7 @@ void GlobalHotkeys::load()
             b.keys.shift = e->getBoolAttribute ("shift");
             b.keys.alt = e->getBoolAttribute ("alt");
             b.keys.win = e->getBoolAttribute ("win");
-            b.action = (Action) juce::jlimit (0, (int) Action::Macro, e->getIntAttribute ("action"));
+            b.action = (Action) juce::jlimit (0, (int) Action::MediaDmcaToggle, e->getIntAttribute ("action"));
             b.index = e->getIntAttribute ("index");
             b.macroName = e->getStringAttribute ("name");
             if (eightPerPage && b.action == Action::PlayPad)

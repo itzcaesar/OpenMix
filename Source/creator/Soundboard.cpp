@@ -193,7 +193,26 @@ bool Soundboard::loadPad (int index, const juce::File& file, juce::String& error
     if (! juce::isPositiveAndBelow (index, numPads))
         return false;
 
-    return decodeToPad (pads[(size_t) index], file, error);
+    juce::String oldFile;
+    {
+        const juce::ScopedLock sl (metaLock);
+        oldFile = pads[(size_t) index].info.file;
+    }
+    const bool ok = decodeToPad (pads[(size_t) index], file, error);
+    if (ok && oldFile.isNotEmpty() && oldFile != file.getFullPathName())
+    {
+        const juce::File oldF (oldFile);
+        if (oldF.getParentDirectory().getFileName() == "SoundboardSlices" && oldF.getFileName().startsWith ("slice_"))
+        {
+            const juce::ScopedLock sl (metaLock);
+            bool usedElsewhere = false;
+            for (const auto& p : pads)
+                if (p.info.file == oldFile) { usedElsewhere = true; break; }
+            if (! usedElsewhere)
+                oldF.deleteFile();
+        }
+    }
+    return ok;
 }
 
 bool Soundboard::previewFile (const juce::File& file, juce::String& error)
@@ -218,15 +237,32 @@ void Soundboard::clearPad (int index)
     if (! juce::isPositiveAndBelow (index, numPads))
         return;
 
-    const juce::ScopedLock sl (metaLock);
-    auto& pad = pads[(size_t) index];
-    pad.original.setSize (0, 0);
-    pad.originalRate = 0.0;
-    pad.info = {};
-    pad.gainLin.store (1.0f);
-    pad.mode.store (OneShot);
-    syncPadAtomics (pad);
-    makePlayable (pad, rate);
+    juce::String oldFile;
+    {
+        const juce::ScopedLock sl (metaLock);
+        auto& pad = pads[(size_t) index];
+        oldFile = pad.info.file;
+        pad.original.setSize (0, 0);
+        pad.originalRate = 0.0;
+        pad.info = {};
+        pad.gainLin.store (1.0f);
+        pad.mode.store (OneShot);
+        syncPadAtomics (pad);
+        makePlayable (pad, rate);
+    }
+    if (oldFile.isNotEmpty())
+    {
+        const juce::File oldF (oldFile);
+        if (oldF.getParentDirectory().getFileName() == "SoundboardSlices" && oldF.getFileName().startsWith ("slice_"))
+        {
+            const juce::ScopedLock sl (metaLock);
+            bool usedElsewhere = false;
+            for (const auto& p : pads)
+                if (p.info.file == oldFile) { usedElsewhere = true; break; }
+            if (! usedElsewhere)
+                oldF.deleteFile();
+        }
+    }
 }
 
 void Soundboard::setPadVolume (int index, float db)

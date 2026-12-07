@@ -27,7 +27,11 @@ public:
         Talkback,           // talkback on while held
         ToggleDim,          // dim the monitor bus on/off
         RecallPadSnapshot,  // index = encodeStripPadSnapshot / encodeBusPadSnapshot (S1..S4)
-        Macro               // executes macroSteps in order
+        Macro,              // executes macroSteps in order
+        MediaPlayPause,     // toggle play/pause on Media Player
+        MediaNext,          // skip to next track in Media Player
+        MediaPrev,          // jump to previous track in Media Player
+        MediaDmcaToggle     // toggle DMCA safe mode (mute media on virtual B buses)
     };
 
     static constexpr int kPadSnapBusOffset = 1000;

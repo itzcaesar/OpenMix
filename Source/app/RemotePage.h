@@ -123,10 +123,24 @@ input[type=range]::-moz-range-thumb{width:22px;height:36px;border:1px solid var(
 .scenes{display:grid;gap:8px}
 @media (min-width:520px){.scenes{grid-template-columns:1fr 1fr}}
 .scenes button{justify-content:space-between;display:flex;align-items:center;text-align:left;min-height:52px;padding:0 14px}
+.mdtitle{font:600 16px/1.25 var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mdsub{font:400 13px/1.2 var(--sans);color:var(--dim);margin:2px 0 8px}
+.mdhdr{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.mdart{width:46px;height:46px;border-radius:6px;object-fit:cover;background:var(--well);border:1px solid var(--edge);flex:none}
+.mdart[hidden]{display:none}
+.mdmeta{min-width:0;flex:1}
+.mdmeta .mdsub{margin:2px 0 0}
+.mdsecs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.mdsecs button{min-height:34px;padding:0 10px;font-size:12px;border-left:3px solid var(--amber)}
+.mdtracks{display:grid;gap:6px;max-height:46vh;overflow-y:auto;margin-top:8px}
+.mdtr{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;min-height:44px;padding:0 12px}
+.mdtr span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mdtr small{font:500 12px var(--mono);color:var(--dim);flex:none}
+.mdtr.on small{color:inherit}
 
 /* Section tabs sit under the thumb */
 footer{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--win);border-top:1px solid var(--line);padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
-footer nav{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;max-width:640px;margin:0 auto}
+footer nav{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;max-width:640px;margin:0 auto}
 footer button{min-height:48px;padding:0 4px;font-size:13px;background:transparent;border-color:transparent;color:var(--dim)}
 footer button[aria-current=page]{background:var(--panel);border-color:var(--edge);color:var(--text)}
 
@@ -206,11 +220,39 @@ footer button[aria-current=page]{background:var(--panel);border-color:var(--edge
     <h2>Scenes</h2>
     <div id="scenes" class="scenes"></div>
   </section>
+  <section id="view-md" class="view" aria-labelledby="t-md" hidden>
+    <div class="panel">
+      <div class="mdhdr">
+        <img id="mdArt" class="mdart" alt="" hidden>
+        <div class="mdmeta"><div id="mdTitle" class="mdtitle">No media loaded</div><div id="mdSub" class="mdsub">Select a track below</div></div>
+      </div>
+      <div class="row"><span id="mdPos" class="mono">0:00</span><input id="mdScrub" class="grow" type="range" min="0" max="100" step="0.25" value="0" aria-label="Seek track"><span id="mdDur" class="mono">0:00</span></div>
+      <div class="keys" style="margin-top:8px">
+        <button id="mdShuf" aria-pressed="false">Shuf</button>
+        <button id="mdPrev">&lt;|</button>
+        <button id="mdPlay" aria-pressed="false">Play</button>
+        <button id="mdNext">|&gt;</button>
+        <button id="mdRep">All</button>
+      </div>
+      <div id="mdSecs" class="mdsecs" hidden></div>
+      <div class="row" style="margin-top:8px">
+        <label for="mdVol" class="lbl">Volume</label>
+        <input id="mdVol" class="grow" type="range" min="-60" max="12" step="0.5" value="-6">
+        <button id="mdVolDb" class="db">-6.0 dB</button>
+        <button id="mdDmca" aria-pressed="false">Safe</button>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="row"><label for="mdPl" class="lbl">Playlist</label><select id="mdPl" class="grow"></select></div>
+      <div id="mdTracks" class="mdtracks"></div>
+    </div>
+  </section>
 </main>
 <footer><nav aria-label="Sections">
   <button id="t-mix" data-v="mix" aria-current="page">Mixer</button>
   <button id="t-pad" data-v="pad">Sends &amp; pad</button>
   <button id="t-sb" data-v="sb">Soundboard</button>
+  <button id="t-md" data-v="md">Media</button>
   <button id="t-sc" data-v="sc">Scenes</button>
 </nav></footer>
 <div id="pinDlg" class="dialog" hidden>
@@ -559,6 +601,76 @@ function renderScenes(){
   });
 }
 
+function fmtTime(sec){
+  sec=Math.max(0,Math.floor(sec||0));
+  const h=Math.floor(sec/3600),m=Math.floor((sec%3600)/60),s=sec%60;
+  return h>0?(h+':'+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0')):(m+':'+String(s).padStart(2,'0'));
+}
+$('mdPlay').onclick=()=>cmd('/openmix/media/playpause',1);
+$('mdPrev').onclick=()=>cmd('/openmix/media/prev',1);
+$('mdNext').onclick=()=>cmd('/openmix/media/next',1);
+$('mdShuf').onclick=()=>toggle('/openmix/media/shuffle',state&&state.media&&state.media.shuffle);
+$('mdRep').onclick=()=>cmd('/openmix/media/repeat',(((state&&state.media?state.media.repeat:1)+1)%3));
+$('mdDmca').onclick=()=>toggle('/openmix/media/dmca',state&&state.media&&state.media.dmcaSafe);
+$('mdVolDb').onclick=()=>cmd('/openmix/media/volume',0);
+bindSlider($('mdVol'),'mdVol',v=>{cmd('/openmix/media/volume',v);$('mdVolDb').textContent=fmtDb(v);});
+bindSlider($('mdScrub'),'mdScrub',v=>{const t0=(state&&state.media&&state.media.trimStartSec)||0;cmd('/openmix/media/seek',t0+v);$('mdPos').textContent=fmtTime(v);});
+$('mdPl').onchange=e=>cmd('/openmix/media/playlist',parseInt(e.target.value,10)||0);
+
+function renderMedia(){
+  const m=(state&&state.media)||{};
+  $('mdTitle').textContent=m.title||'No media loaded';
+  $('mdSub').textContent=m.artist||(m.hasVideo?'Video track':((m.tracks&&m.tracks.length)?'Ready':'Load media in OpenMix'));
+  const art=$('mdArt');
+  if(m.hasArt&&m.trackId){
+    const src='/api/media/art?t='+encodeURIComponent(m.trackId)+(pin?'&pin='+encodeURIComponent(pin):'');
+    if(art.dataset.src!==src){art.dataset.src=src;art.src=src;}
+    art.hidden=false;
+  }else{art.hidden=true;art.removeAttribute('src');art.dataset.src='';}
+  const secBox=$('mdSecs'),secs=m.sections||[],secSig=JSON.stringify([m.trackId,secs]);
+  if(secBox.dataset.sig!==secSig){
+    secBox.dataset.sig=secSig;secBox.innerHTML='';
+    secs.forEach((s,i)=>{
+      const b=document.createElement('button');b.textContent=s.name||('Sec '+(i+1));
+      if(s.colour)b.style.borderLeftColor=s.colour;
+      b.onclick=()=>cmd('/openmix/media/section',i);
+      secBox.appendChild(b);
+    });
+    secBox.hidden=!secs.length;
+  }
+  const dur=m.durationSec||0,t0=m.trimStartSec||0,pos=Math.max(0,(m.positionSec||0)-t0);
+  $('mdScrub').max=Math.max(1,dur);
+  setSlider($('mdScrub'),'mdScrub',Math.min(dur,pos));
+  if(activeDrag!=='mdScrub')$('mdPos').textContent=fmtTime(pos);
+  $('mdDur').textContent=fmtTime(dur);
+  press($('mdPlay'),!!m.playing);
+  $('mdPlay').textContent=m.playing?'Pause':'Play';
+  press($('mdShuf'),!!m.shuffle);
+  const r=m.repeat??1;$('mdRep').textContent=r===2?'1x':r===1?'All':'Off';press($('mdRep'),r!==0);
+  press($('mdDmca'),!!m.dmcaSafe);
+  const vol=m.volumeDb??-6;setSlider($('mdVol'),'mdVol',vol);
+  if(activeDrag!=='mdVol')$('mdVolDb').textContent=fmtDb(vol);
+
+  const pls=m.playlists||[],plSel=$('mdPl'),plSig=JSON.stringify([pls,m.activePlaylistIndex]);
+  if(plSel.dataset.sig!==plSig){
+    plSel.dataset.sig=plSig;plSel.innerHTML='';
+    pls.forEach((n,i)=>{const o=document.createElement('option');o.value=i;o.textContent=n;if(i===m.activePlaylistIndex)o.selected=true;plSel.appendChild(o);});
+  }
+
+  const list=$('mdTracks'),tr=m.tracks||[],td=m.trackDurations||[],sig=JSON.stringify([tr,td,m.activeTrackIndex]);
+  if(list.dataset.sig!==sig){
+    list.dataset.sig=sig;list.innerHTML='';
+    if(!tr.length){const p=document.createElement('p');p.className='note';p.textContent='No tracks in this playlist.';list.appendChild(p);return;}
+    tr.forEach((name,i)=>{
+      const b=document.createElement('button');b.className='mdtr'+(i===m.activeTrackIndex?' on':'');
+      const sp=document.createElement('span');sp.textContent=name;b.appendChild(sp);
+      const sm=document.createElement('small');sm.textContent=fmtTime(td[i]||0);b.appendChild(sm);
+      b.onclick=()=>cmd('/openmix/media/track',i);
+      list.appendChild(b);
+    });
+  }
+}
+
 function render(){
   if(!state)return;
   if(!$('loading').hidden){$('loading').hidden=true;setView(curView());}
@@ -571,7 +683,7 @@ function render(){
   $('noStrips').hidden=strips.length>0;
   syncList($('strips'),strips,s=>'s'+s.index,syncStrip);
   syncList($('buses'),buses,b=>'b_'+b.name,syncBus);
-  renderPad();renderSoundboard();renderScenes();
+  renderPad();renderMedia();renderSoundboard();renderScenes();
 }
 function setConn(kind,txt){
   const c=$('conn');c.classList.toggle('ok',kind==='ok');c.classList.toggle('bad',kind==='bad');

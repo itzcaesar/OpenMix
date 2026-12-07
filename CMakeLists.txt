@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(OpenMix VERSION 0.2.37 LANGUAGES C CXX)
+project(OpenMix VERSION 0.2.38 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -205,6 +205,7 @@ add_library(OpenMixShared STATIC
     Source/engine/PluginScanner.cpp
     Source/creator/Recorder.cpp
     Source/creator/Soundboard.cpp
+    Source/creator/MediaPlayer.cpp
     Source/creator/MyinstantsClient.cpp
     Source/creator/MediaDecode.cpp
     Source/dsp/Denoiser.cpp
@@ -218,6 +219,7 @@ add_library(OpenMixShared STATIC
     Source/ui/SidebarPanels.cpp
     Source/ui/SoundboardBrowser.cpp
     Source/ui/SoundboardPanel.cpp
+    Source/ui/MediaPlayerPanel.cpp
     Source/ui/UpdatePanel.cpp
     Source/ui/Widgets.cpp
     Source/ui/OpenMixLookAndFeel.cpp)

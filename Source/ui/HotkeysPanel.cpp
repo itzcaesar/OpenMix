@@ -169,6 +169,11 @@ namespace
         menu.addSubMenu ("Play soundboard pad", pads);
         menu.addItem ("Stop all sounds", [onPick] { onPick (A::StopSounds, 0); });
         menu.addSeparator();
+        menu.addItem ("Media player: play or pause", [onPick] { onPick (A::MediaPlayPause, 0); });
+        menu.addItem ("Media player: next track", [onPick] { onPick (A::MediaNext, 0); });
+        menu.addItem ("Media player: previous track", [onPick] { onPick (A::MediaPrev, 0); });
+        menu.addItem ("Media player: toggle DMCA safe", [onPick] { onPick (A::MediaDmcaToggle, 0); });
+        menu.addSeparator();
         menu.addItem ("Start or stop recording", [onPick] { onPick (A::ToggleRecord, 0); });
         menu.addItem ("Save replay", [onPick] { onPick (A::SaveReplay, 0); });
         menu.addSeparator();

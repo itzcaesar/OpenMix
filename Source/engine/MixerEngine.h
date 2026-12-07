@@ -11,6 +11,7 @@
 #include "dsp/Automix.h"
 #include "creator/Recorder.h"
 #include "creator/Soundboard.h"
+#include "creator/MediaPlayer.h"
 
 // Where a bus goes.
 enum class BusTarget : int
@@ -104,6 +105,7 @@ public:
     Recorder& getRecorder() noexcept { return recorder; }
     ReplayBuffer& getReplay() noexcept { return replay; }
     Soundboard& getSoundboard() noexcept { return soundboard; }
+    MediaPlayer& getMediaPlayer() noexcept { return mediaPlayer; }
 
     // Bumped when something outside the UI (OSC remote control) changes a setting.
     std::atomic<int> externalChanges { 0 };
@@ -296,6 +298,12 @@ public:
 
     double getSampleRate() const noexcept { return currentSampleRate.load(); }
     int getMaxBlockSize() const noexcept { return maxBlockSizeAtomic.load (std::memory_order_relaxed); }
+    double getOutputLatencySeconds() const noexcept
+    {
+        if (auto* dev = deviceManager.getCurrentAudioDevice())
+            return (double) dev->getOutputLatencyInSamples() / juce::jmax (1.0, dev->getCurrentSampleRate());
+        return 0.0;
+    }
     void setPluginSandboxEnabled (bool enabled);
     void setLowLatencyExternalIo (bool enabled);
     bool isLowLatencyExternalIo() const noexcept { return lowLatencyExternal.load (std::memory_order_relaxed); }
@@ -347,8 +355,12 @@ private:
     Recorder recorder;
     ReplayBuffer replay;
     Soundboard soundboard;
+    MediaPlayer mediaPlayer;
     DriverBridge driverBridge;
     std::array<juce::SmoothedValue<float>, kNumBuses> soundSend;
+    std::array<juce::SmoothedValue<float>, kNumBuses> mediaSend;
+    float mediaDuckEnv = 1.0f;
+    float mediaDuckHoldSec = 0.0f;
 
     std::array<juce::AudioBuffer<float>, kNumStrips> stripBuffers, preBuffers, sourceBuffers, directBuffers;
     juce::AudioBuffer<float> busBuffer, soundBuffer, soundScratchBuffer, talkBuffer;

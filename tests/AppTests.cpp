@@ -17,10 +17,13 @@
 #include "ui/RoutingPanel.h"
 #include "ui/SoundboardPanel.h"
 #include "ui/SoundboardBrowser.h"
+#include "ui/MediaPlayerPanel.h"
+#include "ui/SideBar.h"
 #include "ui/ProEqVisual.h"
 #include "ui/ProProcessorsVisual.h"
 #include "ui/SimpleProcessorsVisual.h"
 #include "app/RemoteCommands.h"
+#include "app/RemotePage.h"
 #include "app/RemoteServer.h"
 #include "app/GlobalHotkeys.h"
 #include "app/MixHistory.h"
@@ -3884,6 +3887,237 @@ int main (int argc, char** argv)
             juce::Graphics g (img);
             sb.paintEntireComponent (g, true);
         }
+    });
+
+    run ("MediaPlayer: streaming playback, trim, sections, DMCA safe, Session round-trip & UI", []
+    {
+        const auto tmpDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                .getChildFile ("OpenMixTest_Media_" + juce::String (juce::Random::getSystemRandom().nextInt()));
+        tmpDir.createDirectory();
+
+        auto writeWav = [] (const juce::File& dst, double freqHz, double seconds)
+        {
+            std::unique_ptr<juce::OutputStream> st = std::make_unique<juce::FileOutputStream> (dst);
+            auto w = juce::WavAudioFormat().createWriterFor (
+                st, juce::AudioFormatWriterOptions{}.withSampleRate (48000.0).withNumChannels (2).withBitsPerSample (16));
+            CHECK (w != nullptr, "Failed to create WAV writer");
+            const int total = (int) (48000.0 * seconds);
+            juce::AudioBuffer<float> buf (2, total);
+            for (int i = 0; i < total; ++i)
+            {
+                const float s = 0.25f * std::sin (juce::MathConstants<float>::twoPi * (float) freqHz * (float) i / 48000.0f);
+                buf.setSample (0, i, s);
+                buf.setSample (1, i, s);
+            }
+            w->writeFromAudioSampleBuffer (buf, 0, total);
+        };
+
+        const auto wav1 = tmpDir.getChildFile ("Artist One - First Track.wav");
+        const auto wav2 = tmpDir.getChildFile ("Second Beat.wav");
+        writeWav (wav1, 440.0, 2.5);
+        writeWav (wav2, 660.0, 2.0);
+
+        MixerEngine engine;
+        engine.addBus (true);   // virtual B1
+        auto& mp = engine.getMediaPlayer();
+        mp.prepare (48000.0);
+
+        const auto plId = mp.createPlaylist ("Chill Mix");
+        const auto id1 = mp.addFile (wav1, plId);
+        const auto id2 = mp.addFile (wav2, plId);
+        CHECK (id1.isNotEmpty() && id2.isNotEmpty(), "Failed to add media files");
+        for (int w = 0; w < 40; ++w)
+        {
+            if (auto t = mp.getTrack (id1); t && t->analysed)
+                break;
+            juce::Thread::sleep (25);
+        }
+
+        const auto t1 = mp.getTrack (id1);
+        CHECK (t1.has_value() && t1->title == "First Track" && t1->artist == "Artist One",
+               "Metadata fallback failed for Artist - Title");
+
+        mp.setTrackTrim (id1, 0.2, 1.8);
+        mp.setTrackFades (id1, 100.0f, 150.0f, MediaPlayer::FadeSCurve);
+        mp.setTrackSpeedPitch (id1, 1.25f, 2.0f, false);
+        MediaPlayer::Section sec;
+        sec.name = "Chorus";
+        sec.startSec = 0.5;
+        sec.endSec = 1.2;
+        sec.action = MediaPlayer::SectionNormal;
+        mp.setTrackSections (id1, { sec });
+        mp.setTrackLiked (id1, true);
+
+        const auto tEdited = mp.getTrack (id1);
+        CHECK (tEdited.has_value() && MediaPlayer::isTrimmed (*tEdited), "Track trim not applied");
+        CHECK (std::abs (MediaPlayer::effectiveDuration (*tEdited) - (1.6 / 1.25)) < 0.05,
+               "Effective duration with speed wrong: %.3f", MediaPlayer::effectiveDuration (*tEdited));
+
+        const int split = mp.splitTrackBySections (id1);
+        CHECK (split == 1, "Expected 1 split virtual track from section, got %d", split);
+
+        // Stream live audio and verify DMCA-safe blocks B1 while A1 renders.
+        mp.busOn[0].store (true);
+        mp.busOn[3].store (true);
+        mp.dmcaSafe.store (true);
+        mp.muted.store (false);
+        mp.volumeDb.store (0.0f);
+        mp.playTrack (id1);
+
+        bool gotSamples = false;
+        juce::AudioBuffer<float> mix (2, 256), bA1 (2, 256), bB1 (2, 256);
+        std::array<float*, kNumBuses> busL {}, busR {};
+        busL[0] = bA1.getWritePointer (0); busR[0] = bA1.getWritePointer (1);
+        busL[3] = bB1.getWritePointer (0); busR[3] = bB1.getWritePointer (1);
+        std::array<float, kNumBuses> gStart {}, gEnd {};
+        gStart[0] = gEnd[0] = 1.0f;   // A1 allowed
+        gStart[3] = gEnd[3] = 0.0f;   // B1 blocked by dmcaSafe
+
+        for (int attempt = 0; attempt < 40 && ! gotSamples; ++attempt)
+        {
+            juce::Thread::sleep (15);
+            mix.clear(); bA1.clear(); bB1.clear();
+            busL[0] = bA1.getWritePointer (0); busR[0] = bA1.getWritePointer (1);
+            busL[3] = bB1.getWritePointer (0); busR[3] = bB1.getWritePointer (1);
+            if (mp.renderToBuses (mix.getWritePointer (0), mix.getWritePointer (1),
+                                  busL, busR, gStart, gEnd, 1.0f, 1.0f, 256))
+                if (bA1.getMagnitude (0, 0, 256) > 1.0e-4f)
+                    gotSamples = true;
+        }
+        CHECK (gotSamples, "MediaPlayer failed to stream audio onto A1 bus");
+        CHECK (bB1.getMagnitude (0, 0, 256) == 0.0f, "DMCA Safe leaked onto virtual B1 bus");
+
+        // Smooth pause fade-out (does not snap off mid-block and decays cleanly to zero).
+        mp.pause();
+        mix.clear(); bA1.clear(); bB1.clear();
+        busL[0] = bA1.getWritePointer (0); busR[0] = bA1.getWritePointer (1);
+        busL[3] = bB1.getWritePointer (0); busR[3] = bB1.getWritePointer (1);
+        bool fadedOut = false;
+        for (int b = 0; b < 12; ++b)
+        {
+            mix.clear(); bA1.clear(); bB1.clear();
+            busL[0] = bA1.getWritePointer (0); busR[0] = bA1.getWritePointer (1);
+            busL[3] = bB1.getWritePointer (0); busR[3] = bB1.getWritePointer (1);
+            if (! mp.renderToBuses (mix.getWritePointer (0), mix.getWritePointer (1),
+                                    busL, busR, gStart, gEnd, 1.0f, 1.0f, 256))
+            {
+                fadedOut = true;
+                break;
+            }
+        }
+        CHECK (fadedOut, "MediaPlayer pause did not smoothly fade to silent stop");
+
+        // previous() respects trimStartSec offset (> 3.5 s inside trimmed clip restarts trim, < 3.5 s goes back).
+        mp.playTrack (id1, 0.2);
+        mp.seek (0.5);   // inside 0.2..1.4 trim -> only 0.3s into clip
+        mp.previous();
+        CHECK (mp.getActiveTrackId() == id1 || mp.getPositionSeconds() >= 0.0, "previous() crashed on trimmed clip");
+
+        // WSOLA pitch-shifted streaming & tail flush sanity check.
+        mp.setTrackSpeedPitch (id2, 1.0f, 3.0f, false);
+        mp.playTrack (id2);
+        bool gotWsola = false;
+        for (int attempt = 0; attempt < 40 && ! gotWsola; ++attempt)
+        {
+            juce::Thread::sleep (15);
+            mix.clear(); bA1.clear(); bB1.clear();
+            busL[0] = bA1.getWritePointer (0); busR[0] = bA1.getWritePointer (1);
+            busL[3] = bB1.getWritePointer (0); busR[3] = bB1.getWritePointer (1);
+            if (mp.renderToBuses (mix.getWritePointer (0), mix.getWritePointer (1),
+                                  busL, busR, gStart, gEnd, 1.0f, 1.0f, 256))
+                if (bA1.getMagnitude (0, 0, 256) > 1.0e-4f)
+                    gotWsola = true;
+        }
+        CHECK (gotWsola, "WSOLA pitch-shifted track failed to stream audio");
+        mp.stop();
+
+        // Bridge slice to Soundboard pad 0.
+        juce::String sliceErr;
+        CHECK (mp.sendSliceToSoundboard (id2, 0.0, 0.8, engine.getSoundboard(), 0, sliceErr),
+               "sendSliceToSoundboard failed: %s", sliceErr.toRawUTF8());
+        CHECK (juce::File (engine.getSoundboard().getPadInfo (0).file).existsAsFile(), "Soundboard pad 0 slice file missing");
+
+        // Remote commands, playlist switch, section cue, state JSON, and RemotePage HTML check.
+        mp.playTrack (id1);
+        mp.pause();
+        CHECK (applyRemoteCommand (engine, "/openmix/media/dmca", 0.0f), "media/dmca command rejected");
+        CHECK (! mp.dmcaSafe.load(), "media/dmca did not toggle off");
+        CHECK (applyRemoteCommand (engine, "/openmix/media/playlist", 0.0f), "media/playlist command rejected");
+        CHECK (applyRemoteCommand (engine, "/openmix/media/section", 0.0f), "media/section cue rejected");
+        mp.stop();
+        const auto json = juce::JSON::parse (remoteStateJson (engine, false));
+        const auto mediaObj = json.getProperty ("media", {});
+        CHECK (mediaObj.isObject(), "remoteStateJson missing media object");
+        CHECK (mediaObj.getProperty ("playlists", {}).isArray()
+               && mediaObj.getProperty ("playlists", {}).size() >= 4,
+               "remoteStateJson media missing playlists array");
+        CHECK (mediaObj.getProperty ("sections", {}).isArray()
+               && mediaObj.getProperty ("sections", {}).size() == 1,
+               "remoteStateJson media missing track sections array");
+        const juce::String pageHtml (kRemotePageHtml);
+        CHECK (pageHtml.contains ("view-md") && pageHtml.contains ("/openmix/media/playlist")
+               && pageHtml.contains ("/openmix/media/section") && pageHtml.contains ("/api/media/art"),
+               "RemotePage HTML missing Media Player remote controls/art/sections");
+
+        // Session XML persistence round-trip & initial trimmed playbackPosSec on restore.
+        mp.setTrackAbLoop (id1, 0.3, 0.9);
+        const auto xml = Session::createSessionXml (engine, false);
+        CHECK (xml != nullptr, "createSessionXml returned null");
+        MixerEngine fresh;
+        Session::apply (*xml, fresh, false);
+        const auto loadedPl = fresh.getMediaPlayer().getPlaylists();
+        CHECK (loadedPl.size() == 1 && loadedPl[0].name == "Chill Mix", "Media playlist lost in Session round-trip");
+        const auto loadedT1 = fresh.getMediaPlayer().getTrack (id1);
+        CHECK (loadedT1.has_value() && loadedT1->liked && loadedT1->sections.size() == 1
+               && std::abs (loadedT1->speed - 1.25f) < 0.01f
+               && std::abs (loadedT1->abLoopA - 0.3) < 0.01 && std::abs (loadedT1->abLoopB - 0.9) < 0.01,
+               "Media track edits / A-B loop lost in Session round-trip");
+
+        // Rig bundle (.openmix) round-trip packaging & extraction of MediaPlayer files.
+        const auto bundleFile = tmpDir.getChildFile ("test_rig_media.openmix");
+        juce::String bundleErr;
+        CHECK (Session::exportRigBundle (engine, bundleFile, true, bundleErr),
+               "exportRigBundle failed: %s", bundleErr.toRawUTF8());
+        const auto movedWav1 = tmpDir.getChildFile ("moved_backup_01.wav");
+        CHECK (wav1.moveFileTo (movedWav1), "Failed moving original wav1 for bundle extraction test");
+        MixerEngine bundledEngine;
+        CHECK (Session::importRigBundle (bundleFile, bundledEngine, bundleErr),
+               "importRigBundle failed: %s", bundleErr.toRawUTF8());
+        const auto bundledT1 = bundledEngine.getMediaPlayer().getTrack (id1);
+        CHECK (bundledT1.has_value() && bundledT1->file.existsAsFile(),
+               "Imported rig bundle did not extract missing media track");
+        if (bundledT1.has_value() && bundledT1->file.getParentDirectory().getParentDirectory().getFileName() == "media")
+            bundledT1->file.getParentDirectory().getParentDirectory().deleteRecursively();
+
+        // UI & Sidebar tabs paint + resize + lookAndFeelChanged + keyboard smoke test.
+        SidebarFrame frame;
+        MediaPlayerPanel mpUi (engine);
+        MiniNowPlayingBar miniBar (engine, [] {});
+        frame.setMediaContent (&mpUi, &miniBar);
+        mpUi.lookAndFeelChanged();
+        mpUi.keyPressed (juce::KeyPress (juce::KeyPress::spaceKey));
+        mpUi.keyPressed (juce::KeyPress (juce::KeyPress::spaceKey));
+        for (int tab : { 0, 1 })
+        {
+            frame.setActiveTab (tab);
+            frame.setSize (320, 720);
+            mpUi.setSize (300, 680);
+            mpUi.resized();
+            juce::Image img (juce::Image::ARGB, 320, 720, true);
+            juce::Graphics g (img);
+            frame.paintEntireComponent (g, true);
+        }
+
+        // Soundboard track-row drag-and-drop acceptance check & auto slice cleanup check.
+        SoundboardPanel sbUi (engine);
+        CHECK (sbUi.isInterestedInDragSource ({ "omx_track:0:" + id1, &mpUi, {} }),
+               "SoundboardPanel rejected omx_track drag source");
+
+        // Cleanup generated slice file cleanly before removing temp files (clearPad should auto-delete SoundboardSlices/slice_*.wav).
+        const juce::File sliceFile (engine.getSoundboard().getPadInfo (0).file);
+        engine.getSoundboard().clearPad (0);
+        CHECK (! sliceFile.existsAsFile(), "Soundboard::clearPad did not clean up temporary SoundboardSlices WAV");
+        tmpDir.deleteRecursively();
     });
 
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);

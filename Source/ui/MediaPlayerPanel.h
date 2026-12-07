@@ -1,0 +1,130 @@
+#pragma once
+
+#include <JuceHeader.h>
+#include "engine/MixerEngine.h"
+#include "ui/Theme.h"
+#include "ui/Widgets.h"
+
+// Embedded Media Player workspace for Sidebar Tab 2 ("Media Player"), plus pop-out
+// Cinema window and non-destructive Video + Audio Trim / Sections editor.
+class MediaPlayerPanel : public juce::Component,
+                         public juce::FileDragAndDropTarget,
+                         private juce::Timer
+{
+public:
+    explicit MediaPlayerPanel (MixerEngine&);
+    ~MediaPlayerPanel() override;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void lookAndFeelChanged() override;
+    bool keyPressed (const juce::KeyPress&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void filesDropped (const juce::StringArray& files, int x, int y) override;
+
+    void refresh();
+    void openCinemaWindow();
+    void openTrimEditor (const juce::String& trackId = {});
+    bool isCinemaOpen() const noexcept { return cinemaWindow != nullptr; }
+
+    std::function<void()> onChanged;
+    std::function<void()> onSoundboardModified;
+
+private:
+    class TrackListModel;
+    class DraggableTrackList;
+    class MiniWaveform;
+    class EditorContent;
+    class EditorWindow;
+    class CinemaContent;
+    class CinemaWindow;
+
+    void timerCallback() override;
+    void rebuildPlaylistMenu();
+    void rebuildDuckMenu();
+    void showPlaylistActionsMenu();
+    void showTrackContextMenu (const MediaPlayer::Track& track, int rowIndex);
+    void promptAddFiles();
+    void promptAddFolder();
+    void promptNewPlaylist();
+    void updateStageAspect();
+
+    MixerEngine& engine;
+    MediaPlayer& player;
+
+    bool stageCollapsed = false;
+    bool stageHovered = false;
+    bool viewingQueue = false;
+    juce::Rectangle<int> stageBounds, titleArea, metaArea, stageOverlayBounds;
+    juce::uint64 seenChangeCounter = 0;
+    juce::uint64 seenVideoSeq = 0;
+    juce::String lastVideoTrackId;
+
+    // Transport & stage buttons.
+    juce::TextButton popOutButton { "Cinema" };
+    juce::TextButton collapseStageButton { "Hide" };
+    juce::TextButton shuffleButton { "Shuf" };
+    juce::TextButton prevButton { "<|" };
+    juce::TextButton playPauseButton { "Play" };
+    juce::TextButton nextButton { "|>" };
+    juce::TextButton repeatButton { "Loop" };
+    juce::TextButton editTrackButton { "Trim" };
+    juce::TextButton likeButton { "*" };
+
+    std::unique_ptr<MiniWaveform> miniWave;
+
+    // Mixer routing, level & ducking.
+    DbSlider volume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+    LevelMeter meter;
+    juce::TextButton dmcaButton { "Safe" };
+    juce::TextButton lufsButton { "LUFS" };
+    juce::TextButton xfadeButton { "Xfade 3s" };
+    juce::ComboBox duckCombo;
+    juce::TextButton duckAmountBtn { "-12 dB" };
+    std::array<StripKey, kNumBuses> sendButtons;
+    juce::Rectangle<int> sendsLegend, duckLegend;
+
+    // Playlist, search, queue toggle & scrollbar-free track list.
+    juce::ComboBox playlistCombo;
+    juce::TextButton addFilesBtn { "+ Add" };
+    juce::TextButton playlistMenuBtn { "..." };
+    juce::TextEditor searchEdit;
+    juce::TextButton tracksTabBtn { "Playlist" };
+    juce::TextButton queueTabBtn { "Queue" };
+    juce::TextButton clearQueueBtn { "Clear" };
+
+    std::unique_ptr<TrackListModel> listModel;
+    std::unique_ptr<DraggableTrackList> trackListPtr;
+    juce::Rectangle<int> listFrame;
+
+    std::unique_ptr<juce::FileChooser> fileChooser;
+    std::unique_ptr<EditorWindow> editorWindow;
+    std::unique_ptr<CinemaWindow> cinemaWindow;
+};
+
+// Compact persistent bar shown at the bottom of Sidebar Tab 1 when Media Player is active/loaded.
+class MiniNowPlayingBar : public juce::Component, private juce::Timer
+{
+public:
+    explicit MiniNowPlayingBar (MixerEngine&, std::function<void()> switchToMediaTab);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+private:
+    void timerCallback() override;
+
+    MixerEngine& engine;
+    std::function<void()> onActivateMedia;
+    juce::TextButton playBtn { "Play" };
+    juce::TextButton nextBtn { "|>" };
+    juce::Rectangle<int> thumbArea, textArea;
+    bool wasPlaying = false;
+    juce::String lastTitle;
+};
