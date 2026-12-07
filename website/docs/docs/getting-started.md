@@ -48,8 +48,8 @@ ctest --test-dir build -C Release
 
 - **Header:** OpenMix, the **Mixer**, **View** and **Setup** menus, the
   scene stepper (**<**, the scene picker, **>**, **Store**, **New**),
-  **Record** and its options, **Replay**, **Soundboard** (shows or hides
-  the soundboard bar), and the window buttons. Drag the header to move the
+  **Record** and its options, **Replay**, **Sidebar** (`Ctrl+B`, shows or hides
+  the tabbed Soundboard + Media Player sidebar), and the window buttons. Drag the header to move the
   window; double-click it to maximise. **Settings** is in the Setup menu.
 - **Inputs** on the left, **buses** on the right. **+ Strip** and **+ Bus**
   sit next to the section names. Buses are grouped **Hardware** (A1 to A4)
@@ -162,8 +162,8 @@ these settings across your **Playback** and **Recording** devices:
   destructive action confirmations, quick buttons for **Hotkeys...** and
   **Routing matrix...**, session import/export/reset, and **Portable Rig Bundle
   (`.openmix`)** export/import (packs `session.xml`, global hotkeys, strip
-  presets, scenes and soundboard pad audio into one archive for moving between
-  PCs). In the tray, double-click opens the mixer; right-click quits.
+  presets, scenes, soundboard pad audio and media tracks (up to 64 MB per file)
+  into one archive for moving between PCs). In the tray, double-click opens the mixer; right-click quits.
 - **Console & UI:** dark/light theme, always on top, lock
   controls, embedded **Inter / JetBrains Mono** vs **System** font family,
   Direct2D **Smooth AA** vs **Grid-fitted** text rendering, and meter peak-hold
@@ -192,10 +192,10 @@ these settings across your **Playback** and **Recording** devices:
 
 | What | Where |
 |---|---|
-| Session (devices, theme, strips, collapsed sections, plugins and their settings, buses, soundboard) | `%APPDATA%\OpenMix\session.xml`, every 10 seconds (plugin state at most once a minute) and on exit |
+| Session (devices, theme, strips, collapsed sections, plugins and their settings, buses, soundboard, media player) | `%APPDATA%\OpenMix\session.xml`, every 10 seconds (plugin state at most once a minute) and on exit |
 | Scenes | inside the session |
 | App settings (startup, tray, UI/fonts, phone/WebSocket, hotkeys, recording options) | `%APPDATA%\OpenMix\settings.xml` |
-| Soundboard cache | `%APPDATA%\OpenMix\SoundboardCache` |
+| Soundboard & media peak caches | `%APPDATA%\OpenMix\SoundboardCache`, `%APPDATA%\OpenMix\MediaCache` |
 | Log and crash reports | `%APPDATA%\OpenMix\openmix.log`, `crash-<time>.txt` |
 | Recordings and replays | `Documents\OpenMix Recordings` by default (configurable in **Settings > Audio & Recording**) |
 | Plugin presets | `Documents\OpenMix Presets` |
@@ -220,7 +220,9 @@ then the buses.
 | Buttons and pickers | Enter or Space |
 | Record, save replay | Ctrl+Shift+R, Ctrl+Shift+S |
 | Undo, redo a mix change | Ctrl+Z, Ctrl+Y (or Ctrl+Shift+Z) |
-| Soundboard pads | 1–8 while the soundboard is shown; M opens a focused pad's menu |
+| Soundboard pads | 1–9 and 0 while the Soundboard tab is shown; M opens a focused pad's menu |
+| Media Player sidebar | Space play/pause, Delete remove track/queue item (`Shift+Delete` deletes from library) |
+| Media Trim Editor | Space play/pause, Left/Right step (`Shift` 1 s), I/O set trim In/Out, Delete remove section |
 
 These shortcuts work while OpenMix has focus. For keys that work in any
 app, set up [global hotkeys](creator.md#global-hotkeys).

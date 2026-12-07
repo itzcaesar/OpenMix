@@ -17,8 +17,13 @@ The full design direction lives in the repo at `docs/DESIGN.md`.
 - **Desk:** input strips on the left, then the buses, grouped
   **HARDWARE** (A1 to A4) and **VIRTUAL** (B1 to B4, up to 8 buses total) with
   a divider between the groups.
-- **Soundboard:** a bar under the desk (View > Soundboard; browse online
-  clips via View > Soundboard browser...).
+- **Sidebar & Soundboard / Media Player:** a resizable tabbed right sidebar
+  (header **Sidebar** button / `Ctrl+B`) switching between **Soundboard**
+  (and embedded **Soundboard Browser** / utilities) and **Media Player**
+  (video/visualizer stage, transport, playlists/queue, and pop-out **Cinema**
+  & **Media Editor** windows using OpenMix's custom `26 px` title bar). When on
+  the Soundboard tab with media loaded or playing, a persistent mini now-playing
+  bar sits along the bottom of the sidebar.
 - **Bottom bar:** `LIVE` / `OFFLINE` status pill, engine CPU%, recording,
   plugin scan and `LOCKED` badges, a clickable `Web` chip when Phone Remote
   is enabled, and on the right the audio device capsule (driver, sample rate,
@@ -86,9 +91,8 @@ plugins, and sources and devices, are not undone.
 
 ## Themes and density
 
-- Dark and light themes (**View > Dark theme**, or **Settings > Console & UI**).
-- **Compact desk** (**View > Compact desk**): narrower strips and buses and
-  shorter plugin rows, so more channels fit on a laptop screen.
+- **Light and dark themes** (**View > Dark theme**, or **Settings > Console & UI**),
+  propagating smoothly across the desk, tabbed sidebar, **Cinema** and **Media Editor** windows.
 - **Meter peak hold** (**Settings > Console & UI**): *Off*, *Standard (1.5 s)*,
   *Long (4 s)* or *Infinite* (click meter to reset).
 - **Embedded typography:** **Inter** for UI labels and **JetBrains Mono** for

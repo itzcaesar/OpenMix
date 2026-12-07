@@ -44,6 +44,10 @@ Phone Remote 2.0 adapts automatically to 1-column phones and 2-column tablets/la
   effective duration and modifier badges (`Loop`, `1.5x`, `+3.0st`, `Rev`,
   `Hold` with real press-and-hold touch release), live playback progress bars,
   volume, and `Stop all`.
+- **Media:** active track artwork (`GET /api/media/art`), title/artist, live scrub
+  slider, shuffle/prev/play-pause/next/repeat controls, **DMCA Safe** toggle,
+  volume slider, playlist switcher, tap-to-play track list, and colour-coded
+  **Section** cue buttons to jump straight to song sections.
 - **Scenes:** one-tap recall, with the active scene highlighted.
 
 The same port exposes the HTTP/WebSocket API (pass header `X-OpenMix-Pin: <PIN>`
@@ -51,8 +55,9 @@ or query `?pin=<PIN>` when PIN auth is enabled):
 
 - `GET /api/state`: the mixer's state as JSON (strips + `colour`, `rmsDb`, `fx`
   flags, buses + `isVirtual`, `eqOn`, `compOn`, `VoicePad` state &
-  `savedSnapshots`, soundboard modes/progress, `currentScene`, `cpuPercent`,
-  recording).
+  `savedSnapshots`, soundboard modes/progress, `media` playback/playlists/sections,
+  `currentScene`, `cpuPercent`, recording).
+- `GET /api/media/art`: PNG album/video artwork for the active Media Player track.
 - `POST /api/command` with `{"path": "/openmix/strip/1/fader", "value": -6}`:
   execute one command.
 - `ws://<this PC>:8080/ws`: send `{"path": ..., "value": ...}`, receive
@@ -75,4 +80,7 @@ or query `?pin=<PIN>` when PIN auth is enabled):
 | `/openmix/monitor/dim`, `/mono`, `/alt` | `0` or `1` |
 | `/openmix/talkback` | `1` talks, `0` stops |
 | `/openmix/soundboard/<n>/play`, `/release`, `/soundboard/stop`, `/soundboard/volume` | `1`, or dB |
+| `/openmix/media/<playpause\|play\|pause\|stop\|next\|prev>` | `1` |
+| `/openmix/media/seek`, `/volume`, `/mute`, `/dmca`, `/shuffle`, `/repeat` | seconds, dB, `0`/`1`, or `0..2` |
+| `/openmix/media/playlist`, `/track`, `/section` | playlist/track/section index (`0..`) |
 | `/openmix/record`, `/replay/save`, `/scene/<n>` | `1`/`0`, or none |

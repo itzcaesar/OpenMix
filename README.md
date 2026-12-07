@@ -35,17 +35,20 @@ them up, and send a separate mix to your headphones, the stream and the call.
   `OpenMixASIO.dll` virtual bridge, each with EQ, compressor, 4-snapshot/glide voice pad, plugins
   and clickable `-1 dBTP` / `-0.3 dBFS` limiters. A routing matrix shows every send in one grid,
   plus mix-minus, automix, talkback and monitor controls.
-- **Creator tools:** multitrack 16/24/32-bit float WAV and lossless 16/24-bit FLAC recorder
-  (with automatic ~3.8 GB WAV segment rollover and low-disk protection), wait-free replay buffer,
-  32-pad soundboard with waveform trim/fade/pitch editor, built-in Myinstants browser and local
-  cache, live post-EQ RTA spectrum overlay, true peak, correlation and LUFS on every bus.
+- **Creator tools, Soundboard & Media Player:** multitrack 16/24/32-bit float WAV and lossless
+  16/24-bit FLAC recorder (with automatic ~3.8 GB WAV segment rollover and low-disk protection),
+  wait-free replay buffer, 40-pad soundboard with waveform trim/fade/pitch editor, built-in
+  Myinstants browser and local cache, sidebar **Media Player** tab with playlists/queue, Cinema video
+  pop-out, DMCA-Safe stream muting, Auto-LUFS, selectable Auto-Duck, WSOLA pitch/speed, and non-destructive
+  Trim/Sections/A–B Loop editor, live post-EQ RTA spectrum overlay, true peak, correlation and LUFS on every bus.
 - **Collapsible desk, scenes, rig bundles & global hotkeys:** collapsible strip and bus sections
   that keep all 6 insert slots visible without scrolling, instant scene recall with crossfades and
   per-game/app foreground auto-switching, portable single-file `.openmix` Rig Bundles, one-click
   `OpenMixASIO.dll` registration in Settings, and global hotkeys that work while a game has focus.
 - **Phone remote 2.0 & updates:** responsive dark-console phone/tablet remote with QR PIN pairing,
   dual RMS+peak meters, fine dB nudge, collapsible 10-slot FX drawers, 5-mode XY VoicePad with 7.1
-  ring and snapshot glides, Hold-mode soundboard pads, and in-app release updates.
+  ring and snapshot glides, Hold-mode soundboard pads, a full **Media** tab (artwork, scrub, playlists,
+  DMCA Safe, and section cue jumps), and in-app release updates.
 
 ## Install
 

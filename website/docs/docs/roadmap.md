@@ -54,14 +54,15 @@ microphone.
   `ReplayBuffer` rings.
 - Multitrack 16/24/32-bit float WAV and lossless 16/24-bit FLAC recorder (with
   custom folder, `~3.8 GB` WAV segment rollover, and `1 GB`/`128 MB` low-disk
-  guard), wait-free replay buffer, 32-pad soundboard with interactive waveform
-  trim/fade/pitch editor, Myinstants browser and local cache, per-game/app
-  foreground auto-scene switching, `.openmix` portable Rig Bundles, global
-  hotkeys, in-app update downloader/installer.
+  guard), wait-free replay buffer, 40-pad soundboard with interactive waveform
+  trim/fade/pitch editor, Myinstants browser and local cache, sidebar **Media
+  Player** tab with Cinema video pop-out, DMCA-Safe stream muting and Trim/Sections
+  editor, per-game/app foreground auto-scene switching, `.openmix` portable Rig
+  Bundles, global hotkeys, in-app update downloader/installer.
 - Phone Remote 2.0 & WebSocket API with QR Pairing PIN auth, responsive
   phone/tablet dark console UI, dual RMS+peak meters, 10-slot FX drawers, 5-mode
-  7.1 VoicePad with snapshot save/clear/glide, and Hold-mode soundboard pads
-  (legacy OSC/MIDI remote removed).
+  7.1 VoicePad with snapshot save/clear/glide, Hold-mode soundboard pads, and a
+  **Media** control view with artwork & section cues (legacy OSC/MIDI remote removed).
 - Phase 7 shared-memory virtual audio ABI (`OpenMixDriverABI.h`), engine
   `DriverBridge` (`B1–B4` virtual buses), and user-mode `OpenMixASIO.dll` COM
   driver built, packaged, and registerable in one click from **Settings > Audio

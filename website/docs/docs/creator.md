@@ -28,9 +28,10 @@ automatically recalls its bound scene.
 
 **Portable Rig Bundles (`.openmix`)** under **Mixer > Export / Import rig
 bundle (.openmix)...** (and **Settings > General**) package `session.xml`,
-scenes (including `autoAppExe` bindings), strip presets, global hotkeys and
-optional soundboard pad audio files into one ZIP archive; importing on another
-PC automatically extracts missing pad clips into `%APPDATA%\OpenMix\ImportedPads`.
+scenes (including `autoAppExe` bindings), strip presets, global hotkeys, and
+optional soundboard & media player files (up to 64 MB per file) into one ZIP
+archive; importing on another PC automatically extracts missing audio/video
+clips into `%APPDATA%\OpenMix\ImportedPads` and `%APPDATA%\OpenMix\ImportedMedia`.
 
 ## Global hotkeys
 
@@ -45,7 +46,8 @@ app, so pick combinations it doesn't use (for example with Ctrl+Alt).
 - Actions: mute or unmute a strip, **push to talk** on a strip (open while
   you hold the keys, muted when you let go), recall a Voice Pad snapshot
   (`S1`–`S4`) on any strip or bus, play a soundboard pad, stop
-  all sounds, start or stop recording, save the replay, switch to a scene,
+  all sounds, **media player** controls (play/pause, next track, previous track,
+  toggle DMCA Safe), start or stop recording, save the replay, switch to a scene,
   **talkback** (while you hold the keys), **dim** the monitor bus, or create a
   **Macro** (multi-action) hotkey chaining several steps onto one shortcut.
 - Keys sent by other software (macro tools, remote desktop) are ignored
@@ -127,3 +129,36 @@ shows or hides it).
 - Its own volume and meter, and **Play on** keys for the buses it plays on
   (A1 and B1 by default, so you and your stream both hear it).
   **Stop all** stops every pad.
+
+## Media Player & Cinema
+
+Switch the right sidebar tab to **Media Player** for an embedded audio/video
+deck and playlist manager routed straight into OpenMix's buses (while a compact
+**Mini Now Playing** bar stays visible at the bottom of the Soundboard tab):
+
+- **Formats & video playback:** Drop files, folders, or M3U/M3U8 playlists (or
+  click **+ Add**) for `WAV`, `FLAC`, `MP3`, `Ogg`, `AIFF`, `M4A`, `AAC`, `WMA`,
+  `MP4`, `M4V`, `MOV`, `MKV`, `AVI`, `WMV`, and `WEBM`. Video streams use hardware-accelerated
+  Windows Media Foundation decoding with automatic portrait rotation (`90°/180°/270°`),
+  5.1/7.1 surround downmix, A/V output latency compensation, an interactive
+  `16:9`-capable sidebar stage (click to play/pause, double-click for **Cinema**),
+  and a resizable pop-out **Cinema** fullscreen video window.
+- **Playlists & Queue (Up Next):** Filter views (`All Media`, `Favorites`,
+  `Videos Only`), custom named playlists with M3U/M3U8 import & export, live
+  search filter, manual **Queue**, inline **Rename title / artist**, and
+  drag-to-reorder rows inside custom playlists and the Queue. Dragging a track
+  row over the **Soundboard** tab header and dropping onto a pad automatically
+  slices and loads it onto that pad.
+- **Mixing & Broadcast Tools:** Equal-power DJ **Xfade** (`Off / 2s / 3s / 5s`),
+  **Auto-LUFS** (`-14 LUFS` loudness normalization), **DMCA Safe** (`Safe ON`
+  mutes Virtual `B1–B4` stream buses while keeping Hardware `A1–A4` headphones
+  alive), per-bus **Play on** sends, and **Duck under** strip sidechain ducking
+  with selectable depth (`-6 / -12 / -18 / -24 dB`).
+- **Media Editor (`Trim`):** Non-destructive zoomable waveform editor with
+  video scrubbing, zero-crossing **Snap 0**, draggable `IN` / `OUT` handles
+  (or `I` / `O` keys), `Left/Right` step scrub, `fadeIn` / `fadeOut` curve
+  shapes (`S-Curve`, `Linear`, `Equal-Power`), independent WSOLA **Pitch**
+  (`±12 st`) and **Speed** (`0.25–2.0x` or **Varispeed** lock), **A–B Loop**
+  markers (`Set A`, `Set B`, `Clr A-B`), colour-coded **Sections** (with
+  per-section speed, pitch, gain, `Auto-Skip`, `Loop`, click-to-jump pills, and
+  **Split Sections**), and **To Soundboard...** one-click slice export.
