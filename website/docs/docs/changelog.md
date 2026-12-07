@@ -5,6 +5,12 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.39 (2026-12-07)
+
+Matched **Cinema** and **Media Editor** window frames to OpenMix's dark/light custom
+`26 px` title bar and updated sidebar preview and Cinema sizing to support up to `16:9`
+widescreen cleanly while preserving natural scaling for all video aspect ratios.
+
 ## 0.2.38 (2026-12-07)
 
 Added an advanced **Media Player** tab to the right sidebar alongside **Soundboard**

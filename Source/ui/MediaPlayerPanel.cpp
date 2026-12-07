@@ -931,7 +931,8 @@ public:
         const auto tr = player.getTrack (trackId);
         if (tr && tr->hasVideo)
         {
-            videoArea = r.removeFromTop (juce::jmin (210, r.getHeight() / 3));
+            const int vidMaxH = juce::jmax (120, r.getHeight() / 3);
+            videoArea = r.removeFromTop (juce::jmin (vidMaxH, (r.getWidth() * 9) / 16));
             r.removeFromTop (8);
         }
         else
@@ -1309,13 +1310,21 @@ public:
                                 juce::DocumentWindow::closeButton | juce::DocumentWindow::maximiseButton),
           onClose (std::move (onCloseCb))
     {
-        setUsingNativeTitleBar (true);
+        setUsingNativeTitleBar (false);
+        setTitleBarHeight (26);
+        setTitleBarTextCentred (false);
         auto* c = new EditorContent (eng, mp, trackId, std::move (onEdit), std::move (onSbChanged));
         setContentOwned (c, true);
         setResizable (true, false);
         setResizeLimits (680, 460, 1800, 1200);
         centreWithSize (860, 660);
         setVisible (true);
+    }
+
+    void lookAndFeelChanged() override
+    {
+        juce::DocumentWindow::lookAndFeelChanged();
+        setBackgroundColour (Theme::p().window);
     }
 
     void closeButtonPressed() override { if (onClose) onClose(); }
@@ -1412,12 +1421,20 @@ public:
                                 juce::DocumentWindow::allButtons),
           onClose (std::move (onCloseCb))
     {
-        setUsingNativeTitleBar (true);
+        setUsingNativeTitleBar (false);
+        setTitleBarHeight (26);
+        setTitleBarTextCentred (false);
         setContentOwned (new CinemaContent (eng, mp, std::move (onEdit)), true);
         setResizable (true, false);
-        setResizeLimits (480, 320, 3840, 2160);
-        centreWithSize (820, 540);
+        setResizeLimits (480, 350, 3840, 2160);
+        centreWithSize (824, 578);
         setVisible (true);
+    }
+
+    void lookAndFeelChanged() override
+    {
+        juce::DocumentWindow::lookAndFeelChanged();
+        setBackgroundColour (Theme::p().window);
     }
 
     void closeButtonPressed() override { if (onClose) onClose(); }
@@ -1720,10 +1737,11 @@ void MediaPlayerPanel::resized()
     auto r = getLocalBounds();
     const int w = r.getWidth();
 
-    // Stage bar (16:9 clamped to keep space for controls & playlist).
+    // Stage bar (supports up to 16:9 across widened sidebars while leaving room for controls & playlist).
     if (! stageCollapsed)
     {
-        const int stageH = juce::jlimit (84, 170, w * 9 / 16);
+        const int maxForLayout = juce::jmax (96, r.getHeight() - 340);
+        const int stageH = juce::jlimit (84, juce::jmin (280, maxForLayout), (w * 9) / 16);
         stageBounds = r.removeFromTop (stageH);
         auto topRight = stageBounds.reduced (6).removeFromTop (22);
         collapseStageButton.setBounds (topRight.removeFromRight (44));
