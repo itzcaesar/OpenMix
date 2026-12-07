@@ -4,6 +4,17 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.39] - 2026-12-07
+
+### Fixed
+
+- **Cinema & Editor Window Chrome + Adaptive `16:9` Video Previews (`MediaPlayerPanel`):**
+  switched `CinemaWindow` and `EditorWindow` to OpenMix's themed `26 px` custom title bar and
+  dark/light background sync (`setUsingNativeTitleBar(false)`) matching `MainWindow` and floating
+  windows; expanded sidebar stage height up to full `16:9` (`280 px` cap leaving room for
+  controls and playlist) and kept Cinema (`824 × 578` default stage) and Editor video stages
+  supporting up to `16:9` while scaling all video aspect ratios cleanly without distortion.
+
 ## [0.2.38] - 2026-12-07
 
 ### Added

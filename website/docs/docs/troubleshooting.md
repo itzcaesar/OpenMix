@@ -21,7 +21,7 @@ Click a strip's **LATENCY** readout to see where its delay comes from, then:
 - Use small device buffers (ASIO, or `WASAPI Low-Lat`): the main device
   line in the breakdown shows its input, output and buffer delay.
 
-## Known limits (v0.2.38)
+## Known limits (v0.2.39)
 
 Read these before using OpenMix live. They are honest limits, not bugs
 to work around silently.
