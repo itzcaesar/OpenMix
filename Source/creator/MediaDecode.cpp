@@ -7,12 +7,17 @@
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
+#include <propsys.h>
+#include <propkey.h>
+#include <shobjidl.h>
 #include <wrl/client.h>
 
 #pragma comment (lib, "mfplat.lib")
 #pragma comment (lib, "mfreadwrite.lib")
 #pragma comment (lib, "mfuuid.lib")
 #pragma comment (lib, "ole32.lib")
+#pragma comment (lib, "propsys.lib")
+#pragma comment (lib, "shell32.lib")
 
 using Microsoft::WRL::ComPtr;
 
@@ -33,30 +38,43 @@ bool startMediaFoundation()
 }
 
 // A source reader on the file's first audio (32-bit float) or video (RGB32) stream.
-ComPtr<IMFSourceReader> openReader (const juce::File& file, bool video)
+ComPtr<IMFSourceReader> openReader (const juce::File& file, bool video, bool allowHwTransforms = true)
 {
     if (! file.existsAsFile() || ! startMediaFoundation())
         return {};
 
-    ComPtr<IMFAttributes> attrs;
-    if (video && (FAILED (MFCreateAttributes (&attrs, 1))
-                  || FAILED (attrs->SetUINT32 (MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE))))
-        return {};
+    auto tryOpen = [&] (bool hw) -> ComPtr<IMFSourceReader>
+    {
+        ComPtr<IMFAttributes> attrs;
+        if (video)
+        {
+            if (FAILED (MFCreateAttributes (&attrs, hw ? 2 : 1))
+                || FAILED (attrs->SetUINT32 (MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE)))
+                return {};
+            if (hw)
+                attrs->SetUINT32 (MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
+        }
 
-    ComPtr<IMFSourceReader> reader;
-    if (FAILED (MFCreateSourceReaderFromURL (file.getFullPathName().toWideCharPointer(), attrs.Get(), &reader)))
-        return {};
+        ComPtr<IMFSourceReader> reader;
+        if (FAILED (MFCreateSourceReaderFromURL (file.getFullPathName().toWideCharPointer(), attrs.Get(), &reader)))
+            return {};
 
-    const auto stream = (DWORD) (video ? MF_SOURCE_READER_FIRST_VIDEO_STREAM : MF_SOURCE_READER_FIRST_AUDIO_STREAM);
-    ComPtr<IMFMediaType> type;
-    if (FAILED (reader->SetStreamSelection ((DWORD) MF_SOURCE_READER_ALL_STREAMS, FALSE))
-        || FAILED (reader->SetStreamSelection (stream, TRUE))
-        || FAILED (MFCreateMediaType (&type))
-        || FAILED (type->SetGUID (MF_MT_MAJOR_TYPE, video ? MFMediaType_Video : MFMediaType_Audio))
-        || FAILED (type->SetGUID (MF_MT_SUBTYPE, video ? MFVideoFormat_RGB32 : MFAudioFormat_Float))
-        || FAILED (reader->SetCurrentMediaType (stream, nullptr, type.Get())))
-        return {};
-    return reader;
+        const auto stream = (DWORD) (video ? MF_SOURCE_READER_FIRST_VIDEO_STREAM : MF_SOURCE_READER_FIRST_AUDIO_STREAM);
+        ComPtr<IMFMediaType> type;
+        if (FAILED (reader->SetStreamSelection ((DWORD) MF_SOURCE_READER_ALL_STREAMS, FALSE))
+            || FAILED (reader->SetStreamSelection (stream, TRUE))
+            || FAILED (MFCreateMediaType (&type))
+            || FAILED (type->SetGUID (MF_MT_MAJOR_TYPE, video ? MFMediaType_Video : MFMediaType_Audio))
+            || FAILED (type->SetGUID (MF_MT_SUBTYPE, video ? MFVideoFormat_RGB32 : MFAudioFormat_Float))
+            || FAILED (reader->SetCurrentMediaType (stream, nullptr, type.Get())))
+            return {};
+        return reader;
+    };
+
+    if (video && allowHwTransforms)
+        if (auto hw = tryOpen (true))
+            return hw;
+    return tryOpen (false);
 }
 
 double durationSeconds (IMFSourceReader* reader)
@@ -79,6 +97,46 @@ bool seekReader (IMFSourceReader* reader, double seconds)
     const bool ok = SUCCEEDED (reader->SetCurrentPosition (GUID_NULL, v));
     PropVariantClear (&v);
     return ok;
+}
+
+juce::String readPropString (IPropertyStore* store, REFPROPERTYKEY key)
+{
+    if (store == nullptr)
+        return {};
+    PROPVARIANT pv;
+    PropVariantInit (&pv);
+    juce::String out;
+    if (SUCCEEDED (store->GetValue (key, &pv)))
+    {
+        if (pv.vt == VT_LPWSTR && pv.pwszVal != nullptr)
+            out = juce::String (pv.pwszVal).trim();
+        else if (pv.vt == (VT_VECTOR | VT_LPWSTR) && pv.calpwstr.cElems > 0 && pv.calpwstr.pElems != nullptr)
+            out = juce::String (pv.calpwstr.pElems[0]).trim();
+    }
+    PropVariantClear (&pv);
+    return out;
+}
+
+juce::Image readPropArtwork (IPropertyStore* store)
+{
+    if (store == nullptr)
+        return {};
+    PROPVARIANT pv;
+    PropVariantInit (&pv);
+    juce::Image img;
+    if (SUCCEEDED (store->GetValue (PKEY_ThumbnailStream, &pv)) && (pv.vt == VT_STREAM || pv.vt == VT_UNKNOWN) && pv.pStream != nullptr)
+    {
+        STATSTG st {};
+        if (SUCCEEDED (pv.pStream->Stat (&st, STATFLAG_NONAME)) && st.cbSize.QuadPart > 0 && st.cbSize.QuadPart <= 8 * 1024 * 1024)
+        {
+            juce::MemoryBlock mb ((size_t) st.cbSize.QuadPart);
+            ULONG got = 0;
+            if (SUCCEEDED (pv.pStream->Read (mb.getData(), (ULONG) mb.getSize(), &got)) && got > 0)
+                img = juce::ImageFileFormat::loadFrom (mb.getData(), (size_t) got);
+        }
+    }
+    PropVariantClear (&pv);
+    return img;
 }
 
 constexpr DWORD readFailed = MF_SOURCE_READERF_ENDOFSTREAM | MF_SOURCE_READERF_ERROR;
@@ -126,15 +184,42 @@ public:
                 const int n = (int) juce::jmin ((juce::int64) num, end - start);
                 const float* src = buf.data() + (start - bufStart) * ch;
                 for (int c = 0; c < numDest; ++c)
-                    if (dest[c] != nullptr)
+                {
+                    if (dest[c] == nullptr)
+                        continue;
+                    auto* d = reinterpret_cast<float*> (dest[c]) + offset;
+                    if (ch >= 6 && numDest == 2)
                     {
-                        auto* d = reinterpret_cast<float*> (dest[c]) + offset;
-                        if (c < ch)
-                            for (int i = 0; i < n; ++i)
-                                d[i] = src[i * ch + c];
-                        else
-                            juce::FloatVectorOperations::clear (d, n);
+                        // Fold surround layouts (5.1 / 7.1: FL, FR, FC, LFE, BL, BR, [SL, SR]) cleanly to stereo.
+                        const float sideFactor = ch >= 8 ? 0.35f : 0.0f;
+                        for (int i = 0; i < n; ++i)
+                        {
+                            const float* frame = src + i * ch;
+                            const float side = sideFactor > 0.0f ? sideFactor * frame[c == 0 ? 6 : 7] : 0.0f;
+                            d[i] = 0.65f * frame[c] + 0.46f * frame[2] + 0.25f * frame[3] + 0.42f * frame[c == 0 ? 4 : 5] + side;
+                        }
                     }
+                    else if (ch > 2 && numDest == 2)
+                    {
+                        const float extraGain = 1.0f / (float) (ch - 1);
+                        for (int i = 0; i < n; ++i)
+                        {
+                            float sum = src[i * ch + c];
+                            for (int ec = 2; ec < ch; ++ec)
+                                sum += src[i * ch + ec] * extraGain;
+                            d[i] = sum * 0.75f;
+                        }
+                    }
+                    else if (c < ch)
+                    {
+                        for (int i = 0; i < n; ++i)
+                            d[i] = src[i * ch + c];
+                    }
+                    else
+                    {
+                        juce::FloatVectorOperations::clear (d, n);
+                    }
+                }
                 start += n; offset += n; num -= n;
                 continue;
             }
@@ -196,6 +281,91 @@ private:
 };
 } // namespace
 
+bool inspectMediaFile (const juce::File& file, MediaMetadata& out, bool loadArtwork)
+{
+    out = {};
+    if (! file.existsAsFile())
+        return false;
+
+    startMediaFoundation();
+
+    // Parse Windows property store for tags + embedded thumbnail/artwork quickly.
+    {
+        ComPtr<IPropertyStore> store;
+        if (SUCCEEDED (SHGetPropertyStoreFromParsingName (file.getFullPathName().toWideCharPointer(), nullptr, GPS_DEFAULT, IID_PPV_ARGS (&store))))
+        {
+            out.title  = readPropString (store.Get(), PKEY_Title);
+            out.artist = readPropString (store.Get(), PKEY_Music_Artist);
+            if (out.artist.isEmpty())
+                out.artist = readPropString (store.Get(), PKEY_Author);
+            out.album  = readPropString (store.Get(), PKEY_Music_AlbumTitle);
+            if (loadArtwork)
+                out.artwork = readPropArtwork (store.Get());
+        }
+    }
+
+    // Open reader cleanly to query exact duration & optional video stream geometry.
+    if (auto vid = openReader (file, true))
+    {
+        ComPtr<IMFMediaType> type;
+        if (SUCCEEDED (vid->GetCurrentMediaType ((DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM, &type)))
+        {
+            UINT32 w = 0, h = 0, num = 0, den = 0;
+            MFGetAttributeSize (type.Get(), MF_MT_FRAME_SIZE, &w, &h);
+            MFGetAttributeRatio (type.Get(), MF_MT_FRAME_RATE, &num, &den);
+            if (w > 0 && h > 0)
+            {
+                out.hasVideo = true;
+                out.videoWidth = (int) w;
+                out.videoHeight = (int) h;
+                if (den > 0)
+                    out.fps = (double) num / (double) den;
+                MFVideoArea area {};
+                if (SUCCEEDED (type->GetBlob (MF_MT_MINIMUM_DISPLAY_APERTURE, (UINT8*) &area, sizeof (area), nullptr)))
+                {
+                    out.videoWidth  = juce::jlimit (1, (int) w, (int) area.Area.cx);
+                    out.videoHeight = juce::jlimit (1, (int) h, (int) area.Area.cy);
+                }
+                const UINT32 rot = MFGetAttributeUINT32 (type.Get(), MF_MT_VIDEO_ROTATION, 0);
+                if (rot == 90 || rot == 270)
+                    std::swap (out.videoWidth, out.videoHeight);
+            }
+            out.durationSec = durationSeconds (vid.Get());
+        }
+    }
+
+    if (out.durationSec <= 0.0)
+    {
+        if (auto aud = createMediaFoundationReader (file))
+            out.durationSec = (double) aud->lengthInSamples / juce::jmax (1.0, aud->sampleRate);
+    }
+
+    if (out.durationSec <= 0.0)
+    {
+        juce::AudioFormatManager fm;
+        fm.registerBasicFormats();
+        if (std::unique_ptr<juce::AudioFormatReader> r { fm.createReaderFor (file) })
+            out.durationSec = (double) r->lengthInSamples / juce::jmax (1.0, r->sampleRate);
+    }
+
+    if (out.title.isEmpty())
+    {
+        const auto base = file.getFileNameWithoutExtension();
+        const int sep = base.indexOf (" - ");
+        if (sep > 0 && sep + 3 < base.length() && out.artist.isEmpty())
+        {
+            out.artist = base.substring (0, sep).trim();
+            out.title  = base.substring (sep + 3).trim();
+        }
+        else
+        {
+            out.title = base;
+        }
+    }
+
+    return out.durationSec > 0.0;
+}
+
 std::unique_ptr<juce::AudioFormatReader> createMediaFoundationReader (const juce::File& file)
 {
     auto source = openReader (file, false);
@@ -212,6 +382,7 @@ struct VideoFrames::Reader
 {
     ComPtr<IMFSourceReader> source;
     int width = 0, height = 0;   // the visible picture, inside the decoded frame
+    int rotation = 0;            // clockwise rotation degrees from MF_MT_VIDEO_ROTATION
     LONG stride = 0;
     ComPtr<IMFSample> pending;   // decoded, but not due yet
     double pendingTime = 0.0;
@@ -228,7 +399,7 @@ VideoFrames::~VideoFrames()
 bool VideoFrames::open (const juce::File& file)
 {
     close();
-    auto source = openReader (file, true);
+    auto source = openReader (file, true, true);
     ComPtr<IMFMediaType> type;
     if (source == nullptr || FAILED (source->GetCurrentMediaType ((DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM, &type)))
         return false;
@@ -252,8 +423,15 @@ bool VideoFrames::open (const juce::File& file)
         r->height = juce::jlimit (1, (int) h, (int) area.Area.cy);
     }
 
+    r->rotation = (int) MFGetAttributeUINT32 (type.Get(), MF_MT_VIDEO_ROTATION, 0);
+    const bool swapped = (r->rotation == 90 || r->rotation == 270);
+    naturalW.store (swapped ? r->height : r->width, std::memory_order_relaxed);
+    naturalH.store (swapped ? r->width  : r->height, std::memory_order_relaxed);
+    durationSec.store (durationSeconds (r->source.Get()), std::memory_order_relaxed);
+
     reader = std::move (r);
-    target.store (0.0);
+    target.store (0.0, std::memory_order_relaxed);
+    forceSeek.store (true, std::memory_order_release);
     startThread (juce::Thread::Priority::low);
     return true;
 }
@@ -262,8 +440,18 @@ void VideoFrames::close()
 {
     stopThread (2000);
     reader.reset();
+    naturalW.store (0, std::memory_order_relaxed);
+    naturalH.store (0, std::memory_order_relaxed);
+    durationSec.store (0.0, std::memory_order_relaxed);
     const juce::ScopedLock sl (frameLock);
     frame = {};
+}
+
+void VideoFrames::seek (double seconds) noexcept
+{
+    target.store (juce::jmax (0.0, seconds), std::memory_order_relaxed);
+    forceSeek.store (true, std::memory_order_release);
+    notify();
 }
 
 juce::Image VideoFrames::getFrame() const
@@ -278,6 +466,7 @@ void VideoFrames::run()
     auto& r = *reader;
     ComPtr<IMFSample> latest;
     double lastTarget = 0.0;
+    bool needPublishOne = true;
 
     auto publish = [&] (IMFSample* sample)
     {
@@ -298,35 +487,88 @@ void VideoFrames::run()
                 top += (size_t) (r.height - 1) * (size_t) -pitch;   // bottom-up: the top line is last
         }
 
-        // The bar shows a small picture: keep every step-th pixel (about 480 wide).
-        const int step = juce::jmax (1, r.width / 480);
-        juce::Image img (juce::Image::ARGB, r.width / step, r.height / step, false);
+        const int maxW = maxDisplayWidth.load (std::memory_order_relaxed);
+        const bool swapped = (r.rotation == 90 || r.rotation == 270);
+        const int dispRefW = swapped ? r.height : r.width;
+        const int step = juce::jmax (1, dispRefW / juce::jmax (160, maxW));
+        const int sampleW = juce::jmax (1, r.width / step);
+        const int sampleH = juce::jmax (1, r.height / step);
+        const int outW = swapped ? sampleH : sampleW;
+        const int outH = swapped ? sampleW : sampleH;
+        juce::Image img (juce::Image::ARGB, outW, outH, false);
         {
             juce::Image::BitmapData out (img, juce::Image::BitmapData::writeOnly);
-            for (int y = 0; y < img.getHeight(); ++y)
+            if (r.rotation == 90)
             {
-                const auto* in = reinterpret_cast<const juce::uint32*> (top + (ptrdiff_t) y * step * pitch);
-                auto* line = reinterpret_cast<juce::uint32*> (out.getLinePointer (y));
-                for (int x = 0; x < img.getWidth(); ++x)
-                    line[x] = in[x * step] | 0xff000000u;   // BGRX to opaque ARGB
+                for (int y = 0; y < outH; ++y)
+                {
+                    auto* line = reinterpret_cast<juce::uint32*> (out.getLinePointer (y));
+                    const int sx = y;
+                    for (int x = 0; x < outW; ++x)
+                    {
+                        const int sy = sampleH - 1 - x;
+                        const auto* in = reinterpret_cast<const juce::uint32*> (top + (ptrdiff_t) sy * step * pitch);
+                        line[x] = in[sx * step] | 0xff000000u;
+                    }
+                }
+            }
+            else if (r.rotation == 180)
+            {
+                for (int y = 0; y < outH; ++y)
+                {
+                    const int sy = sampleH - 1 - y;
+                    const auto* in = reinterpret_cast<const juce::uint32*> (top + (ptrdiff_t) sy * step * pitch);
+                    auto* line = reinterpret_cast<juce::uint32*> (out.getLinePointer (y));
+                    for (int x = 0; x < outW; ++x)
+                        line[x] = in[(sampleW - 1 - x) * step] | 0xff000000u;
+                }
+            }
+            else if (r.rotation == 270)
+            {
+                for (int y = 0; y < outH; ++y)
+                {
+                    auto* line = reinterpret_cast<juce::uint32*> (out.getLinePointer (y));
+                    const int sx = sampleW - 1 - y;
+                    for (int x = 0; x < outW; ++x)
+                    {
+                        const int sy = x;
+                        const auto* in = reinterpret_cast<const juce::uint32*> (top + (ptrdiff_t) sy * step * pitch);
+                        line[x] = in[sx * step] | 0xff000000u;
+                    }
+                }
+            }
+            else
+            {
+                for (int y = 0; y < outH; ++y)
+                {
+                    const auto* in = reinterpret_cast<const juce::uint32*> (top + (ptrdiff_t) y * step * pitch);
+                    auto* line = reinterpret_cast<juce::uint32*> (out.getLinePointer (y));
+                    for (int x = 0; x < outW; ++x)
+                        line[x] = in[x * step] | 0xff000000u;   // BGRX to opaque ARGB
+                }
             }
         }
         locked2d ? mb2->Unlock2D() : mb->Unlock();
 
-        const juce::ScopedLock sl (frameLock);
-        frame = img;
+        {
+            const juce::ScopedLock sl (frameLock);
+            frame = img;
+        }
+        frameSeq.fetch_add (1, std::memory_order_release);
     };
 
     while (! threadShouldExit())
     {
-        // Jumps in the player's position are seeks; small steps are playback.
-        const double t = target.load();
-        if (t < lastTarget - 0.25 || t > lastTarget + 2.0)
+        const double t = target.load (std::memory_order_relaxed);
+        const bool explicitSeek = forceSeek.exchange (false, std::memory_order_acq_rel);
+        // Explicit seeks or jumps trigger instant keyframe seek; small steps decode sequentially.
+        if (explicitSeek || t < lastTarget - 0.15 || t > lastTarget + 0.75)
         {
             seekReader (r.source.Get(), t);
             r.pending.Reset();
             r.ended = false;
             latest.Reset();
+            needPublishOne = true;
         }
         lastTarget = t;
 
@@ -337,7 +579,9 @@ void VideoFrames::run()
             ComPtr<IMFSample> sample;
             if (FAILED (r.source->ReadSample ((DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, nullptr, &flags, &time, &sample))
                 || (flags & readFailed) != 0)
+            {
                 r.ended = true;
+            }
             else if (sample != nullptr)
             {
                 r.pending = std::move (sample);
@@ -345,17 +589,19 @@ void VideoFrames::run()
             }
         }
 
-        // Skip through frames that are already due without drawing them; draw the last one.
-        if (r.pending != nullptr && r.pendingTime <= t)
+        // Advance sequentially up to t (or force-publish the very first decoded frame after a seek).
+        if (r.pending != nullptr && (r.pendingTime <= t || needPublishOne))
         {
             latest = std::move (r.pending);
-            continue;
+            needPublishOne = false;
+            if (r.pendingTime <= t)
+                continue;
         }
         if (latest != nullptr)
         {
             publish (latest.Get());
             latest.Reset();
         }
-        wait (r.ended ? 100 : 10);
+        wait (r.ended ? 100 : 8);
     }
 }

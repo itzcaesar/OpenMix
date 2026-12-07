@@ -9,13 +9,17 @@
 // page's 10 pads in a 2 x 5 grid beside the meter, then volume, the buses it plays on, Browse
 // and Stop all. Wider than tall, it lays out as a bar instead. Audio files dropped on a pad
 // load into it.
-class SoundboardPanel : public juce::Component, public juce::FileDragAndDropTarget, private juce::Timer
+class SoundboardPanel : public juce::Component,
+                        public juce::FileDragAndDropTarget,
+                        public juce::DragAndDropTarget,
+                        private juce::Timer
 {
 public:
     explicit SoundboardPanel (MixerEngine&);
     ~SoundboardPanel() override;
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
     void refresh();
@@ -28,8 +32,13 @@ public:
 
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int x, int y) override;
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragMove (const SourceDetails&) override;
+    void itemDragExit (const SourceDetails&) override;
+    void itemDropped (const SourceDetails&) override;
     std::function<void()> onChanged;   // something worth saving changed
     std::function<void (int targetPad, int page)> onOpenBrowser;   // open Myinstants / cache browser
+    std::function<void (const juce::String& trackId, int padIndex)> onDropMediaTrack;
 
     static int barHeight() { return 112; }   // room for name, page keys and Stop all
     static constexpr int minWidth = 720;
@@ -59,6 +68,7 @@ private:
     std::array<StripKey, Soundboard::numPads / Soundboard::padsPerPage> pageButtons;
     int page = 0;
     bool sidebarMode = false;
+    int dragHoverPad = -1;
     std::array<int, Soundboard::padsPerPage> keyHeld {};    // pad index + 1 while its key (1-9, 0) is down (ignores key repeat)
     std::unique_ptr<juce::FileChooser> chooser;
     juce::Rectangle<int> padsLegend, volumeLegend, sendsLegend;

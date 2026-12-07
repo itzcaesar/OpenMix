@@ -405,6 +405,65 @@ bool SoundboardPanel::isInterestedInFileDrag (const juce::StringArray& files)
     return false;
 }
 
+bool SoundboardPanel::isInterestedInDragSource (const SourceDetails& d)
+{
+    return d.description.toString().startsWith ("omx_track:");
+}
+
+void SoundboardPanel::itemDragMove (const SourceDetails& d)
+{
+    int hovered = -1;
+    for (auto& p : pads)
+        if (p->getBounds().contains (d.localPosition)) { hovered = p->index; break; }
+    if (hovered != dragHoverPad)
+    {
+        dragHoverPad = hovered;
+        repaint();
+    }
+}
+
+void SoundboardPanel::itemDragExit (const SourceDetails&)
+{
+    if (dragHoverPad != -1)
+    {
+        dragHoverPad = -1;
+        repaint();
+    }
+}
+
+void SoundboardPanel::itemDropped (const SourceDetails& d)
+{
+    int target = dragHoverPad;
+    for (auto& p : pads)
+        if (p->getBounds().contains (d.localPosition)) { target = p->index; break; }
+    dragHoverPad = -1;
+    repaint();
+
+    const auto s = d.description.toString();
+    if (s.startsWith ("omx_track:") && juce::isPositiveAndBelow (target, Soundboard::numPads))
+    {
+        const auto trackId = s.fromFirstOccurrenceOf ("omx_track:", false, false)
+                              .fromFirstOccurrenceOf (":", false, false);
+        if (trackId.isNotEmpty() && onDropMediaTrack)
+            onDropMediaTrack (trackId, target);
+    }
+}
+
+void SoundboardPanel::paintOverChildren (juce::Graphics& g)
+{
+    if (! juce::isPositiveAndBelow (dragHoverPad, Soundboard::numPads))
+        return;
+    for (auto& p : pads)
+    {
+        if (p->index == dragHoverPad)
+        {
+            g.setColour (Theme::p().accent);
+            g.drawRoundedRectangle (p->getBounds().toFloat().reduced (1.0f), 6.0f, 2.0f);
+            break;
+        }
+    }
+}
+
 void SoundboardPanel::filesDropped (const juce::StringArray& files, int x, int y)
 {
     // Dropped on a pad: that pad, then the next ones for more files. Elsewhere: the page's empty pads.

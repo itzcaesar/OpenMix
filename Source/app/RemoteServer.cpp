@@ -818,11 +818,34 @@ void RemoteServer::handleClient (std::shared_ptr<Client> client)
         body = phonePage();
         contentType = "text/html; charset=utf-8";
     }
-    else if ((path == "/api/state" || path == "/api/command") && ! isPinAuthorized (providedPin))
+    else if ((path == "/api/state" || path == "/api/command" || path == "/api/media/art") && ! isPinAuthorized (providedPin))
     {
         code = 401;
         body = "{\"error\":\"pin_required\"}";
         contentType = "application/json";
+    }
+    else if (method == "GET" && path == "/api/media/art")
+    {
+        const auto tr = engine.getMediaPlayer().getActiveTrack();
+        if (tr.has_value() && tr->artwork.isValid())
+        {
+            juce::MemoryOutputStream png;
+            if (juce::PNGImageFormat().writeImageToStream (tr->artwork, png) && png.getDataSize() > 0)
+            {
+                const juce::String hdr =
+                    "HTTP/1.1 200 OK\r\n"
+                    "Content-Type: image/png\r\n"
+                    "Cache-Control: private, max-age=30\r\n"
+                    "Content-Length: " + juce::String ((int) png.getDataSize()) + "\r\n"
+                    "Connection: close\r\n\r\n";
+                const std::lock_guard<std::mutex> wl (client->sendLock);
+                writeAll (socket, hdr.toRawUTF8(), (int) hdr.getNumBytesAsUTF8());
+                writeAll (socket, png.getData(), (int) png.getDataSize());
+                return;
+            }
+        }
+        code = 404;
+        body = "No artwork";
     }
     else if (method == "GET" && path == "/api/state")
     {

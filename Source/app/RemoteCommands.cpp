@@ -182,6 +182,64 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
             changed = false;
         }
     }
+    else if (p[0] == "media" && p.size() >= 2)
+    {
+        auto& mp = engine.getMediaPlayer();
+        if      (p[1] == "playpause") mp.togglePlayPause();
+        else if (p[1] == "play")      mp.play();
+        else if (p[1] == "pause")     mp.pause();
+        else if (p[1] == "stop")      mp.stop();
+        else if (p[1] == "next")      mp.next (true);
+        else if (p[1] == "prev")      mp.previous();
+        else if (p[1] == "seek")      mp.seek ((double) juce::jmax (0.0f, v));
+        else if (p[1] == "volume")    mp.volumeDb.store (juce::jlimit (-60.0f, 12.0f, v));
+        else if (p[1] == "mute")      mp.muted.store (v > 0.5f);
+        else if (p[1] == "dmca")      mp.dmcaSafe.store (v > 0.5f);
+        else if (p[1] == "shuffle")   mp.setShuffle (v > 0.5f);
+        else if (p[1] == "repeat")    mp.setRepeatMode ((int) std::lround (v));
+        else if (p[1] == "playlist")
+        {
+            const int idx = (int) std::lround (v);
+            if (idx <= 0)
+                mp.setActivePlaylist (MediaPlayer::kAllPlaylistId);
+            else if (idx == 1)
+                mp.setActivePlaylist (MediaPlayer::kFavoritesPlaylistId);
+            else if (idx == 2)
+                mp.setActivePlaylist (MediaPlayer::kVideosPlaylistId);
+            else
+            {
+                const auto pls = mp.getPlaylists();
+                const int ci = idx - 3;
+                if (juce::isPositiveAndBelow (ci, (int) pls.size()))
+                    mp.setActivePlaylist (pls[(size_t) ci].id);
+                else
+                    changed = false;
+            }
+        }
+        else if (p[1] == "section")
+        {
+            const int si = (int) std::lround (v);
+            if (const auto active = mp.getActiveTrack())
+            {
+                if (juce::isPositiveAndBelow (si, (int) active->sections.size()))
+                    mp.seek (active->sections[(size_t) si].startSec);
+                else
+                    changed = false;
+            }
+            else
+                changed = false;
+        }
+        else if (p[1] == "track")
+        {
+            const int idx = (int) std::lround (v);
+            const auto list = mp.getTracksForPlaylist (mp.getActivePlaylistId());
+            if (juce::isPositiveAndBelow (idx, (int) list.size()))
+                mp.playTrack (list[(size_t) idx].id);
+            else
+                changed = false;
+        }
+        else changed = false;
+    }
     else if (p[0] == "record")
     {
         if (cb.onRecord) cb.onRecord (v > 0.5f);
@@ -361,6 +419,72 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters)
     root->setProperty ("soundboardColours", padColours);
     root->setProperty ("soundboardTags", padTags);
     root->setProperty ("soundboardVolumeDb", (double) engine.getSoundboard().volumeDb.load());
+
+    {
+        auto& mp = engine.getMediaPlayer();
+        juce::DynamicObject::Ptr mo = new juce::DynamicObject();
+        mo->setProperty ("playing", mp.isPlaying());
+        mo->setProperty ("positionSec", mp.getPositionSeconds());
+        mo->setProperty ("volumeDb", (double) mp.volumeDb.load());
+        mo->setProperty ("muted", mp.muted.load());
+        mo->setProperty ("dmcaSafe", mp.dmcaSafe.load());
+        mo->setProperty ("shuffle", mp.isShuffle());
+        mo->setProperty ("repeat", mp.getRepeatMode());
+        if (const auto active = mp.getActiveTrack())
+        {
+            mo->setProperty ("trackId", active->id);
+            mo->setProperty ("title", active->title);
+            mo->setProperty ("artist", active->artist);
+            mo->setProperty ("durationSec", MediaPlayer::effectiveDuration (*active));
+            mo->setProperty ("trimStartSec", MediaPlayer::effectiveTrimStart (*active));
+            mo->setProperty ("hasVideo", active->hasVideo);
+            mo->setProperty ("hasArt", active->artwork.isValid());
+            juce::Array<juce::var> secs;
+            for (const auto& s : active->sections)
+            {
+                juce::DynamicObject::Ptr so = new juce::DynamicObject();
+                so->setProperty ("name", s.name);
+                so->setProperty ("startSec", s.startSec);
+                so->setProperty ("colour", "#" + juce::String::toHexString ((int) (s.colourArgb & 0x00ffffffu)).paddedLeft ('0', 6));
+                secs.add (juce::var (so.get()));
+            }
+            mo->setProperty ("sections", secs);
+        }
+
+        const auto pls = mp.getPlaylists();
+        const auto curPl = mp.getActivePlaylistId();
+        int activePlIdx = 0;
+        juce::Array<juce::var> plNames;
+        plNames.add ("All Media");
+        plNames.add ("Favorites");
+        plNames.add ("Videos Only");
+        if (curPl == MediaPlayer::kFavoritesPlaylistId) activePlIdx = 1;
+        else if (curPl == MediaPlayer::kVideosPlaylistId) activePlIdx = 2;
+        for (int i = 0; i < (int) pls.size(); ++i)
+        {
+            plNames.add (pls[(size_t) i].name);
+            if (pls[(size_t) i].id == curPl) activePlIdx = 3 + i;
+        }
+        mo->setProperty ("playlists", plNames);
+        mo->setProperty ("activePlaylistIndex", activePlIdx);
+
+        juce::Array<juce::var> trackTitles;
+        juce::Array<juce::var> trackDurations;
+        const auto curId = mp.getActiveTrackId();
+        int activeTrackIdx = -1;
+        const auto list = mp.getTracksForPlaylist (curPl);
+        for (int i = 0; i < (int) list.size(); ++i)
+        {
+            const auto& t = list[(size_t) i];
+            trackTitles.add (t.artist.isNotEmpty() ? (t.artist + " - " + t.title) : t.title);
+            trackDurations.add (MediaPlayer::effectiveDuration (t));
+            if (t.id == curId) activeTrackIdx = i;
+        }
+        mo->setProperty ("activeTrackIndex", activeTrackIdx);
+        mo->setProperty ("tracks", trackTitles);
+        mo->setProperty ("trackDurations", trackDurations);
+        root->setProperty ("media", juce::var (mo.get()));
+    }
 
     juce::Array<juce::var> scenes;
     for (auto& scene : engine.scenes)

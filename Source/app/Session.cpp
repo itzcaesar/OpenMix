@@ -1517,6 +1517,84 @@ std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine
         }
     }
 
+    {
+        auto& mp = engine.getMediaPlayer();
+        auto* xmp = root->createNewChildElement ("MediaPlayer");
+        xmp->setAttribute ("volume", mp.volumeDb.load());
+        xmp->setAttribute ("muted", mp.muted.load());
+        xmp->setAttribute ("dmcaSafe", mp.dmcaSafe.load());
+        xmp->setAttribute ("autoLufs", mp.autoLufs.load());
+        xmp->setAttribute ("crossfade", mp.crossfadeSec.load());
+        xmp->setAttribute ("duckStrip", mp.duckStrip.load());
+        xmp->setAttribute ("duckDb", mp.duckDb.load());
+        xmp->setAttribute ("shuffle", mp.isShuffle());
+        xmp->setAttribute ("repeat", mp.getRepeatMode());
+        xmp->setAttribute ("activePlaylist", mp.getActivePlaylistId());
+        xmp->setAttribute ("activeTrack", mp.getActiveTrackId());
+        for (int b = 0; b < kNumBuses; ++b)
+            xmp->setAttribute (juce::String ("bus") + kBusNames[b], mp.busOn[b].load());
+
+        for (const auto& t : mp.getAllTracks())
+        {
+            auto* xt = xmp->createNewChildElement ("Track");
+            xt->setAttribute ("id", t.id);
+            xt->setAttribute ("file", t.file.getFullPathName());
+            if (t.title.isNotEmpty())        xt->setAttribute ("title", t.title);
+            if (t.artist.isNotEmpty())       xt->setAttribute ("artist", t.artist);
+            if (t.album.isNotEmpty())        xt->setAttribute ("album", t.album);
+            if (t.durationSec > 0.0)         xt->setAttribute ("dur", t.durationSec);
+            if (t.hasVideo)                  xt->setAttribute ("vid", true);
+            if (t.videoWidth > 0)            xt->setAttribute ("vw", t.videoWidth);
+            if (t.videoHeight > 0)           xt->setAttribute ("vh", t.videoHeight);
+            if (t.liked)                     xt->setAttribute ("liked", true);
+            if (std::abs (t.gainDb) > 1e-3f) xt->setAttribute ("gain", t.gainDb);
+            if (std::abs (t.lufsGainDb) > 1e-3f) xt->setAttribute ("lufsGain", t.lufsGainDb);
+            if (t.trimStartSec > 0.0)        xt->setAttribute ("trimStart", t.trimStartSec);
+            if (t.trimEndSec > 0.0)          xt->setAttribute ("trimEnd", t.trimEndSec);
+            if (t.fadeInMs > 0.0f)           xt->setAttribute ("fadeInMs", t.fadeInMs);
+            if (t.fadeOutMs > 0.0f)          xt->setAttribute ("fadeOutMs", t.fadeOutMs);
+            if (t.fadeCurve != MediaPlayer::FadeSCurve) xt->setAttribute ("fadeCurve", t.fadeCurve);
+            if (std::abs (t.speed - 1.0f) > 1e-3f)     xt->setAttribute ("speed", t.speed);
+            if (std::abs (t.pitchSemitones) > 1e-3f)   xt->setAttribute ("pitchSt", t.pitchSemitones);
+            if (t.linkPitchToSpeed)                    xt->setAttribute ("linkPitch", true);
+            if (t.abLoopA >= 0.0 && t.abLoopB > t.abLoopA)
+            {
+                xt->setAttribute ("abLoopA", t.abLoopA);
+                xt->setAttribute ("abLoopB", t.abLoopB);
+            }
+            for (const auto& s : t.sections)
+            {
+                auto* xsec = xt->createNewChildElement ("Section");
+                xsec->setAttribute ("name", s.name);
+                xsec->setAttribute ("start", s.startSec);
+                xsec->setAttribute ("end", s.endSec);
+                xsec->setAttribute ("action", s.action);
+                if (std::abs (s.speed - 1.0f) > 1e-3f)   xsec->setAttribute ("speed", s.speed);
+                if (std::abs (s.pitchSemitones) > 1e-3f) xsec->setAttribute ("pitchSt", s.pitchSemitones);
+                if (std::abs (s.gainDb) > 1e-3f)         xsec->setAttribute ("gain", s.gainDb);
+                xsec->setAttribute ("colour", (int) s.colourArgb);
+            }
+        }
+        for (const auto& pl : mp.getPlaylists())
+        {
+            auto* xpl = xmp->createNewChildElement ("Playlist");
+            xpl->setAttribute ("id", pl.id);
+            xpl->setAttribute ("name", pl.name);
+            xpl->setAttribute ("colour", (int) pl.colourArgb);
+            juce::StringArray ids;
+            for (const auto& tid : pl.trackIds)
+                ids.add (tid);
+            xpl->setAttribute ("tracks", ids.joinIntoString ("\n"));
+        }
+        const auto q = mp.getManualQueue();
+        if (! q.empty())
+        {
+            auto* xq = xmp->createNewChildElement ("Queue");
+            for (const auto& id : q)
+                xq->createNewChildElement ("Item")->setAttribute ("id", id);
+        }
+    }
+
     if (engine.sessionNotes.isNotEmpty())
         root->createNewChildElement ("Notes")->addTextElement (engine.sessionNotes);
 
@@ -1780,6 +1858,92 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
                 juce::Logger::writeToLog ("Soundboard pad " + juce::String (p + 1) + ": " + error);
         }
     }
+
+    if (auto* xmp = root.getChildByName ("MediaPlayer"))
+    {
+        auto& mp = engine.getMediaPlayer();
+        mp.volumeDb.store ((float) xmp->getDoubleAttribute ("volume", -6.0));
+        mp.muted.store (xmp->getBoolAttribute ("muted", false));
+        mp.dmcaSafe.store (xmp->getBoolAttribute ("dmcaSafe", false));
+        mp.autoLufs.store (xmp->getBoolAttribute ("autoLufs", true));
+        mp.crossfadeSec.store ((float) xmp->getDoubleAttribute ("crossfade", 3.0));
+        mp.duckStrip.store (xmp->getIntAttribute ("duckStrip", -1));
+        mp.duckDb.store ((float) xmp->getDoubleAttribute ("duckDb", -12.0));
+        mp.setShuffle (xmp->getBoolAttribute ("shuffle", false));
+        mp.setRepeatMode (xmp->getIntAttribute ("repeat", MediaPlayer::RepeatPlaylist));
+        for (int b = 0; b < kNumBuses; ++b)
+            mp.busOn[b].store (xmp->getBoolAttribute (juce::String ("bus") + kBusNames[b], b == 0));
+
+        std::vector<MediaPlayer::Track> tracks;
+        for (auto* xt : xmp->getChildWithTagNameIterator ("Track"))
+        {
+            MediaPlayer::Track t;
+            t.id             = xt->getStringAttribute ("id");
+            t.file           = juce::File (xt->getStringAttribute ("file"));
+            t.title          = xt->getStringAttribute ("title");
+            t.artist         = xt->getStringAttribute ("artist");
+            t.album          = xt->getStringAttribute ("album");
+            t.durationSec    = xt->getDoubleAttribute ("dur", 0.0);
+            t.hasVideo       = xt->getBoolAttribute ("vid", false);
+            t.videoWidth     = xt->getIntAttribute ("vw", 0);
+            t.videoHeight    = xt->getIntAttribute ("vh", 0);
+            t.liked          = xt->getBoolAttribute ("liked", false);
+            t.gainDb         = (float) xt->getDoubleAttribute ("gain", 0.0);
+            t.lufsGainDb     = (float) xt->getDoubleAttribute ("lufsGain", 0.0);
+            t.trimStartSec   = xt->getDoubleAttribute ("trimStart", 0.0);
+            t.trimEndSec     = xt->getDoubleAttribute ("trimEnd", 0.0);
+            t.fadeInMs       = (float) xt->getDoubleAttribute ("fadeInMs", 0.0);
+            t.fadeOutMs      = (float) xt->getDoubleAttribute ("fadeOutMs", 0.0);
+            t.fadeCurve      = xt->getIntAttribute ("fadeCurve", MediaPlayer::FadeSCurve);
+            t.speed          = (float) xt->getDoubleAttribute ("speed", 1.0);
+            t.pitchSemitones = (float) xt->getDoubleAttribute ("pitchSt", 0.0);
+            t.linkPitchToSpeed = xt->getBoolAttribute ("linkPitch", false);
+            t.abLoopA        = xt->getDoubleAttribute ("abLoopA", -1.0);
+            t.abLoopB        = xt->getDoubleAttribute ("abLoopB", -1.0);
+            for (auto* xsec : xt->getChildWithTagNameIterator ("Section"))
+            {
+                MediaPlayer::Section sec;
+                sec.name           = xsec->getStringAttribute ("name");
+                sec.startSec       = xsec->getDoubleAttribute ("start", 0.0);
+                sec.endSec         = xsec->getDoubleAttribute ("end", 0.0);
+                sec.action         = xsec->getIntAttribute ("action", MediaPlayer::SectionNormal);
+                sec.speed          = (float) xsec->getDoubleAttribute ("speed", 1.0);
+                sec.pitchSemitones = (float) xsec->getDoubleAttribute ("pitchSt", 0.0);
+                sec.gainDb         = (float) xsec->getDoubleAttribute ("gain", 0.0);
+                sec.colourArgb     = (juce::uint32) xsec->getIntAttribute ("colour", (int) MediaPlayer::sectionAccents[0]);
+                t.sections.push_back (sec);
+            }
+            if (t.id.isEmpty())
+                t.id = juce::Uuid().toString();
+            tracks.push_back (std::move (t));
+        }
+
+        std::vector<MediaPlayer::Playlist> playlists;
+        for (auto* xpl : xmp->getChildWithTagNameIterator ("Playlist"))
+        {
+            MediaPlayer::Playlist pl;
+            pl.id         = xpl->getStringAttribute ("id");
+            pl.name       = xpl->getStringAttribute ("name");
+            pl.colourArgb = (juce::uint32) xpl->getIntAttribute ("colour", (int) MediaPlayer::sectionAccents[0]);
+            const auto ids = juce::StringArray::fromLines (xpl->getStringAttribute ("tracks"));
+            for (const auto& tid : ids)
+                if (tid.trim().isNotEmpty())
+                    pl.trackIds.push_back (tid.trim());
+            if (pl.id.isEmpty())
+                pl.id = juce::Uuid().toString();
+            playlists.push_back (std::move (pl));
+        }
+
+        std::vector<juce::String> queue;
+        if (auto* xq = xmp->getChildByName ("Queue"))
+            for (auto* xi : xq->getChildWithTagNameIterator ("Item"))
+                if (xi->getStringAttribute ("id").isNotEmpty())
+                    queue.push_back (xi->getStringAttribute ("id"));
+
+        mp.restoreState (std::move (tracks), std::move (playlists), std::move (queue),
+                         xmp->getStringAttribute ("activePlaylist", MediaPlayer::kAllPlaylistId),
+                         xmp->getStringAttribute ("activeTrack"));
+    }
 }
 
 bool Session::exportRigBundle (MixerEngine& engine, const juce::File& targetBundle, bool includeAudioFiles, juce::String& error)
@@ -1809,6 +1973,21 @@ bool Session::exportRigBundle (MixerEngine& engine, const juce::File& targetBund
                     builder.addFile (padFile, 0, relPath);
                     xp->setAttribute ("bundleEntry", relPath);
                 }
+            }
+        }
+        if (auto* xmp = sessionXml->getChildByName ("MediaPlayer"))
+        {
+            int trackIdx = 0;
+            for (auto* xt : xmp->getChildWithTagNameIterator ("Track"))
+            {
+                const juce::File mediaFile (xt->getStringAttribute ("file"));
+                if (mediaFile.existsAsFile() && mediaFile.getSize() <= 64ll * 1024 * 1024)
+                {
+                    const juce::String relPath = "media/track_" + juce::String (trackIdx) + "_" + juce::File::createLegalFileName (mediaFile.getFileName());
+                    builder.addFile (mediaFile, 0, relPath);
+                    xt->setAttribute ("bundleEntry", relPath);
+                }
+                ++trackIdx;
             }
         }
     }
@@ -1889,6 +2068,33 @@ bool Session::importRigBundle (const juce::File& sourceBundle, MixerEngine& engi
                     }
                 }
                 xp->removeAttribute ("bundleEntry");
+            }
+        }
+    }
+
+    if (auto* xmp = sessionXml->getChildByName ("MediaPlayer"))
+    {
+        const auto importedMediaDir = AppSettings::getLogFolder()
+                                          .getChildFile ("ImportedMedia")
+                                          .getChildFile (juce::File::createLegalFileName (sourceBundle.getFileNameWithoutExtension()));
+        for (auto* xt : xmp->getChildWithTagNameIterator ("Track"))
+        {
+            const juce::File origFile (xt->getStringAttribute ("file"));
+            const juce::String bundleEntry = xt->getStringAttribute ("bundleEntry");
+            if (bundleEntry.isNotEmpty())
+            {
+                const int entryIdx = zip.getIndexOfFileName (bundleEntry);
+                if (entryIdx >= 0 && (! origFile.existsAsFile()))
+                {
+                    importedMediaDir.createDirectory();
+                    if (zip.uncompressEntry (entryIdx, importedMediaDir, true).wasOk())
+                    {
+                        const auto extracted = importedMediaDir.getChildFile (bundleEntry);
+                        if (extracted.existsAsFile())
+                            xt->setAttribute ("file", extracted.getFullPathName());
+                    }
+                }
+                xt->removeAttribute ("bundleEntry");
             }
         }
     }

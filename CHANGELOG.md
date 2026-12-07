@@ -4,6 +4,22 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.38] - 2026-12-07
+
+### Added
+
+- **Sidebar Media Player Tab & Pop-Out Cinema (`MediaPlayer`, `MediaPlayerPanel`, `MediaDecode`, `SidebarFrame`):**
+  added a tabbed right sidebar switching between **Soundboard** and a full-featured **Media Player**
+  (with a persistent `MiniNowPlayingBar` on the Soundboard tab), supporting playlists (`All Media`,
+  `Favorites`, `Videos Only`, custom playlists, M3U/M3U8 import & export), manual Up Next queue,
+  drag-to-reorder rows, dual-deck DJ crossfade, decoupled WSOLA pitch/speed, Auto-LUFS loudness
+  matching, DMCA-Safe virtual B-bus muting, selectable Auto-Duck (`-6/-12/-18/-24 dB`), hardware/software
+  Media Foundation video decoding with portrait rotation (`MF_MT_VIDEO_ROTATION`), 5.1/7.1 surround
+  downmix, A/V latency sync, pop-out resizable **Cinema** window, non-destructive Trim/Fade/Section/A-B Loop
+  editor, metadata rename, track-to-Soundboard drag-and-drop & slicing with auto temp-slice cleanup,
+  `.openmix` Rig Bundle media packaging, global hotkeys, and a **Media** tab on the Phone Remote
+  (with live artwork & section jump cues).
+
 ## [0.2.37] - 2026-12-07
 
 ### Fixed

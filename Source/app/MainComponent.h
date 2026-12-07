@@ -14,6 +14,7 @@
 #include "ui/FloatingMeters.h"
 #include "ui/SideBar.h"
 #include "ui/SidebarPanels.h"
+#include "ui/MediaPlayerPanel.h"
 
 // The console: input strips on the left, the master section (buses) on the right.
 // The bus row is split into two visual groups -- HARDWARE (slots 0-2) and VIRTUAL
@@ -217,7 +218,9 @@ private:
     juce::uint32 lastDropoutToastMs = 0;
     bool stepStripSelection (int direction);   // keyboard mixing: Left / Right
     bool forSelectedStrips (const std::function<void (ChannelStrip&)>&);
-    SidebarFrame sidebarView;   // scrolls the sidebar when the window is too short for it
+    SidebarFrame sidebarView;   // tabbed container (Soundboard + utilities on Tab 0, Media Player on Tab 1)
+    std::unique_ptr<MediaPlayerPanel> mediaPanel;
+    std::unique_ptr<MiniNowPlayingBar> miniMediaBar;
     bool sidebarPinned = false;   // shown by hand on a window too narrow for it (the desk scrolls)
     void applyRemote();   // Phone / WebSocket remote, from AppSettings
     void showNote (const juce::String&);

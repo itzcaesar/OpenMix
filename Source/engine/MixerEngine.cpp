@@ -1428,6 +1428,9 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     soundScratchBuffer.setSize (2, maxBlock);
     mixRecordBuffer.setSize (2, maxBlock);
     soundboard.prepare (sr);
+    mediaPlayer.prepare (sr);
+    mediaDuckEnv = 1.0f;
+    mediaDuckHoldSec = 0.0f;
     if (replay.isEnabled())
         replay.configure (sr, replay.getSeconds());
     for (auto& dg : soundboardDuckGain)
@@ -1441,6 +1444,13 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
         g.reset (sr, 0.02);
         const bool on = buses[(size_t) b].active.load (std::memory_order_relaxed) && soundboard.busOn[b].load (std::memory_order_relaxed);
         g.setCurrentAndTargetValue (on ? 1.0f : 0.0f);
+
+        auto& mg = mediaSend[(size_t) b];
+        mg.reset (sr, 0.02);
+        const bool mOn = buses[(size_t) b].active.load (std::memory_order_relaxed)
+                      && mediaPlayer.busOn[b].load (std::memory_order_relaxed)
+                      && (! mediaPlayer.dmcaSafe.load (std::memory_order_relaxed) || ! isVirtualBus (b));
+        mg.setCurrentAndTargetValue (mOn ? 1.0f : 0.0f);
     }
     talkBuffer.setSize (2, maxBlock);
     automixer.reset();
@@ -2132,12 +2142,89 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
             sbBusL, sbBusR, defaultStartGain, defaultEndGain, n);
     }
 
+    // Media player: dual-deck streaming playback mixed into selected buses, with optional
+    // DMCA-safe mute of virtual (B1..B4) buses and smooth Auto-Duck under a mic strip.
+    bool mediaPlaying = false;
+    {
+        const float duckStart = mediaDuckEnv;
+        const int ds = mediaPlayer.duckStrip.load (std::memory_order_relaxed);
+        const bool duckEnabled = juce::isPositiveAndBelow (ds, kNumStrips) && strips[(size_t) ds]->active.load (std::memory_order_relaxed);
+        if (duckEnabled)
+        {
+            const float lvl = strips[(size_t) ds]->sidechainLevel.load (std::memory_order_relaxed);
+            const float blockSec = (float) n / (float) juce::jmax (8000.0, sr);
+            const float targetGain = dbToGain (juce::jlimit (-24.0f, -3.0f, mediaPlayer.duckDb.load (std::memory_order_relaxed)));
+            if (lvl > 0.008f)   // > ~-42 dBFS voice activity
+            {
+                mediaDuckHoldSec = 0.28f;
+                const float coeff = 1.0f - std::exp (-blockSec / 0.018f);
+                mediaDuckEnv += (targetGain - mediaDuckEnv) * coeff;
+            }
+            else if (mediaDuckHoldSec > 0.0f)
+            {
+                mediaDuckHoldSec = juce::jmax (0.0f, mediaDuckHoldSec - blockSec);
+            }
+            else
+            {
+                const float coeff = 1.0f - std::exp (-blockSec / 0.30f);
+                mediaDuckEnv += (1.0f - mediaDuckEnv) * coeff;
+            }
+        }
+        else
+        {
+            mediaDuckEnv = 1.0f;
+            mediaDuckHoldSec = 0.0f;
+        }
+        const float duckEnd = mediaDuckEnv;
+
+        const bool mpActive = mediaPlayer.hasActiveAudio();
+        const bool dmca = mediaPlayer.dmcaSafe.load (std::memory_order_relaxed);
+        std::array<float*, kNumBuses> mpBusL {}, mpBusR {};
+        std::array<float, kNumBuses> mpStartGain {}, mpEndGain {};
+        for (int b = 0; b < kNumBuses; ++b)
+        {
+            auto& g = mediaSend[(size_t) b];
+            const bool busActive = buses[(size_t) b].active.load (std::memory_order_relaxed);
+            const bool on = busActive && mediaPlayer.busOn[b].load (std::memory_order_relaxed)
+                         && (! dmca || ! isVirtualBus (b));
+            g.setTargetValue (on ? 1.0f : 0.0f);
+            mpStartGain[(size_t) b] = g.getCurrentValue();
+            g.skip (n);
+            mpEndGain[(size_t) b] = g.getCurrentValue();
+            if (busActive)
+            {
+                mpBusL[(size_t) b] = busBuffer.getWritePointer (b * 2);
+                mpBusR[(size_t) b] = busBuffer.getWritePointer (b * 2 + 1);
+            }
+        }
+
+        if (mpActive)
+        {
+            soundScratchBuffer.clear (0, n);
+            mediaPlaying = mediaPlayer.renderToBuses (
+                soundScratchBuffer.getWritePointer (0), soundScratchBuffer.getWritePointer (1),
+                mpBusL, mpBusR, mpStartGain, mpEndGain, duckStart, duckEnd, n);
+        }
+        else
+        {
+            mediaPlayer.peakL.store (0.0f, std::memory_order_relaxed);
+            mediaPlayer.peakR.store (0.0f, std::memory_order_relaxed);
+            mediaPlayer.rmsL.store  (0.0f, std::memory_order_relaxed);
+            mediaPlayer.rmsR.store  (0.0f, std::memory_order_relaxed);
+        }
+    }
+
     if (recordMix)
     {
         if (soundPlaying)
         {
             mixRecordBuffer.addFrom (0, 0, soundBuffer.getReadPointer (0), n);
             mixRecordBuffer.addFrom (1, 0, soundBuffer.getReadPointer (1), n);
+        }
+        if (mediaPlaying)
+        {
+            mixRecordBuffer.addFrom (0, 0, soundScratchBuffer.getReadPointer (0), n);
+            mixRecordBuffer.addFrom (1, 0, soundScratchBuffer.getReadPointer (1), n);
         }
         recorder.writeMix (mixRecordBuffer.getReadPointer (0), mixRecordBuffer.getReadPointer (1), n);
     }

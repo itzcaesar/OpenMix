@@ -1146,9 +1146,42 @@ MainComponent::MainComponent()
     addAndMakeVisible (foldButton);
     console->soundboard.onChanged = [this] { Session::save (engine); };
     console->soundboard.onOpenBrowser = [this] (int pad, int page) { showSoundboardBrowser (pad, page); };
+    console->soundboard.onDropMediaTrack = [this] (const juce::String& trackId, int padIndex)
+    {
+        auto& mp = engine.getMediaPlayer();
+        if (const auto tr = mp.getTrack (trackId))
+        {
+            juce::String err;
+            if (mp.sendSliceToSoundboard (trackId, MediaPlayer::effectiveTrimStart (*tr),
+                                          MediaPlayer::effectiveTrimEnd (*tr),
+                                          engine.getSoundboard(), padIndex, err))
+            {
+                console->soundboard.refresh();
+                Session::save (engine);
+            }
+            else if (err.isNotEmpty())
+            {
+                showNote (err);
+            }
+        }
+    };
+    mediaPanel = std::make_unique<MediaPlayerPanel> (engine);
+    mediaPanel->onChanged = [this] { Session::save (engine); };
+    mediaPanel->onSoundboardModified = [this] { console->soundboard.refresh(); Session::save (engine); };
+    miniMediaBar = std::make_unique<MiniNowPlayingBar> (engine, [this] { sidebarView.setActiveTab (1); });
+
     sidebarView.setViewedComponent (&sidebar, false);
     sidebarView.setScrollBarsShown (false, false, true, false);
     sidebarView.setScrollBarThickness (0);
+    sidebarView.setMediaContent (mediaPanel.get(), miniMediaBar.get());
+    sidebarView.isMediaPlayingFn = [this] { return engine.getMediaPlayer().isPlaying(); };
+    sidebarView.onTabChanged = [this] (int tab)
+    {
+        AppSettings::get().setFloatingValue ("sidebar_tab", juce::String (tab));
+        resized();
+    };
+    sidebarView.onWidthChanged = [this] { resized(); };
+    sidebarView.setActiveTab (AppSettings::get().floatingValue ("sidebar_tab").getIntValue());
     addChildComponent (sidebarView);
     // Sidebar sections. The soundboard and scenes show at first; right-click a title for the rest.
     sidebarHooks.recallScene = [this] (int i) { recallScene (i); };
@@ -2383,6 +2416,8 @@ void MainComponent::timerCallback()
         for (auto& s : console->strips) if (s->isVisible()) s->refreshFromStrip();
         for (auto& b : console->buses)  if (b->isVisible()) b->refreshFromBus();
         console->soundboard.refresh();
+        if (mediaPanel != nullptr)
+            mediaPanel->refresh();
         updateSceneButton();
         if (const bool show = engine.talkbackStrip.load() >= 0; show != talkButton.isVisible())
         {
@@ -2391,6 +2426,8 @@ void MainComponent::timerCallback()
         }
         talkButton.setToggleState (engine.talkbackOn.load(), juce::dontSendNotification);
     }
+
+    sidebarView.setShowMiniBar (engine.getMediaPlayer().getActiveTrack().has_value() || engine.getMediaPlayer().isPlaying());
 
     // A mic or device input that gives digital silence for 10 s is unplugged, muted at the
     // device or blocked by Windows privacy. Quiet rooms still have a noise floor above this.
@@ -3585,6 +3622,22 @@ void MainComponent::handleHotkey (const GlobalHotkeys::Binding& b, bool down)
 
             case A::Macro:
                 break;
+
+            case A::MediaPlayPause:
+                if (down) engine.getMediaPlayer().togglePlayPause();
+                break;
+
+            case A::MediaNext:
+                if (down) engine.getMediaPlayer().next (true);
+                break;
+
+            case A::MediaPrev:
+                if (down) engine.getMediaPlayer().previous();
+                break;
+
+            case A::MediaDmcaToggle:
+                if (down) engine.getMediaPlayer().dmcaSafe.store (! engine.getMediaPlayer().dmcaSafe.load());
+                break;
         }
     };
 
@@ -4046,6 +4099,13 @@ void MainComponent::showViewMenu()
         setSoundboardShown (! (sidebar.isShown ("soundboard") && sidebarView.isVisible()));
     });
     menu.addItem ("Soundboard browser...", [this] { showSoundboardBrowser (-1, 0); });
+    menu.addItem ("Media player (in the sidebar)", true, sidebarView.isVisible() && sidebarView.activeTab() == 1, [this]
+    {
+        if (! sidebarView.isVisible())
+            setSidebarShown (true);
+        sidebarView.setActiveTab (sidebarView.activeTab() == 1 ? 0 : 1);
+    });
+    menu.addItem ("Media cinema window...", [this] { if (mediaPanel != nullptr) mediaPanel->openCinemaWindow(); });
     menu.addItem ("Dark theme", true, Theme::isDark(), [this] { toggleTheme(); });
     menu.addItem ("Fold the desk (Ctrl+Shift+F)", true, Theme::isDeskFolded(), [this] { setDeskFolded (! Theme::isDeskFolded()); });
     menu.addItem ("Shortcuts and gestures (?)", [this] { showShortcuts(); });
@@ -4725,10 +4785,11 @@ void MainComponent::resized()
             const auto area = r.removeFromRight (juce::jmin (sideW, r.getWidth() - Theme::s2) + Theme::s2).withTrimmedRight (Theme::s2);
             r.removeFromRight (Theme::s2);
             sidebarView.setBounds (area);
+            const int vpH = sidebarView.viewportAvailableHeight (area.getHeight());
             const int contentH = sidebar.contentHeight (area.getWidth());
-            const bool scroll = contentH > area.getHeight();
+            const bool scroll = contentH > vpH;
             sidebar.setSize (area.getWidth() - (scroll ? sidebarView.getScrollBarThickness() + 2 : 0),
-                             juce::jmax (area.getHeight(), contentH));
+                             juce::jmax (vpH, contentH));
             sidebar.resized();   // a section may have been switched on or off at the same size
         }
     }
