@@ -4,6 +4,40 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.41] - 2026-12-08
+
+### Added
+
+- **Multi-Playlist Creation, Cloning & Batch Management (`MediaPlayer`, `MediaPlayerPanel`):**
+  - Added **`+ New Playlist...`** directly inside the main playlist selector dropdown alongside track
+    counts for all built-in and custom playlists, **`Duplicate current playlist`**, target playlist
+    routing inside **`+ URL`**, and **`Add to playlist > + New playlist with this track...`** in
+    context menus.
+  - Enabled track list multi-selection (`Shift+Click`, `Ctrl+Click`, `Ctrl+A`, multi-row `Delete`)
+    with batch queue/favorites/playlist/library actions.
+  - Added **Delete current playlist (keep tracks / & its tracks)**, a **`Delete playlist >`**
+    submenu accessible from any view (including `All Media`), **Clear All Media...**, and 1-click
+    **Clear cached stream media** disk cleanup in the playlist menu.
+- **YouTube Video Playback & Gapless Playlist Prefetch (`StreamResolver`, `MediaPlayer`):**
+  - Cached non-live webpage VOD tracks locally in `MediaCache/streams` (with background H.264 video
+    caching alongside audio) so YouTube tracks decode reliably, seek instantaneously, render video in
+    the stage & Cinema window, populate real waveform peaks / Auto-BPM / Auto-LUFS, and background-prefetch
+    upcoming tracks ~20 seconds before transition.
+
+### Fixed
+
+- **Media Player `PLAY ON` Bus Buttons:** added missing `makeLamp(..., "key")` styling before
+  `setClickingTogglesState(true)` so output routing buttons (`Output`, `Microphone OUT`, etc.) visibly
+  highlight amber and toggle reliably on click.
+- **Silent URL / Playlist Playback & Auto-Advance Loops (`MediaDecode`, `MediaPlayer`, `Session`):**
+  prevented `MediaFoundationReader::readSamples()` from returning `true` with silence after HTTP/seek
+  errors, routed natural track auto-advance cleanly through `advanceFromDecoder()`, and preserved
+  non-playlist flag on session restore.
+- **Remote Track Controls & UI Polish:** hid local Trim/Fade/Clip/Soundboard-slice actions on
+  remote stream tracks, fixed live/loading readouts in `MiniNowPlayingBar`, validated non-empty audio
+  decodes in `Soundboard::decodeToPad`, fixed About dialog 3-row button sizing & ASCII separators in
+  `SettingsPanel`, and replaced UTF-8 em-dash mojibake in `SoundboardBrowser` tooltips.
+
 ## [0.2.40] - 2026-12-08
 
 ### Added

@@ -33,6 +33,20 @@ public:
     // Fast heuristic: true for YouTube, YouTube Music, SoundCloud, Bandcamp, Mixcloud, Twitch, etc.
     static bool isWebPageUrl (const juce::String& url) noexcept;
 
+    // True when a webpage source can contain video frames (YouTube, Twitch, Vimeo, TikTok, Bilibili...).
+    static bool canHaveVideo (const juce::String& url) noexcept;
+
+    // Local MediaCache helpers for downloaded VOD webpage tracks (fast seeking, zero HTTP drops, video+audio).
+    static juce::File getStreamCacheFolder();
+    static juce::String streamCacheKey (const juce::String& pageUrl);
+    static juce::File findCachedAudio (const juce::String& pageUrl);
+    static juce::File findCachedVideo (const juce::String& pageUrl);
+    static juce::File downloadAudioToCache (const juce::String& pageUrl, juce::String& outError);
+    static juce::File downloadVideoToCache (const juce::String& pageUrl, juce::String& outError);
+    static juce::int64 getStreamCacheBytes();
+    static void clearStreamCache (const juce::StringArray& keepUrls = {});
+    static void pruneStreamCache (juce::int64 maxBytes = 400ll * 1024 * 1024, const juce::StringArray& keepUrls = {});
+
     // Locate an existing yt-dlp executable (next to OpenMix, in %APPDATA%\OpenMix\tools, or PATH).
     static juce::File findYtDlp();
 

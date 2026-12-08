@@ -238,16 +238,20 @@ public:
 
             // Not buffered: decode on when it's just ahead, otherwise seek there first.
             if (! liveStream && (start < bufStart || start > end + (juce::int64) sampleRate) && ! seekTo (start))
-                break;
+                return false;
             if (! decodeNext())
+            {
+                if (decodeErrored || liveStream)
+                    return false;
                 break;
+            }
             if (! liveStream && start < bufStart)
                 silence ((int) juce::jmin ((juce::int64) num, bufStart - start));   // the decoder resumed just past it
             else if (liveStream && bufFrames > 0)
                 bufStart = start;   // continuous live stream slides cleanly along caller cursor
         }
         if (num > 0)
-            silence (num);   // end of the file, or a decode error
+            silence (num);   // end of the file
         return true;
     }
 
@@ -257,6 +261,7 @@ private:
         bufFrames = 0;
         bufStart = sample;
         afterSeek = true;
+        decodeErrored = false;
         return seekReader (reader.Get(), (double) sample / sampleRate);
     }
 
@@ -266,10 +271,34 @@ private:
         LONGLONG time = 0;
         ComPtr<IMFSample> sample;
         if (FAILED (reader->ReadSample ((DWORD) MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, nullptr, &flags, &time, &sample))
-            || (flags & readFailed) != 0)
+            || (flags & MF_SOURCE_READERF_ERROR) != 0)
+        {
+            decodeErrored = true;
+            return false;
+        }
+        if ((flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) != 0)
+        {
+            ComPtr<IMFMediaType> type;
+            if (SUCCEEDED (reader->GetCurrentMediaType ((DWORD) MF_SOURCE_READER_FIRST_AUDIO_STREAM, &type)))
+            {
+                const auto rate = MFGetAttributeUINT32 (type.Get(), MF_MT_AUDIO_SAMPLES_PER_SECOND, 0);
+                const auto channels = MFGetAttributeUINT32 (type.Get(), MF_MT_AUDIO_NUM_CHANNELS, 0);
+                if (rate > 0) sampleRate = rate;
+                if (channels > 0) numChannels = channels;
+            }
+        }
+        if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0)
             return false;
         if (sample == nullptr)
-            return true;   // a gap in the stream: nothing decoded this time
+        {
+            if (++nullTickCount > 8)
+            {
+                decodeErrored = true;
+                return false;
+            }
+            return true;   // a brief gap in the stream: wait for next sample
+        }
+        nullTickCount = 0;
 
         bufStart = afterSeek ? (juce::int64) std::llround ((double) time * sampleRate / 1.0e7) : bufStart + bufFrames;
         afterSeek = false;
@@ -279,7 +308,10 @@ private:
         BYTE* data = nullptr;
         DWORD bytes = 0;
         if (FAILED (sample->ConvertToContiguousBuffer (&mb)) || FAILED (mb->Lock (&data, nullptr, &bytes)))
+        {
+            decodeErrored = true;
             return false;
+        }
         bufFrames = (int) (bytes / (sizeof (float) * numChannels));
         const auto* f = reinterpret_cast<const float*> (data);
         buf.assign (f, f + (size_t) bufFrames * numChannels);
@@ -291,8 +323,10 @@ private:
     std::vector<float> buf;   // interleaved
     juce::int64 bufStart = 0;
     int bufFrames = 0;
+    int nullTickCount = 0;
     bool afterSeek = true;    // take the next block's position from its timestamp
     bool liveStream = false;
+    bool decodeErrored = false;
 };
 } // namespace
 

@@ -1,5 +1,6 @@
 #include "ui/MediaPlayerPanel.h"
 #include "creator/Soundboard.h"
+#include "creator/StreamResolver.h"
 #include "app/AppSettings.h"
 #include <cmath>
 
@@ -1628,13 +1629,14 @@ MediaPlayerPanel::MediaPlayerPanel (MixerEngine& e)
     for (int b = 0; b < kNumBuses; ++b)
     {
         auto& btn = sendButtons[(size_t) b];
+        makeLamp (btn, "key");
         btn.setClickingTogglesState (true);
         btn.onClick = [this, b]
         {
             player.busOn[b].store (sendButtons[(size_t) b].getToggleState());
+            sendButtons[(size_t) b].repaint();
             if (onChanged) onChanged();
         };
-        makeClickable (btn);
         addChildComponent (btn);
     }
 
@@ -1660,6 +1662,12 @@ MediaPlayerPanel::MediaPlayerPanel (MixerEngine& e)
     playlistCombo.onChange = [this]
     {
         const int id = playlistCombo.getSelectedId();
+        if (id == 9001)
+        {
+            rebuildPlaylistMenu();
+            promptNewPlaylist();
+            return;
+        }
         if (id == 1)      player.setActivePlaylist (MediaPlayer::kAllPlaylistId);
         else if (id == 2) player.setActivePlaylist (MediaPlayer::kFavoritesPlaylistId);
         else if (id == 3) player.setActivePlaylist (MediaPlayer::kVideosPlaylistId);
@@ -1696,6 +1704,7 @@ MediaPlayerPanel::MediaPlayerPanel (MixerEngine& e)
 
     listModel = std::make_unique<TrackListModel> (*this);
     trackListPtr = std::make_unique<DraggableTrackList> (*this, *listModel);
+    trackListPtr->setMultipleSelectionEnabled (true);
     trackListPtr->setRowHeight (38);
     trackListPtr->setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
     trackListPtr->setOutlineThickness (0);
@@ -1735,27 +1744,39 @@ bool MediaPlayerPanel::keyPressed (const juce::KeyPress& key)
         refresh();
         return true;
     }
+    if (key == juce::KeyPress ('a', juce::ModifierKeys::ctrlModifier, 0))
+    {
+        if (listModel->getNumRows() > 0)
+            trackListPtr->selectRangeOfRows (0, listModel->getNumRows() - 1);
+        return true;
+    }
     if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
     {
-        const int row = trackListPtr->getSelectedRow();
-        if (! juce::isPositiveAndBelow (row, (int) listModel->items.size()))
+        const auto sel = trackListPtr->getSelectedRows();
+        if (sel.isEmpty())
             return false;
-        const auto id = listModel->items[(size_t) row].id;
-        if (viewingQueue)
+        std::vector<int> rows;
+        for (int i = 0; i < sel.getNumRanges(); ++i)
         {
-            player.removeQueueItem (row);
+            const auto range = sel.getRange (i);
+            for (int r = range.getStart(); r < range.getEnd(); ++r)
+                if (juce::isPositiveAndBelow (r, (int) listModel->items.size()))
+                    rows.push_back (r);
         }
-        else if (key.getModifiers().isShiftDown())
+        if (rows.empty())
+            return false;
+        std::sort (rows.rbegin(), rows.rend());
+        const auto pl = player.getActivePlaylistId();
+        const bool isCustomPl = pl != MediaPlayer::kAllPlaylistId && pl != MediaPlayer::kFavoritesPlaylistId && pl != MediaPlayer::kVideosPlaylistId;
+        for (int r : rows)
         {
-            player.removeTrack (id);
-        }
-        else
-        {
-            const auto pl = player.getActivePlaylistId();
-            if (pl != MediaPlayer::kAllPlaylistId && pl != MediaPlayer::kFavoritesPlaylistId && pl != MediaPlayer::kVideosPlaylistId)
-                player.removeTrackFromPlaylist (row, pl);
-            else
+            const auto id = listModel->items[(size_t) r].id;
+            if (viewingQueue)
+                player.removeQueueItem (r);
+            else if (key.getModifiers().isShiftDown() || ! isCustomPl)
                 player.removeTrack (id);
+            else
+                player.removeTrackFromPlaylist (r, pl);
         }
         if (onChanged) onChanged();
         refresh();
@@ -1800,9 +1821,12 @@ void MediaPlayerPanel::paint (juce::Graphics& g)
                 ? (formatSec (player.getPositionSeconds()) + " / LIVE")
                 : (formatSec (player.getPositionSeconds()) + " / " + formatSec (MediaPlayer::effectiveDuration (*tr)));
             const juce::String bpmTag = tr->bpm > 0.0 ? ("  " + juce::String (juce::roundToInt (tr->bpm)) + " BPM") : juce::String();
-            const juce::String leftSub = (tr->artist.isNotEmpty() ? tr->artist : tr->file.getFileExtension().toUpperCase().trimCharactersAtStart ("."))
-                                       + bpmTag
-                                       + (tr->hasVideo ? ("  " + juce::String (tr->videoHeight) + "p") : juce::String());
+            const bool loading = tr->isStreamUrl && player.isResolvingActiveTrack();
+            const juce::String leftSub = loading
+                ? juce::String ("Loading stream media...")
+                : ((tr->artist.isNotEmpty() ? tr->artist : tr->file.getFileExtension().toUpperCase().trimCharactersAtStart ("."))
+                   + bpmTag
+                   + (tr->hasVideo ? ("  " + juce::String (tr->videoHeight) + "p") : juce::String()));
             g.drawText (rightTime, metaArea, juce::Justification::centredRight);
             g.drawText (leftSub, metaArea.withTrimmedRight (96), juce::Justification::centredLeft, true);
         }
@@ -1824,8 +1848,16 @@ void MediaPlayerPanel::paint (juce::Graphics& g)
     {
         g.setColour (t.textFaint);
         g.setFont (Theme::ui (11.5f));
-        g.drawFittedText (viewingQueue ? "Queue is empty" : "No tracks match. Click + Add or drop media files here.",
-                          listFrame.reduced (14), juce::Justification::centred, 3);
+        const auto curPl = player.getActivePlaylistId();
+        const bool isCustomPl = curPl != MediaPlayer::kAllPlaylistId
+                             && curPl != MediaPlayer::kFavoritesPlaylistId
+                             && curPl != MediaPlayer::kVideosPlaylistId;
+        const juce::String emptyTxt = viewingQueue
+            ? "Queue is empty"
+            : isCustomPl
+                ? "Playlist is empty. Click + Add or + URL above, or right-click tracks in All Media to add here."
+                : "No tracks match. Click + Add or drop media files here.";
+        g.drawFittedText (emptyTxt, listFrame.reduced (14), juce::Justification::centred, 3);
     }
 }
 
@@ -1861,8 +1893,11 @@ void MediaPlayerPanel::resized()
     if (! stageCollapsed)
     {
         auto titleRow = r.removeFromTop (20);
-        editTrackButton.setBounds (titleRow.removeFromRight (42));
-        titleRow.removeFromRight (3);
+        if (editTrackButton.isVisible())
+        {
+            editTrackButton.setBounds (titleRow.removeFromRight (42));
+            titleRow.removeFromRight (3);
+        }
         likeButton.setBounds (titleRow.removeFromRight (24));
         titleRow.removeFromRight (4);
         titleArea = titleRow;
@@ -1870,8 +1905,11 @@ void MediaPlayerPanel::resized()
     else
     {
         auto titleRow = r.removeFromTop (20);
-        editTrackButton.setBounds (titleRow.removeFromRight (42));
-        titleRow.removeFromRight (3);
+        if (editTrackButton.isVisible())
+        {
+            editTrackButton.setBounds (titleRow.removeFromRight (42));
+            titleRow.removeFromRight (3);
+        }
         likeButton.setBounds (titleRow.removeFromRight (24));
     }
 
@@ -2033,7 +2071,9 @@ void MediaPlayerPanel::refresh()
     repeatButton.setToggleState (rep != MediaPlayer::RepeatOff, juce::dontSendNotification);
 
     likeButton.setToggleState (active && active->liked, juce::dontSendNotification);
-    editTrackButton.setEnabled (active.has_value() && ! active->isStreamUrl);
+    const bool allowTrimEdit = active.has_value() && ! active->isStreamUrl;
+    editTrackButton.setVisible (! active.has_value() || ! active->isStreamUrl);
+    editTrackButton.setEnabled (allowTrimEdit);
     for (int c = 0; c < 4; ++c)
     {
         const bool isLive = ! active.has_value() || (active->isStreamUrl && active->durationSec <= 0.0);
@@ -2080,11 +2120,13 @@ void MediaPlayerPanel::rebuildPlaylistMenu()
 {
     playlistCombo.clear (juce::dontSendNotification);
     playlistCombo.addItem ("All Media (" + juce::String ((int) player.getAllTracks().size()) + ")", 1);
-    playlistCombo.addItem ("Favorites", 2);
-    playlistCombo.addItem ("Videos Only", 3);
+    playlistCombo.addItem ("Favorites (" + juce::String ((int) player.getTracksForPlaylist (MediaPlayer::kFavoritesPlaylistId).size()) + ")", 2);
+    playlistCombo.addItem ("Videos Only (" + juce::String ((int) player.getTracksForPlaylist (MediaPlayer::kVideosPlaylistId).size()) + ")", 3);
     const auto pls = player.getPlaylists();
     for (int i = 0; i < (int) pls.size(); ++i)
-        playlistCombo.addItem (pls[(size_t) i].name, 4 + i);
+        playlistCombo.addItem (pls[(size_t) i].name + " (" + juce::String ((int) pls[(size_t) i].trackIds.size()) + ")", 4 + i);
+    playlistCombo.addSeparator();
+    playlistCombo.addItem ("+ New Playlist...", 9001);
 
     const auto activeId = player.getActivePlaylistId();
     int selId = 1;
@@ -2137,10 +2179,62 @@ void MediaPlayerPanel::showPlaylistActionsMenu()
             delete aw;
         }));
     });
-    m.addItem ("Delete current playlist", isCustom, false, [this, curPl]
+    m.addItem ("Duplicate current playlist", isCustom, false, [this, curPl]
     {
-        player.deletePlaylist (curPl);
+        const auto dup = player.duplicatePlaylist (curPl);
+        if (dup.isNotEmpty())
+        {
+            player.setActivePlaylist (dup);
+            if (onChanged) onChanged();
+        }
+    });
+    m.addItem ("Delete current playlist (keep tracks)", isCustom, false, [this, curPl]
+    {
+        player.deletePlaylist (curPl, false);
         if (onChanged) onChanged();
+    });
+    m.addItem ("Delete current playlist & its tracks", isCustom, false, [this, curPl]
+    {
+        player.deletePlaylist (curPl, true);
+        if (onChanged) onChanged();
+    });
+    const auto allPls = player.getPlaylists();
+    if (! allPls.empty())
+    {
+        juce::PopupMenu delMenu;
+        for (const auto& pl : allPls)
+        {
+            juce::PopupMenu perPl;
+            perPl.addItem ("Remove playlist only", [this, pid = pl.id]
+            {
+                player.deletePlaylist (pid, false);
+                if (onChanged) onChanged();
+            });
+            perPl.addItem ("Remove playlist & its tracks", [this, pid = pl.id]
+            {
+                player.deletePlaylist (pid, true);
+                if (onChanged) onChanged();
+            });
+            delMenu.addSubMenu (pl.name, perPl);
+        }
+        m.addSubMenu ("Delete playlist", delMenu);
+    }
+    m.addItem ("Clear All Media...", ! player.getAllTracks().empty(), false, [this]
+    {
+        auto* aw = new juce::AlertWindow ("Clear All Media",
+                                          "Remove every track and custom playlist from Media Player?",
+                                          juce::MessageBoxIconType::WarningIcon);
+        aw->addButton ("Clear All", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        aw->enterModalState (true, juce::ModalCallbackFunction::create ([this, aw] (int res)
+        {
+            if (res == 1)
+            {
+                player.clearLibrary();
+                if (onChanged) onChanged();
+            }
+            delete aw;
+        }));
     });
     m.addSeparator();
     m.addItem ("Import M3U playlist...", [this]
@@ -2163,11 +2257,126 @@ void MediaPlayerPanel::showPlaylistActionsMenu()
                     player.exportM3U (ch.getResult(), curPl);
             });
     });
+    const auto cacheBytes = StreamResolver::getStreamCacheBytes();
+    if (cacheBytes > 0)
+    {
+        m.addSeparator();
+        m.addItem ("Clear cached stream media (" + juce::File::descriptionOfSizeInBytes (cacheBytes) + ")", [this]
+        {
+            juce::StringArray keep;
+            if (const auto active = player.getActiveTrack(); active && active->isStreamUrl)
+                keep.add (active->streamUrl);
+            StreamResolver::clearStreamCache (keep);
+            if (onChanged) onChanged();
+        });
+    }
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (playlistMenuBtn));
 }
 
 void MediaPlayerPanel::showTrackContextMenu (const MediaPlayer::Track& tr, int row)
 {
+    if (trackListPtr != nullptr && ! trackListPtr->isRowSelected (row))
+        trackListPtr->selectRow (row);
+
+    std::vector<int> selectedRows;
+    std::vector<juce::String> selectedIds;
+    if (trackListPtr != nullptr)
+    {
+        const auto sel = trackListPtr->getSelectedRows();
+        for (int i = 0; i < sel.getNumRanges(); ++i)
+        {
+            const auto range = sel.getRange (i);
+            for (int r = range.getStart(); r < range.getEnd(); ++r)
+            {
+                if (juce::isPositiveAndBelow (r, (int) listModel->items.size()))
+                {
+                    selectedRows.push_back (r);
+                    selectedIds.push_back (listModel->items[(size_t) r].id);
+                }
+            }
+        }
+    }
+    if (selectedIds.empty())
+    {
+        selectedRows.push_back (row);
+        selectedIds.push_back (tr.id);
+    }
+
+    if (selectedIds.size() > 1)
+    {
+        const int count = (int) selectedIds.size();
+        juce::PopupMenu m;
+        m.addSectionHeader (juce::String (count) + " tracks selected");
+        m.addItem ("Add " + juce::String (count) + " tracks to Queue", [this, selectedIds]
+        {
+            for (const auto& id : selectedIds)
+                player.enqueueTrack (id, false);
+        });
+        m.addItem ("Add " + juce::String (count) + " tracks to Favorites", [this, selectedIds]
+        {
+            for (const auto& id : selectedIds)
+                player.setTrackLiked (id, true);
+            if (onChanged) onChanged();
+        });
+        m.addSeparator();
+        const auto pls = player.getPlaylists();
+        {
+            juce::PopupMenu plMenu;
+            for (const auto& pl : pls)
+            {
+                plMenu.addItem (pl.name, [this, selectedIds, pid = pl.id]
+                {
+                    for (const auto& id : selectedIds)
+                        player.addTrackToPlaylist (id, pid);
+                    if (onChanged) onChanged();
+                });
+            }
+            if (! pls.empty())
+                plMenu.addSeparator();
+            plMenu.addItem ("+ New playlist from selected...", [this, selectedIds]
+            {
+                auto* aw = new juce::AlertWindow ("New Playlist", "Playlist name:", juce::MessageBoxIconType::NoIcon);
+                aw->addTextEditor ("name", "");
+                aw->addButton ("Create & Add", 1, juce::KeyPress (juce::KeyPress::returnKey));
+                aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+                aw->enterModalState (true, juce::ModalCallbackFunction::create ([this, selectedIds, aw] (int res)
+                {
+                    if (res == 1)
+                    {
+                        const auto pid = player.createPlaylist (aw->getTextEditorContents ("name"));
+                        for (const auto& id : selectedIds)
+                            player.addTrackToPlaylist (id, pid);
+                        player.setActivePlaylist (pid);
+                        if (onChanged) onChanged();
+                        refresh();
+                    }
+                    delete aw;
+                }));
+            });
+            m.addSubMenu ("Add " + juce::String (count) + " tracks to playlist", plMenu);
+        }
+        const auto curPl = player.getActivePlaylistId();
+        if (! viewingQueue && curPl != MediaPlayer::kAllPlaylistId && curPl != MediaPlayer::kFavoritesPlaylistId && curPl != MediaPlayer::kVideosPlaylistId)
+        {
+            m.addItem ("Remove " + juce::String (count) + " tracks from playlist", [this, selectedRows, curPl]
+            {
+                auto sorted = selectedRows;
+                std::sort (sorted.rbegin(), sorted.rend());
+                for (int r : sorted)
+                    player.removeTrackFromPlaylist (r, curPl);
+                if (onChanged) onChanged();
+            });
+        }
+        m.addItem ("Delete " + juce::String (count) + " tracks from library", [this, selectedIds]
+        {
+            for (const auto& id : selectedIds)
+                player.removeTrack (id);
+            if (onChanged) onChanged();
+        });
+        m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+        return;
+    }
+
     juce::PopupMenu m;
     m.addSectionHeader (tr.title);
     m.addItem ("Play now", [this, id = tr.id] { player.playTrack (id); if (onChanged) onChanged(); });
@@ -2179,7 +2388,8 @@ void MediaPlayerPanel::showTrackContextMenu (const MediaPlayer::Track& tr, int r
         if (onChanged) onChanged();
     });
     m.addSeparator();
-    m.addItem ("Edit Trim, Video, Pitch & Sections...", [this, id = tr.id] { openTrimEditor (id); });
+    if (! tr.isStreamUrl)
+        m.addItem ("Edit Trim, Video, Pitch & Sections...", [this, id = tr.id] { openTrimEditor (id); });
     m.addItem ("Rename title / artist...", [this, tr]
     {
         auto* aw = new juce::AlertWindow ("Edit Track Metadata", "Title and Artist shown in playlist & remote:", juce::MessageBoxIconType::NoIcon);
@@ -2202,52 +2412,78 @@ void MediaPlayerPanel::showTrackContextMenu (const MediaPlayer::Track& tr, int r
             delete aw;
         }));
     });
-    m.addItem ("Create trimmed clip copy", [this, tr]
+    if (! tr.isStreamUrl)
     {
-        player.duplicateVirtualTrack (tr.id, tr.title + " (Edit)", tr.trimStartSec, tr.trimEndSec);
-        if (onChanged) onChanged();
-    });
-    {
-        juce::PopupMenu sbMenu;
-        auto& sb = engine.getSoundboard();
-        for (int p = 0; p < Soundboard::numPads; ++p)
+        m.addItem ("Create trimmed clip copy", [this, tr]
         {
-            if (p > 0 && p % Soundboard::padsPerPage == 0)
-                sbMenu.addColumnBreak();
-            const auto info = sb.getPadInfo (p);
-            const char pgName = (char) ('A' + p / Soundboard::padsPerPage);
-            const int slot = (p % Soundboard::padsPerPage + 1) % 10;
-            const auto label = juce::String::charToString (pgName) + juce::String (slot)
-                             + (info.name.isNotEmpty() ? (" - " + info.name) : juce::String (" (empty)"));
-            sbMenu.addItem (label, [this, tr, p]
+            player.duplicateVirtualTrack (tr.id, tr.title + " (Edit)", tr.trimStartSec, tr.trimEndSec);
+            if (onChanged) onChanged();
+        });
+        {
+            juce::PopupMenu sbMenu;
+            auto& sb = engine.getSoundboard();
+            for (int p = 0; p < Soundboard::numPads; ++p)
             {
-                juce::String err;
-                if (player.sendSliceToSoundboard (tr.id, MediaPlayer::effectiveTrimStart (tr),
-                                                  MediaPlayer::effectiveTrimEnd (tr),
-                                                  engine.getSoundboard(), p, err))
+                if (p > 0 && p % Soundboard::padsPerPage == 0)
+                    sbMenu.addColumnBreak();
+                const auto info = sb.getPadInfo (p);
+                const char pgName = (char) ('A' + p / Soundboard::padsPerPage);
+                const int slot = (p % Soundboard::padsPerPage + 1) % 10;
+                const auto label = juce::String::charToString (pgName) + juce::String (slot)
+                                 + (info.name.isNotEmpty() ? (" - " + info.name) : juce::String (" (empty)"));
+                sbMenu.addItem (label, [this, tr, p]
                 {
-                    if (onSoundboardModified) onSoundboardModified();
-                }
-            });
+                    juce::String err;
+                    if (player.sendSliceToSoundboard (tr.id, MediaPlayer::effectiveTrimStart (tr),
+                                                      MediaPlayer::effectiveTrimEnd (tr),
+                                                      engine.getSoundboard(), p, err))
+                    {
+                        if (onSoundboardModified) onSoundboardModified();
+                    }
+                });
+            }
+            m.addSubMenu ("Send to Soundboard pad", sbMenu);
         }
-        m.addSubMenu ("Send to Soundboard pad", sbMenu);
     }
     m.addSeparator();
 
     const auto pls = player.getPlaylists();
-    if (! pls.empty())
     {
         juce::PopupMenu plMenu;
         for (const auto& pl : pls)
-            plMenu.addItem (pl.name, [this, id = tr.id, pid = pl.id]
+        {
+            const bool inPl = std::find (pl.trackIds.begin(), pl.trackIds.end(), tr.id) != pl.trackIds.end();
+            plMenu.addItem (pl.name, ! inPl, inPl, [this, id = tr.id, pid = pl.id]
             {
                 player.addTrackToPlaylist (id, pid);
                 if (onChanged) onChanged();
             });
+        }
+        if (! pls.empty())
+            plMenu.addSeparator();
+        plMenu.addItem ("+ New playlist with this track...", [this, id = tr.id]
+        {
+            auto* aw = new juce::AlertWindow ("New Playlist", "Playlist name:", juce::MessageBoxIconType::NoIcon);
+            aw->addTextEditor ("name", "");
+            aw->addButton ("Create & Add", 1, juce::KeyPress (juce::KeyPress::returnKey));
+            aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            aw->enterModalState (true, juce::ModalCallbackFunction::create ([this, id, aw] (int res)
+            {
+                if (res == 1)
+                {
+                    const auto pid = player.createPlaylist (aw->getTextEditorContents ("name"));
+                    player.addTrackToPlaylist (id, pid);
+                    player.setActivePlaylist (pid);
+                    if (onChanged) onChanged();
+                    refresh();
+                }
+                delete aw;
+            }));
+        });
         m.addSubMenu ("Add to playlist", plMenu);
     }
 
-    if (tr.missing)
+    if (! tr.isStreamUrl && tr.missing)
     {
         m.addItem ("Locate missing file...", [this, id = tr.id]
         {
@@ -2312,22 +2548,51 @@ void MediaPlayerPanel::promptAddFolder()
 void MediaPlayerPanel::promptAddUrl()
 {
     auto* aw = new juce::AlertWindow ("Add Stream or Page URL",
-                                      "Paste a link from YouTube, YouTube Music, SoundCloud, Bandcamp, Mixcloud, "
-                                      "Twitch, or a direct .mp3 / .m3u8 stream:",
+                                      "Paste a link from YouTube (playlists/mixes create their own playlist), "
+                                      "YouTube Music, SoundCloud, Bandcamp, Twitch, or .mp3/.m3u8:",
                                       juce::MessageBoxIconType::NoIcon);
     aw->addTextEditor ("url", "https://");
     aw->addTextEditor ("title", "");
     if (auto* ed = aw->getTextEditor ("title"))
         ed->setTextToShowWhenEmpty ("Optional custom title (auto-fetched for links)", Theme::p().textFaint);
+
+    const auto pls = player.getPlaylists();
+    const auto curPl = player.getActivePlaylistId();
+    juce::StringArray plOpts;
+    plOpts.add ("Current view / All Media");
+    int curIdx = 0;
+    for (int i = 0; i < (int) pls.size(); ++i)
+    {
+        plOpts.add (pls[(size_t) i].name);
+        if (pls[(size_t) i].id == curPl)
+            curIdx = 1 + i;
+    }
+    plOpts.add ("+ New Playlist...");
+    aw->addComboBox ("playlist", plOpts, "Target playlist:");
+    if (auto* cb = aw->getComboBoxComponent ("playlist"))
+        cb->setSelectedItemIndex (curIdx, juce::dontSendNotification);
+
     aw->addButton ("Add Stream", 1, juce::KeyPress (juce::KeyPress::returnKey));
     aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    aw->enterModalState (true, juce::ModalCallbackFunction::create ([this, aw] (int res)
+    aw->enterModalState (true, juce::ModalCallbackFunction::create ([this, aw, pls] (int res)
     {
         if (res == 1)
         {
             const auto url = aw->getTextEditorContents ("url").trim();
             const auto title = aw->getTextEditorContents ("title").trim();
-            if (player.addUrl (url, title).isNotEmpty())
+            juce::String targetPl;
+            if (auto* cb = aw->getComboBoxComponent ("playlist"))
+            {
+                const int sel = cb->getSelectedItemIndex();
+                if (sel >= 1 && sel <= (int) pls.size())
+                    targetPl = pls[(size_t) (sel - 1)].id;
+                else if (sel == (int) pls.size() + 1)
+                {
+                    targetPl = player.createPlaylist ({});
+                    player.setActivePlaylist (targetPl);
+                }
+            }
+            if (player.addUrl (url, title, targetPl).isNotEmpty())
             {
                 if (onChanged) onChanged();
                 refresh();
@@ -2343,6 +2608,15 @@ void MediaPlayerPanel::promptNewPlaylist()
     aw->addTextEditor ("name", "");
     aw->addButton ("Create", 1, juce::KeyPress (juce::KeyPress::returnKey));
     aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    if (auto* ed = aw->getTextEditor ("name"))
+    {
+        juce::Component::SafePointer<juce::TextEditor> safeEd (ed);
+        juce::MessageManager::callAsync ([safeEd]
+        {
+            if (safeEd != nullptr)
+                safeEd->grabKeyboardFocus();
+        });
+    }
     aw->enterModalState (true, juce::ModalCallbackFunction::create ([this, aw] (int res)
     {
         if (res == 1)
@@ -2350,6 +2624,7 @@ void MediaPlayerPanel::promptNewPlaylist()
             const auto pid = player.createPlaylist (aw->getTextEditorContents ("name"));
             player.setActivePlaylist (pid);
             if (onChanged) onChanged();
+            refresh();
         }
         delete aw;
     }));
@@ -2493,9 +2768,17 @@ void MiniNowPlayingBar::paint (juce::Graphics& g)
     g.setColour (t.textDim);
     g.setFont (Theme::mono (9.5f));
     const auto bot = textArea.withTrimmedTop (16);
-    g.drawText (tr ? (formatSec (mp.getPositionSeconds()) + " / " + formatSec (MediaPlayer::effectiveDuration (*tr)))
-                   : "Click to open Media",
-                bot, juce::Justification::centredLeft, true);
+    juce::String subTxt ("Click to open Media");
+    if (tr)
+    {
+        if (tr->isStreamUrl && mp.isResolvingActiveTrack())
+            subTxt = "Loading stream media...";
+        else if (tr->isStreamUrl && tr->durationSec <= 0.0)
+            subTxt = formatSec (mp.getPositionSeconds()) + " / LIVE";
+        else
+            subTxt = formatSec (mp.getPositionSeconds()) + " / " + formatSec (MediaPlayer::effectiveDuration (*tr));
+    }
+    g.drawText (subTxt, bot, juce::Justification::centredLeft, true);
 }
 
 void MiniNowPlayingBar::resized()

@@ -160,6 +160,12 @@ bool Soundboard::decodeToPad (Pad& pad, const juce::File& file, juce::String& er
         return false;
     }
 
+    if (reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
+    {
+        error = file.getFileName() + " contains no readable audio samples.";
+        return false;
+    }
+
     const auto maxSamples = (juce::int64) (reader->sampleRate * maxSeconds);
     if (reader->lengthInSamples > maxSamples)
     {
@@ -167,9 +173,15 @@ bool Soundboard::decodeToPad (Pad& pad, const juce::File& file, juce::String& er
         return false;
     }
 
+    juce::AudioBuffer<float> decoded ((int) juce::jlimit (1u, 2u, reader->numChannels), (int) reader->lengthInSamples);
+    if (! reader->read (&decoded, 0, (int) reader->lengthInSamples, 0, true, decoded.getNumChannels() > 1))
+    {
+        error = file.getFileName() + " failed to decode audio.";
+        return false;
+    }
+
     const juce::ScopedLock sl (metaLock);
-    pad.original.setSize ((int) juce::jlimit (1u, 2u, reader->numChannels), (int) reader->lengthInSamples);
-    reader->read (&pad.original, 0, (int) reader->lengthInSamples, 0, true, pad.original.getNumChannels() > 1);
+    pad.original = std::move (decoded);
     pad.originalRate = reader->sampleRate;
     pad.info.file = file.getFullPathName();
     pad.info.name = file.getFileNameWithoutExtension();

@@ -4410,6 +4410,101 @@ int main (int argc, char** argv)
         const auto sum = StreamResolver::parseSha256ForAsset (manifest, "yt-dlp.exe");
         CHECK (sum == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                "SHA256SUMS asset parse mismatch: %s", sum.toRawUTF8());
+
+        CHECK (StreamResolver::canHaveVideo ("https://www.youtube.com/watch?v=abc"), "YouTube should support video");
+        CHECK (! StreamResolver::canHaveVideo ("https://soundcloud.com/artist/track"), "SoundCloud is audio-only");
+        const auto k1 = StreamResolver::streamCacheKey ("https://www.youtube.com/watch?v=95f90c-YsD0");
+        const auto k2 = StreamResolver::streamCacheKey ("https://www.youtube.com/watch?v=7ZuCLdRys8Q");
+        CHECK (k1.length() == 24 && k2.length() == 24 && k1 != k2, "streamCacheKey must return distinct fixed hashes");
+    });
+
+    run ("MediaPlayer: deletePlaylist keeps or purges tracks cleanly without touching shared tracks", []
+    {
+        MediaPlayer mp;
+        const auto plA = mp.createPlaylist ("Playlist A");
+        const auto plB = mp.createPlaylist ("Playlist B");
+        const auto t1 = mp.addUrl ("https://www.youtube.com/watch?v=one11111111", "Track 1", plA);
+        const auto t2 = mp.addUrl ("https://www.youtube.com/watch?v=two22222222", "Track 2", plA);
+        mp.addTrackToPlaylist (t2, plB);   // shared with Playlist B
+        mp.enqueueTrack (t1, false);
+
+        // Delete keeping tracks leaves both tracks in library.
+        const auto plKeep = mp.createPlaylist ("Temp Keep");
+        mp.addTrackToPlaylist (t1, plKeep);
+        mp.deletePlaylist (plKeep, false);
+        CHECK (mp.getTrack (t1).has_value() && mp.getTrack (t2).has_value(), "deletePlaylist(false) must preserve library tracks");
+
+        // Delete purging unique tracks removes t1 cleanly while keeping t2 (shared by plB).
+        mp.setActivePlaylist (plA);
+        mp.deletePlaylist (plA, true);
+        CHECK (! mp.getTrack (t1).has_value(), "deletePlaylist(true) should remove unique track t1");
+        CHECK (mp.getTrack (t2).has_value(), "deletePlaylist(true) must keep track t2 still in Playlist B");
+        CHECK (mp.getActivePlaylistId() == MediaPlayer::kAllPlaylistId, "deleting active playlist resets view to All Media");
+        CHECK (mp.getManualQueue().empty(), "purged track should also be cleaned from queue");
+
+        // Regression test: MediaPlayerPanel Play On bus buttons must toggle state and light as keys on click.
+        MixerEngine engine;
+        MediaPlayerPanel panel (engine);
+        panel.setSize (360, 720);
+        juce::TextButton* busA1Btn = nullptr;
+        for (int i = 0; i < panel.getNumChildComponents(); ++i)
+        {
+            if (auto* b = dynamic_cast<juce::TextButton*> (panel.getChildComponent (i)))
+                if (b->getButtonText() == engine.getBusName (0))
+                    busA1Btn = b;
+        }
+        CHECK (busA1Btn != nullptr, "Play On button for bus 0 missing");
+        if (busA1Btn != nullptr)
+        {
+            CHECK (busA1Btn->getProperties()["lamp"].toString() == "key", "Play On button must have lamp=key");
+            CHECK (busA1Btn->getClickingTogglesState(), "Play On button must toggle when clicked (makeLamp order)");
+            const bool initial = engine.getMediaPlayer().busOn[0].load();
+            busA1Btn->triggerClick();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (30);
+            CHECK (engine.getMediaPlayer().busOn[0].load() == ! initial && busA1Btn->getToggleState() == ! initial,
+                   "Play On click did not toggle busOn[0]");
+            busA1Btn->triggerClick();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (30);
+            CHECK (engine.getMediaPlayer().busOn[0].load() == initial, "Second Play On click did not restore busOn[0]");
+        }
+
+        // Verify creating multiple playlists, deduplicating inserts, Session round-trip & ComboBox items.
+        auto& amp = engine.getMediaPlayer();
+        const auto m1 = amp.createPlaylist ("Chill Mix");
+        const auto m2 = amp.createPlaylist ("Rock Covers");
+        const auto m3 = amp.createPlaylist ("Stream Intro");
+        const auto u1 = amp.addUrl ("https://www.youtube.com/watch?v=aaa11111111", "Song A", m1);
+        const auto u2 = amp.addUrl ("https://www.youtube.com/watch?v=bbb22222222", "Song B", m2);
+        amp.addTrackToPlaylist (u1, m1);   // duplicate should be ignored
+        CHECK (amp.getPlaylists().size() == 3, "Expected 3 custom playlists");
+        CHECK (amp.getTracksForPlaylist (m1).size() == 1 && amp.getTracksForPlaylist (m2).size() == 1,
+               "Tracks should live cleanly inside their own playlists");
+        CHECK (amp.getTracksForPlaylist (m3).empty(), "Empty third playlist should start empty");
+
+        panel.refresh();
+        juce::ComboBox* plCombo = nullptr;
+        for (int i = 0; i < panel.getNumChildComponents(); ++i)
+        {
+            if (auto* cb = dynamic_cast<juce::ComboBox*> (panel.getChildComponent (i)))
+                if (cb->indexOfItemId (9001) >= 0)
+                    plCombo = cb;
+        }
+        CHECK (plCombo != nullptr && plCombo->getNumItems() == 7,
+               "Playlist dropdown should list All, Favorites, Videos, 3 custom playlists, and + New Playlist... (id 9001)");
+
+        const auto savedXml = Session::createSessionXml (engine, false);
+        MixerEngine restoredEng;
+        Session::apply (*savedXml, restoredEng, false);
+        CHECK (restoredEng.getMediaPlayer().getPlaylists().size() == 3, "Multiple playlists did not round-trip in Session");
+
+        // Duplicate playlist clones tracks into an independent copy; peekNextTrackId does not consume queue.
+        const auto m1Copy = amp.duplicatePlaylist (m1);
+        CHECK (m1Copy.isNotEmpty() && amp.getTracksForPlaylist (m1Copy).size() == 1, "duplicatePlaylist should copy track references");
+        amp.enqueueTrack (u2, false);
+        CHECK (amp.peekNextTrackId() == u2 && amp.getManualQueue().size() == 1,
+               "peekNextTrackId must inspect next track without popping queue");
+        CHECK (StreamResolver::getStreamCacheBytes() >= 0, "getStreamCacheBytes should return non-negative size");
+        juce::ignoreUnused (u2);
     });
 
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);

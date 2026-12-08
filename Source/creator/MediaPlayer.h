@@ -42,6 +42,7 @@ public:
         juce::String id;
         juce::File file;
         bool isStreamUrl = false;
+        bool allowPlaylistExpand = true;
         juce::String streamUrl;
         juce::String resolvedStreamUrl;
         juce::int64 resolvedAtMs = 0;
@@ -122,10 +123,12 @@ public:
     void setActivePlaylist (const juce::String& playlistId);
 
     bool isPlaying() const noexcept { return playingFlag.load (std::memory_order_acquire); }
+    bool isResolvingActiveTrack() const;
     double getPositionSeconds() const noexcept { return playbackPosSec.load (std::memory_order_relaxed); }
     juce::String getActiveTrackId() const;
     std::optional<Track> getActiveTrack() const;
     juce::String getActivePlaylistId() const;
+    juce::String peekNextTrackId() const;
 
     // Playback modes.
     void setRepeatMode (int mode);
@@ -144,8 +147,9 @@ public:
     int splitTrackBySections (const juce::String& trackId);
 
     juce::String createPlaylist (const juce::String& name);
+    juce::String duplicatePlaylist (const juce::String& playlistId);
     void renamePlaylist (const juce::String& playlistId, const juce::String& newName);
-    void deletePlaylist (const juce::String& playlistId);
+    void deletePlaylist (const juce::String& playlistId, bool removeTracksFromLibrary = false);
     void addTrackToPlaylist (const juce::String& trackId, const juce::String& playlistId, int insertIndex = -1);
     void removeTrackFromPlaylist (int trackIndexInPlaylist, const juce::String& playlistId);
     void moveTrackInPlaylist (const juce::String& playlistId, int fromIndex, int toIndex);
@@ -232,10 +236,13 @@ private:
     void notifyStateChanged();
     void notifyError (const juce::String& message);
     void enqueueAnalysisPriority (const juce::String& trackId);
+    void enqueueAnalysisPrefetch (const juce::String& trackId);
     juce::String pickNextTrackId (bool userInitiated, bool allowRepeatTrack);
     juce::String pickPreviousTrackId();
     void rebuildShuffleOrderLocked();
     void startTransitionLocked (const juce::String& trackId, double startAtSec, bool crossfade);
+    bool isWaitingStreamResolve() const;
+    void advanceFromDecoder (const juce::String& trackId);
     static void loadCachedAnalysis (Track& track);
     static void saveCachedAnalysis (const Track& track);
 
@@ -260,6 +267,7 @@ private:
     std::atomic<juce::uint64> changeCounter { 0 };
     std::atomic<bool> spectrumOn { false };
     std::array<std::atomic<float>, kSpectrumBins> spectrumBins {};
+    std::shared_ptr<std::atomic<bool>> aliveFlag { std::make_shared<std::atomic<bool>> (true) };
 
     std::array<std::unique_ptr<Deck>, 2> decks;
     std::atomic<int> primaryDeck { 0 };
