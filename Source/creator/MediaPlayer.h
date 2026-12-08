@@ -156,6 +156,8 @@ public:
     bool importM3U (const juce::File&, const juce::String& playlistName = {});
     bool exportM3U (const juce::File&, const juce::String& playlistId) const;
 
+    struct PlaylistCounts { int all = 0; int favorites = 0; int videos = 0; };
+    PlaylistCounts getPlaylistCounts() const;
     std::vector<Playlist> getPlaylists() const;
     std::vector<Track> getAllTracks() const;
     std::vector<Track> getTracksForPlaylist (const juce::String& playlistId, const juce::String& filter = {}) const;
@@ -243,8 +245,8 @@ private:
     void startTransitionLocked (const juce::String& trackId, double startAtSec, bool crossfade);
     bool isWaitingStreamResolve() const;
     void advanceFromDecoder (const juce::String& trackId);
-    static void loadCachedAnalysis (Track& track);
-    static void saveCachedAnalysis (const Track& track);
+    static void loadCachedAnalysis (Track& track, const juce::File& sourceFile = {});
+    static void saveCachedAnalysis (const Track& track, const juce::File& sourceFile = {});
 
     mutable juce::AudioFormatManager formats;
     mutable juce::CriticalSection lock;

@@ -373,14 +373,32 @@ juce::File StreamResolver::downloadVideoToCache (const juce::String& pageUrl, ju
 
 juce::File StreamResolver::findYtDlp()
 {
+    static juce::CriticalSection findLock;
+    static juce::File cachedExe;
+    {
+        const juce::ScopedLock sl (findLock);
+        if (cachedExe.existsAsFile())
+            return cachedExe;
+    }
+
+    auto remember = [] (const juce::File& f)
+    {
+        if (f.existsAsFile())
+        {
+            const juce::ScopedLock sl (findLock);
+            cachedExe = f;
+        }
+        return f;
+    };
+
     const auto appSibling = juce::File::getSpecialLocation (juce::File::currentApplicationFile)
                                 .getParentDirectory().getChildFile ("yt-dlp.exe");
     if (appSibling.existsAsFile())
-        return appSibling;
+        return remember (appSibling);
 
     const auto toolExe = getToolsFolder().getChildFile ("yt-dlp.exe");
     if (toolExe.existsAsFile() && toolExe.getSize() > 100000)
-        return toolExe;
+        return remember (toolExe);
 
 #ifdef _WIN32
     juce::String pathOut;
@@ -391,7 +409,7 @@ juce::File StreamResolver::findYtDlp()
         {
             const juce::File f (l.trim());
             if (f.existsAsFile())
-                return f;
+                return remember (f);
         }
     }
 #endif

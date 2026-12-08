@@ -4,6 +4,22 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.42] - 2026-12-08
+
+### Fixed
+
+- **Faster Media Player Startup & Stream Playback (`MediaPlayer`, `StreamResolver`, `MediaPlayerPanel`):**
+  - Stopped bulk-queuing every saved playlist URL on app startup (`restoreState`), preventing
+    hundreds of sequential background `yt-dlp` downloads from stalling Media Player responsiveness.
+  - Started stream audio playback immediately once cached audio is ready instead of blocking behind
+    cover artwork downloads, 120-bucket waveform scans, and BPM analysis (which now run in the
+    background and persist to `MediaCache`), plus cached `yt-dlp.exe` path lookup and lightweight
+    `getPlaylistCounts()` UI refreshes.
+- **Waveform Playhead Corner Clipping (`MediaPlayerPanel`):**
+  - Clipped `MiniWaveform::paint()` interior bars, trim markers, section bands, and the `2 px`
+    playhead cursor inside the rounded container so `0:00` no longer protrudes as white dots above
+    and below the left rounded corners.
+
 ## [0.2.41] - 2026-12-08
 
 ### Added

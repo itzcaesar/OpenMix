@@ -129,50 +129,58 @@ public:
         const double pos = dragging ? scrubSec : player.getPositionSeconds();
         const float playN = (float) juce::jlimit (0.0, 1.0, pos / dur);
 
-        // Draw section bands.
-        for (const auto& s : tr->sections)
         {
-            if (s.endSec <= s.startSec) continue;
-            const float x0 = area.getX() + (float) (s.startSec / dur) * area.getWidth();
-            const float x1 = area.getX() + (float) (s.endSec / dur) * area.getWidth();
-            const auto col = juce::Colour (s.colourArgb);
-            g.setColour (col.withAlpha (s.action == MediaPlayer::SectionAutoSkip ? 0.10f : 0.16f));
-            g.fillRect (x0, area.getY() + 1.0f, juce::jmax (2.0f, x1 - x0), area.getHeight() - 2.0f);
-        }
+            juce::Graphics::ScopedSaveState clipState (g);
+            juce::Path clip;
+            clip.addRoundedRectangle (area.reduced (1.0f), 3.0f);
+            g.reduceClipRegion (clip);
 
-        // Waveform bars.
-        const int bars = juce::jmax (20, (int) (area.getWidth() / 3.0f));
-        const float cy = area.getCentreY();
-        const float halfH = (area.getHeight() - 6.0f) * 0.5f;
-        const bool hasPeaks = tr->minPeaks.size() == MediaPlayer::kPeakBuckets;
-        for (int i = 0; i < bars; ++i)
-        {
-            const float u = ((float) i + 0.5f) / (float) bars;
-            float amp = 0.25f;
-            if (hasPeaks)
+            // Draw section bands.
+            for (const auto& s : tr->sections)
             {
-                const int b = juce::jlimit (0, MediaPlayer::kPeakBuckets - 1, (int) (u * (float) MediaPlayer::kPeakBuckets));
-                amp = juce::jlimit (0.08f, 1.0f, juce::jmax (std::abs (tr->minPeaks[(size_t) b]), std::abs (tr->maxPeaks[(size_t) b])));
+                if (s.endSec <= s.startSec) continue;
+                const float x0 = area.getX() + (float) (s.startSec / dur) * area.getWidth();
+                const float x1 = area.getX() + (float) (s.endSec / dur) * area.getWidth();
+                const auto col = juce::Colour (s.colourArgb);
+                g.setColour (col.withAlpha (s.action == MediaPlayer::SectionAutoSkip ? 0.10f : 0.16f));
+                g.fillRect (x0, area.getY() + 1.0f, juce::jmax (2.0f, x1 - x0), area.getHeight() - 2.0f);
             }
-            const bool inTrim = (u >= n0 && u <= n1);
-            const bool played = (u <= playN && inTrim);
-            g.setColour (! inTrim ? t.textFaint.withAlpha (0.22f)
-                                  : played ? t.accent : t.textDim.withAlpha (0.55f));
-            const float bx = area.getX() + (float) i * (area.getWidth() / (float) bars);
-            const float h = amp * halfH;
-            g.fillRect (bx, cy - h, 2.0f, juce::jmax (2.0f, h * 2.0f));
-        }
 
-        // Trim edges & playhead.
-        if (MediaPlayer::isTrimmed (*tr))
-        {
-            g.setColour (t.accent.withAlpha (0.8f));
-            g.fillRect (area.getX() + n0 * area.getWidth(), area.getY(), 1.5f, area.getHeight());
-            g.fillRect (area.getX() + n1 * area.getWidth() - 1.5f, area.getY(), 1.5f, area.getHeight());
+            // Waveform bars (inset cleanly inside border).
+            const auto inner = area.reduced (3.0f, 3.0f);
+            const int bars = juce::jmax (20, (int) (inner.getWidth() / 3.0f));
+            const float cy = inner.getCentreY();
+            const float halfH = inner.getHeight() * 0.5f;
+            const bool hasPeaks = tr->minPeaks.size() == MediaPlayer::kPeakBuckets;
+            for (int i = 0; i < bars; ++i)
+            {
+                const float u = ((float) i + 0.5f) / (float) bars;
+                float amp = 0.25f;
+                if (hasPeaks)
+                {
+                    const int b = juce::jlimit (0, MediaPlayer::kPeakBuckets - 1, (int) (u * (float) MediaPlayer::kPeakBuckets));
+                    amp = juce::jlimit (0.08f, 1.0f, juce::jmax (std::abs (tr->minPeaks[(size_t) b]), std::abs (tr->maxPeaks[(size_t) b])));
+                }
+                const bool inTrim = (u >= n0 && u <= n1);
+                const bool played = (u <= playN && inTrim);
+                g.setColour (! inTrim ? t.textFaint.withAlpha (0.22f)
+                                      : played ? t.accent : t.textDim.withAlpha (0.55f));
+                const float bx = inner.getX() + (float) i * (inner.getWidth() / (float) bars);
+                const float h = amp * halfH;
+                g.fillRect (bx, cy - h, 2.0f, juce::jmax (2.0f, h * 2.0f));
+            }
+
+            // Trim edges & playhead strictly clipped inside border.
+            if (MediaPlayer::isTrimmed (*tr))
+            {
+                g.setColour (t.accent.withAlpha (0.8f));
+                g.fillRect (juce::jlimit (area.getX() + 1.5f, area.getRight() - 3.0f, area.getX() + n0 * area.getWidth()), area.getY() + 1.0f, 1.5f, area.getHeight() - 2.0f);
+                g.fillRect (juce::jlimit (area.getX() + 1.5f, area.getRight() - 3.0f, area.getX() + n1 * area.getWidth() - 1.5f), area.getY() + 1.0f, 1.5f, area.getHeight() - 2.0f);
+            }
+            const float px = juce::jlimit (area.getX() + 2.0f, area.getRight() - 2.0f, area.getX() + playN * area.getWidth());
+            g.setColour (t.text);
+            g.fillRect (px - 1.0f, area.getY() + 1.0f, 2.0f, area.getHeight() - 2.0f);
         }
-        const float px = area.getX() + playN * area.getWidth();
-        g.setColour (t.text);
-        g.fillRect (px - 1.0f, area.getY(), 2.0f, area.getHeight());
 
         if (isMouseOverOrDragging())
         {
@@ -2119,9 +2127,10 @@ void MediaPlayerPanel::refresh()
 void MediaPlayerPanel::rebuildPlaylistMenu()
 {
     playlistCombo.clear (juce::dontSendNotification);
-    playlistCombo.addItem ("All Media (" + juce::String ((int) player.getAllTracks().size()) + ")", 1);
-    playlistCombo.addItem ("Favorites (" + juce::String ((int) player.getTracksForPlaylist (MediaPlayer::kFavoritesPlaylistId).size()) + ")", 2);
-    playlistCombo.addItem ("Videos Only (" + juce::String ((int) player.getTracksForPlaylist (MediaPlayer::kVideosPlaylistId).size()) + ")", 3);
+    const auto counts = player.getPlaylistCounts();
+    playlistCombo.addItem ("All Media (" + juce::String (counts.all) + ")", 1);
+    playlistCombo.addItem ("Favorites (" + juce::String (counts.favorites) + ")", 2);
+    playlistCombo.addItem ("Videos Only (" + juce::String (counts.videos) + ")", 3);
     const auto pls = player.getPlaylists();
     for (int i = 0; i < (int) pls.size(); ++i)
         playlistCombo.addItem (pls[(size_t) i].name + " (" + juce::String ((int) pls[(size_t) i].trackIds.size()) + ")", 4 + i);
