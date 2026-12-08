@@ -196,7 +196,9 @@ private:
     juce::ToggleButton checkUpdates { "Automatically check GitHub Releases for new versions" };
     juce::TextButton checkNowButton { "Check for updates" };
     juce::TextButton logsButton { "Open logs & config folder" }, aboutRecFolderBtn { "Open recordings folder" },
-                     githubButton { "OpenMix Repo..." }, authorGithubButton { "@itzcaesar..." }, releasesButton { "Releases..." };
+                     githubButton { "OpenMix GitHub Repository (github.com/itzcaesar/OpenMix)" },
+                     authorGithubButton { "Author Profile (@itzcaesar - github.com/itzcaesar)" },
+                     releasesButton { "GitHub Releases & Version Changelogs" };
     juce::Rectangle<int> updateStatusBox, aboutSummaryBox;
 
     juce::String scanText, updateStatusText, availableVersion;

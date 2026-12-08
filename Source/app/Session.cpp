@@ -1894,6 +1894,7 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
             MediaPlayer::Track t;
             t.id             = xt->getStringAttribute ("id");
             t.isStreamUrl    = xt->getBoolAttribute ("isUrl", false);
+            t.allowPlaylistExpand = ! t.isStreamUrl;
             t.streamUrl      = xt->getStringAttribute ("url");
             t.thumbnailUrl   = xt->getStringAttribute ("thumbUrl");
             t.file           = t.isStreamUrl ? juce::File() : juce::File (xt->getStringAttribute ("file"));

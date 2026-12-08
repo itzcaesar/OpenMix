@@ -14,7 +14,8 @@ namespace
         return AppSettings::getLogFolder().getChildFile ("tools");
     }
 
-    bool runHiddenProcess (const juce::StringArray& args, juce::String& stdOut, int timeoutMs, int* outExitCode = nullptr)
+    bool runHiddenProcess (const juce::StringArray& args, juce::String& stdOut, int timeoutMs,
+                           int* outExitCode = nullptr, bool requireStdOut = true)
     {
         juce::ChildProcess proc;
         if (! proc.start (args, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
@@ -49,7 +50,7 @@ namespace
         const int code = proc.getExitCode();
         if (outExitCode != nullptr)
             *outExitCode = code;
-        return ! timedOut && code == 0 && stdOut.trim().isNotEmpty();
+        return ! timedOut && code == 0 && (! requireStdOut || stdOut.trim().isNotEmpty());
     }
 
     juce::String summarizeYtDlpError (const juce::String& output)
@@ -159,6 +160,215 @@ bool StreamResolver::isWebPageUrl (const juce::String& url) noexcept
             return true;
 
     return false;
+}
+
+bool StreamResolver::canHaveVideo (const juce::String& url) noexcept
+{
+    const auto lower = url.trim().toLowerCase();
+    static const char* const videoDomains[] {
+        "youtube.com/", "youtu.be/", "music.youtube.com/", "twitch.tv/",
+        "vimeo.com/", "dailymotion.com/", "tiktok.com/", "kick.com/", "bilibili.com/", "nicovideo.jp/"
+    };
+    for (const auto* d : videoDomains)
+        if (lower.contains (d))
+            return true;
+    return false;
+}
+
+juce::File StreamResolver::getStreamCacheFolder()
+{
+    return AppSettings::getLogFolder().getChildFile ("MediaCache").getChildFile ("streams");
+}
+
+juce::String StreamResolver::streamCacheKey (const juce::String& pageUrl)
+{
+    const auto utf8 = pageUrl.trim().toUTF8();
+    return juce::SHA256 (utf8.getAddress(), utf8.sizeInBytes() - 1).toHexString().toLowerCase().substring (0, 24);
+}
+
+juce::File StreamResolver::findCachedAudio (const juce::String& pageUrl)
+{
+    const auto clean = pageUrl.trim();
+    if (clean.isEmpty())
+        return {};
+    const auto dir = getStreamCacheFolder();
+    if (! dir.isDirectory())
+        return {};
+    const auto key = streamCacheKey (clean);
+    static const char* const exts[] { ".m4a", ".mp3", ".mp4", ".aac", ".opus", ".webm", ".ogg", ".wav" };
+    for (const auto* ext : exts)
+    {
+        const auto f = dir.getChildFile (key + ext);
+        if (f.existsAsFile() && f.getSize() > 4096)
+            return f;
+    }
+    return {};
+}
+
+juce::File StreamResolver::findCachedVideo (const juce::String& pageUrl)
+{
+    const auto clean = pageUrl.trim();
+    if (clean.isEmpty())
+        return {};
+    const auto dir = getStreamCacheFolder();
+    if (! dir.isDirectory())
+        return {};
+    const auto key = streamCacheKey (clean);
+    static const char* const exts[] { ".mp4", ".mov", ".m4v", ".webm" };
+    for (const auto* ext : exts)
+    {
+        const auto f = dir.getChildFile (key + "_vid" + ext);
+        if (f.existsAsFile() && f.getSize() > 4096)
+            return f;
+    }
+    return {};
+}
+
+juce::int64 StreamResolver::getStreamCacheBytes()
+{
+    const auto dir = getStreamCacheFolder();
+    if (! dir.isDirectory())
+        return 0;
+    juce::int64 total = 0;
+    for (const auto& f : dir.findChildFiles (juce::File::findFiles, false))
+        total += f.getSize();
+    return total;
+}
+
+void StreamResolver::clearStreamCache (const juce::StringArray& keepUrls)
+{
+    pruneStreamCache (0, keepUrls);
+}
+
+void StreamResolver::pruneStreamCache (juce::int64 maxBytes, const juce::StringArray& keepUrls)
+{
+    const auto dir = getStreamCacheFolder();
+    if (! dir.isDirectory())
+        return;
+
+    juce::StringArray keepKeys;
+    for (const auto& u : keepUrls)
+        if (u.trim().isNotEmpty())
+            keepKeys.add (streamCacheKey (u));
+
+    auto files = dir.findChildFiles (juce::File::findFiles, false);
+    juce::int64 totalBytes = 0;
+    for (const auto& f : files)
+        totalBytes += f.getSize();
+    if (totalBytes <= maxBytes)
+        return;
+
+    struct Item { juce::File f; juce::int64 mtime; juce::int64 size; };
+    std::vector<Item> candidates;
+    for (const auto& f : files)
+    {
+        const auto name = f.getFileNameWithoutExtension();
+        const auto baseKey = name.endsWith ("_vid") ? name.dropLastCharacters (4) : name;
+        if (keepKeys.contains (baseKey))
+            continue;
+        candidates.push_back ({ f, f.getLastModificationTime().toMilliseconds(), f.getSize() });
+    }
+    std::sort (candidates.begin(), candidates.end(), [] (const Item& a, const Item& b) { return a.mtime < b.mtime; });
+    for (const auto& c : candidates)
+    {
+        if (totalBytes <= maxBytes)
+            break;
+        if (c.f.deleteFile())
+            totalBytes -= c.size;
+    }
+}
+
+juce::File StreamResolver::downloadAudioToCache (const juce::String& pageUrl, juce::String& outError)
+{
+    const auto clean = pageUrl.trim();
+    if (clean.isEmpty())
+        return {};
+    if (auto existing = findCachedAudio (clean); existing.existsAsFile())
+    {
+        existing.setLastModificationTime (juce::Time::getCurrentTime());
+        return existing;
+    }
+
+    const auto exe = ensureYtDlp (outError);
+    if (! exe.existsAsFile())
+        return {};
+
+    const auto dir = getStreamCacheFolder();
+    if (! dir.createDirectory())
+    {
+        outError = "Could not create OpenMix stream cache folder.";
+        return {};
+    }
+
+    const auto key = streamCacheKey (clean);
+    const auto outTmpl = dir.getChildFile (key + ".%(ext)s").getFullPathName();
+    juce::String out;
+    int code = -1;
+    const juce::StringArray args {
+        exe.getFullPathName(),
+        "--no-warnings", "--ignore-config", "--no-playlist", "--no-part",
+        "-f", "bestaudio[ext=m4a]/bestaudio[ext=mp3]/best[ext=mp4]/bestaudio/best",
+        "-o", outTmpl,
+        "--", clean
+    };
+    if (! runHiddenProcess (args, out, 45000, &code, false))
+    {
+        outError = summarizeYtDlpError (out);
+        return {};
+    }
+    if (auto f = findCachedAudio (clean); f.existsAsFile())
+    {
+        f.setLastModificationTime (juce::Time::getCurrentTime());
+        pruneStreamCache (400ll * 1024 * 1024, { clean });
+        return f;
+    }
+    outError = "Cached audio stream was not created.";
+    return {};
+}
+
+juce::File StreamResolver::downloadVideoToCache (const juce::String& pageUrl, juce::String& outError)
+{
+    const auto clean = pageUrl.trim();
+    if (clean.isEmpty() || ! canHaveVideo (clean))
+        return {};
+    if (auto existing = findCachedVideo (clean); existing.existsAsFile())
+    {
+        existing.setLastModificationTime (juce::Time::getCurrentTime());
+        return existing;
+    }
+
+    const auto exe = ensureYtDlp (outError);
+    if (! exe.existsAsFile())
+        return {};
+
+    const auto dir = getStreamCacheFolder();
+    if (! dir.createDirectory())
+        return {};
+
+    const auto key = streamCacheKey (clean);
+    const auto outTmpl = dir.getChildFile (key + "_vid.%(ext)s").getFullPathName();
+    juce::String out;
+    int code = -1;
+    const juce::StringArray args {
+        exe.getFullPathName(),
+        "--no-warnings", "--ignore-config", "--no-playlist", "--no-part",
+        "-f", "bestvideo[vcodec^=avc1][height<=480][ext=mp4]/bestvideo[vcodec^=avc1][height<=720][ext=mp4]/best[vcodec^=avc1][ext=mp4]/best[ext=mp4]",
+        "-o", outTmpl,
+        "--", clean
+    };
+    if (! runHiddenProcess (args, out, 60000, &code, false))
+    {
+        outError = summarizeYtDlpError (out);
+        return {};
+    }
+    if (auto f = findCachedVideo (clean); f.existsAsFile())
+    {
+        f.setLastModificationTime (juce::Time::getCurrentTime());
+        pruneStreamCache (400ll * 1024 * 1024, { clean });
+        return f;
+    }
+    outError = "Cached video stream was not created.";
+    return {};
 }
 
 juce::File StreamResolver::findYtDlp()

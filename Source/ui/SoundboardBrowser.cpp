@@ -364,7 +364,7 @@ public:
 
         const auto slotName = formatShortPadName (globalPad);
         juce::String tip = "Pad " + juce::String (globalPad + 1) + " (" + slotName + "): ";
-        tip << (isEmpty ? "Empty — click to target this slot" : (info.name + " — click to target/replace, double-click to play"));
+        tip << (isEmpty ? "Empty - click to target this slot" : (info.name + " - click to target/replace, double-click to play"));
         setTooltip (tip);
         repaint();
     }

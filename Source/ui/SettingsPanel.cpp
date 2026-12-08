@@ -2056,13 +2056,13 @@ void SettingsPanel::paintContent (juce::Graphics& g)
                         inner.removeFromTop (22), juce::Justification::centredLeft);
             g.setFont (Theme::ui (12.5f, true));
             g.setColour (t.accent);
-            g.drawText ("Created by Muhammad Caesar Rifqi (@itzcaesar)  •  github.com/itzcaesar",
+            g.drawText ("Created by Muhammad Caesar Rifqi (@itzcaesar)  |  github.com/itzcaesar",
                         inner.removeFromTop (20), juce::Justification::centredLeft);
             inner.removeFromTop (4);
             g.setFont (Theme::ui (12.0f));
             g.setColour (t.textDim);
             g.drawFittedText ("Low-latency digital broadcast, streaming, and studio audio mixer for Windows.\n"
-                              "Repository: https://github.com/itzcaesar/OpenMix  •  Licensed under GNU AGPLv3.\n"
+                              "Repository: https://github.com/itzcaesar/OpenMix  |  License: GNU AGPLv3\n"
                               "Built with JUCE 9 (AGPLv3), RNNoise (BSD-3-Clause), DeepFilterNet 3 (MIT/Apache-2.0), "
                               "WSOLA, obs-websocket v5, Windows Media Foundation / SMTC, and yt-dlp.",
                               inner, juce::Justification::topLeft, 5);
@@ -2651,16 +2651,15 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
             {
                 CardBuilder c (*this, applyBounds, y, "About OpenMix", innerX, innerW);
                 auto info = c.take (116, 10);
-                auto btnRow = c.take (kRowH);
+                auto rBtn1 = c.take (kRowH, 6);
+                auto rBtn2 = c.take (kRowH, 6);
+                auto rBtn3 = c.take (kRowH);
                 if (applyBounds)
                 {
                     aboutSummaryBox = info;
-                    const int bw = (btnRow.getWidth() - 16) / 3;
-                    authorGithubButton.setBounds (btnRow.removeFromLeft (bw));
-                    btnRow.removeFromLeft (8);
-                    githubButton.setBounds (btnRow.removeFromLeft (bw));
-                    btnRow.removeFromLeft (8);
-                    releasesButton.setBounds (btnRow);
+                    authorGithubButton.setBounds (rBtn1);
+                    githubButton.setBounds (rBtn2);
+                    releasesButton.setBounds (rBtn3);
                 }
                 c.finish();
             }

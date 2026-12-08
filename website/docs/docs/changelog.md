@@ -5,6 +5,15 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.41 (2026-12-08)
+
+Added reliable local stream caching & H.264 **YouTube video playback** with background
+next-track prefetching, **`+ New Playlist...`** in the playlist selector, multi-select track
+batch actions (`Ctrl+A`, `Shift/Ctrl+Click`), playlist cloning & deletion (keep or purge tracks),
+one-click cached stream cleanup, and fixes for **`PLAY ON`** bus key lighting, silent decode
+masking, remote track context menus, **MiniNowPlayingBar** live/loading readouts, and
+**About OpenMix** button sizing & separators.
+
 ## 0.2.40 (2026-12-08)
 
 Added **Studio Echo** & **Vocal Harmony** built-in DSP inserts, **Multi-Track ReplayBuffer**
