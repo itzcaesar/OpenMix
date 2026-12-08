@@ -62,7 +62,9 @@ private:
     bool stageCollapsed = false;
     bool stageHovered = false;
     bool viewingQueue = false;
-    juce::Rectangle<int> stageBounds, titleArea, metaArea, stageOverlayBounds;
+    bool hadActiveTrackForLayout = false;
+    int mixDividerY = 0, libDividerY = 0;
+    juce::Rectangle<int> stageBounds, titleArea, metaArea, stageOverlayBounds, cuesLegend;
     juce::uint64 seenChangeCounter = 0;
     juce::uint64 seenVideoSeq = 0;
     juce::String lastVideoTrackId;
@@ -70,13 +72,13 @@ private:
     // Transport & stage buttons.
     juce::TextButton popOutButton { "Cinema" };
     juce::TextButton collapseStageButton { "Hide" };
-    juce::TextButton shuffleButton { "Shuf" };
+    juce::TextButton shuffleButton { "Shuffle" };
     juce::TextButton prevButton { "<|" };
     juce::TextButton playPauseButton { "Play" };
     juce::TextButton nextButton { "|>" };
-    juce::TextButton repeatButton { "Loop" };
+    juce::TextButton repeatButton { "Rep: Off" };
     juce::TextButton editTrackButton { "Trim" };
-    juce::TextButton likeButton { "*" };
+    juce::TextButton likeButton { "Fav" };
     std::array<juce::TextButton, 4> cueButtons;
 
     std::unique_ptr<MiniWaveform> miniWave;
@@ -84,7 +86,7 @@ private:
     // Mixer routing, level & ducking.
     DbSlider volume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     LevelMeter meter;
-    juce::TextButton dmcaButton { "Safe" };
+    juce::TextButton dmcaButton { "DMCA Safe" };
     juce::TextButton lufsButton { "LUFS" };
     juce::TextButton xfadeButton { "Xfade 3s" };
     juce::ComboBox duckCombo;

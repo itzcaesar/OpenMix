@@ -92,6 +92,8 @@ namespace
                 continue;   // video-only DASH stream has no audio
 
             int score = 0;
+            if ((ext == "mp4") && vcodec.isNotEmpty() && vcodec != "none" && ! u.containsIgnoreCase (".m3u8"))
+                score += 950;   // progressive muxed H.264+AAC .mp4 (e.g. YouTube fmt 18) gives audio+video in 1 file
             if (vcodec == "none" || vcodec.isEmpty()) score += 500;
             if (ext == "m4a" || ext == "aac" || ext == "mp4") score += 300;
             else if (ext == "mp3") score += 280;
@@ -205,6 +207,29 @@ juce::File StreamResolver::findCachedAudio (const juce::String& pageUrl)
     return {};
 }
 
+static bool isBrokenDashMp4 (const juce::File& f)
+{
+    if (! f.existsAsFile() || f.getFileExtension().toLowerCase() != ".mp4" || f.getSize() < 16)
+        return false;
+    char hdr[16] {};
+    if (auto in = f.createInputStream())
+    {
+        if (in->read (hdr, 12) == 12 && std::memcmp (hdr + 4, "ftyp", 4) == 0 && std::memcmp (hdr + 8, "dash", 4) == 0)
+            return true;
+    }
+    return false;
+}
+
+static void appendYouTubeClientArgs (juce::StringArray& args, const juce::String& url)
+{
+    const auto lower = url.toLowerCase();
+    if (lower.contains ("youtube.com") || lower.contains ("youtu.be"))
+    {
+        args.add ("--extractor-args");
+        args.add ("youtube:player_client=android,web");
+    }
+}
+
 juce::File StreamResolver::findCachedVideo (const juce::String& pageUrl)
 {
     const auto clean = pageUrl.trim();
@@ -217,10 +242,22 @@ juce::File StreamResolver::findCachedVideo (const juce::String& pageUrl)
     static const char* const exts[] { ".mp4", ".mov", ".m4v", ".webm" };
     for (const auto* ext : exts)
     {
-        const auto f = dir.getChildFile (key + "_vid" + ext);
-        if (f.existsAsFile() && f.getSize() > 4096)
-            return f;
+        auto f = dir.getChildFile (key + "_vid" + ext);
+        if (f.existsAsFile())
+        {
+            if (isBrokenDashMp4 (f))
+            {
+                f.deleteFile();
+                continue;
+            }
+            if (f.getSize() > 4096)
+                return f;
+        }
     }
+    // Progressive muxed .mp4 downloaded as the single cached stream contains both audio and H.264 video.
+    auto audMp4 = dir.getChildFile (key + ".mp4");
+    if (audMp4.existsAsFile() && audMp4.getSize() > 4096 && ! isBrokenDashMp4 (audMp4))
+        return audMp4;
     return {};
 }
 
@@ -304,13 +341,15 @@ juce::File StreamResolver::downloadAudioToCache (const juce::String& pageUrl, ju
     const auto outTmpl = dir.getChildFile (key + ".%(ext)s").getFullPathName();
     juce::String out;
     int code = -1;
-    const juce::StringArray args {
+    juce::StringArray args {
         exe.getFullPathName(),
         "--no-warnings", "--ignore-config", "--no-playlist", "--no-part",
-        "-f", "bestaudio[ext=m4a]/bestaudio[ext=mp3]/best[ext=mp4]/bestaudio/best",
-        "-o", outTmpl,
-        "--", clean
+        "-f", "18/best[vcodec^=avc1][acodec!=none][ext=mp4]/bestaudio[ext=m4a]/bestaudio[ext=mp3]/best[ext=mp4]/bestaudio/best",
+        "-o", outTmpl
     };
+    appendYouTubeClientArgs (args, clean);
+    args.add ("--");
+    args.add (clean);
     if (! runHiddenProcess (args, out, 45000, &code, false))
     {
         outError = summarizeYtDlpError (out);
@@ -324,6 +363,57 @@ juce::File StreamResolver::downloadAudioToCache (const juce::String& pageUrl, ju
     }
     outError = "Cached audio stream was not created.";
     return {};
+}
+
+juce::File StreamResolver::downloadDirectToCache (const juce::String& directUrl, const juce::String& pageUrl, juce::String& outError)
+{
+    const auto cleanDirect = directUrl.trim();
+    const auto cleanPage = pageUrl.trim();
+    if (cleanDirect.isEmpty() || cleanPage.isEmpty() || cleanDirect.containsIgnoreCase (".m3u8"))
+        return {};
+    if (auto existing = findCachedAudio (cleanPage); existing.existsAsFile())
+    {
+        existing.setLastModificationTime (juce::Time::getCurrentTime());
+        return existing;
+    }
+
+    const auto dir = getStreamCacheFolder();
+    if (! dir.createDirectory())
+        return {};
+
+    auto stream = juce::URL (cleanDirect).createInputStream (
+        juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+            .withConnectionTimeoutMs (8000)
+            .withNumRedirectsToFollow (6));
+    if (stream == nullptr)
+        return {};
+
+    const auto lowerUrl = cleanDirect.toLowerCase();
+    const juce::String ext = lowerUrl.contains ("mime=audio%2fmp4") || lowerUrl.contains (".m4a") ? ".m4a"
+                           : lowerUrl.contains (".mp3") ? ".mp3"
+                           : lowerUrl.contains (".webm") ? ".webm"
+                           : ".mp4";
+    const auto key = streamCacheKey (cleanPage);
+    const auto tmpFile = dir.getChildFile (key + ".tmp");
+    const auto targetFile = dir.getChildFile (key + ext);
+    tmpFile.deleteFile();
+
+    {
+        juce::FileOutputStream out (tmpFile);
+        if (out.failedToOpen())
+            return {};
+        out.writeFromInputStream (*stream, -1);
+        out.flush();
+    }
+    if (tmpFile.getSize() <= 4096 || isBrokenDashMp4 (tmpFile) || ! tmpFile.moveFileTo (targetFile))
+    {
+        tmpFile.deleteFile();
+        outError = "Direct stream download incomplete.";
+        return {};
+    }
+    targetFile.setLastModificationTime (juce::Time::getCurrentTime());
+    pruneStreamCache (400ll * 1024 * 1024, { cleanPage });
+    return targetFile;
 }
 
 juce::File StreamResolver::downloadVideoToCache (const juce::String& pageUrl, juce::String& outError)
@@ -349,13 +439,15 @@ juce::File StreamResolver::downloadVideoToCache (const juce::String& pageUrl, ju
     const auto outTmpl = dir.getChildFile (key + "_vid.%(ext)s").getFullPathName();
     juce::String out;
     int code = -1;
-    const juce::StringArray args {
+    juce::StringArray args {
         exe.getFullPathName(),
         "--no-warnings", "--ignore-config", "--no-playlist", "--no-part",
-        "-f", "bestvideo[vcodec^=avc1][height<=480][ext=mp4]/bestvideo[vcodec^=avc1][height<=720][ext=mp4]/best[vcodec^=avc1][ext=mp4]/best[ext=mp4]",
-        "-o", outTmpl,
-        "--", clean
+        "-f", "18/best[vcodec^=avc1][acodec!=none][ext=mp4]/best[ext=mp4]",
+        "-o", outTmpl
     };
+    appendYouTubeClientArgs (args, clean);
+    args.add ("--");
+    args.add (clean);
     if (! runHiddenProcess (args, out, 60000, &code, false))
     {
         outError = summarizeYtDlpError (out);
@@ -626,11 +718,14 @@ StreamResolver::Result StreamResolver::resolve (const juce::String& url, bool ex
         return res;
     }
 
-    const juce::String fmt = "bestaudio[ext=m4a]/bestaudio[ext=mp3]/best[ext=mp4]/bestaudio/best";
+    const juce::String fmt = "18/best[vcodec^=avc1][acodec!=none][ext=mp4]/bestaudio[ext=m4a]/bestaudio[ext=mp3]/best[ext=mp4]/bestaudio/best";
     if (expandPlaylists)
     {
         juce::String flatOut;
-        juce::StringArray flatArgs { exe.getFullPathName(), "--no-warnings", "--ignore-config", "--flat-playlist", "-J", "-f", fmt, "--", cleanUrl };
+        juce::StringArray flatArgs { exe.getFullPathName(), "--no-warnings", "--ignore-config", "--flat-playlist", "-J", "-f", fmt };
+        appendYouTubeClientArgs (flatArgs, cleanUrl);
+        flatArgs.add ("--");
+        flatArgs.add (cleanUrl);
         if (runHiddenProcess (flatArgs, flatOut, 20000))
         {
             auto parsed = parseYtDlpJson (flatOut, cleanUrl);
@@ -640,7 +735,10 @@ StreamResolver::Result StreamResolver::resolve (const juce::String& url, bool ex
     }
 
     juce::String singleOut;
-    juce::StringArray singleArgs { exe.getFullPathName(), "--no-warnings", "--ignore-config", "--no-playlist", "-J", "-f", fmt, "--", cleanUrl };
+    juce::StringArray singleArgs { exe.getFullPathName(), "--no-warnings", "--ignore-config", "--no-playlist", "-J", "-f", fmt };
+    appendYouTubeClientArgs (singleArgs, cleanUrl);
+    singleArgs.add ("--");
+    singleArgs.add (cleanUrl);
     int code = -1;
     if (! runHiddenProcess (singleArgs, singleOut, 25000, &code))
     {
