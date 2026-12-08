@@ -416,7 +416,7 @@ juce::File StreamResolver::downloadDirectToCache (const juce::String& directUrl,
     return targetFile;
 }
 
-juce::File StreamResolver::downloadVideoToCache (const juce::String& pageUrl, juce::String& outError)
+juce::File StreamResolver::downloadVideoToCache (const juce::String& pageUrl, juce::String& outError, int maxHeight)
 {
     const auto clean = pageUrl.trim();
     if (clean.isEmpty() || ! canHaveVideo (clean))
@@ -435,6 +435,28 @@ juce::File StreamResolver::downloadVideoToCache (const juce::String& pageUrl, ju
     if (! dir.createDirectory())
         return {};
 
+    const juce::File ffmpegExe = [&]
+    {
+        const auto local = getToolsFolder().getChildFile ("ffmpeg.exe");
+        if (local.existsAsFile()) return local;
+#ifdef _WIN32
+        juce::String p;
+        if (runHiddenProcess ({ "where.exe", "ffmpeg.exe" }, p, 1500))
+        {
+            const juce::File f (juce::StringArray::fromLines (p)[0].trim());
+            if (f.existsAsFile()) return f;
+        }
+#endif
+        return juce::File();
+    }();
+
+    const int h = maxHeight > 0 ? juce::jlimit (240, 2160, maxHeight) : 720;
+    const juce::String fmt = (ffmpegExe.existsAsFile() && h != 360)
+        ? ("bestvideo[height<=" + juce::String (h) + "][vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/best[height<="
+           + juce::String (h) + "][vcodec^=avc1][acodec!=none][ext=mp4]/18/best[ext=mp4]")
+        : ("best[height<=" + juce::String (h) + "][vcodec^=avc1][acodec!=none][ext=mp4]/18/"
+           "best[vcodec^=avc1][acodec!=none][ext=mp4]/best[ext=mp4]");
+
     const auto key = streamCacheKey (clean);
     const auto outTmpl = dir.getChildFile (key + "_vid.%(ext)s").getFullPathName();
     juce::String out;
@@ -442,10 +464,18 @@ juce::File StreamResolver::downloadVideoToCache (const juce::String& pageUrl, ju
     juce::StringArray args {
         exe.getFullPathName(),
         "--no-warnings", "--ignore-config", "--no-playlist", "--no-part",
-        "-f", "18/best[vcodec^=avc1][acodec!=none][ext=mp4]/best[ext=mp4]",
+        "-f", fmt,
         "-o", outTmpl
     };
-    appendYouTubeClientArgs (args, clean);
+    if (ffmpegExe.existsAsFile() && h != 360)
+    {
+        args.add ("--merge-output-format"); args.add ("mp4");
+        args.add ("--ffmpeg-location");     args.add (ffmpegExe.getParentDirectory().getFullPathName());
+    }
+    else
+    {
+        appendYouTubeClientArgs (args, clean);
+    }
     args.add ("--");
     args.add (clean);
     if (! runHiddenProcess (args, out, 60000, &code, false))

@@ -4641,6 +4641,90 @@ int main (int argc, char** argv)
         tmpWav.deleteFile();
     });
 
+    run ("MediaPlayer: hot cue right-click clear, preview quality & small preview height Session persistence", []
+    {
+        CHECK (MediaPlayer::maxWidthForPreview (MediaPlayer::PreviewLow360, 320, false) == 640
+            && MediaPlayer::maxWidthForPreview (MediaPlayer::PreviewHigh720, 320, false) == 1280
+            && MediaPlayer::maxWidthForPreview (MediaPlayer::PreviewFull, 320, false) == 3840,
+               "maxWidthForPreview thresholds mismatch");
+        CHECK (MediaPlayer::maxStreamHeightForPreview (MediaPlayer::PreviewLow360) == 360
+            && MediaPlayer::maxStreamHeightForPreview (MediaPlayer::PreviewMed480) == 480
+            && MediaPlayer::maxStreamHeightForPreview (MediaPlayer::PreviewHigh720) == 720
+            && MediaPlayer::maxStreamHeightForPreview (MediaPlayer::PreviewFull) == 1080,
+               "maxStreamHeightForPreview thresholds mismatch");
+
+        MixerEngine engine;
+        auto& mp = engine.getMediaPlayer();
+        const auto tmpWav = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                .getChildFile ("openmix_cue_test_" + juce::Uuid().toString().substring (0, 8) + ".wav");
+        {
+            std::unique_ptr<juce::OutputStream> st = std::make_unique<juce::FileOutputStream> (tmpWav);
+            auto writer = juce::WavAudioFormat().createWriterFor (
+                st, juce::AudioFormatWriterOptions{}.withSampleRate (48000.0).withNumChannels (2).withBitsPerSample (16));
+            if (writer != nullptr)
+            {
+                juce::AudioBuffer<float> buf (2, 24000);
+                buf.clear();
+                writer->writeFromAudioSampleBuffer (buf, 0, 24000);
+            }
+        }
+        const auto tid = mp.addFile (tmpWav);
+        mp.playTrack (tid, 0.15);
+        mp.pause();
+
+        MediaPlayerPanel panel (engine);
+        panel.setSize (380, 800);
+        panel.refresh();
+        juce::TextButton* c1Btn = nullptr;
+        juce::TextButton* qualBtn = nullptr;
+        for (int i = 0; i < panel.getNumChildComponents(); ++i)
+        {
+            if (auto* b = dynamic_cast<juce::TextButton*> (panel.getChildComponent (i)))
+            {
+                if (b->getButtonText() == "C1") c1Btn = b;
+                else if (b->getButtonText() == "Auto") qualBtn = b;
+            }
+        }
+        CHECK (c1Btn != nullptr && qualBtn != nullptr, "Missing C1 or preview quality button in MediaPlayerPanel");
+        if (c1Btn != nullptr)
+        {
+            c1Btn->triggerClick();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+            auto tSet = mp.getTrack (tid);
+            CHECK (tSet.has_value() && tSet->hotCues[0] >= 0.0, "Left-click C1 should set hot cue 1");
+
+            // Right-click (mouseDown popup modifier followed by Button mouseUp triggerClick) must keep C1 cleared!
+            const auto now = juce::Time::getCurrentTime();
+            const juce::MouseEvent rightDown (juce::Desktop::getInstance().getMainMouseSource(),
+                                             juce::Point<float> (4.0f, 4.0f),
+                                             juce::ModifierKeys (juce::ModifierKeys::rightButtonModifier),
+                                             0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                             c1Btn, c1Btn, now, juce::Point<float> (4.0f, 4.0f), now, 1, false);
+            panel.mouseDown (rightDown);
+            c1Btn->triggerClick();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+            auto tCleared = mp.getTrack (tid);
+            CHECK (tCleared.has_value() && tCleared->hotCues[0] < 0.0,
+                   "Right-click on C1 must clear hot cue and prevent onClick from re-setting it");
+        }
+
+        mp.previewQuality.store (MediaPlayer::PreviewHigh720);
+        mp.previewHeightPx.store (260);
+        panel.refresh();
+        if (qualBtn != nullptr)
+            CHECK (qualBtn->getButtonText() == "720p", "Preview quality button did not reflect 720p setting");
+
+        const auto xml = Session::createSessionXml (engine, false);
+        MixerEngine restored;
+        Session::apply (*xml, restored, false);
+        CHECK (restored.getMediaPlayer().previewQuality.load() == MediaPlayer::PreviewHigh720
+            && restored.getMediaPlayer().previewHeightPx.load() == 260,
+               "Preview quality & small preview height did not round-trip in Session");
+
+        mp.stop();
+        tmpWav.deleteFile();
+    });
+
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);
     return failures == 0 ? 0 : 1;
 }

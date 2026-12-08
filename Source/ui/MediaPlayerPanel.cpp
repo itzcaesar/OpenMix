@@ -6,6 +6,19 @@
 
 namespace
 {
+    juce::String previewQualityTag (int q)
+    {
+        switch (q)
+        {
+            case MediaPlayer::PreviewLow360:  return "360p";
+            case MediaPlayer::PreviewMed480:  return "480p";
+            case MediaPlayer::PreviewHigh720: return "720p";
+            case MediaPlayer::PreviewFull:    return "Full";
+            case MediaPlayer::PreviewAuto:
+            default:                          return "Auto";
+        }
+    }
+
     juce::String formatSec (double s)
     {
         if (! std::isfinite (s) || s < 0.0) s = 0.0;
@@ -43,7 +56,7 @@ namespace
             const float ih = (float) vidFrame.getHeight();
             const float scale = juce::jmin (sx / juce::jmax (1.0f, iw), sy / juce::jmax (1.0f, ih));
             const auto dst = juce::Rectangle<float> (iw * scale, ih * scale).withCentre (inner.getCentre().toFloat());
-            g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
+            g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
             g.drawImage (vidFrame, dst);
         }
         else if (track != nullptr)
@@ -1444,14 +1457,40 @@ public:
         addAndMakeVisible (prevBtn);
         addAndMakeVisible (playBtn);
         addAndMakeVisible (nextBtn);
+        addAndMakeVisible (qualBtn);
         addAndMakeVisible (editBtn);
         addAndMakeVisible (fsBtn);
+        makeClickable (prevBtn);
+        makeClickable (playBtn);
+        makeClickable (nextBtn);
+        makeClickable (qualBtn);
+        makeClickable (editBtn);
+        makeClickable (fsBtn);
         makeLamp (playBtn, "key");
         playBtn.setClickingTogglesState (false);
+        qualBtn.setTooltip ("Choose video preview decoding quality.");
 
         prevBtn.onClick = [this] { player.previous(); };
         playBtn.onClick = [this] { player.togglePlayPause(); };
         nextBtn.onClick = [this] { player.next (true); };
+        qualBtn.onClick = [this]
+        {
+            juce::PopupMenu m;
+            const int curQ = player.previewQuality.load (std::memory_order_relaxed);
+            m.addSectionHeader ("Preview Quality");
+            m.addItem (1, "Auto (Sharp Fit)", true, curQ == MediaPlayer::PreviewAuto);
+            m.addItem (2, "360p (Low CPU)", true, curQ == MediaPlayer::PreviewLow360);
+            m.addItem (3, "480p (Balanced)", true, curQ == MediaPlayer::PreviewMed480);
+            m.addItem (4, "720p (HD)", true, curQ == MediaPlayer::PreviewHigh720);
+            m.addItem (5, "Full (Native)", true, curQ == MediaPlayer::PreviewFull);
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (qualBtn),
+                [safe = juce::Component::SafePointer<CinemaContent> (this)] (int id)
+                {
+                    if (! safe || id <= 0) return;
+                    safe->player.previewQuality.store (id - 1, std::memory_order_relaxed);
+                    safe->qualBtn.setButtonText (previewQualityTag (id - 1));
+                });
+        };
         editBtn.onClick = [this] { if (openEditor) openEditor (player.getActiveTrackId()); };
         fsBtn.onClick = [this]
         {
@@ -1482,8 +1521,9 @@ public:
         prevBtn.setBounds (controls.removeFromLeft (42)); controls.removeFromLeft (4);
         playBtn.setBounds (controls.removeFromLeft (72)); controls.removeFromLeft (4);
         nextBtn.setBounds (controls.removeFromLeft (42)); controls.removeFromLeft (10);
-        fsBtn.setBounds (controls.removeFromRight (88));  controls.removeFromRight (6);
-        editBtn.setBounds (controls.removeFromRight (92)); controls.removeFromRight (8);
+        fsBtn.setBounds (controls.removeFromRight (82));  controls.removeFromRight (4);
+        editBtn.setBounds (controls.removeFromRight (84)); controls.removeFromRight (4);
+        qualBtn.setBounds (controls.removeFromRight (48)); controls.removeFromRight (8);
         titleArea = controls;
 
         r.removeFromBottom (6);
@@ -1496,6 +1536,7 @@ private:
     void timerCallback() override
     {
         player.syncVideoToPlayback (isShowing(), juce::jmax (480, stageArea.getWidth()), true, engine.getOutputLatencySeconds());
+        qualBtn.setButtonText (previewQualityTag (player.previewQuality.load (std::memory_order_relaxed)));
         playBtn.setButtonText (player.isPlaying() ? "Pause" : "Play");
         playBtn.setToggleState (player.isPlaying(), juce::dontSendNotification);
         repaint (stageArea);
@@ -1508,7 +1549,7 @@ private:
     std::function<void (const juce::String&)> openEditor;
     std::unique_ptr<MiniWaveform> wave;
     juce::TextButton prevBtn { "<|" }, playBtn { "Play" }, nextBtn { "|>" },
-                     editBtn { "Trim / Edit" }, fsBtn { "Fullscreen" };
+                     qualBtn { "Auto" }, editBtn { "Trim / Edit" }, fsBtn { "Fullscreen" };
     juce::Rectangle<int> stageArea, titleArea;
 };
 
@@ -1525,7 +1566,7 @@ public:
         setTitleBarTextCentred (false);
         setContentOwned (new CinemaContent (eng, mp, std::move (onEdit)), true);
         setResizable (true, false);
-        setResizeLimits (480, 350, 3840, 2160);
+        setResizeLimits (240, 170, 3840, 2160);
         centreWithSize (824, 578);
         setVisible (true);
     }
@@ -1555,7 +1596,7 @@ MediaPlayerPanel::MediaPlayerPanel (MixerEngine& e)
     addAndMakeVisible (*miniWave);
 
     for (auto* b : std::initializer_list<juce::TextButton*> {
-            &popOutButton, &collapseStageButton, &shuffleButton, &prevButton, &playPauseButton,
+            &previewQualityBtn, &popOutButton, &collapseStageButton, &shuffleButton, &prevButton, &playPauseButton,
             &nextButton, &repeatButton, &editTrackButton, &likeButton, &dmcaButton, &lufsButton,
             &xfadeButton, &duckAmountBtn, &addFilesBtn, &addUrlBtn, &playlistMenuBtn, &tracksTabBtn, &queueTabBtn, &clearQueueBtn })
     {
@@ -1574,6 +1615,11 @@ MediaPlayerPanel::MediaPlayerPanel (MixerEngine& e)
         cb.addMouseListener (this, false);
         cb.onClick = [this, c]
         {
+            if (cueRightClickSuppress[(size_t) c] || juce::ModifierKeys::currentModifiers.isPopupMenu())
+            {
+                cueRightClickSuppress[(size_t) c] = false;
+                return;
+            }
             player.triggerHotCue (c);
             if (onChanged) onChanged();
             refresh();
@@ -1595,8 +1641,10 @@ MediaPlayerPanel::MediaPlayerPanel (MixerEngine& e)
     likeButton.setClickingTogglesState (false);
     likeButton.setTooltip ("Mark or unmark the active track as a Favorite.");
 
-    popOutButton.setTooltip ("Open full Cinema video player window.");
+    previewQualityBtn.setTooltip ("Adjust preview resolution/quality and small preview window size.");
+    popOutButton.setTooltip ("Open pop-out Cinema video player window.");
     collapseStageButton.setTooltip ("Show or hide the video/visualizer preview.");
+    previewQualityBtn.onClick = [this] { showPreviewOptionsMenu(); };
     dmcaButton.setTooltip ("DMCA Safe: mute media playback on Virtual B1-B4 stream buses while keeping A1-A4 monitor buses playing.");
     lufsButton.setTooltip ("Auto-LUFS: automatically match perceived loudness across tracks.");
     xfadeButton.setTooltip ("Cycle equal-power crossfade duration between tracks (Off / 2s / 3s / 5s).");
@@ -1830,6 +1878,12 @@ void MediaPlayerPanel::paint (juce::Graphics& g)
     {
         const auto vidFrame = (tr && tr->hasVideo) ? player.getVideoFrames().getFrame() : juce::Image();
         drawStagePicture (g, stageBounds, vidFrame, tr ? &(*tr) : nullptr, player, stageHovered);
+        if (stageHovered || stageResizeHovered || draggingStageResize)
+        {
+            g.setColour (stageResizeHovered || draggingStageResize ? t.accent : t.textFaint.withAlpha (0.7f));
+            g.fillRoundedRectangle ((float) stageBounds.getCentreX() - 18.0f,
+                                    (float) stageBounds.getBottom() - 2.0f, 36.0f, 3.0f, 1.5f);
+        }
     }
 
     // Track title & live metadata row.
@@ -1913,26 +1967,33 @@ void MediaPlayerPanel::resized()
     const int w = r.getWidth();
     const bool hasActive = player.getActiveTrack().has_value();
 
-    // Stage bar (compact dropzone when empty so playlist stays spacious; expands cleanly to 16:9 when playing).
+    // Stage bar (compact dropzone when empty or user-dragged height; expands cleanly to 16:9 when playing).
     if (! stageCollapsed)
     {
-        const int maxForLayout = juce::jmax (96, r.getHeight() - 372);
-        const int targetH = hasActive ? juce::jmin (220, (w * 9) / 16) : 104;
-        const int stageH = juce::jlimit (84, juce::jmin (220, maxForLayout), targetH);
+        const int maxForLayout = juce::jmax (110, r.getHeight() - 320);
+        const int customH = player.previewHeightPx.load (std::memory_order_relaxed);
+        const int targetH = customH > 0 ? customH : (hasActive ? juce::jmin (220, (w * 9) / 16) : 104);
+        const int stageH = juce::jlimit (72, maxForLayout, targetH);
         stageBounds = r.removeFromTop (stageH);
+        previewQualityBtn.setVisible (true);
         auto topRight = stageBounds.reduced (6).removeFromTop (22);
         collapseStageButton.setBounds (topRight.removeFromRight (44));
         topRight.removeFromRight (4);
         popOutButton.setBounds (topRight.removeFromRight (58));
+        topRight.removeFromRight (4);
+        previewQualityBtn.setBounds (topRight.removeFromRight (46));
         r.removeFromTop (5);
     }
     else
     {
         stageBounds = {};
+        previewQualityBtn.setVisible (true);
         auto hdr = r.removeFromTop (22);
         collapseStageButton.setBounds (hdr.removeFromRight (44));
         hdr.removeFromRight (4);
         popOutButton.setBounds (hdr.removeFromRight (58));
+        hdr.removeFromRight (4);
+        previewQualityBtn.setBounds (hdr.removeFromRight (46));
         hdr.removeFromRight (6);
         titleArea = hdr;
         r.removeFromTop (2);
@@ -2144,9 +2205,10 @@ void MediaPlayerPanel::refresh()
         cueButtons[(size_t) c].setToggleState (hasCue, juce::dontSendNotification);
     }
 
-    const bool dmca = player.dmcaSafe.load();
+    const auto dmca = player.dmcaSafe.load();
     dmcaButton.setToggleState (dmca, juce::dontSendNotification);
     dmcaButton.setButtonText (dmca ? "DMCA ON" : "DMCA Safe");
+    previewQualityBtn.setButtonText (previewQualityTag (player.previewQuality.load (std::memory_order_relaxed)));
     lufsButton.setToggleState (player.autoLufs.load(), juce::dontSendNotification);
     const float xf = player.crossfadeSec.load();
     xfadeButton.setButtonText (xf < 0.5f ? "Xfade Off" : ("Xfade " + juce::String (juce::roundToInt (xf)) + "s"));
@@ -2739,25 +2801,103 @@ void MediaPlayerPanel::filesDropped (const juce::StringArray& files, int, int)
         onChanged();
 }
 
+juce::Rectangle<int> MediaPlayerPanel::getStageResizeZone() const noexcept
+{
+    if (stageCollapsed || stageBounds.isEmpty())
+        return {};
+    return { stageBounds.getX(), stageBounds.getBottom() - 4, stageBounds.getWidth(), 9 };
+}
+
+void MediaPlayerPanel::showPreviewOptionsMenu()
+{
+    juce::PopupMenu m;
+    const int curQ = player.previewQuality.load (std::memory_order_relaxed);
+    const int curH = player.previewHeightPx.load (std::memory_order_relaxed);
+    m.addSectionHeader ("Preview Quality");
+    m.addItem (1, "Auto (Sharp Fit)", true, curQ == MediaPlayer::PreviewAuto);
+    m.addItem (2, "360p (Low CPU / Data)", true, curQ == MediaPlayer::PreviewLow360);
+    m.addItem (3, "480p (Balanced)", true, curQ == MediaPlayer::PreviewMed480);
+    m.addItem (4, "720p (HD)", true, curQ == MediaPlayer::PreviewHigh720);
+    m.addItem (5, "Full (Native Resolution)", true, curQ == MediaPlayer::PreviewFull);
+    m.addSeparator();
+    m.addSectionHeader ("Small Preview Window Size");
+    m.addItem (10, "Auto Height (16:9 / Compact Empty)", true, ! stageCollapsed && curH == 0);
+    m.addItem (11, "Compact (90 px)", true, ! stageCollapsed && curH == 90);
+    m.addItem (12, "Medium (150 px)", true, ! stageCollapsed && curH == 150);
+    m.addItem (13, "Large (220 px)", true, ! stageCollapsed && curH == 220);
+    m.addItem (14, "Tall (300 px)", true, ! stageCollapsed && curH == 300);
+    m.addItem (15, stageCollapsed ? "Show Preview Window" : "Hide Preview Window", true, stageCollapsed);
+    m.addItem (16, "Open Pop-Out Cinema Window...");
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (previewQualityBtn),
+        [safe = juce::Component::SafePointer<MediaPlayerPanel> (this)] (int id)
+        {
+            if (! safe || id == 0)
+                return;
+            if (id >= 1 && id <= 5)
+            {
+                safe->player.previewQuality.store (id - 1, std::memory_order_relaxed);
+                safe->refresh();
+                if (safe->onChanged) safe->onChanged();
+                return;
+            }
+            if (id == 10 || (id >= 11 && id <= 14))
+            {
+                const int heights[] { 0, 90, 150, 220, 300 };
+                safe->stageCollapsed = false;
+                safe->collapseStageButton.setButtonText ("Hide");
+                safe->player.previewHeightPx.store (heights[id - 10], std::memory_order_relaxed);
+                safe->resized();
+                safe->repaint();
+                if (safe->onChanged) safe->onChanged();
+                return;
+            }
+            if (id == 15)
+            {
+                safe->stageCollapsed = ! safe->stageCollapsed;
+                safe->collapseStageButton.setButtonText (safe->stageCollapsed ? "Show" : "Hide");
+                safe->resized();
+                safe->repaint();
+                return;
+            }
+            if (id == 16)
+                safe->openCinemaWindow();
+        });
+}
+
 void MediaPlayerPanel::mouseMove (const juce::MouseEvent& e)
 {
-    const bool hov = stageBounds.contains (e.getPosition());
+    const bool resHov = getStageResizeZone().contains (e.getPosition());
+    const bool hov = ! resHov && stageBounds.contains (e.getPosition());
+    if (resHov != stageResizeHovered)
+    {
+        stageResizeHovered = resHov;
+        setMouseCursor (resHov ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor);
+        repaint (stageBounds.expanded (0, 6));
+    }
     if (hov != stageHovered) { stageHovered = hov; repaint (stageBounds); }
 }
 
 void MediaPlayerPanel::mouseExit (const juce::MouseEvent&)
 {
+    if (stageResizeHovered && ! draggingStageResize)
+    {
+        stageResizeHovered = false;
+        setMouseCursor (juce::MouseCursor::NormalCursor);
+        repaint (stageBounds.expanded (0, 6));
+    }
     if (stageHovered) { stageHovered = false; repaint (stageBounds); }
 }
 
 void MediaPlayerPanel::mouseDown (const juce::MouseEvent& e)
 {
-    if (e.mods.isPopupMenu())
+    for (int c = 0; c < 4; ++c)
     {
-        for (int c = 0; c < 4; ++c)
+        if (e.eventComponent == &cueButtons[(size_t) c])
         {
-            if (e.eventComponent == &cueButtons[(size_t) c])
+            if (e.mods.isPopupMenu())
             {
+                cueRightClickSuppress[(size_t) c] = true;
                 if (const auto tr = player.getActiveTrack())
                 {
                     player.setTrackHotCue (tr->id, c, -1.0);
@@ -2766,11 +2906,32 @@ void MediaPlayerPanel::mouseDown (const juce::MouseEvent& e)
                 }
                 return;
             }
+            cueRightClickSuppress[(size_t) c] = false;
+            return;
         }
+    }
+    if (! stageCollapsed && getStageResizeZone().contains (e.getPosition()))
+    {
+        if (e.getNumberOfClicks() >= 2)
+        {
+            player.previewHeightPx.store (0, std::memory_order_relaxed);
+            resized();
+            repaint();
+            if (onChanged) onChanged();
+        }
+        else
+        {
+            draggingStageResize = true;
+            stageResizeDragStartY = e.y;
+            stageResizeStartH = stageBounds.getHeight();
+        }
+        return;
     }
     if (stageBounds.contains (e.getPosition()))
     {
-        if (e.getNumberOfClicks() >= 2)
+        if (e.mods.isPopupMenu())
+            showPreviewOptionsMenu();
+        else if (e.getNumberOfClicks() >= 2)
             openCinemaWindow();
         else if (player.getActiveTrack().has_value())
             player.togglePlayPause();
@@ -2783,8 +2944,28 @@ void MediaPlayerPanel::mouseDown (const juce::MouseEvent& e)
     }
 }
 
-void MediaPlayerPanel::mouseDrag (const juce::MouseEvent&) {}
-void MediaPlayerPanel::mouseUp (const juce::MouseEvent&) {}
+void MediaPlayerPanel::mouseDrag (const juce::MouseEvent& e)
+{
+    if (draggingStageResize)
+    {
+        const int maxH = juce::jmax (110, getHeight() - 320);
+        const int nextH = juce::jlimit (72, maxH, stageResizeStartH + (e.y - stageResizeDragStartY));
+        player.previewHeightPx.store (nextH, std::memory_order_relaxed);
+        resized();
+        repaint();
+    }
+}
+
+void MediaPlayerPanel::mouseUp (const juce::MouseEvent&)
+{
+    if (draggingStageResize)
+    {
+        draggingStageResize = false;
+        setMouseCursor (stageResizeHovered ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor);
+        if (onChanged) onChanged();
+        repaint (stageBounds.expanded (0, 6));
+    }
+}
 
 //==============================================================================
 MiniNowPlayingBar::MiniNowPlayingBar (MixerEngine& eng, std::function<void()> switchToMediaTab)

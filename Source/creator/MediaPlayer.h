@@ -193,6 +193,18 @@ public:
                             std::function<void (double)> progressCb,
                             std::function<void (juce::File, juce::String)> doneCb);
 
+    enum PreviewQuality
+    {
+        PreviewAuto    = 0,
+        PreviewLow360  = 1,
+        PreviewMed480  = 2,
+        PreviewHigh720 = 3,
+        PreviewFull    = 4
+    };
+
+    static int maxWidthForPreview (int quality, int displayWidth, bool cinema) noexcept;
+    static int maxStreamHeightForPreview (int quality) noexcept;
+
     // Video helper for the currently playing / active video track.
     VideoFrames& getVideoFrames() noexcept { return video; }
     const VideoFrames& getVideoFrames() const noexcept { return video; }
@@ -216,6 +228,8 @@ public:
     std::atomic<int>   duckStrip { -1 };       // -1 = off, 0..kNumStrips-1 = duck under this strip
     std::atomic<float> duckDb { -12.0f };      // -24..-3 dB attenuation while strip talks
     std::atomic<bool>  busOn[kNumBuses] {};    // defaults busOn[0] = true (monitor headphones)
+    std::atomic<int>   previewQuality { PreviewAuto };
+    std::atomic<int>   previewHeightPx { 0 };  // 0 = auto 16:9, else user-resized stage height (72..480)
     std::atomic<float> peakL { 0.0f }, peakR { 0.0f };
     std::atomic<float> rmsL { 0.0f }, rmsR { 0.0f };
 
