@@ -623,6 +623,25 @@ void VideoFrames::run()
                     }
                 }
             }
+            else if (step >= 2)
+            {
+                const int half = step / 2;
+                for (int y = 0; y < outH; ++y)
+                {
+                    const auto* in0 = reinterpret_cast<const juce::uint32*> (top + (ptrdiff_t) (y * step) * pitch);
+                    const auto* in1 = reinterpret_cast<const juce::uint32*> (top + (ptrdiff_t) (y * step + half) * pitch);
+                    auto* line = reinterpret_cast<juce::uint32*> (out.getLinePointer (y));
+                    for (int x = 0; x < outW; ++x)
+                    {
+                        const int sx = x * step;
+                        const juce::uint32 p0 = (in0[sx] & 0xfcfcfcu) >> 2;
+                        const juce::uint32 p1 = (in0[sx + half] & 0xfcfcfcu) >> 2;
+                        const juce::uint32 p2 = (in1[sx] & 0xfcfcfcu) >> 2;
+                        const juce::uint32 p3 = (in1[sx + half] & 0xfcfcfcu) >> 2;
+                        line[x] = (p0 + p1 + p2 + p3) | 0xff000000u;
+                    }
+                }
+            }
             else
             {
                 for (int y = 0; y < outH; ++y)

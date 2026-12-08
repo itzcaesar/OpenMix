@@ -4,6 +4,26 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.44] - 2026-12-09
+
+### Added
+
+- **Adjustable Preview Quality & Resizable Small Preview Window (`MediaPlayer`, `MediaDecode`, `StreamResolver`, `MediaPlayerPanel`, `Session`):**
+  - Added `PreviewQuality` (`Auto`, `360p`, `480p`, `720p`, `Full`) selector on both the sidebar
+    preview stage and the Cinema window (plus right-click preview context menu), controlling live
+    decode resolution, `StreamResolver::downloadVideoToCache()` quality caps (with optional
+    `ffmpeg` MP4 merge when installed), 2x2 averaged downsampling, and `highResamplingQuality`.
+  - Added a draggable bottom-edge resize handle (`UpDownResizeCursor`, double-click to reset) and
+    size presets (`Auto`, `90 px`, `150 px`, `220 px`, `300 px`) for the embedded small preview
+    window, lowered `CinemaWindow` minimum size to `240x170`, and persisted both settings in
+    `Session` XML.
+
+### Fixed
+
+- **Hot Cue Right-Click Clear (`MediaPlayerPanel`):**
+  - Suppressed the trailing JUCE `TextButton::onClick()` release event after right-clicking
+    `C1`–`C4` so clearing a hot cue no longer immediately re-saves the current timestamp on mouse-up.
+
 ## [0.2.43] - 2026-12-08
 
 ### Fixed

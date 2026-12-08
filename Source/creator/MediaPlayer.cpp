@@ -911,13 +911,15 @@ private:
                     if (! StreamResolver::canHaveVideo (pageUrl)
                         || StreamResolver::findCachedVideo (pageUrl).existsAsFile())
                         return;
+                    const int reqHeight = MediaPlayer::maxStreamHeightForPreview (
+                        owner.previewQuality.load (std::memory_order_relaxed));
                     auto alive = owner.aliveFlag;
-                    std::thread ([this, alive, trackId, pageUrl]
+                    std::thread ([this, alive, trackId, pageUrl, reqHeight]
                     {
                         if (! alive->load (std::memory_order_acquire))
                             return;
                         juce::String vidErr;
-                        const auto vidFile = StreamResolver::downloadVideoToCache (pageUrl, vidErr);
+                        const auto vidFile = StreamResolver::downloadVideoToCache (pageUrl, vidErr, reqHeight);
                         if (! alive->load (std::memory_order_acquire) || ! vidFile.existsAsFile())
                             return;
                         MediaMetadata vmeta;
@@ -3121,18 +3123,46 @@ bool MediaPlayer::exportEditedTrack (const juce::String& trackId, const juce::Fi
     return true;
 }
 
+int MediaPlayer::maxWidthForPreview (int quality, int displayWidth, bool cinema) noexcept
+{
+    switch (quality)
+    {
+        case PreviewLow360:  return 640;
+        case PreviewMed480:  return 854;
+        case PreviewHigh720: return 1280;
+        case PreviewFull:    return 3840;
+        case PreviewAuto:
+        default:             return cinema ? 1280 : juce::jlimit (720, 1280, displayWidth * 2);
+    }
+}
+
+int MediaPlayer::maxStreamHeightForPreview (int quality) noexcept
+{
+    switch (quality)
+    {
+        case PreviewLow360:  return 360;
+        case PreviewMed480:  return 480;
+        case PreviewHigh720: return 720;
+        case PreviewFull:    return 1080;
+        case PreviewAuto:
+        default:             return 720;
+    }
+}
+
 void MediaPlayer::syncVideoToPlayback (bool isViewingVideo, int maxDisplayWidth, bool highPriority, double audioLatencySec)
 {
     spectrumOn.store (isViewingVideo, std::memory_order_relaxed);
+    const int cappedWidth = maxWidthForPreview (previewQuality.load (std::memory_order_relaxed),
+                                                maxDisplayWidth, highPriority);
     const auto now = juce::Time::currentTimeMillis();
     if (highPriority)
     {
         lastHighPriVideoSyncMs = now;
-        video.setMaxDisplayWidth (maxDisplayWidth);
+        video.setMaxDisplayWidth (cappedWidth);
     }
     else if (now - lastHighPriVideoSyncMs > 250)
     {
-        video.setMaxDisplayWidth (maxDisplayWidth);
+        video.setMaxDisplayWidth (cappedWidth);
     }
     if (! isViewingVideo)
         return;

@@ -49,20 +49,27 @@ private:
     void rebuildPlaylistMenu();
     void rebuildDuckMenu();
     void showPlaylistActionsMenu();
+    void showPreviewOptionsMenu();
     void showTrackContextMenu (const MediaPlayer::Track& track, int rowIndex);
     void promptAddFiles();
     void promptAddFolder();
     void promptAddUrl();
     void promptNewPlaylist();
     void updateStageAspect();
+    juce::Rectangle<int> getStageResizeZone() const noexcept;
 
     MixerEngine& engine;
     MediaPlayer& player;
 
     bool stageCollapsed = false;
     bool stageHovered = false;
+    bool stageResizeHovered = false;
+    bool draggingStageResize = false;
+    int stageResizeDragStartY = 0;
+    int stageResizeStartH = 0;
     bool viewingQueue = false;
     bool hadActiveTrackForLayout = false;
+    std::array<bool, 4> cueRightClickSuppress { false, false, false, false };
     int mixDividerY = 0, libDividerY = 0;
     juce::Rectangle<int> stageBounds, titleArea, metaArea, stageOverlayBounds, cuesLegend;
     juce::uint64 seenChangeCounter = 0;
@@ -70,6 +77,7 @@ private:
     juce::String lastVideoTrackId;
 
     // Transport & stage buttons.
+    juce::TextButton previewQualityBtn { "Auto" };
     juce::TextButton popOutButton { "Cinema" };
     juce::TextButton collapseStageButton { "Hide" };
     juce::TextButton shuffleButton { "Shuffle" };

@@ -1527,6 +1527,8 @@ std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine
         xmp->setAttribute ("crossfade", mp.crossfadeSec.load());
         xmp->setAttribute ("duckStrip", mp.duckStrip.load());
         xmp->setAttribute ("duckDb", mp.duckDb.load());
+        xmp->setAttribute ("previewQuality", mp.previewQuality.load());
+        xmp->setAttribute ("previewHeight", mp.previewHeightPx.load());
         xmp->setAttribute ("shuffle", mp.isShuffle());
         xmp->setAttribute ("repeat", mp.getRepeatMode());
         xmp->setAttribute ("activePlaylist", mp.getActivePlaylistId());
@@ -1883,6 +1885,8 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
         mp.crossfadeSec.store ((float) xmp->getDoubleAttribute ("crossfade", 3.0));
         mp.duckStrip.store (xmp->getIntAttribute ("duckStrip", -1));
         mp.duckDb.store ((float) xmp->getDoubleAttribute ("duckDb", -12.0));
+        mp.previewQuality.store (juce::jlimit (0, (int) MediaPlayer::PreviewFull, xmp->getIntAttribute ("previewQuality", 0)));
+        mp.previewHeightPx.store (juce::jlimit (0, 600, xmp->getIntAttribute ("previewHeight", 0)));
         mp.setShuffle (xmp->getBoolAttribute ("shuffle", false));
         mp.setRepeatMode (xmp->getIntAttribute ("repeat", MediaPlayer::RepeatPlaylist));
         for (int b = 0; b < kNumBuses; ++b)
