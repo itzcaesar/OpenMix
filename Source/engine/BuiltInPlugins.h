@@ -3,12 +3,15 @@
 #include <JuceHeader.h>
 #include "dsp/PitchCorrection.h"
 #include "dsp/VoiceChanger.h"
+#include "dsp/CreatorEffects.h"
 
 namespace omx
 {
     inline constexpr const char* kBuiltInFormatName = "OpenMix";
     inline constexpr const char* kPitchCorrectionId = "openmix://pitch-correction";
     inline constexpr const char* kVoiceChangerId    = "openmix://voice-changer";
+    inline constexpr const char* kDelayId           = "openmix://delay";
+    inline constexpr const char* kVocalHarmonyId    = "openmix://vocal-harmony";
 
     void registerBuiltInPluginFormats (juce::AudioPluginFormatManager& manager);
     juce::Array<juce::PluginDescription> getBuiltInPluginDescriptions();
@@ -170,5 +173,124 @@ namespace omx
         std::atomic<float>* pNoise = nullptr;
         std::atomic<float>* pMix = nullptr;
         std::atomic<float>* pOutputDb = nullptr;
+    };
+
+    // Real-time stereo / ping-pong Studio Echo insert plugin.
+    class DelayPlugin final : public juce::AudioPluginInstance
+    {
+    public:
+        DelayPlugin();
+        ~DelayPlugin() override = default;
+
+        static juce::PluginDescription description();
+
+        const juce::String getName() const override { return "Studio Echo"; }
+        void fillInPluginDescription (juce::PluginDescription& desc) const override { desc = description(); }
+
+        void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+        void releaseResources() override;
+        void reset() override;
+        void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) override;
+        bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+
+        bool hasEditor() const override { return true; }
+        juce::AudioProcessorEditor* createEditor() override;
+
+        double getTailLengthSeconds() const override { return 2.0; }
+        bool acceptsMidi() const override { return false; }
+        bool producesMidi() const override { return false; }
+
+        int getNumPrograms() override { return 5; }
+        int getCurrentProgram() override { return currentProgram; }
+        void setCurrentProgram (int index) override;
+        const juce::String getProgramName (int index) override;
+        void changeProgramName (int, const juce::String&) override {}
+
+        void getStateInformation (juce::MemoryBlock& destData) override;
+        void setStateInformation (const void* data, int sizeInBytes) override;
+
+        juce::AudioProcessorValueTreeState& getValueTreeState() noexcept { return apvts; }
+
+    private:
+        static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+
+        juce::AudioProcessorValueTreeState apvts;
+        omx::DelayEngine delay;
+        double currentSampleRate = 48000.0;
+        int currentProgram = 0;
+
+        std::atomic<float>* pTimeMs = nullptr;
+        std::atomic<float>* pBpmSync = nullptr;
+        std::atomic<float>* pBpm = nullptr;
+        std::atomic<float>* pDivision = nullptr;
+        std::atomic<float>* pFeedback = nullptr;
+        std::atomic<float>* pPingPong = nullptr;
+        std::atomic<float>* pHpfHz = nullptr;
+        std::atomic<float>* pLpfHz = nullptr;
+        std::atomic<float>* pDuck = nullptr;
+        std::atomic<float>* pMix = nullptr;
+        std::atomic<float>* pOutputDb = nullptr;
+    };
+
+    // Real-time dual-voice pitch harmony & Haas stereo vocal doubler insert plugin.
+    class HarmonyPlugin final : public juce::AudioPluginInstance
+    {
+    public:
+        HarmonyPlugin();
+        ~HarmonyPlugin() override = default;
+
+        static juce::PluginDescription description();
+
+        const juce::String getName() const override { return "Vocal Harmony"; }
+        void fillInPluginDescription (juce::PluginDescription& desc) const override { desc = description(); }
+
+        void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+        void releaseResources() override;
+        void reset() override;
+        void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) override;
+        bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+
+        bool hasEditor() const override { return true; }
+        juce::AudioProcessorEditor* createEditor() override;
+
+        double getTailLengthSeconds() const override { return 0.0; }
+        bool acceptsMidi() const override { return false; }
+        bool producesMidi() const override { return false; }
+
+        int getNumPrograms() override { return 5; }
+        int getCurrentProgram() override { return currentProgram; }
+        void setCurrentProgram (int index) override;
+        const juce::String getProgramName (int index) override;
+        void changeProgramName (int, const juce::String&) override {}
+
+        void getStateInformation (juce::MemoryBlock& destData) override;
+        void setStateInformation (const void* data, int sizeInBytes) override;
+
+        juce::AudioProcessorValueTreeState& getValueTreeState() noexcept { return apvts; }
+
+    private:
+        static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+
+        juce::AudioProcessorValueTreeState apvts;
+        omx::HarmonyEngine harmony;
+        double currentSampleRate = 48000.0;
+        int currentProgram = 0;
+
+        std::atomic<float>* pV1On = nullptr;
+        std::atomic<float>* pV1St = nullptr;
+        std::atomic<float>* pV1Lvl = nullptr;
+        std::atomic<float>* pV1Pan = nullptr;
+        std::atomic<float>* pV2On = nullptr;
+        std::atomic<float>* pV2St = nullptr;
+        std::atomic<float>* pV2Lvl = nullptr;
+        std::atomic<float>* pV2Pan = nullptr;
+        std::atomic<float>* pSmartScale = nullptr;
+        std::atomic<float>* pKey = nullptr;
+        std::atomic<float>* pScale = nullptr;
+        std::atomic<float>* pFormant = nullptr;
+        std::atomic<float>* pDoublerAmt = nullptr;
+        std::atomic<float>* pDoublerMs = nullptr;
+        std::atomic<float>* pDry = nullptr;
+        std::atomic<float>* pMix = nullptr;
     };
 }

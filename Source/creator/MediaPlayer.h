@@ -41,8 +41,14 @@ public:
     {
         juce::String id;
         juce::File file;
+        bool isStreamUrl = false;
+        juce::String streamUrl;
+        juce::String resolvedStreamUrl;
+        juce::int64 resolvedAtMs = 0;
+        juce::String thumbnailUrl;
         juce::String title, artist, album;
         double durationSec = 0.0;
+        double bpm = 0.0;             // auto-detected BPM (0 = unknown / unanalysed)
         bool hasVideo = false;
         int videoWidth = 0, videoHeight = 0;
         double fps = 0.0;
@@ -63,6 +69,7 @@ public:
         bool linkPitchToSpeed = false;
         double abLoopA = -1.0;        // < 0 = disabled
         double abLoopB = -1.0;
+        std::array<double, 4> hotCues { -1.0, -1.0, -1.0, -1.0 };
         std::vector<Section> sections;
 
         // Cached waveform peaks (populated on background AnalysisThread).
@@ -83,6 +90,7 @@ public:
     static constexpr const char* kVideosPlaylistId    = "__video__";
 
     static bool isSupportedMediaFile (const juce::File&);
+    static bool isSupportedStreamUrl (const juce::String& url) noexcept;
     static double effectiveTrimStart (const Track&) noexcept;
     static double effectiveTrimEnd (const Track&) noexcept;
     static double effectiveDuration (const Track&) noexcept;
@@ -127,6 +135,8 @@ public:
 
     // Library & playlists (thread-safe snapshot access).
     juce::String addFile (const juce::File&, const juce::String& playlistId = {}, int insertIndex = -1);
+    juce::String addUrl (const juce::String& url, const juce::String& title = {},
+                         const juce::String& playlistId = {}, int insertIndex = -1);
     int addFiles (const juce::Array<juce::File>&, const juce::String& playlistId = {}, int insertIndex = -1);
     int addFolder (const juce::File& folder, const juce::String& playlistId = {});
     void removeTrack (const juce::String& trackId);
@@ -165,11 +175,17 @@ public:
     float normalizeTrack (const juce::String& trackId, float targetLufs = -14.0f);
     void setTrackSpeedPitch (const juce::String& trackId, float speed, float pitchSemitones, bool linkPitch);
     void setTrackAbLoop (const juce::String& trackId, double loopA, double loopB);
+    void setTrackHotCue (const juce::String& trackId, int slotIndex, double timeSec);
+    void triggerHotCue (int slotIndex);
     void setTrackSections (const juce::String& trackId, const std::vector<Section>& sections);
 
     // Bridge slice (<= 60 s) onto a Soundboard pad cleanly.
     bool sendSliceToSoundboard (const juce::String& trackId, double startSec, double endSec,
                                 Soundboard& board, int padIndex, juce::String& error);
+    // Offline bounce of trim + fades + speed/pitch + gain + auto-LUFS + sections to WAV or FLAC.
+    bool exportEditedTrack (const juce::String& trackId, const juce::File& outFile, bool isFlac,
+                            std::function<void (double)> progressCb,
+                            std::function<void (juce::File, juce::String)> doneCb);
 
     // Video helper for the currently playing / active video track.
     VideoFrames& getVideoFrames() noexcept { return video; }
@@ -183,6 +199,7 @@ public:
                        const juce::String& activeTrack);
     juce::uint64 getChangeCounter() const noexcept { return changeCounter.load (std::memory_order_acquire); }
     std::function<void()> onStateChanged;
+    std::function<void (const juce::String&)> onError;
 
     // Mixer & broadcast routing atomics.
     std::atomic<float> volumeDb { -6.0f };
@@ -210,8 +227,11 @@ private:
     struct Deck;
 
     std::unique_ptr<juce::AudioFormatReader> openAudioReader (const juce::File&) const;
+    std::unique_ptr<juce::AudioFormatReader> openTrackReader (const Track&) const;
     void markTrackUpdated (const juce::String& trackId, bool affectsDecode = true);
     void notifyStateChanged();
+    void notifyError (const juce::String& message);
+    void enqueueAnalysisPriority (const juce::String& trackId);
     juce::String pickNextTrackId (bool userInitiated, bool allowRepeatTrack);
     juce::String pickPreviousTrackId();
     void rebuildShuffleOrderLocked();
@@ -228,6 +248,8 @@ private:
     std::vector<juce::String> playHistory;
     juce::String activePlaylistId { kAllPlaylistId };
     juce::String activeTrackId;
+    juce::String pendingPlayAfterResolveId;
+    double pendingPlayAfterResolveStartSec = -1.0;
     juce::int64 nextAddedOrder = 1;
 
     std::atomic<double> outputSampleRate { 48000.0 };

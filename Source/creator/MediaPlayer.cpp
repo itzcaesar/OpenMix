@@ -1,5 +1,6 @@
 #include "creator/MediaPlayer.h"
 #include "creator/Soundboard.h"
+#include "creator/StreamResolver.h"
 #include "app/AppSettings.h"
 #include <algorithm>
 #include <cmath>
@@ -28,6 +29,79 @@ namespace
     juce::File getMediaCacheFolder()
     {
         return AppSettings::getLogFolder().getChildFile ("MediaCache");
+    }
+
+    // Lightweight beat estimator: 10 ms onset energy envelope autocorrelation on [60..190 BPM].
+    double estimateBpmFromReader (juce::AudioFormatReader& reader)
+    {
+        if (reader.sampleRate <= 0.0 || reader.lengthInSamples <= (juce::int64) (reader.sampleRate * 4.0))
+            return 0.0;
+
+        const double sr = reader.sampleRate;
+        const int hopSamples = juce::jmax (1, (int) std::llround (sr * 0.01));   // 100 Hz envelope
+        const double totalSec = (double) reader.lengthInSamples / sr;
+        const double scanSec = juce::jmin (45.0, totalSec);
+        const double startSec = totalSec > 60.0 ? (totalSec - scanSec) * 0.35 : 0.0;
+        const juce::int64 startSample = (juce::int64) std::llround (startSec * sr);
+        const int totalFrames = (int) std::floor ((scanSec * sr) / (double) hopSamples);
+        if (totalFrames < 300)
+            return 0.0;
+
+        std::vector<float> env ((size_t) totalFrames, 0.0f);
+        juce::AudioBuffer<float> buf (2, hopSamples);
+        for (int f = 0; f < totalFrames; ++f)
+        {
+            const juce::int64 pos = startSample + (juce::int64) f * hopSamples;
+            reader.read (&buf, 0, hopSamples, pos, true, reader.numChannels > 1);
+            const float* l = buf.getReadPointer (0);
+            const float* r = buf.getNumChannels() > 1 ? buf.getReadPointer (1) : l;
+            double e = 0.0;
+            for (int i = 0; i < hopSamples; i += 4)
+            {
+                const double m = 0.5 * ((double) l[i] + (double) r[i]);
+                e += m * m;
+            }
+            env[(size_t) f] = (float) std::sqrt (e / (double) juce::jmax (1, hopSamples / 4));
+        }
+
+        // Half-wave rectified onset novelty
+        std::vector<float> onset ((size_t) totalFrames, 0.0f);
+        double meanOnset = 0.0;
+        for (int f = 1; f < totalFrames; ++f)
+        {
+            const float d = juce::jmax (0.0f, env[(size_t) f] - env[(size_t) f - 1]);
+            onset[(size_t) f] = d;
+            meanOnset += d;
+        }
+        meanOnset /= (double) totalFrames;
+        if (meanOnset < 1.0e-5)
+            return 0.0;
+
+        const double envRate = sr / (double) hopSamples;   // ~100 Hz
+        const int minLag = juce::jmax (10, (int) std::floor (envRate * 60.0 / 190.0));
+        const int maxLag = juce::jmin (totalFrames / 2, (int) std::ceil (envRate * 60.0 / 60.0));
+        if (maxLag <= minLag)
+            return 0.0;
+
+        int bestLag = minLag;
+        double bestScore = -1.0;
+        for (int lag = minLag; lag <= maxLag; ++lag)
+        {
+            double corr = 0.0;
+            for (int f = 1; f + lag < totalFrames; ++f)
+                corr += (double) onset[(size_t) f] * (double) onset[(size_t) (f + lag)];
+
+            // Mild Gaussian weight centered near 118 BPM to reduce half/double-time octave flips.
+            const double candBpm = (60.0 * envRate) / (double) lag;
+            const double octBias = 1.0 + 0.22 * std::exp (-0.5 * std::pow ((candBpm - 118.0) / 36.0, 2.0));
+            const double score = corr * octBias;
+            if (score > bestScore)
+            {
+                bestScore = score;
+                bestLag = lag;
+            }
+        }
+        return std::round (((60.0 * envRate) / (double) bestLag) * 10.0) / 10.0;
     }
 
     // Dual-channel WSOLA overlap-add time scaler used only when independent pitch shifting is active.
@@ -309,9 +383,20 @@ private:
             return false;
         }
 
-        auto reader = owner.openAudioReader (tr->file);
+        auto reader = owner.openTrackReader (*tr);
         if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
         {
+            if (tr->isStreamUrl)
+            {
+                if (idx == owner.primaryDeck.load (std::memory_order_acquire))
+                {
+                    if (StreamResolver::isWebPageUrl (tr->streamUrl) && ! tr->analysed)
+                        owner.enqueueAnalysisPriority (trackId);
+                    else
+                        owner.notifyError ("Cannot decode stream audio (link expired or install Web Media Extensions for WebM/Opus).");
+                }
+            }
+            else
             {
                 const juce::ScopedLock sl (owner.lock);
                 for (auto& item : owner.library)
@@ -326,9 +411,11 @@ private:
         dec.track = *tr;
         dec.reader = std::move (reader);
         dec.chunk.setSize (2, 4096);
-        const double t0 = MediaPlayer::effectiveTrimStart (dec.track);
-        const double t1 = MediaPlayer::effectiveTrimEnd (dec.track);
-        const double seekT = startSec >= 0.0 ? juce::jlimit (t0, t1, startSec) : t0;
+        const bool liveStream = dec.track.isStreamUrl && dec.track.durationSec <= 0.0;
+        const double t0 = liveStream ? 0.0 : MediaPlayer::effectiveTrimStart (dec.track);
+        const double t1 = liveStream ? ((double) dec.reader->lengthInSamples / dec.reader->sampleRate)
+                                     : MediaPlayer::effectiveTrimEnd (dec.track);
+        const double seekT = (! liveStream && startSec >= 0.0) ? juce::jlimit (t0, t1, startSec) : t0;
         dec.nextSample = (juce::int64) std::llround (seekT * dec.reader->sampleRate);
 
         if (clearRing)
@@ -357,6 +444,9 @@ private:
         auto& dec = decs[(size_t) idx];
         if (dec.reader == nullptr)
             return;
+
+        if (dec.track.isStreamUrl && dec.track.durationSec <= 0.0)
+            return;   // live HTTP streams cannot seek meaningfully
 
         const double t0 = MediaPlayer::effectiveTrimStart (dec.track);
         const double t1 = MediaPlayer::effectiveTrimEnd (dec.track);
@@ -404,8 +494,10 @@ private:
 
         const double outRate = juce::jmax (8000.0, owner.outputSampleRate.load (std::memory_order_relaxed));
         const double srcRate = juce::jmax (8000.0, dec.reader->sampleRate);
-        const double t0 = MediaPlayer::effectiveTrimStart (dec.track);
-        const double t1 = MediaPlayer::effectiveTrimEnd (dec.track);
+        const bool liveStream = dec.track.isStreamUrl && dec.track.durationSec <= 0.0;
+        const double t0 = liveStream ? 0.0 : MediaPlayer::effectiveTrimStart (dec.track);
+        const double t1 = liveStream ? ((double) dec.reader->lengthInSamples / srcRate)
+                                     : MediaPlayer::effectiveTrimEnd (dec.track);
 
         // Keep at least ~1.8 s buffered, never overflowing kRingCap.
         const auto targetFill = (juce::uint64) juce::jmin ((double) Deck::kRingCap - 4096.0, outRate * 1.8);
@@ -473,8 +565,8 @@ private:
 
             const bool hasAbOrSecLoop = (loopStart >= t0 && loopEnd > loopStart + 0.05);
 
-            // Trigger DJ pre-crossfade when primary deck nears trimEnd (disabled while A-B / section loop active).
-            if (idx == owner.primaryDeck.load (std::memory_order_acquire) && ! dec.triggeredXfade && ! hasAbOrSecLoop)
+            // Trigger DJ pre-crossfade when primary deck nears trimEnd (disabled while A-B / section loop active or live stream).
+            if (! liveStream && idx == owner.primaryDeck.load (std::memory_order_acquire) && ! dec.triggeredXfade && ! hasAbOrSecLoop)
             {
                 const float xfSec = owner.crossfadeSec.load (std::memory_order_relaxed);
                 const bool repeatOne = owner.repeatMode.load (std::memory_order_relaxed) == MediaPlayer::RepeatTrack;
@@ -748,6 +840,16 @@ public:
         notify();
     }
 
+    void enqueuePriority (const juce::String& trackId)
+    {
+        {
+            const juce::ScopedLock sl (qLock);
+            queue.removeString (trackId);
+            queue.insert (0, trackId);
+        }
+        notify();
+    }
+
 private:
     void run() override
     {
@@ -772,10 +874,137 @@ private:
             if (! tr.has_value())
                 continue;
 
+            if (tr->isStreamUrl)
+            {
+                if (! StreamResolver::isWebPageUrl (tr->streamUrl))
+                {
+                    if (auto r = createMediaFoundationUrlReader (tr->streamUrl))
+                    {
+                        const juce::ScopedLock sl (owner.lock);
+                        for (auto& dst : owner.library)
+                            if (dst.id == id) { dst.analysed = true; dst.missing = false; break; }
+                        owner.notifyStateChanged();
+                        continue;
+                    }
+                }
+
+                const auto res = StreamResolver::resolve (tr->streamUrl, true);
+                if (threadShouldExit())
+                    continue;
+
+                if (res.ok && ! res.entries.empty())
+                {
+                    juce::Image art;
+                    if (res.entries[0].thumbnailUrl.isNotEmpty())
+                        art = StreamResolver::fetchThumbnail (res.entries[0].thumbnailUrl);
+
+                    const auto nowMs = juce::Time::currentTimeMillis();
+                    juce::StringArray extraToResolve;
+                    bool shouldAutoPlay = false;
+                    double autoPlayStartSec = -1.0;
+                    int autoPlayPri = 0;
+
+                    {
+                        const juce::ScopedLock sl (owner.lock);
+                        const auto& first = res.entries[0];
+                        for (auto& dst : owner.library)
+                        {
+                            if (dst.id == id)
+                            {
+                                if (first.title.isNotEmpty())  dst.title = first.title;
+                                if (first.artist.isNotEmpty()) dst.artist = first.artist;
+                                if (first.album.isNotEmpty())  dst.album = first.album;
+                                dst.durationSec       = first.durationSec;
+                                dst.thumbnailUrl      = first.thumbnailUrl;
+                                dst.resolvedStreamUrl = first.directAudioUrl;
+                                dst.resolvedAtMs      = first.directAudioUrl.isNotEmpty() ? nowMs : 0;
+                                dst.missing           = false;
+                                dst.analysed          = true;
+                                if (art.isValid())
+                                    dst.artwork = art;
+                                break;
+                            }
+                        }
+
+                        if (res.isPlaylist && res.entries.size() > 1)
+                        {
+                            Playlist pl;
+                            pl.id = juce::Uuid().toString();
+                            pl.name = res.playlistTitle.isNotEmpty() ? res.playlistTitle : juce::String ("Web Playlist");
+                            pl.colourArgb = sectionAccents[owner.playlists.size() % 8];
+                            pl.trackIds.push_back (id);
+
+                            for (size_t i = 1; i < res.entries.size(); ++i)
+                            {
+                                const auto& e = res.entries[i];
+                                Track extra;
+                                extra.id = juce::Uuid().toString();
+                                extra.isStreamUrl = true;
+                                extra.streamUrl = e.pageUrl;
+                                extra.resolvedStreamUrl = e.directAudioUrl;
+                                extra.resolvedAtMs = e.directAudioUrl.isNotEmpty() ? nowMs : 0;
+                                extra.thumbnailUrl = e.thumbnailUrl;
+                                extra.title = e.title.isNotEmpty() ? e.title : ("Track " + juce::String ((int) i + 1));
+                                extra.artist = e.artist.isNotEmpty() ? e.artist : juce::String ("Stream");
+                                extra.album = e.album;
+                                extra.durationSec = e.durationSec;
+                                extra.analysed = e.directAudioUrl.isNotEmpty();
+                                extra.addedOrder = owner.nextAddedOrder++;
+                                pl.trackIds.push_back (extra.id);
+                                if (e.directAudioUrl.isEmpty() && extraToResolve.size() < 12)
+                                    extraToResolve.add (extra.id);
+                                owner.library.push_back (std::move (extra));
+                            }
+                            owner.playlists.push_back (std::move (pl));
+                            owner.activePlaylistId = owner.playlists.back().id;
+                            owner.rebuildShuffleOrderLocked();
+                        }
+
+                        if (owner.pendingPlayAfterResolveId == id && owner.activeTrackId == id)
+                        {
+                            shouldAutoPlay = true;
+                            autoPlayStartSec = owner.pendingPlayAfterResolveStartSec;
+                            autoPlayPri = owner.primaryDeck.load (std::memory_order_acquire);
+                            owner.pendingPlayAfterResolveId.clear();
+                        }
+                    }
+
+                    for (const auto& eid : extraToResolve)
+                        enqueue (eid);
+
+                    if (shouldAutoPlay && res.entries[0].directAudioUrl.isNotEmpty())
+                        owner.decoder->requestLoad (autoPlayPri, id, autoPlayStartSec, true);
+                }
+                else
+                {
+                    const juce::ScopedLock sl (owner.lock);
+                    for (auto& dst : owner.library)
+                    {
+                        if (dst.id == id)
+                        {
+                            dst.missing = true;
+                            dst.analysed = true;
+                            if (res.error.isNotEmpty())
+                                dst.artist = res.error;
+                            break;
+                        }
+                    }
+                    if (owner.pendingPlayAfterResolveId == id)
+                    {
+                        owner.pendingPlayAfterResolveId.clear();
+                        if (owner.activeTrackId == id)
+                            owner.playingFlag.store (false, std::memory_order_release);
+                    }
+                    owner.notifyError ("Stream unavailable: " + (res.error.isNotEmpty() ? res.error : juce::String ("extraction failed")));
+                }
+                owner.notifyStateChanged();
+                continue;
+            }
+
             // 1. Check disk peak cache first.
             loadCachedAnalysis (*tr);
             bool needMeta = tr->durationSec <= 0.0;
-            bool needPeaks = tr->minPeaks.size() != kPeakBuckets;
+            bool needPeaks = tr->minPeaks.size() != kPeakBuckets || tr->bpm <= 0.0;
 
             if (needMeta)
             {
@@ -843,6 +1072,8 @@ private:
                             const double rmsDb = 10.0 * std::log10 (sumSq / (double) count);
                             tr->lufsGainDb = juce::jlimit (-12.0f, 12.0f, (float) (-14.0 - (rmsDb + 3.0)));
                         }
+                        if (tr->bpm <= 0.0)
+                            tr->bpm = estimateBpmFromReader (*reader);
                         tr->analysed = true;
                         saveCachedAnalysis (*tr);
                     }
@@ -873,6 +1104,7 @@ private:
                         dst.videoHeight = tr->videoHeight;
                         dst.fps = tr->fps;
                         dst.lufsGainDb = tr->lufsGainDb;
+                        dst.bpm = tr->bpm;
                         dst.minPeaks = std::move (tr->minPeaks);
                         dst.maxPeaks = std::move (tr->maxPeaks);
                         if (tr->artwork.isValid())
@@ -904,6 +1136,12 @@ bool MediaPlayer::isSupportedMediaFile (const juce::File& file)
     };
     const auto ext = file.getFileExtension().toLowerCase();
     return exts.contains (ext);
+}
+
+bool MediaPlayer::isSupportedStreamUrl (const juce::String& url) noexcept
+{
+    const auto lower = url.trim().toLowerCase();
+    return lower.startsWith ("http://") || lower.startsWith ("https://");
 }
 
 double MediaPlayer::effectiveTrimStart (const Track& t) noexcept
@@ -970,6 +1208,28 @@ std::unique_ptr<juce::AudioFormatReader> MediaPlayer::openAudioReader (const juc
     if (auto mf = createMediaFoundationReader (file))
         return mf;
     return std::unique_ptr<juce::AudioFormatReader> (formats.createReaderFor (file));
+}
+
+std::unique_ptr<juce::AudioFormatReader> MediaPlayer::openTrackReader (const Track& tr) const
+{
+    if (tr.isStreamUrl)
+    {
+        if (! isSupportedStreamUrl (tr.streamUrl))
+            return {};
+
+        const auto nowMs = juce::Time::currentTimeMillis();
+        if (tr.resolvedStreamUrl.isNotEmpty() && (nowMs - tr.resolvedAtMs) < 5400000)
+        {
+            if (auto cachedReader = createMediaFoundationUrlReader (tr.resolvedStreamUrl))
+                return cachedReader;
+        }
+
+        if (! StreamResolver::isWebPageUrl (tr.streamUrl))
+            return createMediaFoundationUrlReader (tr.streamUrl);
+
+        return {};   // webpage resolution always runs off DecodeThread inside AnalysisThread
+    }
+    return openAudioReader (tr.file);
 }
 
 void MediaPlayer::prepare (double sampleRate)
@@ -1187,15 +1447,37 @@ void MediaPlayer::startTransitionLocked (const juce::String& trackId, double sta
     }
 
     double tStart = startAtSec;
-    if (tStart < 0.0)
-        for (const auto& t : library)
-            if (t.id == trackId) { tStart = effectiveTrimStart (t); break; }
+    bool needsAsyncResolve = false;
+    const auto nowMs = juce::Time::currentTimeMillis();
+    for (const auto& t : library)
+    {
+        if (t.id == trackId)
+        {
+            if (tStart < 0.0)
+                tStart = effectiveTrimStart (t);
+            if (t.isStreamUrl && StreamResolver::isWebPageUrl (t.streamUrl)
+                && (t.resolvedStreamUrl.isEmpty() || (nowMs - t.resolvedAtMs) >= 5400000))
+                needsAsyncResolve = true;
+            break;
+        }
+    }
     playbackPosSec.store (juce::jmax (0.0, tStart), std::memory_order_relaxed);
 
     const int pri = primaryDeck.load (std::memory_order_acquire);
     crossfadeDeck.store (-1, std::memory_order_release);
     decoder->requestClear (1 - pri);
-    decoder->requestLoad (pri, trackId, startAtSec, true);
+    if (needsAsyncResolve)
+    {
+        decoder->requestClear (pri);
+        pendingPlayAfterResolveId = trackId;
+        pendingPlayAfterResolveStartSec = startAtSec;
+        analyzer->enqueuePriority (trackId);
+    }
+    else
+    {
+        pendingPlayAfterResolveId.clear();
+        decoder->requestLoad (pri, trackId, startAtSec, true);
+    }
     playingFlag.store (true, std::memory_order_release);
 }
 
@@ -1268,7 +1550,7 @@ void MediaPlayer::stop()
 void MediaPlayer::seek (double seconds)
 {
     const auto tr = getActiveTrack();
-    if (! tr.has_value())
+    if (! tr.has_value() || (tr->isStreamUrl && tr->durationSec <= 0.0))
         return;
     const double t0 = effectiveTrimStart (*tr), t1 = effectiveTrimEnd (*tr);
     const double clamped = juce::jlimit (t0, t1, seconds);
@@ -1463,6 +1745,67 @@ juce::String MediaPlayer::addFile (const juce::File& file, const juce::String& p
     }
 
     analyzer->enqueue (tr.id);
+    notifyStateChanged();
+    return tr.id;
+}
+
+juce::String MediaPlayer::addUrl (const juce::String& url, const juce::String& title,
+                                  const juce::String& playlistId, int insertIndex)
+{
+    const auto cleanUrl = url.trim();
+    if (! isSupportedStreamUrl (cleanUrl))
+        return {};
+
+    const bool webPage = StreamResolver::isWebPageUrl (cleanUrl);
+    Track tr;
+    tr.id = juce::Uuid().toString();
+    tr.isStreamUrl = true;
+    tr.streamUrl = cleanUrl;
+    if (title.trim().isNotEmpty())
+    {
+        tr.title = title.trim();
+    }
+    else
+    {
+        const juce::URL u (cleanUrl);
+        const auto tail = u.getSubPath().fromLastOccurrenceOf ("/", false, false).upToFirstOccurrenceOf ("?", false, false);
+        tr.title = tail.isNotEmpty() ? juce::URL::removeEscapeChars (tail) : u.getDomain();
+        if (tr.title.isEmpty()) tr.title = cleanUrl;
+        if (webPage) tr.title << " (resolving...)";
+    }
+    tr.artist = webPage ? "Resolving link..." : "Live Stream";
+    tr.durationSec = 0.0;
+
+    {
+        const juce::ScopedLock sl (lock);
+        tr.addedOrder = nextAddedOrder++;
+        library.push_back (tr);
+
+        const auto targetPl = playlistId.isEmpty() ? activePlaylistId : playlistId;
+        if (targetPl != kAllPlaylistId && targetPl != kFavoritesPlaylistId && targetPl != kVideosPlaylistId)
+        {
+            for (auto& pl : playlists)
+            {
+                if (pl.id == targetPl)
+                {
+                    if (insertIndex >= 0 && insertIndex <= (int) pl.trackIds.size())
+                        pl.trackIds.insert (pl.trackIds.begin() + insertIndex, tr.id);
+                    else
+                        pl.trackIds.push_back (tr.id);
+                    break;
+                }
+            }
+        }
+        else if (targetPl == kFavoritesPlaylistId)
+        {
+            library.back().liked = true;
+        }
+        rebuildShuffleOrderLocked();
+    }
+
+    if (webPage)
+        analyzer->enqueue (tr.id);
+
     notifyStateChanged();
     return tr.id;
 }
@@ -1677,11 +2020,29 @@ bool MediaPlayer::importM3U (const juce::File& m3u, const juce::String& playlist
     const auto plName = playlistName.isNotEmpty() ? playlistName : m3u.getFileNameWithoutExtension();
     const auto plId = createPlaylist (plName);
     int added = 0;
+    juce::String extTitle;
     for (const auto& raw : lines)
     {
         const auto line = raw.trim();
-        if (line.isEmpty() || line.startsWithChar ('#'))
+        if (line.isEmpty())
             continue;
+        if (line.startsWith ("#EXTINF:"))
+        {
+            const int comma = line.indexOfChar (',');
+            if (comma >= 0)
+                extTitle = line.substring (comma + 1).trim();
+            continue;
+        }
+        if (line.startsWithChar ('#'))
+            continue;
+        if (isSupportedStreamUrl (line))
+        {
+            if (addUrl (line, extTitle, plId).isNotEmpty())
+                ++added;
+            extTitle.clear();
+            continue;
+        }
+        extTitle.clear();
         const juce::File target = juce::File::isAbsolutePath (line) ? juce::File (line)
                                                                     : m3u.getParentDirectory().getChildFile (line);
         if (addFile (target, plId).isNotEmpty())
@@ -1977,6 +2338,48 @@ void MediaPlayer::setTrackAbLoop (const juce::String& id, double loopA, double l
     markTrackUpdated (id, true);
 }
 
+void MediaPlayer::setTrackHotCue (const juce::String& trackId, int slotIndex, double timeSec)
+{
+    if (! juce::isPositiveAndBelow (slotIndex, 4))
+        return;
+    {
+        const juce::ScopedLock sl (lock);
+        for (auto& t : library)
+        {
+            if (t.id == trackId)
+            {
+                t.hotCues[(size_t) slotIndex] = timeSec >= 0.0
+                    ? juce::jlimit (0.0, t.durationSec > 0.0 ? t.durationSec : timeSec, timeSec)
+                    : -1.0;
+                break;
+            }
+        }
+    }
+    notifyStateChanged();
+}
+
+void MediaPlayer::triggerHotCue (int slotIndex)
+{
+    if (! juce::isPositiveAndBelow (slotIndex, 4))
+        return;
+    const auto tr = getActiveTrack();
+    if (! tr.has_value())
+        return;
+    if (tr->isStreamUrl && tr->durationSec <= 0.0)
+        return;
+
+    const double cueSec = tr->hotCues[(size_t) slotIndex];
+    if (cueSec < 0.0)
+    {
+        setTrackHotCue (tr->id, slotIndex, playbackPosSec.load (std::memory_order_relaxed));
+        return;
+    }
+    if (isPlaying())
+        seek (cueSec);
+    else
+        playTrack (tr->id, cueSec);
+}
+
 void MediaPlayer::setTrackSections (const juce::String& id, const std::vector<Section>& sections)
 {
     {
@@ -2065,6 +2468,245 @@ bool MediaPlayer::sendSliceToSoundboard (const juce::String& trackId, double sta
     return true;
 }
 
+bool MediaPlayer::exportEditedTrack (const juce::String& trackId, const juce::File& outFile, bool isFlac,
+                                     std::function<void (double)> progressCb,
+                                     std::function<void (juce::File, juce::String)> doneCb)
+{
+    auto tr = getTrack (trackId);
+    if (! tr.has_value() || tr->isStreamUrl)
+    {
+        if (doneCb)
+            juce::MessageManager::callAsync ([cb = std::move (doneCb)] { cb (juce::File(), "Cannot export live stream URL."); });
+        return false;
+    }
+
+    auto reader = openTrackReader (*tr);
+    if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
+    {
+        if (doneCb)
+            juce::MessageManager::callAsync ([cb = std::move (doneCb)] { cb (juce::File(), "Could not open source track audio."); });
+        return false;
+    }
+
+    const Track trackCopy = *tr;
+    const bool applyLufs = autoLufs.load (std::memory_order_relaxed);
+    std::shared_ptr<juce::AudioFormatReader> sharedReader (reader.release());
+
+    std::thread ([trackCopy, outFile, isFlac, applyLufs, sharedReader,
+                  progressCb = std::move (progressCb), doneCb = std::move (doneCb)]
+    {
+        juce::String error;
+        const double sr = juce::jmax (8000.0, sharedReader->sampleRate);
+        const double t0 = effectiveTrimStart (trackCopy);
+        const double t1 = effectiveTrimEnd (trackCopy);
+        const juce::int64 endSample = juce::jmin (sharedReader->lengthInSamples,
+                                                  (juce::int64) std::llround (t1 * sr));
+        juce::int64 cursorSample = (juce::int64) std::llround (t0 * sr);
+        if (endSample <= cursorSample)
+            error = "Trimmed region is empty.";
+
+        outFile.getParentDirectory().createDirectory();
+        outFile.deleteFile();
+        std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (outFile);
+        if (error.isEmpty() && static_cast<juce::FileOutputStream*> (stream.get())->failedToOpen())
+            error = "Couldn't open output file for writing.";
+
+        std::unique_ptr<juce::AudioFormatWriter> writer;
+        if (error.isEmpty())
+        {
+            if (isFlac)
+            {
+                auto opts = juce::AudioFormatWriterOptions{}
+                                .withSampleRate (sr)
+                                .withNumChannels (2)
+                                .withBitsPerSample (24)
+                                .withQualityOptionIndex (5);
+                writer = juce::FlacAudioFormat().createWriterFor (stream, opts);
+            }
+            else
+            {
+                auto opts = juce::AudioFormatWriterOptions{}
+                                .withSampleRate (sr)
+                                .withNumChannels (2)
+                                .withBitsPerSample (24);
+                writer = juce::WavAudioFormat().createWriterFor (stream, opts);
+            }
+            if (writer == nullptr)
+                error = "Failed to initialize audio encoder.";
+        }
+
+        if (writer != nullptr)
+        {
+            WsolaStretcher wsola;
+            std::vector<float> srcL, srcR;
+            std::vector<double> srcT;
+            double fracPos = 0.0;
+            bool ended = false, flushed = false;
+
+            const double baseGainDb = (double) trackCopy.gainDb + (applyLufs ? (double) trackCopy.lufsGainDb : 0.0);
+            const float fadeInSec = trackCopy.fadeInMs * 0.001f;
+            const float fadeOutSec = trackCopy.fadeOutMs * 0.001f;
+            const int fadeCurve = trackCopy.fadeCurve;
+
+            juce::AudioBuffer<float> inChunk (2, 2048);
+            juce::AudioBuffer<float> outBlock (2, 2048);
+            const juce::int64 totalSrc = juce::jmax ((juce::int64) 1, endSample - cursorSample);
+            const juce::int64 startRef = cursorSample;
+            int progressCounter = 0;
+
+            while (! (ended && srcL.size() < 4))
+            {
+                const double curSec = ! srcT.empty() ? srcT.front() : ((double) cursorSample / sr);
+                double secSpeed = (double) trackCopy.speed;
+                double secPitch = (double) trackCopy.pitchSemitones;
+                double secGainDb = 0.0;
+                double skipTo = -1.0;
+
+                for (const auto& s : trackCopy.sections)
+                {
+                    if (curSec >= s.startSec && curSec < s.endSec && s.endSec > s.startSec)
+                    {
+                        if (s.action == SectionAutoSkip)
+                        {
+                            skipTo = juce::jlimit (t0, t1, s.endSec);
+                            break;
+                        }
+                        secSpeed *= (double) juce::jlimit (0.25f, 2.0f, s.speed);
+                        secPitch += (double) s.pitchSemitones;
+                        secGainDb += (double) s.gainDb;
+                    }
+                }
+
+                if (skipTo > curSec + 0.01)
+                {
+                    cursorSample = (juce::int64) std::llround (skipTo * sr);
+                    srcL.clear(); srcR.clear(); srcT.clear();
+                    wsola.reset(); flushed = false; fracPos = 0.0;
+                    continue;
+                }
+
+                const double clampedSpeed = juce::jlimit (0.25, 2.5, secSpeed);
+                const double clampedPitch = juce::jlimit (-12.0, 12.0, secPitch);
+                const bool useWsola = ! trackCopy.linkPitchToSpeed && std::abs (clampedPitch) >= 0.05;
+                const double pitchRatio = std::pow (2.0, clampedPitch / 12.0);
+                const double step = clampedSpeed * (trackCopy.linkPitchToSpeed || useWsola ? pitchRatio : 1.0);
+
+                while (! ended && srcL.size() < 2048)
+                {
+                    if (cursorSample >= endSample)
+                    {
+                        ended = true;
+                        if (useWsola && ! flushed)
+                        {
+                            flushed = true;
+                            wsola.pushSilence (WsolaStretcher::kWin + WsolaStretcher::kSearch + 64, (double) endSample / sr, 1.0 / sr);
+                            while (wsola.canProduce())
+                            {
+                                const int got = wsola.produceHop (pitchRatio);
+                                for (int i = 0; i < got; ++i)
+                                {
+                                    srcL.push_back (wsola.outL[(size_t) i]);
+                                    srcR.push_back (wsola.outR[(size_t) i]);
+                                    srcT.push_back (wsola.outTime[(size_t) i]);
+                                }
+                            }
+                        }
+                        break;
+                    }
+                    const int want = (int) juce::jmin ((juce::int64) 2048, endSample - cursorSample);
+                    if (! sharedReader->read (&inChunk, 0, want, cursorSample, true, sharedReader->numChannels > 1))
+                    {
+                        ended = true;
+                        break;
+                    }
+                    const float* l = inChunk.getReadPointer (0);
+                    const float* r = inChunk.getNumChannels() > 1 ? inChunk.getReadPointer (1) : l;
+                    const double tStart = (double) cursorSample / sr;
+                    const double dt = 1.0 / sr;
+                    cursorSample += want;
+                    if (! useWsola)
+                    {
+                        for (int i = 0; i < want; ++i)
+                        {
+                            srcL.push_back (l[i]);
+                            srcR.push_back (r[i]);
+                            srcT.push_back (tStart + (double) i * dt);
+                        }
+                    }
+                    else
+                    {
+                        wsola.pushInput (l, r, tStart, dt, want);
+                        while (wsola.canProduce())
+                        {
+                            const int got = wsola.produceHop (pitchRatio);
+                            for (int i = 0; i < got; ++i)
+                            {
+                                srcL.push_back (wsola.outL[(size_t) i]);
+                                srcR.push_back (wsola.outR[(size_t) i]);
+                                srcT.push_back (wsola.outTime[(size_t) i]);
+                            }
+                        }
+                    }
+                }
+
+                if (srcL.size() < 4)
+                    break;
+
+                const float secGainLin = dbToGain ((float) (baseGainDb + secGainDb));
+                int outCount = 0;
+                float* oL = outBlock.getWritePointer (0);
+                float* oR = outBlock.getWritePointer (1);
+                while (outCount < 2048)
+                {
+                    const int i0 = (int) fracPos;
+                    if (i0 + 2 >= (int) srcL.size())
+                        break;
+                    const float frac = (float) (fracPos - (double) i0);
+                    const double st = srcT[(size_t) i0] + (srcT[(size_t) (i0 + 1)] - srcT[(size_t) i0]) * frac;
+                    float env = secGainLin;
+                    if (fadeInSec > 0.001f && (st - t0) < (double) fadeInSec)
+                        env *= evalFade ((float) ((st - t0) / (double) fadeInSec), fadeCurve);
+                    if (fadeOutSec > 0.001f && (t1 - st) < (double) fadeOutSec)
+                        env *= evalFade ((float) ((t1 - st) / (double) fadeOutSec), fadeCurve);
+                    oL[outCount] = juce::jlimit (-1.0f, 1.0f, (srcL[(size_t) i0] + (srcL[(size_t) (i0 + 1)] - srcL[(size_t) i0]) * frac) * env);
+                    oR[outCount] = juce::jlimit (-1.0f, 1.0f, (srcR[(size_t) i0] + (srcR[(size_t) (i0 + 1)] - srcR[(size_t) i0]) * frac) * env);
+                    ++outCount;
+                    fracPos += step;
+                }
+
+                const int consumed = (int) std::floor (fracPos);
+                if (consumed > 0)
+                {
+                    const int drop = juce::jmin (consumed, (int) srcL.size());
+                    srcL.erase (srcL.begin(), srcL.begin() + drop);
+                    srcR.erase (srcR.begin(), srcR.begin() + drop);
+                    srcT.erase (srcT.begin(), srcT.begin() + drop);
+                    fracPos -= (double) drop;
+                }
+
+                if (outCount > 0)
+                    writer->writeFromAudioSampleBuffer (outBlock, 0, outCount);
+
+                if (progressCb && (++progressCounter % 16 == 0))
+                {
+                    const double p = juce::jlimit (0.0, 0.99, (double) (cursorSample - startRef) / (double) totalSrc);
+                    juce::MessageManager::callAsync ([progressCb, p] { progressCb (p); });
+                }
+            }
+            writer.reset();
+        }
+
+        if (progressCb)
+            juce::MessageManager::callAsync ([progressCb] { progressCb (1.0); });
+        if (doneCb)
+        {
+            const juce::File saved = error.isEmpty() ? outFile : juce::File();
+            juce::MessageManager::callAsync ([doneCb, saved, error] { doneCb (saved, error); });
+        }
+    }).detach();
+    return true;
+}
+
 void MediaPlayer::syncVideoToPlayback (bool isViewingVideo, int maxDisplayWidth, bool highPriority, double audioLatencySec)
 {
     spectrumOn.store (isViewingVideo, std::memory_order_relaxed);
@@ -2137,11 +2779,13 @@ void MediaPlayer::restoreState (std::vector<Track> tracks, std::vector<Playlist>
         double initPos = 0.0;
         for (auto& t : library)
         {
-            t.missing = ! t.file.existsAsFile();
-            loadCachedAnalysis (t);
+            t.missing = (! t.isStreamUrl) && ! t.file.existsAsFile();
+            if (! t.isStreamUrl)
+                loadCachedAnalysis (t);
             if (t.id == activeTrackId)
                 initPos = effectiveTrimStart (t);
-            if (! t.missing && (t.durationSec <= 0.0 || t.minPeaks.size() != kPeakBuckets))
+            if ((t.isStreamUrl && StreamResolver::isWebPageUrl (t.streamUrl))
+                || (! t.isStreamUrl && ! t.missing && (t.durationSec <= 0.0 || t.minPeaks.size() != kPeakBuckets || t.bpm <= 0.0)))
                 analyzer->enqueue (t.id);
         }
         playbackPosSec.store (initPos, std::memory_order_relaxed);
@@ -2158,6 +2802,23 @@ void MediaPlayer::notifyStateChanged()
         auto cb = onStateChanged;
         juce::MessageManager::callAsync ([cb] { cb(); });
     }
+}
+
+void MediaPlayer::notifyError (const juce::String& message)
+{
+    if (message.isEmpty())
+        return;
+    if (onError && juce::MessageManager::getInstanceWithoutCreating() != nullptr)
+    {
+        auto cb = onError;
+        juce::MessageManager::callAsync ([cb, message] { cb (message); });
+    }
+}
+
+void MediaPlayer::enqueueAnalysisPriority (const juce::String& trackId)
+{
+    if (analyzer != nullptr)
+        analyzer->enqueuePriority (trackId);
 }
 
 void MediaPlayer::loadCachedAnalysis (Track& track)
@@ -2177,6 +2838,7 @@ void MediaPlayer::loadCachedAnalysis (Track& track)
             track.videoHeight = xml->getIntAttribute ("vh", track.videoHeight);
             track.fps         = xml->getDoubleAttribute ("fps", track.fps);
             track.lufsGainDb  = (float) xml->getDoubleAttribute ("lufsGain", track.lufsGainDb);
+            track.bpm         = xml->getDoubleAttribute ("bpm", track.bpm);
             if (track.title.isEmpty())  track.title  = xml->getStringAttribute ("title");
             if (track.artist.isEmpty()) track.artist = xml->getStringAttribute ("artist");
             if (track.album.isEmpty())  track.album  = xml->getStringAttribute ("album");
@@ -2212,6 +2874,8 @@ void MediaPlayer::saveCachedAnalysis (const Track& track)
     xml.setAttribute ("vh", track.videoHeight);
     xml.setAttribute ("fps", track.fps);
     xml.setAttribute ("lufsGain", (double) track.lufsGainDb);
+    if (track.bpm > 0.0)
+        xml.setAttribute ("bpm", track.bpm);
     xml.setAttribute ("title", track.title);
     xml.setAttribute ("artist", track.artist);
     xml.setAttribute ("album", track.album);

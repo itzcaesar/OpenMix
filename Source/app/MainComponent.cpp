@@ -1168,6 +1168,7 @@ MainComponent::MainComponent()
     mediaPanel = std::make_unique<MediaPlayerPanel> (engine);
     mediaPanel->onChanged = [this] { Session::save (engine); };
     mediaPanel->onSoundboardModified = [this] { console->soundboard.refresh(); Session::save (engine); };
+    engine.getMediaPlayer().onError = [this] (const juce::String& msg) { showNote (msg); };
     miniMediaBar = std::make_unique<MiniNowPlayingBar> (engine, [this] { sidebarView.setActiveTab (1); });
 
     sidebarView.setViewedComponent (&sidebar, false);
@@ -1281,14 +1282,75 @@ MainComponent::MainComponent()
     remoteServer.onRecallScene = [this] (int index) { recallScene (index); };
     applyRemote();
 
+    obsClient.onStatusChanged = [this]
+    {
+        updateStatus();
+    };
+    obsClient.onStreamStateChanged = [this] (bool streaming)
+    {
+        if (! AppSettings::get().obsAutoDmca())
+            return;
+        auto& mp = engine.getMediaPlayer();
+        if (streaming)
+        {
+            if (! obsStreamOverrodeDmca)
+            {
+                dmcaBeforeObsStream = mp.dmcaSafe.load();
+                obsStreamOverrodeDmca = true;
+            }
+            if (! mp.dmcaSafe.load())
+            {
+                mp.dmcaSafe.store (true);
+                if (mediaPanel != nullptr) mediaPanel->refresh();
+                showNote ("OBS live: DMCA Safe enabled on virtual B buses");
+            }
+        }
+        else if (obsStreamOverrodeDmca)
+        {
+            obsStreamOverrodeDmca = false;
+            mp.dmcaSafe.store (dmcaBeforeObsStream);
+            if (mediaPanel != nullptr) mediaPanel->refresh();
+            showNote (dmcaBeforeObsStream ? "OBS stream stopped" : "OBS stream stopped: DMCA Safe restored off");
+        }
+    };
+    obsClient.onObsSceneChanged = [this] (const juce::String& sceneName)
+    {
+        if (! AppSettings::get().obsSyncScenes())
+            return;
+        for (int i = 0; i < (int) engine.scenes.size(); ++i)
+        {
+            if (engine.scenes[(size_t) i].name.equalsIgnoreCase (sceneName) && engine.currentScene != i)
+            {
+                recallScene (i);
+                break;
+            }
+        }
+    };
+    applyObs();
+
     // Scenes and global hotkeys
     sceneButton.setTooltip ("Scenes: saved mixes (levels, mutes, sends, processing) you can switch between.");
     sceneButton.onClick = [this] { showSceneMenu(); };
     addAndMakeVisible (sceneButton);
     updateSceneButton();
 
+    mediaKeys.onCommand = [this] (WindowsMediaKeys::Command cmd) { handleMediaTransport (cmd); };
     hotkeys.onAction = [this] (const GlobalHotkeys::Binding& b, bool down) { handleHotkey (b, down); };
+    hotkeys.onMediaKey = [this] (GlobalHotkeys::MediaKey mk)
+    {
+        using C = WindowsMediaKeys::Command;
+        switch (mk)
+        {
+            case GlobalHotkeys::MediaKey::PlayPause:
+                handleMediaTransport (engine.getMediaPlayer().isPlaying() ? C::Pause : C::Play);
+                break;
+            case GlobalHotkeys::MediaKey::Next: handleMediaTransport (C::Next); break;
+            case GlobalHotkeys::MediaKey::Prev: handleMediaTransport (C::Previous); break;
+            case GlobalHotkeys::MediaKey::Stop: handleMediaTransport (C::Stop); break;
+        }
+    };
     hotkeys.load();
+    applyMediaKeys();
     applyReplaySettings();
     updateRecordButton();
 
@@ -1977,6 +2039,25 @@ void MainComponent::showSettings (SettingsPanel::Tab initialTab)
     callbacks.resetSession       = [this] { resetSettings(); };
     callbacks.checkUpdatesNow    = [this] { updater.checkInBackground (true); };
     callbacks.openUpdater        = [this] { showUpdateDialog(); };
+    callbacks.obsChanged         = [this] { applyObs(); updateStatus(); };
+    callbacks.mediaKeysChanged   = [this] { applyMediaKeys(); };
+    callbacks.getObsStatus       = [this] () -> std::tuple<juce::String, juce::String, bool, bool>
+    {
+        if (! obsClient.isEnabled())
+            return { "OBS WebSocket disabled", "Default obs-websocket v5 port is 4455 (OBS -> Tools -> WebSocket Server Settings).", false, false };
+        if (obsClient.isConnected())
+        {
+            const bool live = obsClient.isStreaming();
+            const auto sc = obsClient.getCurrentScene();
+            const juce::String title = live ? "Connected to OBS - STREAMING LIVE" : "Connected to OBS Studio";
+            const juce::String detail = (sc.isNotEmpty() ? ("Program Scene: " + sc) : juce::String ("Ready"))
+                                      + (AppSettings::get().obsAutoDmca() ? "  |  Auto-DMCA armed" : "");
+            return { title, detail, true, live };
+        }
+        return { "Connecting to OBS WebSocket...",
+                 obsClient.getLastError().isNotEmpty() ? obsClient.getLastError() : juce::String ("Retrying every 3 seconds..."),
+                 false, false };
+    };
 
     auto* panel = new SettingsPanel (engine, std::move (callbacks),
                                      latestUpdate.isValid(), latestUpdate.version, initialTab);
@@ -2162,6 +2243,15 @@ void MainComponent::updateStatus()
             "Phone", "Web",
             remoteServer.isRunning() ? ":" + juce::String (remoteServer.getPort()) : juce::String ("Port busy"),
             remoteServer.isRunning() ? StatusBar::ServiceState::Running : StatusBar::ServiceState::Error
+        });
+    }
+    if (settings.obsEnabled())
+    {
+        services.push_back ({
+            "OBS", "OBS",
+            obsClient.isConnected() ? (obsClient.isStreaming() ? juce::String ("LIVE") : juce::String ("Ready"))
+                                    : juce::String ("Offline"),
+            obsClient.isConnected() ? StatusBar::ServiceState::Running : StatusBar::ServiceState::Standby
         });
     }
     statusBar.setServices (std::move (services));
@@ -2392,6 +2482,13 @@ void MainComponent::timerCallback()
 
     if (ticks % 30 == 0)
     {
+        engine.sampleHealthTimeline();
+        if (engine.getReplay().isMultiTrack())
+        {
+            const auto sig = computeReplayStemSignature();
+            if (sig != lastReplayStemSignature)
+                applyReplaySettings();
+        }
         if (engine.getRecorder().isRecording())
         {
             juce::String maintMsg;
@@ -2428,6 +2525,22 @@ void MainComponent::timerCallback()
     }
 
     sidebarView.setShowMiniBar (engine.getMediaPlayer().getActiveTrack().has_value() || engine.getMediaPlayer().isPlaying());
+
+    if (AppSettings::get().mediaKeysEnabled() && mediaKeys.isAttached())
+    {
+        const auto tr = engine.getMediaPlayer().getActiveTrack();
+        const bool pl = engine.getMediaPlayer().isPlaying();
+        const auto tid = tr ? tr->id : juce::String();
+        if (tid != lastSmtcTrackId || pl != lastSmtcPlaying)
+        {
+            lastSmtcTrackId = tid;
+            lastSmtcPlaying = pl;
+            mediaKeys.updateMetadata (tr ? tr->title : juce::String(),
+                                      tr ? tr->artist : juce::String(),
+                                      tr ? tr->album : juce::String(),
+                                      tr.has_value(), pl);
+        }
+    }
 
     // A mic or device input that gives digital silence for 10 s is unplugged, muted at the
     // device or blocked by Windows privacy. Quiet rooms still have a noise floor above this.
@@ -2628,6 +2741,14 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         saveReplay();
         return true;
     }
+    if (mods.isCtrlDown() && ! mods.isShiftDown() && ! mods.isAltDown() && code == 'K')
+    {
+        if (commandPalette != nullptr)
+            hideCommandPalette();
+        else
+            showCommandPalette();
+        return true;
+    }
 
     // Keyboard mixing: Left / Right pick a strip, Up / Down move its fader (Shift: 0.1 dB),
     // M mutes, S solos. Only keys no focused control used reach here.
@@ -2726,6 +2847,7 @@ void MainComponent::showShortcuts()
                           "  Ctrl+Shift+R: Start / stop recording\n"
                           "  Ctrl+Shift+S: Save a replay\n"
                           "  Ctrl+Shift+F: Fold the desk\n"
+                          "  Ctrl+K: Command Palette (quick jump)\n"
                           "  Ctrl+B: Show or hide the sidebar\n"
                           "  1-9, 0: Soundboard pads (when shown)\n"
                           "  ?: This list\n\n"
@@ -3029,6 +3151,12 @@ void MainComponent::showRecordMenu()
             });
     menu.addSubMenu ("Replay listens to", source);
 
+    menu.addItem ("Multi-track replay stems (Mix + strips + buses)", true, settings.replayMultiTrack(), [this]
+    {
+        AppSettings::get().setReplayMultiTrack (! AppSettings::get().replayMultiTrack());
+        applyReplaySettings();
+    });
+
     menu.addSeparator();
     menu.addItem ("Open recordings folder", []
     {
@@ -3040,11 +3168,40 @@ void MainComponent::showRecordMenu()
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (recordMenuButton));
 }
 
+juce::String MainComponent::computeReplayStemSignature() const
+{
+    juce::String sig;
+    auto& eng = const_cast<MixerEngine&> (engine);
+    for (int s : eng.getStripDisplayOrder())
+        if (eng.getStrip (s).active.load())
+            sig << "S" << s << ":" << eng.getStripName (s) << "|";
+    for (int b : eng.getBusDisplayOrder())
+        if (eng.getBus (b).active.load())
+            sig << "B" << b << ":" << eng.getBusName (b) << "|";
+    return sig;
+}
+
 void MainComponent::applyReplaySettings()
 {
     auto& replay = engine.getReplay();
     replay.sourceBus.store (juce::jlimit (0, kNumBuses - 1, AppSettings::get().replayBus()));
-    replay.configure (engine.getSampleRate(), AppSettings::get().replaySeconds());
+    std::vector<ReplayBuffer::StemTarget> stems;
+    if (AppSettings::get().replayMultiTrack())
+    {
+        stems.push_back ({ "Mix", ReplayBuffer::StemTarget::Mix, 0 });
+        for (int s : engine.getStripDisplayOrder())
+            if (engine.getStrip (s).active.load())
+                stems.push_back ({ engine.getStripName (s), ReplayBuffer::StemTarget::Strip, s });
+        for (int b : engine.getBusDisplayOrder())
+            if (engine.getBus (b).active.load())
+                stems.push_back ({ engine.getBusName (b), ReplayBuffer::StemTarget::Bus, b });
+        lastReplayStemSignature = computeReplayStemSignature();
+    }
+    else
+    {
+        lastReplayStemSignature.clear();
+    }
+    replay.configure (engine.getSampleRate(), AppSettings::get().replaySeconds(), std::move (stems));
     updateRecordButton();
 }
 
@@ -3063,6 +3220,8 @@ void MainComponent::saveReplay()
             return;
         if (file == juce::File())
             safe->showNote ("Replay not saved: " + error);
+        else if (file.isDirectory())
+            safe->showNote ("Replay stems saved: " + file.getFileName());
         else
             safe->showNote ("Replay saved: " + file.getFileName());
     });
@@ -3109,6 +3268,7 @@ void MainComponent::parentHierarchyChanged()
         gl->detach();
         gl->attachTo (*getTopLevelComponent());
     }
+    applyMediaKeys();
 }
 
 void MainComponent::moveScene (int from, int to)
@@ -3244,6 +3404,142 @@ void MainComponent::applyRemote()
     }
 }
 
+void MainComponent::applyObs()
+{
+    auto& s = AppSettings::get();
+    obsClient.configure (s.obsEnabled(), s.obsHost(), s.obsPort(), s.obsPassword(),
+                         s.obsAutoDmca(), s.obsSyncScenes());
+}
+
+void MainComponent::applyMediaKeys()
+{
+    const bool en = AppSettings::get().mediaKeysEnabled();
+    hotkeys.setMediaKeysEnabled (en);
+    void* native = (getPeer() != nullptr) ? getPeer()->getNativeHandle() : nullptr;
+    mediaKeys.attach (native, en);
+    if (en && mediaKeys.isAttached())
+    {
+        const auto tr = engine.getMediaPlayer().getActiveTrack();
+        mediaKeys.updateMetadata (tr ? tr->title : juce::String(),
+                                  tr ? tr->artist : juce::String(),
+                                  tr ? tr->album : juce::String(),
+                                  tr.has_value(), engine.getMediaPlayer().isPlaying());
+    }
+}
+
+void MainComponent::handleMediaTransport (WindowsMediaKeys::Command cmd)
+{
+    if (! AppSettings::get().mediaKeysEnabled())
+        return;
+    const auto now = juce::Time::getMillisecondCounter();
+    if (now - lastMediaKeyMs < 140)
+        return;   // dedupe between SMTC ButtonPressed and raw VK_MEDIA_* hook on the same tap
+    lastMediaKeyMs = now;
+
+    auto& mp = engine.getMediaPlayer();
+    switch (cmd)
+    {
+        case WindowsMediaKeys::Command::Play:
+            if (! mp.isPlaying()) mp.play();
+            else mp.pause();
+            break;
+        case WindowsMediaKeys::Command::Pause:
+            if (mp.isPlaying()) mp.pause();
+            else mp.play();
+            break;
+        case WindowsMediaKeys::Command::Stop:     mp.stop(); break;
+        case WindowsMediaKeys::Command::Next:     mp.next (true); break;
+        case WindowsMediaKeys::Command::Previous: mp.previous(); break;
+    }
+    engine.externalChanges.fetch_add (1);
+}
+
+void MainComponent::showCommandPalette()
+{
+    std::vector<CommandPaletteItem> items;
+
+    // 1. Scenes
+    for (int i = 0; i < (int) engine.scenes.size(); ++i)
+    {
+        const auto& sc = engine.scenes[(size_t) i];
+        items.push_back ({ "Scene", "Recall: " + sc.name,
+                           (engine.currentScene == i ? "Active" : ""),
+                           [this, i] { recallScene (i); } });
+    }
+
+    // 2. Media Player Transport & Tracks
+    items.push_back ({ "Media", engine.getMediaPlayer().isPlaying() ? "Pause Media Player" : "Play Media Player", "Space",
+                       [this] { engine.getMediaPlayer().togglePlayPause(); engine.externalChanges.fetch_add (1); } });
+    items.push_back ({ "Media", "Next Track", "", [this] { engine.getMediaPlayer().next (true); engine.externalChanges.fetch_add (1); } });
+    items.push_back ({ "Media", "Previous Track", "", [this] { engine.getMediaPlayer().previous(); engine.externalChanges.fetch_add (1); } });
+    items.push_back ({ "Media", engine.getMediaPlayer().dmcaSafe.load() ? "Turn DMCA Safe OFF" : "Turn DMCA Safe ON",
+                       "Mute virtual B buses",
+                       [this] { auto& mp = engine.getMediaPlayer(); mp.dmcaSafe.store (! mp.dmcaSafe.load()); engine.externalChanges.fetch_add (1); } });
+    for (const auto& tr : engine.getMediaPlayer().getAllTracks())
+    {
+        items.push_back ({ "Track", tr.title,
+                           tr.artist.isNotEmpty() ? tr.artist : (tr.isStreamUrl ? "Stream" : tr.file.getFileName()),
+                           [this, id = tr.id] { engine.getMediaPlayer().playTrack (id); sidebarView.setActiveTab (1); setSidebarShown (true); } });
+    }
+
+    // 3. Soundboard Pads
+    items.push_back ({ "Sound", "Stop All Sounds", "", [this] { engine.getSoundboard().stopAll(); } });
+    for (int p = 0; p < Soundboard::numPads; ++p)
+    {
+        const auto info = engine.getSoundboard().getPadInfo (p);
+        if (info.file.isEmpty()) continue;
+        const char pg = (char) ('A' + p / Soundboard::padsPerPage);
+        const int slot = (p % Soundboard::padsPerPage + 1) % 10;
+        items.push_back ({ "Sound", "Trigger Pad: " + (info.name.isNotEmpty() ? info.name : juce::File (info.file).getFileNameWithoutExtension()),
+                           juce::String::charToString (pg) + juce::String (slot),
+                           [this, p] { engine.getSoundboard().trigger (p); } });
+    }
+
+    // 4. Active Strips & Buses
+    for (int s : engine.getStripDisplayOrder())
+    {
+        if (! engine.getStrip (s).active.load()) continue;
+        const auto name = engine.getStripName (s);
+        items.push_back ({ "Strip", (engine.getStrip (s).mute.load() ? "Unmute " : "Mute ") + name, "",
+                           [this, s] { auto& st = engine.getStrip (s); st.mute.store (! st.mute.load()); engine.externalChanges.fetch_add (1); } });
+        items.push_back ({ "Strip", (engine.getStrip (s).solo.load() ? "Unsolo " : "Solo ") + name, "",
+                           [this, s] { auto& st = engine.getStrip (s); st.solo.store (! st.solo.load()); engine.externalChanges.fetch_add (1); } });
+    }
+    for (int b : engine.getBusDisplayOrder())
+    {
+        if (! engine.getBus (b).active.load()) continue;
+        const auto name = engine.getBusName (b);
+        items.push_back ({ "Bus", (engine.getBus (b).mute.load() ? "Unmute " : "Mute ") + name, "",
+                           [this, b] { auto& bs = engine.getBus (b); bs.mute.store (! bs.mute.load()); engine.externalChanges.fetch_add (1); } });
+    }
+
+    // 5. Console & App Actions
+    items.push_back ({ "App", engine.getRecorder().isRecording() ? "Stop Recording" : "Start Recording", "Ctrl+Shift+R", [this] { toggleRecording(); } });
+    items.push_back ({ "App", "Save Replay Buffer", "Ctrl+Shift+S", [this] { saveReplay(); } });
+    items.push_back ({ "App", Theme::isDeskFolded() ? "Unfold Desk Strips" : "Fold Desk Strips", "Ctrl+Shift+F", [this] { setDeskFolded (! Theme::isDeskFolded()); } });
+    items.push_back ({ "App", "Open Media Cinema Window", "", [this] { if (mediaPanel != nullptr) mediaPanel->openCinemaWindow(); } });
+    items.push_back ({ "App", "Open Routing Matrix", "", [this] { showRouting(); } });
+    items.push_back ({ "App", "Open Global Hotkeys", "", [this] { showHotkeys(); } });
+    items.push_back ({ "App", "Open Settings", "", [this] { showSettings(); } });
+    items.push_back ({ "App", "Toggle Dark / Light Theme", "", [this] { toggleTheme(); } });
+
+    commandPalette = std::make_unique<CommandPalette> (std::move (items), [this] { hideCommandPalette(); });
+    addAndMakeVisible (*commandPalette);
+    commandPalette->setBounds (getLocalBounds());
+    commandPalette->toFront (true);
+    commandPalette->focusSearch();
+}
+
+void MainComponent::hideCommandPalette()
+{
+    if (commandPalette != nullptr)
+    {
+        removeChildComponent (commandPalette.get());
+        commandPalette.reset();
+        grabKeyboardFocus();
+    }
+}
+
 //==============================================================================
 // Scenes
 
@@ -3310,6 +3606,8 @@ void MainComponent::recallScene (int index)
     sceneGlideMs = (juce::uint32) fadeMs;
     engine.currentScene = index;
     updateSceneButton();
+    if (AppSettings::get().obsSyncScenes())
+        obsClient.sendSwitchScene (engine.scenes[(size_t) index].name);
     showNote ("Scene: " + engine.scenes[(size_t) index].name);
 }
 
@@ -4053,6 +4351,7 @@ void MainComponent::showRouting()
 void MainComponent::showMixerMenu()
 {
     juce::PopupMenu menu;
+    menu.addSectionHeader ("Channels & Buses");
     menu.addItem ("Add strip", engine.getNumActiveUserStrips() < kNumUserStrips, false, [this] { console->addStrip(); });
     menu.addItem ("Virtual Cable strip", true, engine.getStrip (kVirtualCableStrip).active.load(), [this]
     {
@@ -4061,11 +4360,15 @@ void MainComponent::showMixerMenu()
         Session::save (engine);
     });
     menu.addItem ("Add bus...", engine.getNumActiveBuses() < kNumBuses, false, [this] { console->addBus(); });
+    menu.addSeparator();
+
+    menu.addSectionHeader ("Routing & Groups");
     menu.addItem ("Routing matrix...", [this] { showRouting(); });
     menu.addItem ("Fader groups...", [this] { showFaderGroups(); });
     {
         juce::PopupMenu spill;
         spill.addItem ("Every strip", true, console->spillGroup == 0, [this] { setSpillGroup (0); });
+        spill.addSeparator();
         for (int g = 1; g <= ChannelStrip::numLinkGroups; ++g)
             spill.addItem ("Group " + juce::String (g) + " only", true, console->spillGroup == g, [this, g] { setSpillGroup (g); });
         menu.addSubMenu ("Spill a fader group", spill);
@@ -4077,14 +4380,18 @@ void MainComponent::showMixerMenu()
         Session::save (engine);
     });
     menu.addSeparator();
+
     history.offer (captureMixText());   // so a change made just now can be undone from the menu
     menu.addItem ("Undo (Ctrl+Z)", history.canUndo(), false, [this] { undoMix (false); });
     menu.addItem ("Redo (Ctrl+Y)", history.canRedo(), false, [this] { undoMix (true); });
     menu.addSeparator();
+
+    menu.addSectionHeader ("Scenes & Controls");
     menu.addItem ("Save mix as a new scene...", [this] { saveScene (-1); });
     menu.addItem ("Scenes...", [this] { showSceneMenu(); });
     menu.addItem ("Hotkeys...", [this] { showHotkeys(); });
     menu.addSeparator();
+
     menu.addItem ("Export Rig Bundle (.openmix)...", [this] { exportRigBundle(); });
     menu.addItem ("Import Rig Bundle (.openmix)...", [this] { importRigBundle(); });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (mixerMenuButton));
@@ -4093,6 +4400,9 @@ void MainComponent::showMixerMenu()
 void MainComponent::showViewMenu()
 {
     juce::PopupMenu menu;
+    menu.addSectionHeader ("Panels & Media");
+    menu.addItem ("Command palette... (Ctrl+K)", [this] { showCommandPalette(); });
+    menu.addSeparator();
     menu.addItem ("Sidebar (Ctrl+B)", true, sidebarView.isVisible(), [this] { setSidebarShown (! sidebarView.isVisible()); });
     menu.addItem ("Soundboard (in the sidebar)", true, sidebar.isShown ("soundboard") && sidebarView.isVisible(), [this]
     {
@@ -4106,16 +4416,19 @@ void MainComponent::showViewMenu()
         sidebarView.setActiveTab (sidebarView.activeTab() == 1 ? 0 : 1);
     });
     menu.addItem ("Media cinema window...", [this] { if (mediaPanel != nullptr) mediaPanel->openCinemaWindow(); });
+    menu.addSeparator();
+
+    menu.addSectionHeader ("Appearance & Meters");
     menu.addItem ("Dark theme", true, Theme::isDark(), [this] { toggleTheme(); });
     menu.addItem ("Fold the desk (Ctrl+Shift+F)", true, Theme::isDeskFolded(), [this] { setDeskFolded (! Theme::isDeskFolded()); });
-    menu.addItem ("Shortcuts and gestures (?)", [this] { showShortcuts(); });
-    menu.addItem ("Show the tips again", [this] { showFirstRunHints(); });
     menu.addSeparator();
     menu.addItem ("Mini window (mutes and meters, on top)", true, miniWindow != nullptr,
                   [this] { setFloatingShown (FloatingMetersView::Kind::Mini, miniWindow == nullptr); });
     menu.addItem ("Big meters window", true, metersWindow != nullptr,
                   [this] { setFloatingShown (FloatingMetersView::Kind::BigMeters, metersWindow == nullptr); });
     menu.addSeparator();
+
+    menu.addSectionHeader ("Layout & Help");
     {
         juce::PopupMenu secs;
         secs.addItem ("Expand all sections", [this]
@@ -4173,6 +4486,9 @@ void MainComponent::showViewMenu()
         layouts.addSubMenu ("Delete layout", remove, ! sorted.isEmpty());
         menu.addSubMenu ("Desk layouts", layouts);
     }
+    menu.addSeparator();
+    menu.addItem ("Shortcuts and gestures (?)", [this] { showShortcuts(); });
+    menu.addItem ("Show the tips again", [this] { showFirstRunHints(); });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (viewMenuButton));
 }
 
@@ -4240,6 +4556,7 @@ void MainComponent::showSetupMenu()
 {
     auto& settings = AppSettings::get();
     juce::PopupMenu menu;
+    menu.addSectionHeader ("Audio Engine");
     menu.addItem ("Audio device...", [this] { showAudioSettings(); });
     menu.addItem ("Restart audio engine\tCtrl+R", [this] { restartAudioEngine (true); });
     menu.addItem ("GPU rendering (smoother animation)", true, gl != nullptr, [this] { setGpuRendering (gl == nullptr); });
@@ -4249,6 +4566,8 @@ void MainComponent::showSetupMenu()
         autoRestart.addItem (modes[m], true, settings.autoRestart() == m, [m] { AppSettings::get().setAutoRestart (m); });
     menu.addSubMenu ("Auto restart audio engine", autoRestart);
     menu.addSeparator();
+
+    menu.addSectionHeader ("Session & Backups");
     menu.addItem ("Load settings...", [this] { loadSettings(); });
     {
         // Session history: autosaved copies, newest first.
@@ -4283,10 +4602,15 @@ void MainComponent::showSetupMenu()
     menu.addSubMenu ("Load settings on startup", onStartup);
     menu.addItem ("Reset settings...", [this] { resetSettings(); });
     menu.addSeparator();
+
+    menu.addSectionHeader ("Preferences & Integrations");
     menu.addItem ("Settings...", [this] { showSettings(); });
+    menu.addItem ("OBS WebSocket & Remote...", [this] { showSettings (SettingsPanel::Tab::Remote); });
     menu.addItem ("Plugin scan folders...", [this] { showSettings (SettingsPanel::Tab::Plugins); });
     menu.addItem ("Hotkeys...", [this] { showHotkeys(); });
     menu.addSeparator();
+
+    menu.addSectionHeader ("Recording");
     menu.addItem ("Recording options...", [this] { showRecordMenu(); });
     menu.addItem ("Open recordings folder", []
     {
@@ -4295,6 +4619,8 @@ void MainComponent::showSetupMenu()
         dir.startAsProcess();
     });
     menu.addSeparator();
+
+    menu.addSectionHeader ("Window & Tray");
     menu.addItem ("Close to system tray", true, settings.closeToTray(), [] { AppSettings::get().setCloseToTray (! AppSettings::get().closeToTray()); });
     menu.addItem ("Run on Windows startup", true, settings.startWithWindows(), [] { AppSettings::get().setStartWithWindows (! AppSettings::get().startWithWindows()); });
     menu.addItem ("Show window on startup", true, ! settings.startMinimized(), [] { AppSettings::get().setStartMinimized (! AppSettings::get().startMinimized()); });
@@ -4310,6 +4636,8 @@ void MainComponent::showSetupMenu()
         applyLock();
         showNote (AppSettings::get().lockControls() ? "Controls locked (Setup > Lock controls to unlock)" : "Controls unlocked");
     });
+    menu.addSeparator();
+    menu.addItem ("About OpenMix...", [this] { showSettings (SettingsPanel::Tab::About); });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (setupMenuButton));
 }
 
@@ -4798,4 +5126,6 @@ void MainComponent::resized()
     console->setSize (juce::jmax (r.getWidth() - (r.getHeight() < console->minimumHeight() ? consoleView.getScrollBarThickness() : 0), minW),
                       juce::jmax (r.getHeight() - (r.getWidth() < minW ? consoleView.getScrollBarThickness() : 0),
                                   console->minimumHeight()));
+    if (commandPalette != nullptr)
+        commandPalette->setBounds (getLocalBounds());
 }

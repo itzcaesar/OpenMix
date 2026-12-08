@@ -5,6 +5,15 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.40 (2026-12-08)
+
+Added **Studio Echo** & **Vocal Harmony** built-in DSP inserts, **Multi-Track ReplayBuffer**
+folders + **90 s Buffer Health & Dropout Telemetry**, **Command Palette (`Ctrl+K`)**,
+**OBS WebSocket v5 Auto-Sync** (live Auto-DMCA & scene mirroring), and **Media Player**
+power upgrades (YouTube / YouTube Music / SoundCloud / web playlist link resolver, Hot Cues `C1–C4`,
+Auto-BPM, 24-bit WAV/FLAC track bounce, and Windows SMTC Media Keys), plus crisper **Mixer / View / Setup**
+menu separators and **About OpenMix** author attribution.
+
 ## 0.2.39 (2026-12-07)
 
 Matched **Cinema** and **Media Editor** window frames to OpenMix's dark/light custom

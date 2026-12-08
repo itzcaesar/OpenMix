@@ -52,6 +52,7 @@ private:
     void showTrackContextMenu (const MediaPlayer::Track& track, int rowIndex);
     void promptAddFiles();
     void promptAddFolder();
+    void promptAddUrl();
     void promptNewPlaylist();
     void updateStageAspect();
 
@@ -76,6 +77,7 @@ private:
     juce::TextButton repeatButton { "Loop" };
     juce::TextButton editTrackButton { "Trim" };
     juce::TextButton likeButton { "*" };
+    std::array<juce::TextButton, 4> cueButtons;
 
     std::unique_ptr<MiniWaveform> miniWave;
 
@@ -93,6 +95,7 @@ private:
     // Playlist, search, queue toggle & scrollbar-free track list.
     juce::ComboBox playlistCombo;
     juce::TextButton addFilesBtn { "+ Add" };
+    juce::TextButton addUrlBtn { "+ URL" };
     juce::TextButton playlistMenuBtn { "..." };
     juce::TextEditor searchEdit;
     juce::TextButton tracksTabBtn { "Playlist" };

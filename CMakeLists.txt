@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(OpenMix VERSION 0.2.39 LANGUAGES C CXX)
+project(OpenMix VERSION 0.2.40 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -208,6 +208,9 @@ add_library(OpenMixShared STATIC
     Source/creator/MediaPlayer.cpp
     Source/creator/MyinstantsClient.cpp
     Source/creator/MediaDecode.cpp
+    Source/creator/StreamResolver.cpp
+    Source/creator/ObsClient.cpp
+    Source/creator/WindowsMediaKeys.cpp
     Source/dsp/Denoiser.cpp
     Source/dsp/PitchCorrection.cpp
     Source/ui/Fonts.cpp
@@ -222,6 +225,7 @@ add_library(OpenMixShared STATIC
     Source/ui/MediaPlayerPanel.cpp
     Source/ui/UpdatePanel.cpp
     Source/ui/Widgets.cpp
+    Source/ui/CommandPalette.cpp
     Source/ui/OpenMixLookAndFeel.cpp)
 target_include_directories(OpenMixShared PRIVATE Source "${OPENMIX_SHARED_HEADER_DIR}")
 target_compile_definitions(OpenMixShared
