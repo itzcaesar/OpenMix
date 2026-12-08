@@ -756,8 +756,8 @@ void OpenMixLookAndFeel::drawPopupMenuItem (juce::Graphics& g, const juce::Recta
     const auto& t = Theme::p();
     if (isSeparator)
     {
-        g.setColour (t.line);
-        g.fillRect (area.getX() + 8, area.getCentreY(), area.getWidth() - 16, 1);
+        g.setColour (t.text.withAlpha (t.dark ? 0.14f : 0.13f));
+        g.fillRect (area.getX() + 10, area.getCentreY(), area.getWidth() - 20, 1);
         return;
     }
 
@@ -822,7 +822,7 @@ void OpenMixLookAndFeel::getIdealPopupMenuItemSize (const juce::String& text, bo
     if (isSeparator)
     {
         idealWidth = 60;
-        idealHeight = 8;
+        idealHeight = 10;
         return;
     }
 

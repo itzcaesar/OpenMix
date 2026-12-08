@@ -4,6 +4,40 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.40] - 2026-12-08
+
+### Added
+
+- **Two New Built-In Studio DSP Inserts (`CreatorEffects`, `BuiltInPlugins`):**
+  - **Studio Echo (`openmix://delay`):** stereo and ping-pong delay with ms timing or BPM-synced note
+    divisions, HPF/LPF soft feedback saturation, speech-keyed wet ducking, and 5 presets.
+  - **Vocal Harmony (`openmix://vocal-harmony`):** dual pitch-shifted harmony voices with scale
+    quantization, latency-aligned dry ring, modulated Haas stereo doubler, and 5 presets.
+- **Multi-Track Instant Replay Stems & Buffer Health Telemetry (`ReplayBuffer`, `MixerEngine`, `SettingsPanel`):**
+  - Option to save `Ctrl+Shift+S` instant replays into timestamped folders containing isolated
+    `Mix`, active `Strip`, and `Bus` stems (auto-syncing stems when strips/buses are added, removed,
+    or renamed mid-session).
+  - Rolling 90-second 1 Hz Buffer Health & Dropout timeline chart plus per-`ClockBridge` latency,
+    drift (`ppm`), and `underruns / overruns` counters inside **Settings → Audio & Recording**.
+- **Media Player Power Upgrades (`MediaPlayer`, `StreamResolver`, `MediaDecode`, `WindowsMediaKeys`, `MediaPlayerPanel`):**
+  - **YouTube, YouTube Music, SoundCloud & Web Playlist Links (`+ URL`):** automatic stream
+    extraction (via SHA-256 verified `yt-dlp.exe`), cover artwork loading, playlist expansion, and
+    direct `.mp3`/`.m4a`/`.aac`/`.m3u8` HTTP/HTTPS streaming.
+  - **Hot Cues (`C1–C4`) & Auto-BPM Detection:** 4 saved Hot Cue points per track with waveform pins
+    and session persistence, plus background onset-energy BPM detection cached in `MediaCache`.
+  - **Edited Track Bounce (`Export...`):** offline 24-bit WAV/FLAC export applying trim, fades,
+    gain/Auto-LUFS, decoupled WSOLA pitch/speed, and sections.
+  - **Windows Media Keys & SMTC Overlay:** hardware `VK_MEDIA_*` keys and Windows System Media
+    Transport Controls lock-screen/volume flyout metadata toggleable in **Settings → Remote & Integrations**.
+- **OBS Studio WebSocket v5 Auto-Sync (`ObsClient`):** SHA-256 authenticated `obs-websocket v5` client
+  that automatically enables DMCA-Safe bus muting when OBS goes live (restoring prior state when
+  offline), supports optional bidirectional Program scene mirroring, shows a clickable `OBS` chip in
+  `StatusBar`, and surfaces close diagnostics (such as incorrect password close code `4009`).
+- **Command Palette (`Ctrl+K`) (`CommandPalette`):** keyboard-first fuzzy launcher searching Scenes,
+  Media tracks & transport, Soundboard pads, Strip/Bus mutes/solos, and App actions.
+- **UI & Menu Polish:** crisp visible separators with section headers across **Mixer**, **View**, and
+  **Setup** menus plus **Setup → About OpenMix...** crediting Muhammad Caesar Rifqi (`@itzcaesar`).
+
 ## [0.2.39] - 2026-12-07
 
 ### Fixed

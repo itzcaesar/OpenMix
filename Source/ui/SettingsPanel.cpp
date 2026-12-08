@@ -31,7 +31,7 @@ namespace
             case SettingsPanel::Tab::Console: return "Console & UI";
             case SettingsPanel::Tab::Audio:   return "Audio & Recording";
             case SettingsPanel::Tab::Plugins: return "Plugins";
-            case SettingsPanel::Tab::Remote:  return "Phone Remote";
+            case SettingsPanel::Tab::Remote:  return "Remote & Integrations";
             case SettingsPanel::Tab::About:   return "Updates & About";
         }
         return "";
@@ -45,7 +45,7 @@ namespace
             case SettingsPanel::Tab::Console: return "Theme, desk density, meter peak hold, scene fades, and monitoring.";
             case SettingsPanel::Tab::Audio:   return "Audio driver recovery, multi-track WAV recording, and instant replay.";
             case SettingsPanel::Tab::Plugins: return "VST3 plugin scanner, folders, crash probing, and worker sandboxing.";
-            case SettingsPanel::Tab::Remote:  return "Browser / phone remote over LAN and WebSocket API.";
+            case SettingsPanel::Tab::Remote:  return "Browser remote, OBS WebSocket v5 auto-sync, and Windows Media Controls.";
             case SettingsPanel::Tab::About:   return "Release checks, diagnostic logs, data directories, and version info.";
         }
         return "";
@@ -823,6 +823,26 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
     };
     content.addChildComponent (replayBusBox);
     refreshReplayBuses();
+
+    replayMultiTrackToggle.setToggleState (s.replayMultiTrack(), juce::dontSendNotification);
+    replayMultiTrackToggle.setTooltip ("Saves a folder containing Mix plus isolated stems for every active strip and bus.");
+    replayMultiTrackToggle.onClick = [this]
+    {
+        AppSettings::get().setReplayMultiTrack (replayMultiTrackToggle.getToggleState());
+        if (cb.recordingChanged) cb.recordingChanged();
+    };
+    makeClickable (replayMultiTrackToggle);
+    content.addChildComponent (replayMultiTrackToggle);
+
+    makeButtonVariant (resetDropoutsBtn, "subtle");
+    resetDropoutsBtn.setTooltip ("Clear cumulative underrun/overrun counters across every ClockBridge.");
+    resetDropoutsBtn.onClick = [this]
+    {
+        engine.resetDropoutCounters();
+        content.repaint();
+    };
+    content.addChildComponent (resetDropoutsBtn);
+
     updateAudioSummary();
 
     // --- Tab 3: Plugins ---
@@ -1072,6 +1092,78 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
     content.addChildComponent (qrPhoneButton);
     updatePhoneLinkUi();
 
+    obsEnabledToggle.setToggleState (s.obsEnabled(), juce::dontSendNotification);
+    obsEnabledToggle.onClick = [this]
+    {
+        AppSettings::get().setObsEnabled (obsEnabledToggle.getToggleState());
+        if (cb.obsChanged) cb.obsChanged();
+        content.repaint (obsStatusBox);
+    };
+    makeClickable (obsEnabledToggle);
+    content.addChildComponent (obsEnabledToggle);
+
+    obsAutoDmcaToggle.setToggleState (s.obsAutoDmca(), juce::dontSendNotification);
+    obsAutoDmcaToggle.onClick = [this]
+    {
+        AppSettings::get().setObsAutoDmca (obsAutoDmcaToggle.getToggleState());
+        if (cb.obsChanged) cb.obsChanged();
+    };
+    makeClickable (obsAutoDmcaToggle);
+    content.addChildComponent (obsAutoDmcaToggle);
+
+    obsSyncScenesToggle.setToggleState (s.obsSyncScenes(), juce::dontSendNotification);
+    obsSyncScenesToggle.onClick = [this]
+    {
+        AppSettings::get().setObsSyncScenes (obsSyncScenesToggle.getToggleState());
+        if (cb.obsChanged) cb.obsChanged();
+    };
+    makeClickable (obsSyncScenesToggle);
+    content.addChildComponent (obsSyncScenesToggle);
+
+    auto commitObsEndpoint = [this]
+    {
+        AppSettings::get().setObsHost (obsHostBox.getText());
+        const int p = obsPortBox.getText().getIntValue();
+        if (p >= 1 && p <= 65535)
+            AppSettings::get().setObsPort (p);
+        obsPortBox.setText (juce::String (AppSettings::get().obsPort()), false);
+        AppSettings::get().setObsPassword (obsPassBox.getText());
+        if (cb.obsChanged) cb.obsChanged();
+        content.repaint (obsStatusBox);
+    };
+    obsHostBox.setFont (Theme::mono (12.0f));
+    obsHostBox.setIndents (7, 5);
+    obsHostBox.setText (s.obsHost(), false);
+    obsHostBox.onReturnKey = commitObsEndpoint;
+    obsHostBox.onFocusLost = commitObsEndpoint;
+    content.addChildComponent (obsHostBox);
+
+    obsPortBox.setFont (Theme::mono (12.0f));
+    obsPortBox.setIndents (7, 5);
+    obsPortBox.setInputRestrictions (5, "0123456789");
+    obsPortBox.setText (juce::String (s.obsPort()), false);
+    obsPortBox.onReturnKey = commitObsEndpoint;
+    obsPortBox.onFocusLost = commitObsEndpoint;
+    content.addChildComponent (obsPortBox);
+
+    obsPassBox.setPasswordCharacter (0x2022);
+    obsPassBox.setFont (Theme::mono (12.0f));
+    obsPassBox.setIndents (7, 5);
+    obsPassBox.setText (s.obsPassword(), false);
+    obsPassBox.setTextToShowWhenEmpty ("Optional password", Theme::p().textFaint);
+    obsPassBox.onReturnKey = commitObsEndpoint;
+    obsPassBox.onFocusLost = commitObsEndpoint;
+    content.addChildComponent (obsPassBox);
+
+    mediaKeysToggle.setToggleState (s.mediaKeysEnabled(), juce::dontSendNotification);
+    mediaKeysToggle.onClick = [this]
+    {
+        AppSettings::get().setMediaKeysEnabled (mediaKeysToggle.getToggleState());
+        if (cb.mediaKeysChanged) cb.mediaKeysChanged();
+    };
+    makeClickable (mediaKeysToggle);
+    content.addChildComponent (mediaKeysToggle);
+
     // --- Tab 5: Updates & About ---
     checkUpdates.setToggleState (s.checkForUpdates(), juce::dontSendNotification);
     checkUpdates.onClick = [this] { AppSettings::get().setCheckForUpdates (checkUpdates.getToggleState()); };
@@ -1105,6 +1197,14 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
     githubButton.onClick = [] { juce::URL ("https://github.com/itzcaesar/OpenMix").launchInDefaultBrowser(); };
     content.addChildComponent (githubButton);
 
+    makeButtonVariant (authorGithubButton, "subtle");
+    authorGithubButton.onClick = [] { juce::URL ("https://github.com/itzcaesar").launchInDefaultBrowser(); };
+    content.addChildComponent (authorGithubButton);
+
+    makeButtonVariant (releasesButton, "subtle");
+    releasesButton.onClick = [] { juce::URL ("https://github.com/itzcaesar/OpenMix/releases").launchInDefaultBrowser(); };
+    content.addChildComponent (releasesButton);
+
     auto* app = juce::JUCEApplication::getInstance();
     const juce::String appVer = app != nullptr ? app->getApplicationVersion() : juce::String (JUCE_APPLICATION_VERSION_STRING);
     setUpdateStatus (hasAvailableUpdate ? ("Update " + availableVersion + " is ready to install.")
@@ -1120,11 +1220,18 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
 
 SettingsPanel::~SettingsPanel()
 {
+    stopTimer();
     sceneFadeBox.removeMouseListener (this);
     monitorDimBox.removeMouseListener (this);
     replaySecondsBox.removeMouseListener (this);
     engine.getScanner().removeChangeListener (this);
     engine.getDeviceManager().removeChangeListener (this);
+}
+
+void SettingsPanel::timerCallback()
+{
+    if (activeTab == Tab::Audio || activeTab == Tab::Remote)
+        content.repaint();
 }
 
 void SettingsPanel::changeListenerCallback (juce::ChangeBroadcaster* src)
@@ -1165,6 +1272,10 @@ void SettingsPanel::selectTab (Tab tab)
     }
 
     updateVisibilityForTab();
+    if (activeTab == Tab::Audio || activeTab == Tab::Remote)
+        startTimerHz (1);
+    else
+        stopTimer();
     viewport.setViewPosition (0, 0);
     resized();
     repaint();
@@ -1204,7 +1315,7 @@ void SettingsPanel::updateVisibilityForTab()
                        &registerAsioBtn, &unregisterAsioBtn,
                        &recordWhatBox, &recordMixdownToggle, &recordFormatBox, &recordBitDepthBox,
                        &recordingsFolderBox, &browseRecFolderBtn, &resetRecFolderBtn, &openRecFolderBtn,
-                       &replaySecondsBox, &replayBusBox });
+                       &replaySecondsBox, &replayBusBox, &replayMultiTrackToggle, &resetDropoutsBtn });
             break;
 
         case Tab::Plugins:
@@ -1216,11 +1327,15 @@ void SettingsPanel::updateVisibilityForTab()
 
         case Tab::Remote:
             showAll ({ &wsEnabled, &wsPort, &wsRequirePin, &wsPinBox, &regenPinButton,
-                       &wsUrlBox, &copyPhoneUrlButton, &qrPhoneButton });
+                       &wsUrlBox, &copyPhoneUrlButton, &qrPhoneButton,
+                       &obsEnabledToggle, &obsHostBox, &obsPortBox, &obsPassBox,
+                       &obsAutoDmcaToggle, &obsSyncScenesToggle,
+                       &mediaKeysToggle });
             break;
 
         case Tab::About:
-            showAll ({ &checkUpdates, &checkNowButton, &logsButton, &aboutRecFolderBtn, &githubButton });
+            showAll ({ &checkUpdates, &checkNowButton, &logsButton, &aboutRecFolderBtn,
+                       &githubButton, &authorGithubButton, &releasesButton });
             break;
     }
 }
@@ -1756,6 +1871,98 @@ void SettingsPanel::paintContent (juce::Graphics& g)
         g.drawText (asioStatusDetail, inner, juce::Justification::centredLeft, true);
     }
 
+    if (activeTab == Tab::Audio && ! healthChartBox.isEmpty())
+    {
+        const auto bf = healthChartBox.toFloat().reduced (0.5f);
+        g.setColour (t.selBg);
+        g.fillRoundedRectangle (bf, Theme::controlRadius);
+        g.setColour (t.line);
+        g.drawRoundedRectangle (bf, Theme::controlRadius, 1.0f);
+
+        const auto pts = engine.getHealthTimeline();
+        auto plot = healthChartBox.reduced (10, 8);
+        auto hdr = plot.removeFromTop (16);
+        g.setFont (Theme::ui (11.5f, true));
+        g.setColour (t.textDim);
+        const auto totalDrop = engine.getLinkDropouts();
+        g.drawText ("Buffer Health Timeline (90 s)", hdr.removeFromLeft (200), juce::Justification::centredLeft);
+        g.setFont (Theme::mono (11.0f));
+        g.setColour (totalDrop > 0 ? t.meterMid : t.meterLow);
+        g.drawText ("Total dropouts: " + juce::String (totalDrop), hdr, juce::Justification::centredRight);
+
+        plot.removeFromTop (4);
+        if (! pts.empty() && plot.getWidth() > 20 && plot.getHeight() > 16)
+        {
+            float maxMs = 20.0f;
+            for (const auto& p : pts) maxMs = juce::jmax (maxMs, p.maxBridgeMs);
+            const int n = (int) pts.size();
+            const float stepX = (float) plot.getWidth() / (float) juce::jmax (1, n - 1);
+
+            juce::Path path;
+            for (int i = 0; i < n; ++i)
+            {
+                const float x = (float) plot.getX() + (float) i * stepX;
+                const float norm = juce::jlimit (0.0f, 1.0f, pts[(size_t) i].maxBridgeMs / maxMs);
+                const float py = (float) plot.getBottom() - norm * (float) plot.getHeight();
+                if (i == 0) path.startNewSubPath (x, py);
+                else        path.lineTo (x, py);
+
+                if (pts[(size_t) i].dropoutDelta > 0)
+                {
+                    g.setColour (t.meterHigh.withAlpha (0.85f));
+                    g.fillRect (x - 1.5f, (float) plot.getY(), 3.0f, (float) plot.getHeight());
+                }
+            }
+            g.setColour (t.accent);
+            g.strokePath (path, juce::PathStrokeType (1.6f));
+        }
+        else
+        {
+            g.setFont (Theme::ui (11.5f));
+            g.setColour (t.textFaint);
+            g.drawText ("Collecting telemetry...", plot, juce::Justification::centred);
+        }
+    }
+
+    if (activeTab == Tab::Audio && ! healthRowsBox.isEmpty())
+    {
+        const auto rows = engine.getBridgeHealthRows();
+        const auto bf = healthRowsBox.toFloat().reduced (0.5f);
+        g.setColour (t.selBg);
+        g.fillRoundedRectangle (bf, Theme::controlRadius);
+        g.setColour (t.line);
+        g.drawRoundedRectangle (bf, Theme::controlRadius, 1.0f);
+
+        auto area = healthRowsBox.reduced (10, 6);
+        if (rows.empty())
+        {
+            g.setFont (Theme::ui (12.0f));
+            g.setColour (t.textDim);
+            g.drawText ("No active extra ClockBridges (hardware devices / app loops / ASIO).", area, juce::Justification::centredLeft);
+        }
+        else
+        {
+            for (const auto& r : rows)
+            {
+                if (area.getHeight() < 18) break;
+                auto row = area.removeFromTop (20);
+                g.setColour ((r.underruns + r.overruns) > 0 ? t.meterMid : t.meterLow);
+                g.fillEllipse (row.removeFromLeft (10).withSizeKeepingCentre (6, 6).toFloat());
+                row.removeFromLeft (6);
+                g.setFont (Theme::ui (12.0f));
+                g.setColour (t.text);
+                g.drawText (r.name, row.removeFromLeft (190), juce::Justification::centredLeft, true);
+
+                g.setFont (Theme::mono (11.0f));
+                g.setColour (t.textDim);
+                const auto stats = juce::String (r.delayMs, 1) + " ms  |  drift "
+                                 + juce::String (r.ratioPpm >= 0 ? "+" : "") + juce::String (r.ratioPpm, 0) + " ppm  |  "
+                                 + juce::String (r.underruns) + "u / " + juce::String (r.overruns) + "o";
+                g.drawText (stats, row, juce::Justification::centredRight, true);
+            }
+        }
+    }
+
     if (activeTab == Tab::Plugins && ! scanStatusBox.isEmpty())
     {
         const auto bf = scanStatusBox.toFloat().reduced (0.5f);
@@ -1782,6 +1989,41 @@ void SettingsPanel::paintContent (juce::Graphics& g)
             g.drawText ("TCP Port", wsPortLabelArea, juce::Justification::centredRight);
         if (! wsPinLabelArea.isEmpty())
             g.drawText ("PIN", wsPinLabelArea, juce::Justification::centredRight);
+        if (! obsHostLabelArea.isEmpty())
+            g.drawText ("Host", obsHostLabelArea, juce::Justification::centredRight);
+        if (! obsPortLabelArea.isEmpty())
+            g.drawText ("Port", obsPortLabelArea, juce::Justification::centredRight);
+        if (! obsPassLabelArea.isEmpty())
+            g.drawText ("Password", obsPassLabelArea, juce::Justification::centredRight);
+
+        if (! obsStatusBox.isEmpty())
+        {
+            const auto bf = obsStatusBox.toFloat().reduced (0.5f);
+            g.setColour (t.selBg);
+            g.fillRoundedRectangle (bf, Theme::controlRadius);
+            g.setColour (t.line);
+            g.drawRoundedRectangle (bf, Theme::controlRadius, 1.0f);
+
+            juce::String title = "OBS WebSocket disabled";
+            juce::String detail = "Default obs-websocket v5 port is 4455 (OBS -> Tools -> WebSocket Server Settings).";
+            bool conn = false, live = false;
+            if (cb.getObsStatus)
+                std::tie (title, detail, conn, live) = cb.getObsStatus();
+
+            auto inner = obsStatusBox.reduced (12, 8);
+            auto topRow = inner.removeFromTop (18);
+            g.setColour (live ? t.meterHigh : conn ? t.meterLow : t.textDim);
+            g.fillEllipse (topRow.removeFromLeft (10).withSizeKeepingCentre (8, 8).toFloat());
+            topRow.removeFromLeft (6);
+            g.setFont (Theme::ui (12.5f, true));
+            g.setColour (t.text);
+            g.drawText (title, topRow, juce::Justification::centredLeft, true);
+
+            inner.removeFromTop (3);
+            g.setFont (Theme::mono (11.0f));
+            g.setColour (t.textDim);
+            g.drawText (detail, inner, juce::Justification::centredLeft, true);
+        }
     }
 
     if (activeTab == Tab::About)
@@ -1806,17 +2048,24 @@ void SettingsPanel::paintContent (juce::Graphics& g)
         if (! aboutSummaryBox.isEmpty())
         {
             auto inner = aboutSummaryBox;
-            g.setFont (Theme::ui (15.0f, true));
+            auto* app = juce::JUCEApplication::getInstance();
+            const juce::String ver = app != nullptr ? app->getApplicationVersion() : juce::String (JUCE_APPLICATION_VERSION_STRING);
+            g.setFont (Theme::ui (15.5f, true));
             g.setColour (t.text);
-            g.drawText ("OpenMix " + juce::JUCEApplication::getInstance()->getApplicationVersion(),
+            g.drawText ("OpenMix v" + ver,
                         inner.removeFromTop (22), juce::Justification::centredLeft);
+            g.setFont (Theme::ui (12.5f, true));
+            g.setColour (t.accent);
+            g.drawText ("Created by Muhammad Caesar Rifqi (@itzcaesar)  •  github.com/itzcaesar",
+                        inner.removeFromTop (20), juce::Justification::centredLeft);
             inner.removeFromTop (4);
-            g.setFont (Theme::ui (12.5f));
+            g.setFont (Theme::ui (12.0f));
             g.setColour (t.textDim);
-            g.drawFittedText ("Low-latency digital broadcast and studio mixer for Windows. "
-                              "Licensed under the GNU AGPLv3.\n"
-                              "Built with JUCE 9 (AGPLv3), RNNoise (BSD-3-Clause), and DeepFilterNet 3 (MIT/Apache-2.0).",
-                              inner, juce::Justification::topLeft, 4);
+            g.drawFittedText ("Low-latency digital broadcast, streaming, and studio audio mixer for Windows.\n"
+                              "Repository: https://github.com/itzcaesar/OpenMix  •  Licensed under GNU AGPLv3.\n"
+                              "Built with JUCE 9 (AGPLv3), RNNoise (BSD-3-Clause), DeepFilterNet 3 (MIT/Apache-2.0), "
+                              "WSOLA, obs-websocket v5, Windows Media Foundation / SMTC, and yt-dlp.",
+                              inner, juce::Justification::topLeft, 5);
         }
     }
 }
@@ -1828,7 +2077,9 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
         cards.clear();
         rowLabels.clear();
         notes.clear();
-        audioStatusBox = asioStatusBox = scanStatusBox = wsPortLabelArea = wsPinLabelArea = updateStatusBox = aboutSummaryBox = {};
+        audioStatusBox = asioStatusBox = healthChartBox = healthRowsBox = scanStatusBox
+            = wsPortLabelArea = wsPinLabelArea = obsStatusBox = obsHostLabelArea = obsPortLabelArea = obsPassLabelArea
+            = updateStatusBox = aboutSummaryBox = {};
     }
 
     const int totalW = juce::jmax (520, content.getWidth());
@@ -1954,6 +2205,42 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                 }
                 c.finish();
             }
+            {
+                CardBuilder c (*this, applyBounds, y, "OBS Studio WebSocket v5 Integration", innerX, innerW);
+                auto st = c.take (50, 8);
+                auto topRow = c.take (26, 8);
+                auto epRow = c.take (kRowH, 8);
+                auto dRow = c.take (26, 6);
+                auto sRow = c.take (26);
+                if (applyBounds)
+                {
+                    obsStatusBox = st;
+                    obsEnabledToggle.setBounds (topRow);
+
+                    obsHostLabelArea = epRow.removeFromLeft (36);
+                    epRow.removeFromLeft (6);
+                    obsHostBox.setBounds (epRow.removeFromLeft (150));
+                    epRow.removeFromLeft (10);
+                    obsPortLabelArea = epRow.removeFromLeft (34);
+                    epRow.removeFromLeft (6);
+                    obsPortBox.setBounds (epRow.removeFromLeft (64));
+                    epRow.removeFromLeft (10);
+                    obsPassLabelArea = epRow.removeFromLeft (64);
+                    epRow.removeFromLeft (6);
+                    obsPassBox.setBounds (epRow);
+
+                    obsAutoDmcaToggle.setBounds (dRow);
+                    obsSyncScenesToggle.setBounds (sRow);
+                }
+                c.finish();
+            }
+            {
+                CardBuilder c (*this, applyBounds, y, "Windows Media Keys & SMTC Overlay", innerX, innerW);
+                auto r1 = c.take (26);
+                if (applyBounds)
+                    mediaKeysToggle.setBounds (r1);
+                c.finish();
+            }
             break;
         }
 
@@ -1997,6 +2284,42 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                     btnRow.removeFromLeft (8);
                     routingButton.setBounds (btnRow);
                 }
+                c.finish();
+            }
+            {
+                CardBuilder c (*this, applyBounds, y, "OBS Studio WebSocket v5 Integration", innerX, innerW);
+                auto st = c.take (50, 8);
+                auto topRow = c.take (26, 8);
+                auto epRow = c.take (kRowH, 8);
+                auto dRow = c.take (26, 6);
+                auto sRow = c.take (26);
+                if (applyBounds)
+                {
+                    obsStatusBox = st;
+                    obsEnabledToggle.setBounds (topRow);
+
+                    obsHostLabelArea = epRow.removeFromLeft (36);
+                    epRow.removeFromLeft (6);
+                    obsHostBox.setBounds (epRow.removeFromLeft (150));
+                    epRow.removeFromLeft (10);
+                    obsPortLabelArea = epRow.removeFromLeft (34);
+                    epRow.removeFromLeft (6);
+                    obsPortBox.setBounds (epRow.removeFromLeft (64));
+                    epRow.removeFromLeft (10);
+                    obsPassLabelArea = epRow.removeFromLeft (64);
+                    epRow.removeFromLeft (6);
+                    obsPassBox.setBounds (epRow);
+
+                    obsAutoDmcaToggle.setBounds (dRow);
+                    obsSyncScenesToggle.setBounds (sRow);
+                }
+                c.finish();
+            }
+            {
+                CardBuilder c (*this, applyBounds, y, "Windows Media Keys & SMTC Overlay", innerX, innerW);
+                auto r1 = c.take (26);
+                if (applyBounds)
+                    mediaKeysToggle.setBounds (r1);
                 c.finish();
             }
             break;
@@ -2070,6 +2393,57 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                                    replaySecondsBox, 210);
                 placeRightControl (c.take (34), "Replay source bus", "Which output bus the rolling replay buffer records from.",
                                    replayBusBox, 210);
+                auto mtRow = c.take (26);
+                if (applyBounds) replayMultiTrackToggle.setBounds (mtRow);
+                c.finish();
+            }
+            {
+                CardBuilder c (*this, applyBounds, y, "Buffer Health & Dropout Telemetry", innerX, innerW);
+                auto chartRect = c.take (84, 8);
+                auto rowsRect = c.take (104, 8);
+                auto btnRow = c.take (kRowH);
+                if (applyBounds)
+                {
+                    healthChartBox = chartRect;
+                    healthRowsBox = rowsRect;
+                    resetDropoutsBtn.setBounds (btnRow.removeFromRight (160));
+                }
+                c.finish();
+            }
+            {
+                CardBuilder c (*this, applyBounds, y, "OBS Studio WebSocket v5 Integration", innerX, innerW);
+                auto st = c.take (50, 8);
+                auto topRow = c.take (26, 8);
+                auto epRow = c.take (kRowH, 8);
+                auto dRow = c.take (26, 6);
+                auto sRow = c.take (26);
+                if (applyBounds)
+                {
+                    obsStatusBox = st;
+                    obsEnabledToggle.setBounds (topRow);
+
+                    obsHostLabelArea = epRow.removeFromLeft (36);
+                    epRow.removeFromLeft (6);
+                    obsHostBox.setBounds (epRow.removeFromLeft (150));
+                    epRow.removeFromLeft (10);
+                    obsPortLabelArea = epRow.removeFromLeft (34);
+                    epRow.removeFromLeft (6);
+                    obsPortBox.setBounds (epRow.removeFromLeft (64));
+                    epRow.removeFromLeft (10);
+                    obsPassLabelArea = epRow.removeFromLeft (64);
+                    epRow.removeFromLeft (6);
+                    obsPassBox.setBounds (epRow);
+
+                    obsAutoDmcaToggle.setBounds (dRow);
+                    obsSyncScenesToggle.setBounds (sRow);
+                }
+                c.finish();
+            }
+            {
+                CardBuilder c (*this, applyBounds, y, "Windows Media Keys & SMTC Overlay", innerX, innerW);
+                auto r1 = c.take (26);
+                if (applyBounds)
+                    mediaKeysToggle.setBounds (r1);
                 c.finish();
             }
             break;
@@ -2129,6 +2503,42 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                 }
                 c.finish();
             }
+            {
+                CardBuilder c (*this, applyBounds, y, "OBS Studio WebSocket v5 Integration", innerX, innerW);
+                auto st = c.take (50, 8);
+                auto topRow = c.take (26, 8);
+                auto epRow = c.take (kRowH, 8);
+                auto dRow = c.take (26, 6);
+                auto sRow = c.take (26);
+                if (applyBounds)
+                {
+                    obsStatusBox = st;
+                    obsEnabledToggle.setBounds (topRow);
+
+                    obsHostLabelArea = epRow.removeFromLeft (36);
+                    epRow.removeFromLeft (6);
+                    obsHostBox.setBounds (epRow.removeFromLeft (150));
+                    epRow.removeFromLeft (10);
+                    obsPortLabelArea = epRow.removeFromLeft (34);
+                    epRow.removeFromLeft (6);
+                    obsPortBox.setBounds (epRow.removeFromLeft (64));
+                    epRow.removeFromLeft (10);
+                    obsPassLabelArea = epRow.removeFromLeft (64);
+                    epRow.removeFromLeft (6);
+                    obsPassBox.setBounds (epRow);
+
+                    obsAutoDmcaToggle.setBounds (dRow);
+                    obsSyncScenesToggle.setBounds (sRow);
+                }
+                c.finish();
+            }
+            {
+                CardBuilder c (*this, applyBounds, y, "Windows Media Keys & SMTC Overlay", innerX, innerW);
+                auto r1 = c.take (26);
+                if (applyBounds)
+                    mediaKeysToggle.setBounds (r1);
+                c.finish();
+            }
             break;
         }
 
@@ -2170,6 +2580,42 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                 }
                 c.finish();
             }
+            {
+                CardBuilder c (*this, applyBounds, y, "OBS Studio WebSocket v5 Integration", innerX, innerW);
+                auto st = c.take (50, 8);
+                auto topRow = c.take (26, 8);
+                auto epRow = c.take (kRowH, 8);
+                auto dRow = c.take (26, 6);
+                auto sRow = c.take (26);
+                if (applyBounds)
+                {
+                    obsStatusBox = st;
+                    obsEnabledToggle.setBounds (topRow);
+
+                    obsHostLabelArea = epRow.removeFromLeft (36);
+                    epRow.removeFromLeft (6);
+                    obsHostBox.setBounds (epRow.removeFromLeft (150));
+                    epRow.removeFromLeft (10);
+                    obsPortLabelArea = epRow.removeFromLeft (34);
+                    epRow.removeFromLeft (6);
+                    obsPortBox.setBounds (epRow.removeFromLeft (64));
+                    epRow.removeFromLeft (10);
+                    obsPassLabelArea = epRow.removeFromLeft (64);
+                    epRow.removeFromLeft (6);
+                    obsPassBox.setBounds (epRow);
+
+                    obsAutoDmcaToggle.setBounds (dRow);
+                    obsSyncScenesToggle.setBounds (sRow);
+                }
+                c.finish();
+            }
+            {
+                CardBuilder c (*this, applyBounds, y, "Windows Media Keys & SMTC Overlay", innerX, innerW);
+                auto r1 = c.take (26);
+                if (applyBounds)
+                    mediaKeysToggle.setBounds (r1);
+                c.finish();
+            }
             break;
         }
 
@@ -2204,12 +2650,17 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
             }
             {
                 CardBuilder c (*this, applyBounds, y, "About OpenMix", innerX, innerW);
-                auto info = c.take (72, 8);
+                auto info = c.take (116, 10);
                 auto btnRow = c.take (kRowH);
                 if (applyBounds)
                 {
                     aboutSummaryBox = info;
-                    githubButton.setBounds (btnRow.removeFromLeft (150));
+                    const int bw = (btnRow.getWidth() - 16) / 3;
+                    authorGithubButton.setBounds (btnRow.removeFromLeft (bw));
+                    btnRow.removeFromLeft (8);
+                    githubButton.setBounds (btnRow.removeFromLeft (bw));
+                    btnRow.removeFromLeft (8);
+                    releasesButton.setBounds (btnRow);
                 }
                 c.finish();
             }

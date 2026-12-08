@@ -1538,11 +1538,25 @@ std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine
         {
             auto* xt = xmp->createNewChildElement ("Track");
             xt->setAttribute ("id", t.id);
-            xt->setAttribute ("file", t.file.getFullPathName());
+            if (t.isStreamUrl)
+            {
+                xt->setAttribute ("isUrl", true);
+                xt->setAttribute ("url", t.streamUrl);
+                if (t.thumbnailUrl.isNotEmpty())
+                    xt->setAttribute ("thumbUrl", t.thumbnailUrl);
+            }
+            else
+            {
+                xt->setAttribute ("file", t.file.getFullPathName());
+            }
             if (t.title.isNotEmpty())        xt->setAttribute ("title", t.title);
             if (t.artist.isNotEmpty())       xt->setAttribute ("artist", t.artist);
             if (t.album.isNotEmpty())        xt->setAttribute ("album", t.album);
             if (t.durationSec > 0.0)         xt->setAttribute ("dur", t.durationSec);
+            if (t.bpm > 0.0)                 xt->setAttribute ("bpm", t.bpm);
+            for (int c = 0; c < 4; ++c)
+                if (t.hotCues[(size_t) c] >= 0.0)
+                    xt->setAttribute ("cue" + juce::String (c), t.hotCues[(size_t) c]);
             if (t.hasVideo)                  xt->setAttribute ("vid", true);
             if (t.videoWidth > 0)            xt->setAttribute ("vw", t.videoWidth);
             if (t.videoHeight > 0)           xt->setAttribute ("vh", t.videoHeight);
@@ -1879,11 +1893,17 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
         {
             MediaPlayer::Track t;
             t.id             = xt->getStringAttribute ("id");
-            t.file           = juce::File (xt->getStringAttribute ("file"));
+            t.isStreamUrl    = xt->getBoolAttribute ("isUrl", false);
+            t.streamUrl      = xt->getStringAttribute ("url");
+            t.thumbnailUrl   = xt->getStringAttribute ("thumbUrl");
+            t.file           = t.isStreamUrl ? juce::File() : juce::File (xt->getStringAttribute ("file"));
             t.title          = xt->getStringAttribute ("title");
             t.artist         = xt->getStringAttribute ("artist");
             t.album          = xt->getStringAttribute ("album");
             t.durationSec    = xt->getDoubleAttribute ("dur", 0.0);
+            t.bpm            = xt->getDoubleAttribute ("bpm", 0.0);
+            for (int c = 0; c < 4; ++c)
+                t.hotCues[(size_t) c] = xt->getDoubleAttribute ("cue" + juce::String (c), -1.0);
             t.hasVideo       = xt->getBoolAttribute ("vid", false);
             t.videoWidth     = xt->getIntAttribute ("vw", 0);
             t.videoHeight    = xt->getIntAttribute ("vh", 0);

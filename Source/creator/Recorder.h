@@ -101,37 +101,66 @@ private:
     juce::File lastFolder;
 };
 
-// Keeps the last N seconds of one bus in memory using a wait-free 2-slot ring with guard margin;
-// saves it as WAV or FLAC on request without ever blocking or dropping audio on the audio thread.
+// Keeps the last N seconds of one bus—or isolated Mix, Strip, and Bus stems—in memory
+// using a wait-free 2-slot ring with guard margin; saves WAV/FLAC without blocking audio.
 class ReplayBuffer
 {
 public:
-    void configure (double sampleRate, double seconds);
+    struct StemTarget
+    {
+        enum Kind { Mix = 0, Strip = 1, Bus = 2 };
+        juce::String name;
+        int kind = Mix;
+        int index = 0;
+    };
+
+    void configure (double sampleRate, double seconds, std::vector<StemTarget> multiStems = {});
     bool isEnabled() const noexcept { return enabled.load (std::memory_order_relaxed); }
+    bool isMultiTrack() const noexcept { return multiTrack.load (std::memory_order_acquire); }
     double getSeconds() const noexcept { return configuredSeconds; }
 
     // Audio thread (100% wait-free, zero locks).
     void push (const float* left, const float* right, int numSamples) noexcept;
+    void pushStrip (int strip, const float* left, const float* right, int numSamples) noexcept;
+    void pushBus (int bus, const float* left, const float* right, int numSamples) noexcept;
+    void pushMix (const float* left, const float* right, int numSamples) noexcept;
 
-    // Message thread: snapshots the active ring and writes it on a background thread.
+    // Message thread: snapshots active ring(s) and writes single file or multi-stem folder cleanly.
     void save (std::function<void (juce::File, juce::String)> onDone);
 
     std::atomic<int> sourceBus { 0 };
 
 private:
     static constexpr int kGuardSamples = 16384;   // ~340 ms write-ahead guard so save() never tears
+    static constexpr double kMaxMultiTrackSeconds = 120.0;
+
+    struct StemRing
+    {
+        juce::String fileStemName;
+        int kind = StemTarget::Mix;
+        int index = 0;
+        juce::AudioBuffer<float> ring;
+        std::atomic<uint64_t> totalWritten { 0 };
+    };
 
     struct RingSlot
     {
         juce::AudioBuffer<float> ring;
         std::atomic<uint64_t> totalWritten { 0 };
+        std::vector<std::unique_ptr<StemRing>> stems;
+        bool isMulti = false;
         int keepSamples = 0;
         double rate = 48000.0;
     };
+
+    void pushToBuffer (juce::AudioBuffer<float>& buf, std::atomic<uint64_t>& totalWr,
+                       const float* left, const float* right, int numSamples) noexcept;
+    void pushStem (int kind, int index, const float* left, const float* right, int numSamples) noexcept;
 
     juce::CriticalSection configLock;             // serializes configure() vs save() on message thread only
     std::array<RingSlot, 2> slots;
     std::atomic<int> activeSlot { -1 };
     double configuredSeconds = 0.0;
     std::atomic<bool> enabled { false };
+    std::atomic<bool> multiTrack { false };
 };

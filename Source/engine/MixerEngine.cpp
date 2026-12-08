@@ -1380,6 +1380,66 @@ void MixerEngine::resetDropoutCounters()
             bus.sink->bridge.underruns.store (0);
             bus.sink->bridge.overruns.store (0);
         }
+
+    const juce::ScopedLock sl (healthLock);
+    lastHealthDropouts = 0;
+}
+
+void MixerEngine::sampleHealthTimeline()
+{
+    int drops = 0;
+    float worstMs = 0.0f;
+    for (const auto& r : getBridgeHealthRows())
+    {
+        drops += r.underruns + r.overruns;
+        worstMs = juce::jmax (worstMs, r.delayMs);
+    }
+
+    const juce::ScopedLock sl (healthLock);
+    const int delta = juce::jmax (0, drops - lastHealthDropouts);
+    lastHealthDropouts = drops;
+    HealthPoint pt;
+    pt.timeMs = juce::Time::getMillisecondCounter();
+    pt.cpuPct = cpuUsagePercent.load (std::memory_order_relaxed);
+    pt.maxBridgeMs = worstMs;
+    pt.dropoutDelta = delta;
+    healthTimeline.push_back (pt);
+    if (healthTimeline.size() > 90)
+        healthTimeline.erase (healthTimeline.begin());
+}
+
+std::vector<MixerEngine::HealthPoint> MixerEngine::getHealthTimeline() const
+{
+    const juce::ScopedLock sl (healthLock);
+    return healthTimeline;
+}
+
+std::vector<MixerEngine::BridgeHealthRow> MixerEngine::getBridgeHealthRows() const
+{
+    std::vector<BridgeHealthRow> rows;
+    auto pushBridge = [&rows] (const juce::String& name, bool isInput, const ClockBridge& br)
+    {
+        BridgeHealthRow r;
+        r.name = name;
+        r.isInput = isInput;
+        r.delayMs = br.getDelayMs();
+        r.underruns = br.underruns.load (std::memory_order_relaxed);
+        r.overruns = br.overruns.load (std::memory_order_relaxed);
+        r.ratioPpm = (br.getAppliedRatio() - 1.0f) * 1.0e6f;
+        r.writerBlock = br.getWriterBlock();
+        r.readerBlock = br.getReaderBlock();
+        rows.push_back (std::move (r));
+    };
+
+    for (int i = 0; i < kNumStrips; ++i)
+        if (auto* src = strips[(size_t) i]->getExternalSource())
+            pushBridge (getStripName (i), true, src->bridge);
+
+    for (int b = 0; b < kNumBuses; ++b)
+        if (buses[(size_t) b].sink != nullptr)
+            pushBridge (getBusName (b), false, buses[(size_t) b].sink->bridge);
+
+    return rows;
 }
 
 bool MixerEngine::mainDeviceHasSplitClocks() const
@@ -2010,7 +2070,8 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
     }
 
     const bool recordMix = recorder.isRecording();
-    if (recordMix)
+    const bool needMixBuf = recordMix || replay.isMultiTrack();
+    if (needMixBuf)
         mixRecordBuffer.clear (0, n);
 
     for (int idx = 0; idx < numActiveStrips; ++idx)
@@ -2020,6 +2081,7 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
         const auto& stripBuffer = stripBuffers[(size_t) s];
         const auto& preBuffer = preBuffers[(size_t) s];
         recorder.writeStrip (s, stripBuffer.getReadPointer (0), stripBuffer.getReadPointer (1), n);
+        replay.pushStrip (s, stripBuffer.getReadPointer (0), stripBuffer.getReadPointer (1), n);
         if (micCheck.strip.load (std::memory_order_acquire) == s)
         {
             const int at = micCheck.written.load (std::memory_order_relaxed);
@@ -2048,7 +2110,7 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
         const bool postSilent = strip.isOutputSilent();
         const bool preSilent  = strip.isPreOutputSilent();
 
-        if (recordMix && ! postSilent)
+        if (needMixBuf && ! postSilent)
         {
             mixRecordBuffer.addFrom (0, 0, stripBuffer.getReadPointer (0), n);
             mixRecordBuffer.addFrom (1, 0, stripBuffer.getReadPointer (1), n);
@@ -2214,7 +2276,7 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
         }
     }
 
-    if (recordMix)
+    if (needMixBuf)
     {
         if (soundPlaying)
         {
@@ -2226,7 +2288,9 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
             mixRecordBuffer.addFrom (0, 0, soundScratchBuffer.getReadPointer (0), n);
             mixRecordBuffer.addFrom (1, 0, soundScratchBuffer.getReadPointer (1), n);
         }
-        recorder.writeMix (mixRecordBuffer.getReadPointer (0), mixRecordBuffer.getReadPointer (1), n);
+        if (recordMix)
+            recorder.writeMix (mixRecordBuffer.getReadPointer (0), mixRecordBuffer.getReadPointer (1), n);
+        replay.pushMix (mixRecordBuffer.getReadPointer (0), mixRecordBuffer.getReadPointer (1), n);
     }
 
     // Soundboard browser preview: hardware monitor bus only (never sent to virtual B1..B4
@@ -2362,6 +2426,7 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
             const auto* busR = busBuffer.getReadPointer (b * 2 + 1);
 
             recorder.writeBus (b, busL, busR, n);
+            replay.pushBus (b, busL, busR, n);
             if (replay.sourceBus.load (std::memory_order_relaxed) == b)
                 replay.push (busL, busR, n);
             if (const int vIdx = DriverBridge::virtualBusIndexForEngineSlot (b); vIdx >= 0)

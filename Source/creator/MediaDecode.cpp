@@ -37,10 +37,9 @@ bool startMediaFoundation()
     return mf;
 }
 
-// A source reader on the file's first audio (32-bit float) or video (RGB32) stream.
-ComPtr<IMFSourceReader> openReader (const juce::File& file, bool video, bool allowHwTransforms = true)
+ComPtr<IMFSourceReader> openUrlReader (const juce::String& url, bool video, bool allowHwTransforms = true)
 {
-    if (! file.existsAsFile() || ! startMediaFoundation())
+    if (url.isEmpty() || ! startMediaFoundation())
         return {};
 
     auto tryOpen = [&] (bool hw) -> ComPtr<IMFSourceReader>
@@ -56,7 +55,7 @@ ComPtr<IMFSourceReader> openReader (const juce::File& file, bool video, bool all
         }
 
         ComPtr<IMFSourceReader> reader;
-        if (FAILED (MFCreateSourceReaderFromURL (file.getFullPathName().toWideCharPointer(), attrs.Get(), &reader)))
+        if (FAILED (MFCreateSourceReaderFromURL (url.toWideCharPointer(), attrs.Get(), &reader)))
             return {};
 
         const auto stream = (DWORD) (video ? MF_SOURCE_READER_FIRST_VIDEO_STREAM : MF_SOURCE_READER_FIRST_AUDIO_STREAM);
@@ -75,6 +74,14 @@ ComPtr<IMFSourceReader> openReader (const juce::File& file, bool video, bool all
         if (auto hw = tryOpen (true))
             return hw;
     return tryOpen (false);
+}
+
+// A source reader on the file's first audio (32-bit float) or video (RGB32) stream.
+ComPtr<IMFSourceReader> openReader (const juce::File& file, bool video, bool allowHwTransforms = true)
+{
+    if (! file.existsAsFile())
+        return {};
+    return openUrlReader (file.getFullPathName(), video, allowHwTransforms);
 }
 
 double durationSeconds (IMFSourceReader* reader)
@@ -147,7 +154,7 @@ public:
     explicit MediaFoundationReader (ComPtr<IMFSourceReader> r)
         : AudioFormatReader (nullptr, "Media Foundation"), reader (std::move (r)) {}
 
-    bool init()
+    bool init (bool allowUnknownLength = false)
     {
         ComPtr<IMFMediaType> type;
         if (FAILED (reader->GetCurrentMediaType ((DWORD) MF_SOURCE_READER_FIRST_AUDIO_STREAM, &type)))
@@ -161,6 +168,11 @@ public:
         bitsPerSample = 32;
         usesFloatingPointData = true;
         lengthInSamples = (juce::int64) (durationSeconds (reader.Get()) * rate);
+        if (lengthInSamples <= 0 && allowUnknownLength)
+        {
+            liveStream = true;
+            lengthInSamples = (juce::int64) rate * 86400;   // 24h continuous sentinel for live streams
+        }
         return lengthInSamples > 0;
     }
 
@@ -225,12 +237,14 @@ public:
             }
 
             // Not buffered: decode on when it's just ahead, otherwise seek there first.
-            if ((start < bufStart || start > end + (juce::int64) sampleRate) && ! seekTo (start))
+            if (! liveStream && (start < bufStart || start > end + (juce::int64) sampleRate) && ! seekTo (start))
                 break;
             if (! decodeNext())
                 break;
-            if (start < bufStart)
+            if (! liveStream && start < bufStart)
                 silence ((int) juce::jmin ((juce::int64) num, bufStart - start));   // the decoder resumed just past it
+            else if (liveStream && bufFrames > 0)
+                bufStart = start;   // continuous live stream slides cleanly along caller cursor
         }
         if (num > 0)
             silence (num);   // end of the file, or a decode error
@@ -278,6 +292,7 @@ private:
     juce::int64 bufStart = 0;
     int bufFrames = 0;
     bool afterSeek = true;    // take the next block's position from its timestamp
+    bool liveStream = false;
 };
 } // namespace
 
@@ -372,7 +387,18 @@ std::unique_ptr<juce::AudioFormatReader> createMediaFoundationReader (const juce
     if (source == nullptr)
         return {};
     auto reader = std::make_unique<MediaFoundationReader> (std::move (source));
-    if (! reader->init())
+    if (! reader->init (false))
+        return {};
+    return reader;
+}
+
+std::unique_ptr<juce::AudioFormatReader> createMediaFoundationUrlReader (const juce::String& url)
+{
+    auto source = openUrlReader (url, false);
+    if (source == nullptr)
+        return {};
+    auto reader = std::make_unique<MediaFoundationReader> (std::move (source));
+    if (! reader->init (true))
         return {};
     return reader;
 }

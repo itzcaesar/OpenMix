@@ -159,11 +159,31 @@ public:
         props->saveIfNeeded();
     }
 
-    // Replay buffer: seconds kept (0 = off) and which bus it listens to
+    // Replay buffer: seconds kept (0 = off), source bus, and multi-track stem capture toggle
     int replaySeconds() const                 { return juce::jlimit (0, 300, props->getIntValue ("replaySeconds", 0)); }
     void setReplaySeconds (int s)             { props->setValue ("replaySeconds", juce::jlimit (0, 300, s)); props->saveIfNeeded(); }
     int replayBus() const                     { return props->getIntValue ("replayBus", 3); }   // B1
     void setReplayBus (int b)                 { props->setValue ("replayBus", b); props->saveIfNeeded(); }
+    bool replayMultiTrack() const             { return props->getBoolValue ("replayMultiTrack", false); }
+    void setReplayMultiTrack (bool b)         { props->setValue ("replayMultiTrack", b); props->saveIfNeeded(); }
+
+    // OBS WebSocket v5 auto-sync (DMCA Safe auto-guard + optional scene sync)
+    bool obsEnabled() const                   { return props->getBoolValue ("obsEnabled", false); }
+    void setObsEnabled (bool b)               { props->setValue ("obsEnabled", b); props->saveIfNeeded(); }
+    juce::String obsHost() const              { return props->getValue ("obsHost", "127.0.0.1"); }
+    void setObsHost (const juce::String& h)   { props->setValue ("obsHost", h.trim().isEmpty() ? "127.0.0.1" : h.trim()); props->saveIfNeeded(); }
+    int obsPort() const                       { return juce::jlimit (1, 65535, props->getIntValue ("obsPort", 4455)); }
+    void setObsPort (int p)                   { props->setValue ("obsPort", juce::jlimit (1, 65535, p)); props->saveIfNeeded(); }
+    juce::String obsPassword() const          { return props->getValue ("obsPassword", ""); }
+    void setObsPassword (const juce::String& p) { props->setValue ("obsPassword", p); props->saveIfNeeded(); }
+    bool obsAutoDmca() const                  { return props->getBoolValue ("obsAutoDmca", true); }
+    void setObsAutoDmca (bool b)              { props->setValue ("obsAutoDmca", b); props->saveIfNeeded(); }
+    bool obsSyncScenes() const                { return props->getBoolValue ("obsSyncScenes", false); }
+    void setObsSyncScenes (bool b)            { props->setValue ("obsSyncScenes", b); props->saveIfNeeded(); }
+
+    // Hardware media keys (VK_MEDIA_*) & Windows SMTC overlay for OpenMix Media Player
+    bool mediaKeysEnabled() const             { return props->getBoolValue ("mediaKeysEnabled", true); }
+    void setMediaKeysEnabled (bool b)         { props->setValue ("mediaKeysEnabled", b); props->saveIfNeeded(); }
 
     // Soundboard column in the console
     bool soundboardShown() const              { return props->getBoolValue ("soundboardShown", true); }

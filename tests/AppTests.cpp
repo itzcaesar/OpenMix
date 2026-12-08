@@ -18,6 +18,10 @@
 #include "ui/SoundboardPanel.h"
 #include "ui/SoundboardBrowser.h"
 #include "ui/MediaPlayerPanel.h"
+#include "ui/CommandPalette.h"
+#include "creator/ObsClient.h"
+#include "creator/StreamResolver.h"
+#include "creator/WindowsMediaKeys.h"
 #include "ui/SideBar.h"
 #include "ui/ProEqVisual.h"
 #include "ui/ProProcessorsVisual.h"
@@ -1731,10 +1735,12 @@ int main (int argc, char** argv)
         strip.prepare (48000.0, 256);
 
         const auto builtIns = omx::getBuiltInPluginDescriptions();
-        CHECK (builtIns.size() == 2
+        CHECK (builtIns.size() == 4
                && omx::isBuiltInPluginDescription (builtIns[0])
-               && omx::isBuiltInPluginDescription (builtIns[1]),
-               "expected built-in Pitch Correction and Voice Changer descriptions");
+               && omx::isBuiltInPluginDescription (builtIns[1])
+               && omx::isBuiltInPluginDescription (builtIns[2])
+               && omx::isBuiltInPluginDescription (builtIns[3]),
+               "expected built-in Pitch Correction, Voice Changer, Studio Echo, and Vocal Harmony descriptions");
 
         juce::String err;
         CHECK (strip.inserts.loadPlugin (0, builtIns[0], engine.getFormatManager(), err),
@@ -4118,6 +4124,292 @@ int main (int argc, char** argv)
         engine.getSoundboard().clearPad (0);
         CHECK (! sliceFile.existsAsFile(), "Soundboard::clearPad did not clean up temporary SoundboardSlices WAV");
         tmpDir.deleteRecursively();
+    });
+
+    run ("Studio DSP: DelayPlugin (openmix://delay) and HarmonyPlugin (openmix://vocal-harmony) process & persist", []
+    {
+        const auto descs = omx::getBuiltInPluginDescriptions();
+        bool hasDelay = false, hasHarm = false;
+        for (const auto& d : descs)
+        {
+            if (d.fileOrIdentifier == "openmix://delay") hasDelay = true;
+            if (d.fileOrIdentifier == "openmix://vocal-harmony") hasHarm = true;
+        }
+        CHECK (hasDelay && hasHarm, "BuiltInPlugins missing DelayPlugin or HarmonyPlugin");
+
+        omx::DelayPlugin delay;
+        delay.prepareToPlay (48000.0, 256);
+        delay.setCurrentProgram (1);   // Ping-Pong 1/4
+        juce::MemoryBlock state;
+        delay.getStateInformation (state);
+        CHECK (state.getSize() > 8, "Delay state serialized empty");
+
+        juce::MidiBuffer midi;
+        for (int b = 0; b < 48; ++b)
+        {
+            juce::AudioBuffer<float> blk (2, 256);
+            blk.clear();
+            if (b == 0) { blk.setSample (0, 0, 0.8f); blk.setSample (1, 0, 0.8f); }
+            delay.processBlock (blk, midi);
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < 256; ++i)
+                    CHECK (std::isfinite (blk.getSample (c, i)), "Delay produced non-finite sample");
+        }
+
+        omx::HarmonyPlugin harm;
+        harm.prepareToPlay (48000.0, 256);
+        harm.setCurrentProgram (1);   // Duet Third Above
+        juce::MemoryBlock hState;
+        harm.getStateInformation (hState);
+        harm.setStateInformation (hState.getData(), (int) hState.getSize());
+        juce::AudioBuffer<float> vox (2, 256);
+        double phase = 0.0;
+        double energyOut = 0.0;
+        for (int b = 0; b < 12; ++b)
+        {
+            for (int i = 0; i < 256; ++i)
+            {
+                const float s = 0.4f * std::sin ((float) phase);
+                phase += juce::MathConstants<double>::twoPi * 220.0 / 48000.0;
+                vox.setSample (0, i, s);
+                vox.setSample (1, i, s);
+            }
+            harm.processBlock (vox, midi);
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < 256; ++i)
+                {
+                    const float y = vox.getSample (c, i);
+                    CHECK (std::isfinite (y), "Harmony produced non-finite sample");
+                    energyOut += (double) y * (double) y;
+                }
+        }
+        CHECK (energyOut > 1.0, "Harmony output energy too low (%.3f)", energyOut);
+    });
+
+    run ("Multi-track ReplayBuffer & Health Timeline: saves Mix + Strip/Bus stems and samples history", []
+    {
+        const auto tmpDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                .getChildFile ("openmix_mt_replay_" + juce::Uuid().toString().substring (0, 6));
+        tmpDir.createDirectory();
+
+        std::vector<ReplayBuffer::StemTarget> targets {
+            { "Mix", ReplayBuffer::StemTarget::Mix, 0 },
+            { "Host_Mic", ReplayBuffer::StemTarget::Strip, 0 },
+            { "A1_Headphones", ReplayBuffer::StemTarget::Bus, 0 }
+        };
+        ReplayBuffer rb;
+        rb.sourceBus.store (0);
+        rb.configure (48000.0, 10, targets);
+        CHECK (rb.isEnabled() && rb.isMultiTrack(), "ReplayBuffer multi-track config failed");
+
+        std::vector<float> sL (480, 0.25f), sR (480, 0.25f), bL (480, 0.1f), bR (480, 0.1f);
+        for (int block = 0; block < 20; ++block)
+        {
+            rb.pushStrip (0, sL.data(), sR.data(), 480);
+            rb.pushBus (0, bL.data(), bR.data(), 480);
+            rb.pushMix (bL.data(), bR.data(), 480);
+        }
+
+        juce::File savedOut;
+        juce::String savedErr;
+        std::atomic<bool> done { false };
+        rb.save ([&] (juce::File f, juce::String e)
+        {
+            savedOut = f;
+            savedErr = e;
+            done.store (true);
+        });
+        const auto deadline = juce::Time::getMillisecondCounter() + 5000;
+        while (! done.load() && juce::Time::getMillisecondCounter() < deadline)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (15);
+
+        CHECK (done.load() && savedOut != juce::File() && savedOut.isDirectory(),
+               "Multi-track replay folder not created: %s", savedErr.toRawUTF8());
+        if (savedOut.isDirectory())
+        {
+            const auto children = savedOut.findChildFiles (juce::File::findFiles, false, "*");
+            CHECK (children.size() >= 3, "Expected Mix + Strip + Bus stems (got %d)", children.size());
+            savedOut.deleteRecursively();
+        }
+
+        MixerEngine eng;
+        eng.prepareOffline (48000.0, 480);
+        eng.sampleHealthTimeline();
+        eng.sampleHealthTimeline();
+        CHECK (eng.getHealthTimeline().size() == 2, "Health timeline did not record 2 points");
+        tmpDir.deleteRecursively();
+    });
+
+    run ("MediaPlayer upgrades: HTTP URLs, Hot Cues, Auto-BPM (~120 BPM), Edit Export WAV/FLAC", []
+    {
+        const auto tmpDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                .getChildFile ("openmix_mp_up_" + juce::Uuid().toString().substring (0, 6));
+        tmpDir.createDirectory();
+
+        // Generate 8 seconds of 120 BPM drum clicks (2 beats/sec = 120 BPM).
+        const auto clickWav = tmpDir.getChildFile ("beat_120.wav");
+        {
+            const double sr = 48000.0;
+            const int total = (int) (sr * 8.0);
+            juce::AudioBuffer<float> buf (2, total);
+            buf.clear();
+            for (int beat = 0; beat < 16; ++beat)
+            {
+                const int start = beat * 24000;
+                for (int i = 0; i < 600 && start + i < total; ++i)
+                {
+                    const float env = std::exp (-0.01f * (float) i);
+                    const float s = env * 0.7f * std::sin (2.0f * juce::MathConstants<float>::pi * 160.0f * (float) i / (float) sr);
+                    buf.setSample (0, start + i, s);
+                    buf.setSample (1, start + i, s);
+                }
+            }
+            std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream> (clickWav);
+            auto opts = juce::AudioFormatWriterOptions{}.withSampleRate (sr).withNumChannels (2).withBitsPerSample (16);
+            if (auto w = juce::WavAudioFormat().createWriterFor (os, opts))
+                w->writeFromAudioSampleBuffer (buf, 0, total);
+        }
+
+        MixerEngine eng;
+        auto& mp = eng.getMediaPlayer();
+        const auto urlId = mp.addUrl ("https://stream.example.org/radio.mp3", "Synth Radio");
+        CHECK (urlId.isNotEmpty(), "addUrl failed");
+        const auto uTr = mp.getTrack (urlId);
+        CHECK (uTr.has_value() && uTr->isStreamUrl && uTr->title == "Synth Radio", "URL track metadata mismatch");
+
+        const auto tid = mp.addFile (clickWav);
+        CHECK (tid.isNotEmpty(), "addFile beat_120.wav failed");
+        const auto deadline = juce::Time::getMillisecondCounter() + 5000;
+        std::optional<MediaPlayer::Track> analysed;
+        while (juce::Time::getMillisecondCounter() < deadline)
+        {
+            analysed = mp.getTrack (tid);
+            if (analysed && analysed->analysed && analysed->bpm > 0.0)
+                break;
+            juce::Thread::sleep (20);
+        }
+        CHECK (analysed && analysed->bpm > 110.0 && analysed->bpm < 130.0,
+               "Expected ~120 BPM detection, got %.1f", analysed ? analysed->bpm : 0.0);
+
+        mp.setTrackHotCue (tid, 0, 1.5);
+        mp.setTrackHotCue (tid, 2, 4.25);
+        mp.setTrackTrim (tid, 0.5, 4.5);
+        mp.setTrackSpeedPitch (tid, 1.0f, 0.0f, false);
+
+        const auto bouncedWav = tmpDir.getChildFile ("bounced.wav");
+        std::atomic<bool> expDone { false };
+        juce::File expFile;
+        juce::String expErr;
+        CHECK (mp.exportEditedTrack (tid, bouncedWav, false, nullptr,
+                                     [&] (juce::File f, juce::String e)
+                                     {
+                                         expFile = f;
+                                         expErr = e;
+                                         expDone.store (true);
+                                     }),
+               "exportEditedTrack failed to start");
+
+        const auto expDeadline = juce::Time::getMillisecondCounter() + 5000;
+        while (! expDone.load() && juce::Time::getMillisecondCounter() < expDeadline)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (15);
+
+        CHECK (expDone.load() && expFile.existsAsFile() && expFile.getSize() > 1024,
+               "Exported WAV missing or empty: %s", expErr.toRawUTF8());
+
+        tmpDir.deleteRecursively();
+    });
+
+    run ("OBS WebSocket v5 & CommandPalette: SHA-256 auth, event dispatch, and fuzzy search", []
+    {
+        const auto auth1 = ObsClient::computeV5AuthString ("supersecretpassword", "someSalt", "someChallenge");
+        CHECK (auth1.isNotEmpty() && auth1.length() == 44 && auth1.endsWithChar ('='),
+               "Unexpected OBS v5 auth Base64 format: %s", auth1.toRawUTF8());
+        const auto auth2 = ObsClient::computeV5AuthString ("supersecretpassword", "someSalt", "someChallenge");
+        CHECK (auth1 == auth2, "OBS auth non-deterministic");
+
+        const auto frame = ObsClient::encodeClientFrame (0x1, "{\"op\":1}", 8);
+        CHECK (frame.getSize() == 2 + 4 + 8, "Unexpected WS frame size");
+        std::vector<uint8_t> raw ((const uint8_t*) frame.getData(),
+                                  (const uint8_t*) frame.getData() + frame.getSize());
+        uint8_t op = 0;
+        bool fin = false;
+        juce::MemoryBlock pl;
+        size_t used = 0;
+        CHECK (ObsClient::tryParseServerFrame (raw, op, pl, used, &fin) && op == 0x1 && fin && used == raw.size()
+               && pl.toString() == "{\"op\":1}",
+               "WebSocket frame encode/decode mismatch");
+
+        // Verify unmasked fragmented continuation frame header (FIN=0 text followed by FIN=1 cont)
+        std::vector<uint8_t> frag { 0x01, 0x03, 'a', 'b', 'c', 0x80, 0x02, 'd', 'e' };
+        CHECK (ObsClient::tryParseServerFrame (frag, op, pl, used, &fin) && op == 0x1 && ! fin && used == 5 && pl.toString() == "abc",
+               "WS first fragment parse failed");
+        frag.erase (frag.begin(), frag.begin() + (ptrdiff_t) used);
+        CHECK (ObsClient::tryParseServerFrame (frag, op, pl, used, &fin) && op == 0x0 && fin && used == 4 && pl.toString() == "de",
+               "WS final fragment parse failed");
+
+        const uint8_t close4009[2] { 0x0F, 0xA9 };   // 4009 big-endian = AuthenticationFailed
+        const auto closeMsg = ObsClient::describeCloseFrame (close4009, 2);
+        CHECK (closeMsg.containsIgnoreCase ("password"), "Unexpected close 4009 msg: %s", closeMsg.toRawUTF8());
+
+        ObsClient obs;
+        bool lastStreaming = false;
+        juce::String lastScene;
+        obs.configure (false, "127.0.0.1", 4455, {}, true, true);
+        obs.onStreamStateChanged = [&] (bool on) { lastStreaming = on; };
+        obs.onObsSceneChanged = [&] (const juce::String& sc) { lastScene = sc; };
+        obs.processJsonMessageForTest ("{\"op\":5,\"d\":{\"eventType\":\"StreamStateChanged\",\"eventData\":{\"outputActive\":true}}}");
+        obs.processJsonMessageForTest ("{\"op\":5,\"d\":{\"eventType\":\"CurrentProgramSceneChanged\",\"eventData\":{\"sceneName\":\"Gaming\"}}}");
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (30);
+        CHECK (obs.isStreaming() && lastStreaming, "OBS StreamStateChanged(true) did not fire");
+        CHECK (obs.getCurrentScene() == "Gaming" && lastScene == "Gaming", "OBS scene sync did not fire");
+
+        std::vector<CommandPaletteItem> items {
+            { "Scene", "Recall: Podcast", "", nullptr },
+            { "Media", "Turn DMCA Safe ON", "Mute virtual B buses", nullptr },
+            { "Strip", "Mute Host Mic", "", nullptr },
+        };
+        const auto dmcaRank = CommandPalette::rankItems (items, "dmca");
+        CHECK (! dmcaRank.empty() && dmcaRank[0] == 1, "CommandPalette ranking mismatch");
+        const auto fuzzyRank = CommandPalette::rankItems (items, "rpod");
+        CHECK (! fuzzyRank.empty() && fuzzyRank[0] == 0, "CommandPalette fuzzy subsequence mismatch");
+    });
+
+    run ("StreamResolver: webpage URL classification & yt-dlp JSON parsing (YouTube Music / SoundCloud)", []
+    {
+        CHECK (StreamResolver::isWebPageUrl ("https://music.youtube.com/watch?v=dQw4w9WgXcQ"), "YT Music URL not detected");
+        CHECK (StreamResolver::isWebPageUrl ("https://www.youtube.com/watch?v=abc"), "YouTube URL not detected");
+        CHECK (StreamResolver::isWebPageUrl ("https://soundcloud.com/artist/track-name"), "SoundCloud URL not detected");
+        CHECK (StreamResolver::isWebPageUrl ("https://youtu.be/abc123"), "youtu.be URL not detected");
+        CHECK (! StreamResolver::isWebPageUrl ("https://cdn.example.com/audio.mp3"), "Direct .mp3 misclassified as webpage");
+        CHECK (! StreamResolver::isWebPageUrl ("https://radio.example.com/live.m3u8"), "Direct .m3u8 misclassified as webpage");
+
+        const juce::String singleJson =
+            "{\"title\":\"Nightride\",\"artist\":\"Synthwave\",\"duration\":214.5,"
+            "\"webpage_url\":\"https://soundcloud.com/test/nightride\","
+            "\"formats\":[{\"url\":\"https://cdn.test/video.mp4\",\"acodec\":\"none\",\"vcodec\":\"avc1\",\"ext\":\"mp4\"},"
+            "{\"url\":\"https://cdn.test/audio.webm\",\"acodec\":\"opus\",\"vcodec\":\"none\",\"ext\":\"webm\",\"abr\":128},"
+            "{\"url\":\"https://cdn.test/audio.m4a\",\"acodec\":\"mp4a\",\"vcodec\":\"none\",\"ext\":\"m4a\",\"abr\":160}]}";
+
+        const auto res = StreamResolver::parseYtDlpJson (singleJson, "https://soundcloud.com/test/nightride");
+        CHECK (res.ok && ! res.isPlaylist && res.entries.size() == 1, "Single track JSON parse failed");
+        CHECK (res.entries[0].title == "Nightride" && res.entries[0].artist == "Synthwave", "Metadata parse mismatch");
+        CHECK (res.entries[0].directAudioUrl == "https://cdn.test/audio.m4a",
+               "Expected M4A format preference, got %s", res.entries[0].directAudioUrl.toRawUTF8());
+
+        const juce::String playlistJson =
+            "{\"_type\":\"playlist\",\"title\":\"Stream Mix\",\"entries\":["
+            "{\"title\":\"One\",\"uploader\":\"Art1\",\"url\":\"https://youtube.com/watch?v=1\",\"duration\":180},"
+            "{\"title\":\"Two\",\"uploader\":\"Art2\",\"url\":\"https://youtube.com/watch?v=2\",\"duration\":200}]}";
+        const auto pl = StreamResolver::parseYtDlpJson (playlistJson, "https://youtube.com/playlist?list=123");
+        CHECK (pl.ok && pl.isPlaylist && pl.playlistTitle == "Stream Mix" && pl.entries.size() == 2,
+               "Playlist JSON parse failed");
+
+        const juce::String manifest =
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  yt-dlp.tar.gz\n"
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  yt-dlp.exe\n";
+        const auto sum = StreamResolver::parseSha256ForAsset (manifest, "yt-dlp.exe");
+        CHECK (sum == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+               "SHA256SUMS asset parse mismatch: %s", sum.toRawUTF8());
     });
 
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);

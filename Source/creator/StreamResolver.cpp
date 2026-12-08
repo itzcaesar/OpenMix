@@ -1,0 +1,453 @@
+#include "creator/StreamResolver.h"
+#include "app/AppSettings.h"
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+
+namespace
+{
+    juce::CriticalSection ytDlpLock;
+
+    juce::File getToolsFolder()
+    {
+        return AppSettings::getLogFolder().getChildFile ("tools");
+    }
+
+    bool runHiddenProcess (const juce::StringArray& args, juce::String& stdOut, int timeoutMs, int* outExitCode = nullptr)
+    {
+        juce::ChildProcess proc;
+        if (! proc.start (args, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
+            return false;
+
+        std::mutex killLock;
+        std::condition_variable cv;
+        bool finished = false;
+        bool timedOut = false;
+
+        std::thread watchdog ([&]
+        {
+            std::unique_lock<std::mutex> lk (killLock);
+            if (! cv.wait_for (lk, std::chrono::milliseconds (timeoutMs), [&] { return finished; }))
+            {
+                timedOut = true;
+                proc.kill();   // breaks blocking pipe read immediately on stalled child process
+            }
+        });
+
+        stdOut = proc.readAllProcessOutput();
+        proc.waitForProcessToFinish (2000);
+
+        {
+            std::lock_guard<std::mutex> lk (killLock);
+            finished = true;
+        }
+        cv.notify_one();
+        if (watchdog.joinable())
+            watchdog.join();
+
+        const int code = proc.getExitCode();
+        if (outExitCode != nullptr)
+            *outExitCode = code;
+        return ! timedOut && code == 0 && stdOut.trim().isNotEmpty();
+    }
+
+    juce::String summarizeYtDlpError (const juce::String& output)
+    {
+        const auto lines = juce::StringArray::fromLines (output);
+        for (int i = lines.size() - 1; i >= 0; --i)
+        {
+            const auto l = lines[i].trim();
+            if (l.startsWithIgnoreCase ("ERROR:"))
+                return l.fromFirstOccurrenceOf ("ERROR:", false, false).trim().substring (0, 120);
+        }
+        return "Could not extract playable stream from link.";
+    }
+
+    juce::String extractUrlFromFormats (const juce::var& formatsVar)
+    {
+        const auto* arr = formatsVar.getArray();
+        if (arr == nullptr)
+            return {};
+
+        juce::String bestUrl;
+        int bestScore = -100000;
+
+        for (const auto& f : *arr)
+        {
+            if (! f.isObject())
+                continue;
+            const auto u = f.getProperty ("url", "").toString().trim();
+            if (! u.startsWithIgnoreCase ("http"))
+                continue;
+
+            const auto acodec = f.getProperty ("acodec", "").toString().toLowerCase();
+            const auto vcodec = f.getProperty ("vcodec", "").toString().toLowerCase();
+            const auto ext    = f.getProperty ("ext", "").toString().toLowerCase();
+            const double abr  = (double) f.getProperty ("abr", 0.0);
+            const double tbr  = (double) f.getProperty ("tbr", 0.0);
+
+            if (acodec == "none")
+                continue;   // video-only DASH stream has no audio
+
+            int score = 0;
+            if (vcodec == "none" || vcodec.isEmpty()) score += 500;
+            if (ext == "m4a" || ext == "aac" || ext == "mp4") score += 300;
+            else if (ext == "mp3") score += 280;
+            else if (ext == "wav" || ext == "flac") score += 260;
+            else if (ext == "webm" || ext == "opus") score += 80;
+            if (! u.containsIgnoreCase (".m3u8")) score += 60;
+            score += juce::jlimit (0, 200, (int) (abr > 0.0 ? abr : tbr));
+
+            if (score > bestScore)
+            {
+                bestScore = score;
+                bestUrl = u;
+            }
+        }
+        return bestUrl;
+    }
+
+    StreamResolver::Entry parseEntryObj (const juce::var& obj, const juce::String& fallbackUrl)
+    {
+        StreamResolver::Entry e;
+        e.title = obj.getProperty ("title", "").toString().trim();
+        e.artist = obj.getProperty ("artist", "").toString().trim();
+        if (e.artist.isEmpty())
+            e.artist = obj.getProperty ("creator", "").toString().trim();
+        if (e.artist.isEmpty())
+            e.artist = obj.getProperty ("uploader", "").toString().trim();
+        if (e.artist.isEmpty())
+            e.artist = obj.getProperty ("channel", "").toString().trim();
+        e.album = obj.getProperty ("album", "").toString().trim();
+        e.thumbnailUrl = obj.getProperty ("thumbnail", "").toString().trim();
+
+        const bool isLive = (bool) obj.getProperty ("is_live", false);
+        e.isLive = isLive;
+        e.durationSec = isLive ? 0.0 : juce::jmax (0.0, (double) obj.getProperty ("duration", 0.0));
+
+        auto wp = obj.getProperty ("webpage_url", "").toString().trim();
+        if (wp.isEmpty())
+            wp = obj.getProperty ("url", "").toString().trim();
+        e.pageUrl = wp.startsWithIgnoreCase ("http") ? wp : fallbackUrl;
+        e.directAudioUrl = StreamResolver::pickBestStreamUrl (obj);
+        return e;
+    }
+}
+
+bool StreamResolver::isWebPageUrl (const juce::String& url) noexcept
+{
+    const auto lower = url.trim().toLowerCase();
+    if (! (lower.startsWith ("http://") || lower.startsWith ("https://")))
+        return false;
+
+    const auto pathOnly = lower.upToFirstOccurrenceOf ("?", false, false);
+    static const char* const directExts[] {
+        ".mp3", ".aac", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".aiff", ".aif", ".wma", ".m3u", ".m3u8", ".pls"
+    };
+    for (const auto* ext : directExts)
+        if (pathOnly.endsWith (ext))
+            return false;
+
+    static const char* const webDomains[] {
+        "youtube.com/", "youtu.be/", "music.youtube.com/", "soundcloud.com/", "on.soundcloud.com/",
+        "bandcamp.com/", "mixcloud.com/", "twitch.tv/", "vimeo.com/", "dailymotion.com/",
+        "tiktok.com/", "kick.com/", "bilibili.com/", "nicovideo.jp/"
+    };
+    for (const auto* d : webDomains)
+        if (lower.contains (d))
+            return true;
+
+    return false;
+}
+
+juce::File StreamResolver::findYtDlp()
+{
+    const auto appSibling = juce::File::getSpecialLocation (juce::File::currentApplicationFile)
+                                .getParentDirectory().getChildFile ("yt-dlp.exe");
+    if (appSibling.existsAsFile())
+        return appSibling;
+
+    const auto toolExe = getToolsFolder().getChildFile ("yt-dlp.exe");
+    if (toolExe.existsAsFile() && toolExe.getSize() > 100000)
+        return toolExe;
+
+#ifdef _WIN32
+    juce::String pathOut;
+    if (runHiddenProcess ({ "where.exe", "yt-dlp.exe" }, pathOut, 2500))
+    {
+        const auto lines = juce::StringArray::fromLines (pathOut);
+        for (const auto& l : lines)
+        {
+            const juce::File f (l.trim());
+            if (f.existsAsFile())
+                return f;
+        }
+    }
+#endif
+    return {};
+}
+
+juce::String StreamResolver::parseSha256ForAsset (const juce::String& shaSumsText, const juce::String& fileName)
+{
+    for (const auto& raw : juce::StringArray::fromLines (shaSumsText))
+    {
+        const auto line = raw.trim();
+        if (line.isEmpty()) continue;
+        const auto parts = juce::StringArray::fromTokens (line, " \t", "");
+        if (parts.size() >= 2)
+        {
+            const auto hash = parts[0].trim().toLowerCase();
+            const auto name = parts[parts.size() - 1].trim().fromLastOccurrenceOf ("/", false, false);
+            if (hash.length() == 64 && hash.containsOnly ("0123456789abcdef") && name == fileName)
+                return hash;
+        }
+    }
+    return {};
+}
+
+juce::File StreamResolver::ensureYtDlp (juce::String& outError)
+{
+    const juce::ScopedLock sl (ytDlpLock);
+    if (auto existing = findYtDlp(); existing.existsAsFile())
+        return existing;
+
+    const auto dir = getToolsFolder();
+    if (! dir.createDirectory())
+    {
+        outError = "Could not create OpenMix tools directory.";
+        return {};
+    }
+
+    // 1. Fetch official release SHA2-256SUMS manifest first so we cryptographically verify yt-dlp.exe.
+    const juce::URL sumsUrl ("https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS");
+    auto sumsStream = sumsUrl.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+                                                   .withConnectionTimeoutMs (10000)
+                                                   .withNumRedirectsToFollow (8));
+    if (sumsStream == nullptr)
+    {
+        outError = "Failed to fetch yt-dlp SHA-256 manifest from GitHub Releases.";
+        return {};
+    }
+    const auto expectedSha = parseSha256ForAsset (sumsStream->readEntireStreamAsString(), "yt-dlp.exe");
+    if (expectedSha.isEmpty())
+    {
+        outError = "Official yt-dlp SHA-256 entry missing in release manifest.";
+        return {};
+    }
+
+    const auto tmpFile = dir.getChildFile ("yt-dlp.exe.tmp");
+    const auto targetExe = dir.getChildFile ("yt-dlp.exe");
+    tmpFile.deleteFile();
+
+    const juce::URL dlUrl ("https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe");
+    auto stream = dlUrl.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+                                               .withConnectionTimeoutMs (15000)
+                                               .withNumRedirectsToFollow (8));
+    if (stream == nullptr)
+    {
+        outError = "Failed to download yt-dlp helper from GitHub Releases.";
+        return {};
+    }
+
+    {
+        juce::FileOutputStream out (tmpFile);
+        if (out.failedToOpen())
+        {
+            outError = "Failed to write yt-dlp.exe helper.";
+            return {};
+        }
+        out.writeFromInputStream (*stream, -1);
+        out.flush();
+    }
+
+    // Verify PE signature ('MZ'), sane size, and exact SHA-256 checksum before committing.
+    bool validPe = tmpFile.getSize() > 1024 * 1024;
+    if (validPe)
+    {
+        char magic[2] {};
+        if (auto in = tmpFile.createInputStream())
+            validPe = in->read (magic, 2) == 2 && magic[0] == 'M' && magic[1] == 'Z';
+        else
+            validPe = false;
+    }
+
+    const auto actualSha = validPe ? juce::SHA256 (tmpFile).toHexString().toLowerCase() : juce::String();
+    if (! validPe || actualSha != expectedSha || ! tmpFile.moveFileTo (targetExe))
+    {
+        tmpFile.deleteFile();
+        outError = actualSha != expectedSha
+            ? "Downloaded yt-dlp checksum mismatch (verification aborted)."
+            : "Downloaded yt-dlp binary failed verification.";
+        return {};
+    }
+    return targetExe;
+}
+
+bool StreamResolver::updateYtDlp (juce::String& outError)
+{
+    const juce::ScopedLock sl (ytDlpLock);
+    const auto exe = getToolsFolder().getChildFile ("yt-dlp.exe");
+    if (! exe.existsAsFile())
+    {
+        outError = "Managed yt-dlp.exe not present.";
+        return false;
+    }
+    juce::String out;
+    int code = -1;
+    if (! runHiddenProcess ({ exe.getFullPathName(), "-U" }, out, 35000, &code))
+    {
+        outError = summarizeYtDlpError (out);
+        return false;
+    }
+    return true;
+}
+
+juce::String StreamResolver::pickBestStreamUrl (const juce::var& itemObj)
+{
+    if (! itemObj.isObject())
+        return {};
+
+    // Check top-level resolved URL first if it's NOT just back-pointing to webpage_url.
+    const auto webUrl = itemObj.getProperty ("webpage_url", "").toString().trim();
+    const auto topUrl = itemObj.getProperty ("url", "").toString().trim();
+
+    if (auto fmtUrl = extractUrlFromFormats (itemObj.getProperty ("formats", juce::var())); fmtUrl.isNotEmpty())
+        return fmtUrl;
+
+    if (const auto* reqDl = itemObj.getProperty ("requested_downloads", juce::var()).getArray())
+    {
+        for (const auto& rd : *reqDl)
+        {
+            if (rd.isObject())
+            {
+                const auto u = rd.getProperty ("url", "").toString().trim();
+                if (u.startsWithIgnoreCase ("http"))
+                    return u;
+            }
+        }
+    }
+
+    if (topUrl.startsWithIgnoreCase ("http") && topUrl != webUrl && ! isWebPageUrl (topUrl))
+        return topUrl;
+
+    return {};
+}
+
+StreamResolver::Result StreamResolver::parseYtDlpJson (const juce::String& jsonText, const juce::String& sourceUrl)
+{
+    Result res;
+    const auto parsed = juce::JSON::parse (jsonText);
+    if (! parsed.isObject())
+    {
+        res.error = "Invalid resolver response.";
+        return res;
+    }
+
+    const auto type = parsed.getProperty ("_type", "").toString();
+    const auto* entriesArr = parsed.getProperty ("entries", juce::var()).getArray();
+
+    if (type == "playlist" && entriesArr != nullptr && entriesArr->size() > 0)
+    {
+        res.isPlaylist = true;
+        res.playlistTitle = parsed.getProperty ("title", "").toString().trim();
+        const int limit = juce::jmin (200, entriesArr->size());
+        for (int i = 0; i < limit; ++i)
+        {
+            const auto& item = entriesArr->getReference (i);
+            if (! item.isObject())
+                continue;
+            auto e = parseEntryObj (item, sourceUrl);
+            if (e.pageUrl.isNotEmpty())
+                res.entries.push_back (std::move (e));
+        }
+        res.ok = ! res.entries.empty();
+        if (! res.ok)
+            res.error = "Playlist had no playable entries.";
+        return res;
+    }
+
+    auto single = parseEntryObj (parsed, sourceUrl);
+    if (single.directAudioUrl.isNotEmpty())
+    {
+        res.entries.push_back (std::move (single));
+        res.ok = true;
+    }
+    else
+    {
+        res.error = "No direct audio stream URL found.";
+    }
+    return res;
+}
+
+StreamResolver::Result StreamResolver::resolve (const juce::String& url, bool expandPlaylists)
+{
+    Result res;
+    const auto cleanUrl = url.trim();
+    if (! (cleanUrl.startsWithIgnoreCase ("http://") || cleanUrl.startsWithIgnoreCase ("https://")))
+    {
+        res.error = "Unsupported URL scheme.";
+        return res;
+    }
+
+    juce::String toolErr;
+    const auto exe = ensureYtDlp (toolErr);
+    if (! exe.existsAsFile())
+    {
+        res.error = toolErr.isNotEmpty() ? toolErr : "yt-dlp not available.";
+        return res;
+    }
+
+    const juce::String fmt = "bestaudio[ext=m4a]/bestaudio[ext=mp3]/best[ext=mp4]/bestaudio/best";
+    if (expandPlaylists)
+    {
+        juce::String flatOut;
+        juce::StringArray flatArgs { exe.getFullPathName(), "--no-warnings", "--ignore-config", "--flat-playlist", "-J", "-f", fmt, "--", cleanUrl };
+        if (runHiddenProcess (flatArgs, flatOut, 20000))
+        {
+            auto parsed = parseYtDlpJson (flatOut, cleanUrl);
+            if (parsed.ok)
+                return parsed;
+        }
+    }
+
+    juce::String singleOut;
+    juce::StringArray singleArgs { exe.getFullPathName(), "--no-warnings", "--ignore-config", "--no-playlist", "-J", "-f", fmt, "--", cleanUrl };
+    int code = -1;
+    if (! runHiddenProcess (singleArgs, singleOut, 25000, &code))
+    {
+        // One-shot self-update retry if OpenMix manages yt-dlp.exe and extraction failed (e.g. YouTube signature change).
+        static std::atomic<bool> selfUpdatedOnce { false };
+        juce::String updErr;
+        if (! selfUpdatedOnce.exchange (true) && exe.getParentDirectory() == getToolsFolder() && updateYtDlp (updErr))
+        {
+            singleOut.clear();
+            if (runHiddenProcess (singleArgs, singleOut, 25000, &code))
+                return parseYtDlpJson (singleOut, cleanUrl);
+        }
+        res.error = summarizeYtDlpError (singleOut);
+        return res;
+    }
+
+    return parseYtDlpJson (singleOut, cleanUrl);
+}
+
+juce::Image StreamResolver::fetchThumbnail (const juce::String& imageUrl)
+{
+    const auto clean = imageUrl.trim();
+    if (! (clean.startsWithIgnoreCase ("http://") || clean.startsWithIgnoreCase ("https://")))
+        return {};
+
+    auto stream = juce::URL (clean).createInputStream (
+        juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+            .withConnectionTimeoutMs (6000)
+            .withNumRedirectsToFollow (4));
+    if (stream == nullptr)
+        return {};
+
+    juce::MemoryBlock mb;
+    stream->readIntoMemoryBlock (mb, 4 * 1024 * 1024);
+    if (mb.getSize() == 0)
+        return {};
+    return juce::ImageFileFormat::loadFrom (mb.getData(), mb.getSize());
+}

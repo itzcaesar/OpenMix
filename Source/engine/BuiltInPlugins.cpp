@@ -426,6 +426,294 @@ namespace
         std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 7> knobAttaches;
         juce::Rectangle<int> headerLabelBounds;
     };
+
+    //==============================================================================
+    struct DelayPresetDef
+    {
+        const char* name;
+        float timeMs, bpm, feedback, hpfHz, lpfHz, duck, mix, outputDb;
+        bool bpmSync, pingPong;
+        int div;
+    };
+
+    constexpr DelayPresetDef kDelayPresets[] {
+        { "Slapback Vocal",       115.0f, 120.0f, 18.0f, 220.0f, 4800.0f, 25.0f, 22.0f, 0.0f, false, false, 3 },
+        { "Ping-Pong Quarter",    380.0f, 120.0f, 44.0f, 180.0f, 5600.0f, 15.0f, 32.0f, 0.0f, true,  true,  3 },
+        { "Dub Tape Echo",        420.0f, 120.0f, 68.0f, 260.0f, 2600.0f,  0.0f, 38.0f, 0.0f, false, true,  2 },
+        { "Dramatic Comedy Echo", 260.0f, 120.0f, 76.0f, 140.0f, 7200.0f,  0.0f, 45.0f, 0.0f, false, true,  3 },
+        { "Ducked Studio Space",  340.0f, 120.0f, 42.0f, 240.0f, 4200.0f, 70.0f, 34.0f, 0.0f, true,  false, 1 }
+    };
+
+    class DelayEditor final : public juce::AudioProcessorEditor
+    {
+    public:
+        explicit DelayEditor (DelayPlugin& p)
+            : juce::AudioProcessorEditor (p), plugin (p), apvts (p.getValueTreeState())
+        {
+            presetBox.setTitle ("Studio Echo preset");
+            for (int i = 0; i < plugin.getNumPrograms(); ++i)
+                presetBox.addItem (plugin.getProgramName (i), i + 1);
+            presetBox.setSelectedId (plugin.getCurrentProgram() + 1, juce::dontSendNotification);
+            presetBox.onChange = [this]
+            {
+                const int idx = presetBox.getSelectedId() - 1;
+                if (juce::isPositiveAndBelow (idx, plugin.getNumPrograms()))
+                    plugin.setCurrentProgram (idx);
+            };
+            makeClickable (presetBox);
+            addAndMakeVisible (presetBox);
+
+            divBox.setTitle ("Beat division");
+            for (int i = 0; i < 6; ++i)
+                divBox.addItem (kDelayDivisionNames[i], i + 1);
+            makeClickable (divBox);
+            addAndMakeVisible (divBox);
+            divAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (apvts, "division", divBox);
+
+            syncBtn.setButtonText ("BPM Sync");
+            makeLamp (syncBtn, "key");
+            syncBtn.setClickingTogglesState (true);
+            addAndMakeVisible (syncBtn);
+            syncAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (apvts, "bpmSync", syncBtn);
+
+            ppBtn.setButtonText ("Ping-Pong");
+            makeLamp (ppBtn, "key");
+            ppBtn.setClickingTogglesState (true);
+            addAndMakeVisible (ppBtn);
+            ppAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (apvts, "pingPong", ppBtn);
+
+            addKnob (0, "Time",     "timeMs",   " ms");
+            addKnob (1, "BPM",      "bpm",      " bpm");
+            addKnob (2, "Feedback", "feedback", " %");
+            addKnob (3, "Duck",     "duck",     " %");
+            addKnob (4, "HPF",      "hpfHz",    " Hz");
+            addKnob (5, "LPF",      "lpfHz",    " Hz");
+            addKnob (6, "Mix",      "mix",      " %");
+            addKnob (7, "Output",   "outputDb", " dB");
+
+            setSize (500, 320);
+        }
+
+        ~DelayEditor() override { plugin.editorBeingDeleted (this); }
+
+        void paint (juce::Graphics& g) override
+        {
+            const auto& t = Theme::p();
+            g.fillAll (t.panel);
+            g.setFont (Theme::ui (11.5f, true));
+            g.setColour (t.textDim);
+            g.drawText ("STUDIO ECHO & PING-PONG DELAY", headerLabelBounds, juce::Justification::centredLeft);
+
+            g.setFont (Theme::ui (10.5f, true));
+            g.setColour (t.textFaint);
+            for (int i = 0; i < 8; ++i)
+                if (knobs[(size_t) i] != nullptr)
+                    g.drawText (knobLabels[(size_t) i].toUpperCase(),
+                                knobs[(size_t) i]->getBounds().withHeight (15).translated (0, -15),
+                                juce::Justification::centred);
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (14);
+            headerLabelBounds = r.removeFromTop (18);
+            r.removeFromTop (6);
+            auto top = r.removeFromTop (28);
+            presetBox.setBounds (top.removeFromLeft (150)); top.removeFromLeft (6);
+            syncBtn.setBounds (top.removeFromLeft (86));    top.removeFromLeft (6);
+            ppBtn.setBounds (top.removeFromLeft (86));      top.removeFromLeft (6);
+            divBox.setBounds (top);
+            r.removeFromTop (14);
+
+            const int rowH = (r.getHeight() - 8) / 2;
+            int idx = 0;
+            for (int row = 0; row < 2; ++row)
+            {
+                auto rowArea = r.removeFromTop (rowH);
+                rowArea.removeFromTop (15);
+                const int kw = rowArea.getWidth() / 4;
+                for (int col = 0; col < 4; ++col)
+                    if (auto* k = knobs[(size_t) idx++].get())
+                        k->setBounds (rowArea.removeFromLeft (kw).reduced (5, 2));
+                r.removeFromTop (8);
+            }
+        }
+
+    private:
+        void addKnob (int idx, const juce::String& label, const juce::String& paramId, const juce::String& suffix)
+        {
+            knobLabels[(size_t) idx] = label;
+            auto s = std::make_unique<DbSlider> (juce::Slider::RotaryVerticalDrag, juce::Slider::TextBoxBelow);
+            s->setTextValueSuffix (suffix);
+            s->setTitle (label);
+            makeClickable (*s);
+            addAndMakeVisible (*s);
+            knobAttaches[(size_t) idx] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, paramId, *s);
+            knobs[(size_t) idx] = std::move (s);
+        }
+
+        DelayPlugin& plugin;
+        juce::AudioProcessorValueTreeState& apvts;
+        juce::ComboBox presetBox, divBox;
+        StripKey syncBtn { "BPM Sync" }, ppBtn { "Ping-Pong" };
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> divAttach;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> syncAttach, ppAttach;
+        std::array<std::unique_ptr<DbSlider>, 8> knobs;
+        std::array<juce::String, 8> knobLabels;
+        std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 8> knobAttaches;
+        juce::Rectangle<int> headerLabelBounds;
+    };
+
+    //==============================================================================
+    struct HarmonyPresetDef
+    {
+        const char* name;
+        bool v1On, v2On, smart, formant;
+        float v1St, v1Lvl, v1Pan, v2St, v2Lvl, v2Pan, dblAmt, dblMs, dry, mix;
+    };
+
+    constexpr HarmonyPresetDef kHarmonyPresets[] {
+        { "Wide Pop Doubler",    false, false, true, true,  4.0f, 50.0f, -45.0f,  7.0f, 40.0f, 45.0f, 75.0f, 14.0f, 100.0f,  75.0f },
+        { "High 3rd Harmony",    true,  false, true, true,  4.0f, 58.0f, -35.0f,  7.0f, 45.0f, 45.0f, 25.0f, 12.0f, 100.0f,  70.0f },
+        { "Fifths Stack",        true,  true,  true, true,  7.0f, 55.0f, -55.0f, -5.0f, 50.0f, 55.0f, 30.0f, 14.0f, 100.0f,  70.0f },
+        { "Sub Octave + Air",    true,  true,  false, false, -12.0f, 52.0f, 0.0f, 12.0f, 28.0f,  0.0f, 35.0f, 16.0f, 100.0f,  68.0f },
+        { "Choir Chord (+3/+5)", true,  true,  true, true,  4.0f, 60.0f, -65.0f,  7.0f, 58.0f, 65.0f, 55.0f, 18.0f,  95.0f,  80.0f }
+    };
+
+    class HarmonyEditor final : public juce::AudioProcessorEditor
+    {
+    public:
+        explicit HarmonyEditor (HarmonyPlugin& p)
+            : juce::AudioProcessorEditor (p), plugin (p), apvts (p.getValueTreeState())
+        {
+            presetBox.setTitle ("Vocal Harmony preset");
+            for (int i = 0; i < plugin.getNumPrograms(); ++i)
+                presetBox.addItem (plugin.getProgramName (i), i + 1);
+            presetBox.setSelectedId (plugin.getCurrentProgram() + 1, juce::dontSendNotification);
+            presetBox.onChange = [this]
+            {
+                const int idx = presetBox.getSelectedId() - 1;
+                if (juce::isPositiveAndBelow (idx, plugin.getNumPrograms()))
+                    plugin.setCurrentProgram (idx);
+            };
+            makeClickable (presetBox);
+            addAndMakeVisible (presetBox);
+
+            keyBox.setTitle ("Key");
+            for (int i = 0; i < 12; ++i)
+                keyBox.addItem (kNoteNames[i], i + 1);
+            makeClickable (keyBox);
+            addAndMakeVisible (keyBox);
+            keyAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (apvts, "key", keyBox);
+
+            scaleBox.setTitle ("Scale");
+            for (int i = 0; i < 8; ++i)
+                scaleBox.addItem (kScaleNames[i], i + 1);
+            makeClickable (scaleBox);
+            addAndMakeVisible (scaleBox);
+            scaleAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (apvts, "scale", scaleBox);
+
+            auto wireLamp = [this] (StripKey& b, const char* id, std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>& att)
+            {
+                makeLamp (b, "key");
+                b.setClickingTogglesState (true);
+                addAndMakeVisible (b);
+                att = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (apvts, id, b);
+            };
+            wireLamp (v1Btn, "v1Enabled", v1Attach);
+            wireLamp (v2Btn, "v2Enabled", v2Attach);
+            wireLamp (smartBtn, "smartScale", smartAttach);
+            wireLamp (formantBtn, "formantPreserve", formantAttach);
+
+            addKnob (0, "V1 Shift", "v1Interval",    " st");
+            addKnob (1, "V1 Level", "v1Level",       " %");
+            addKnob (2, "V1 Pan",   "v1Pan",         "");
+            addKnob (3, "V2 Shift", "v2Interval",    " st");
+            addKnob (4, "V2 Level", "v2Level",       " %");
+            addKnob (5, "Doubler",  "doublerAmount", " %");
+            addKnob (6, "Spread",   "doublerMs",     " ms");
+            addKnob (7, "Dry",      "dryLevel",      " %");
+            addKnob (8, "Mix",      "mix",           " %");
+
+            setSize (540, 340);
+        }
+
+        ~HarmonyEditor() override { plugin.editorBeingDeleted (this); }
+
+        void paint (juce::Graphics& g) override
+        {
+            const auto& t = Theme::p();
+            g.fillAll (t.panel);
+            g.setFont (Theme::ui (11.5f, true));
+            g.setColour (t.textDim);
+            g.drawText ("VOCAL HARMONY & STEREO DOUBLER", headerLabelBounds, juce::Justification::centredLeft);
+
+            g.setFont (Theme::ui (10.5f, true));
+            g.setColour (t.textFaint);
+            for (int i = 0; i < 9; ++i)
+                if (knobs[(size_t) i] != nullptr)
+                    g.drawText (knobLabels[(size_t) i].toUpperCase(),
+                                knobs[(size_t) i]->getBounds().withHeight (15).translated (0, -15),
+                                juce::Justification::centred);
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (14);
+            headerLabelBounds = r.removeFromTop (18);
+            r.removeFromTop (6);
+            auto top = r.removeFromTop (28);
+            presetBox.setBounds (top.removeFromLeft (160)); top.removeFromLeft (6);
+            keyBox.setBounds (top.removeFromLeft (62));      top.removeFromLeft (6);
+            scaleBox.setBounds (top.removeFromLeft (120));   top.removeFromLeft (6);
+            v1Btn.setBounds (top.removeFromLeft (38));       top.removeFromLeft (4);
+            v2Btn.setBounds (top.removeFromLeft (38));       top.removeFromLeft (4);
+            smartBtn.setBounds (top);
+            r.removeFromTop (6);
+            auto sub = r.removeFromTop (24);
+            formantBtn.setBounds (sub.removeFromLeft (90));
+            r.removeFromTop (10);
+
+            const int rowH = (r.getHeight() - 8) / 2;
+            const int counts[2] { 5, 4 };
+            int idx = 0;
+            for (int row = 0; row < 2; ++row)
+            {
+                auto rowArea = r.removeFromTop (rowH);
+                rowArea.removeFromTop (15);
+                const int n = counts[row];
+                const int kw = rowArea.getWidth() / n;
+                for (int col = 0; col < n; ++col)
+                    if (auto* k = knobs[(size_t) idx++].get())
+                        k->setBounds (rowArea.removeFromLeft (kw).reduced (4, 2));
+                r.removeFromTop (8);
+            }
+        }
+
+    private:
+        void addKnob (int idx, const juce::String& label, const juce::String& paramId, const juce::String& suffix)
+        {
+            knobLabels[(size_t) idx] = label;
+            auto s = std::make_unique<DbSlider> (juce::Slider::RotaryVerticalDrag, juce::Slider::TextBoxBelow);
+            s->setTextValueSuffix (suffix);
+            s->setTitle (label);
+            makeClickable (*s);
+            addAndMakeVisible (*s);
+            knobAttaches[(size_t) idx] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, paramId, *s);
+            knobs[(size_t) idx] = std::move (s);
+        }
+
+        HarmonyPlugin& plugin;
+        juce::AudioProcessorValueTreeState& apvts;
+        juce::ComboBox presetBox, keyBox, scaleBox;
+        StripKey v1Btn { "V1" }, v2Btn { "V2" }, smartBtn { "Scale" }, formantBtn { "Formant" };
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> keyAttach, scaleAttach;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> v1Attach, v2Attach, smartAttach, formantAttach;
+        std::array<std::unique_ptr<DbSlider>, 9> knobs;
+        std::array<juce::String, 9> knobLabels;
+        std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 9> knobAttaches;
+        juce::Rectangle<int> headerLabelBounds;
+    };
 }
 
 //==============================================================================
@@ -443,6 +731,8 @@ juce::Array<juce::PluginDescription> getBuiltInPluginDescriptions()
     juce::Array<juce::PluginDescription> out;
     out.add (PitchCorrectionPlugin::description());
     out.add (VoiceChangerPlugin::description());
+    out.add (DelayPlugin::description());
+    out.add (HarmonyPlugin::description());
     return out;
 }
 
@@ -461,25 +751,30 @@ void BuiltInPluginFormat::findAllTypesForFile (juce::OwnedArray<juce::PluginDesc
         results.add (std::make_unique<juce::PluginDescription> (PitchCorrectionPlugin::description()));
     else if (fileOrIdentifier == kVoiceChangerId)
         results.add (std::make_unique<juce::PluginDescription> (VoiceChangerPlugin::description()));
+    else if (fileOrIdentifier == kDelayId)
+        results.add (std::make_unique<juce::PluginDescription> (DelayPlugin::description()));
+    else if (fileOrIdentifier == kVocalHarmonyId)
+        results.add (std::make_unique<juce::PluginDescription> (HarmonyPlugin::description()));
 }
 
 bool BuiltInPluginFormat::fileMightContainThisPluginType (const juce::String& fileOrIdentifier)
 {
-    return fileOrIdentifier == kPitchCorrectionId || fileOrIdentifier == kVoiceChangerId;
+    return fileOrIdentifier == kPitchCorrectionId || fileOrIdentifier == kVoiceChangerId
+        || fileOrIdentifier == kDelayId || fileOrIdentifier == kVocalHarmonyId;
 }
 
 juce::String BuiltInPluginFormat::getNameOfPluginFromIdentifier (const juce::String& fileOrIdentifier)
 {
-    if (fileOrIdentifier == kPitchCorrectionId)
-        return "Pitch Correction";
-    if (fileOrIdentifier == kVoiceChangerId)
-        return "Voice Changer";
+    if (fileOrIdentifier == kPitchCorrectionId) return "Pitch Correction";
+    if (fileOrIdentifier == kVoiceChangerId)    return "Voice Changer";
+    if (fileOrIdentifier == kDelayId)           return "Studio Echo";
+    if (fileOrIdentifier == kVocalHarmonyId)    return "Vocal Harmony";
     return {};
 }
 
 bool BuiltInPluginFormat::doesPluginStillExist (const juce::PluginDescription& desc)
 {
-    return desc.fileOrIdentifier == kPitchCorrectionId || desc.fileOrIdentifier == kVoiceChangerId;
+    return fileMightContainThisPluginType (desc.fileOrIdentifier);
 }
 
 void BuiltInPluginFormat::createPluginInstance (const juce::PluginDescription& desc,
@@ -500,6 +795,20 @@ void BuiltInPluginFormat::createPluginInstance (const juce::PluginDescription& d
     if (desc.fileOrIdentifier == kVoiceChangerId)
     {
         auto plugin = std::make_unique<VoiceChangerPlugin>();
+        plugin->prepareToPlay (sr, bs);
+        callback (std::move (plugin), {});
+        return;
+    }
+    if (desc.fileOrIdentifier == kDelayId)
+    {
+        auto plugin = std::make_unique<DelayPlugin>();
+        plugin->prepareToPlay (sr, bs);
+        callback (std::move (plugin), {});
+        return;
+    }
+    if (desc.fileOrIdentifier == kVocalHarmonyId)
+    {
+        auto plugin = std::make_unique<HarmonyPlugin>();
         plugin->prepareToPlay (sr, bs);
         callback (std::move (plugin), {});
         return;
@@ -956,6 +1265,361 @@ void VoiceChangerPlugin::getStateInformation (juce::MemoryBlock& destData)
 }
 
 void VoiceChangerPlugin::setStateInformation (const void* data, int sizeInBytes)
+{
+    if (auto xml = getXmlFromBinary (data, sizeInBytes))
+        if (xml->hasTagName (apvts.state.getType()))
+            apvts.replaceState (juce::ValueTree::fromXml (*xml));
+}
+
+//==============================================================================
+// DelayPlugin (Studio Echo)
+
+juce::PluginDescription DelayPlugin::description()
+{
+    juce::PluginDescription d;
+    d.name = "Studio Echo";
+    d.descriptiveName = "Stereo / ping-pong tape echo with BPM sync, feedback filters and vocal ducking";
+    d.pluginFormatName = kBuiltInFormatName;
+    d.category = "Delay";
+    d.manufacturerName = "OpenMix";
+    d.version = JUCE_APPLICATION_VERSION_STRING;
+    d.fileOrIdentifier = kDelayId;
+    d.uniqueId = 0x4f4d5844;
+    d.deprecatedUid = d.uniqueId;
+    d.isInstrument = false;
+    d.numInputChannels = 2;
+    d.numOutputChannels = 2;
+    d.hasSharedContainer = false;
+    return d;
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout DelayPlugin::createParameterLayout()
+{
+    std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("timeMs", 1), "Time",
+        juce::NormalisableRange<float> (10.0f, 2000.0f, 1.0f, 0.45f), 320.0f));
+    params.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID ("bpmSync", 1), "BPM Sync", false));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("bpm", 1), "BPM",
+        juce::NormalisableRange<float> (40.0f, 240.0f, 0.5f), 120.0f));
+    juce::StringArray divs;
+    for (int i = 0; i < 6; ++i)
+        divs.add (kDelayDivisionNames[i]);
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID ("division", 1), "Division", divs, 3));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("feedback", 1), "Feedback",
+        juce::NormalisableRange<float> (0.0f, 95.0f, 0.5f), 38.0f));
+    params.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID ("pingPong", 1), "Ping-Pong", false));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("hpfHz", 1), "HPF",
+        juce::NormalisableRange<float> (20.0f, 1000.0f, 1.0f, 0.4f), 180.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("lpfHz", 1), "LPF",
+        juce::NormalisableRange<float> (800.0f, 20000.0f, 10.0f, 0.4f), 5200.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("duck", 1), "Duck",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 0.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("mix", 1), "Mix",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 28.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("outputDb", 1), "Output",
+        juce::NormalisableRange<float> (-24.0f, 12.0f, 0.1f), 0.0f));
+    return { params.begin(), params.end() };
+}
+
+DelayPlugin::DelayPlugin()
+    : AudioPluginInstance (BusesProperties()
+                               .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
+                               .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      apvts (*this, nullptr, "DelayState", createParameterLayout())
+{
+    pTimeMs   = apvts.getRawParameterValue ("timeMs");
+    pBpmSync  = apvts.getRawParameterValue ("bpmSync");
+    pBpm      = apvts.getRawParameterValue ("bpm");
+    pDivision = apvts.getRawParameterValue ("division");
+    pFeedback = apvts.getRawParameterValue ("feedback");
+    pPingPong = apvts.getRawParameterValue ("pingPong");
+    pHpfHz    = apvts.getRawParameterValue ("hpfHz");
+    pLpfHz    = apvts.getRawParameterValue ("lpfHz");
+    pDuck     = apvts.getRawParameterValue ("duck");
+    pMix      = apvts.getRawParameterValue ("mix");
+    pOutputDb = apvts.getRawParameterValue ("outputDb");
+    delay.prepare (48000.0);
+    setLatencySamples (0);
+}
+
+void DelayPlugin::prepareToPlay (double sampleRate, int)
+{
+    currentSampleRate = sampleRate > 0.0 ? sampleRate : 48000.0;
+    delay.prepare (currentSampleRate);
+    setLatencySamples (0);
+}
+
+void DelayPlugin::releaseResources() { delay.reset(); }
+void DelayPlugin::reset()            { delay.reset(); }
+
+bool DelayPlugin::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    const auto in  = layouts.getMainInputChannelSet();
+    const auto out = layouts.getMainOutputChannelSet();
+    return (in == juce::AudioChannelSet::stereo() || in == juce::AudioChannelSet::mono())
+        && (out == juce::AudioChannelSet::stereo() || out == juce::AudioChannelSet::mono())
+        && in == out;
+}
+
+void DelayPlugin::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const int n = buffer.getNumSamples();
+    if (n <= 0 || buffer.getNumChannels() <= 0)
+        return;
+
+    DelaySettings s;
+    s.timeMs   = pTimeMs->load();
+    s.bpmSync  = pBpmSync->load() >= 0.5f;
+    s.bpm      = pBpm->load();
+    s.division = juce::jlimit (0, 5, juce::roundToInt (pDivision->load()));
+    s.feedback = pFeedback->load() * 0.01f;
+    s.pingPong = pPingPong->load() >= 0.5f;
+    s.hpfHz    = pHpfHz->load();
+    s.lpfHz    = pLpfHz->load();
+    s.duck     = pDuck->load() * 0.01f;
+    s.mix      = pMix->load() * 0.01f;
+    s.outputDb = pOutputDb->load();
+
+    float* L = buffer.getWritePointer (0);
+    float* R = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) : L;
+    delay.process (L, R, n, s);
+}
+
+juce::AudioProcessorEditor* DelayPlugin::createEditor() { return new DelayEditor (*this); }
+
+void DelayPlugin::setCurrentProgram (int index)
+{
+    if (! juce::isPositiveAndBelow (index, (int) std::size (kDelayPresets)))
+        return;
+    currentProgram = index;
+    const auto& p = kDelayPresets[(size_t) index];
+    auto setVal = [this] (const juce::String& id, float v)
+    {
+        if (auto* param = apvts.getParameter (id))
+            param->setValueNotifyingHost (param->convertTo0to1 (v));
+    };
+    setVal ("timeMs",   p.timeMs);
+    setVal ("bpmSync",  p.bpmSync ? 1.0f : 0.0f);
+    setVal ("bpm",      p.bpm);
+    setVal ("division", (float) p.div);
+    setVal ("feedback", p.feedback);
+    setVal ("pingPong", p.pingPong ? 1.0f : 0.0f);
+    setVal ("hpfHz",    p.hpfHz);
+    setVal ("lpfHz",    p.lpfHz);
+    setVal ("duck",     p.duck);
+    setVal ("mix",      p.mix);
+    setVal ("outputDb", p.outputDb);
+}
+
+const juce::String DelayPlugin::getProgramName (int index)
+{
+    return juce::isPositiveAndBelow (index, (int) std::size (kDelayPresets))
+        ? juce::String (kDelayPresets[(size_t) index].name) : juce::String();
+}
+
+void DelayPlugin::getStateInformation (juce::MemoryBlock& destData)
+{
+    if (auto xml = apvts.copyState().createXml())
+        copyXmlToBinary (*xml, destData);
+}
+
+void DelayPlugin::setStateInformation (const void* data, int sizeInBytes)
+{
+    if (auto xml = getXmlFromBinary (data, sizeInBytes))
+        if (xml->hasTagName (apvts.state.getType()))
+            apvts.replaceState (juce::ValueTree::fromXml (*xml));
+}
+
+//==============================================================================
+// HarmonyPlugin (Vocal Harmony & Doubler)
+
+juce::PluginDescription HarmonyPlugin::description()
+{
+    juce::PluginDescription d;
+    d.name = "Vocal Harmony";
+    d.descriptiveName = "Dual-voice scale-aware pitch harmony & modulated Haas stereo vocal doubler";
+    d.pluginFormatName = kBuiltInFormatName;
+    d.category = "Pitch Shift";
+    d.manufacturerName = "OpenMix";
+    d.version = JUCE_APPLICATION_VERSION_STRING;
+    d.fileOrIdentifier = kVocalHarmonyId;
+    d.uniqueId = 0x4f4d5848;
+    d.deprecatedUid = d.uniqueId;
+    d.isInstrument = false;
+    d.numInputChannels = 2;
+    d.numOutputChannels = 2;
+    d.hasSharedContainer = false;
+    return d;
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout HarmonyPlugin::createParameterLayout()
+{
+    std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
+    params.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID ("v1Enabled", 1), "Voice 1", true));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("v1Interval", 1), "Voice 1 Shift", juce::NormalisableRange<float> (-12.0f, 12.0f, 1.0f), 4.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("v1Level", 1), "Voice 1 Level", juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 55.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("v1Pan", 1), "Voice 1 Pan", juce::NormalisableRange<float> (-100.0f, 100.0f, 1.0f), -45.0f));
+
+    params.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID ("v2Enabled", 1), "Voice 2", false));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("v2Interval", 1), "Voice 2 Shift", juce::NormalisableRange<float> (-12.0f, 12.0f, 1.0f), 7.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("v2Level", 1), "Voice 2 Level", juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 45.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("v2Pan", 1), "Voice 2 Pan", juce::NormalisableRange<float> (-100.0f, 100.0f, 1.0f), 45.0f));
+
+    params.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID ("smartScale", 1), "Scale Snap", true));
+    juce::StringArray keys;
+    for (int i = 0; i < 12; ++i) keys.add (kNoteNames[i]);
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID ("key", 1), "Key", keys, 0));
+    juce::StringArray scales;
+    for (int i = 0; i < 8; ++i) scales.add (kScaleNames[i]);
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID ("scale", 1), "Scale", scales, 1));
+    params.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID ("formantPreserve", 1), "Formant", true));
+
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("doublerAmount", 1), "Doubler", juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 45.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("doublerMs", 1), "Spread", juce::NormalisableRange<float> (4.0f, 28.0f, 0.5f), 14.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("dryLevel", 1), "Dry", juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 100.0f));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("mix", 1), "Mix", juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 65.0f));
+    return { params.begin(), params.end() };
+}
+
+HarmonyPlugin::HarmonyPlugin()
+    : AudioPluginInstance (BusesProperties()
+                               .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
+                               .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      apvts (*this, nullptr, "HarmonyState", createParameterLayout())
+{
+    pV1On       = apvts.getRawParameterValue ("v1Enabled");
+    pV1St       = apvts.getRawParameterValue ("v1Interval");
+    pV1Lvl      = apvts.getRawParameterValue ("v1Level");
+    pV1Pan      = apvts.getRawParameterValue ("v1Pan");
+    pV2On       = apvts.getRawParameterValue ("v2Enabled");
+    pV2St       = apvts.getRawParameterValue ("v2Interval");
+    pV2Lvl      = apvts.getRawParameterValue ("v2Level");
+    pV2Pan      = apvts.getRawParameterValue ("v2Pan");
+    pSmartScale = apvts.getRawParameterValue ("smartScale");
+    pKey        = apvts.getRawParameterValue ("key");
+    pScale      = apvts.getRawParameterValue ("scale");
+    pFormant    = apvts.getRawParameterValue ("formantPreserve");
+    pDoublerAmt = apvts.getRawParameterValue ("doublerAmount");
+    pDoublerMs  = apvts.getRawParameterValue ("doublerMs");
+    pDry        = apvts.getRawParameterValue ("dryLevel");
+    pMix        = apvts.getRawParameterValue ("mix");
+    harmony.prepare (48000.0);
+    setLatencySamples (harmony.getLatencySamples());
+}
+
+void HarmonyPlugin::prepareToPlay (double sampleRate, int)
+{
+    currentSampleRate = sampleRate > 0.0 ? sampleRate : 48000.0;
+    harmony.prepare (currentSampleRate);
+    setLatencySamples (harmony.getLatencySamples());
+}
+
+void HarmonyPlugin::releaseResources() { harmony.reset(); }
+void HarmonyPlugin::reset()            { harmony.reset(); }
+
+bool HarmonyPlugin::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    const auto in  = layouts.getMainInputChannelSet();
+    const auto out = layouts.getMainOutputChannelSet();
+    return (in == juce::AudioChannelSet::stereo() || in == juce::AudioChannelSet::mono())
+        && (out == juce::AudioChannelSet::stereo() || out == juce::AudioChannelSet::mono())
+        && in == out;
+}
+
+void HarmonyPlugin::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const int n = buffer.getNumSamples();
+    if (n <= 0 || buffer.getNumChannels() <= 0)
+        return;
+
+    HarmonySettings s;
+    s.v1Enabled       = pV1On->load() >= 0.5f;
+    s.v1IntervalSt    = pV1St->load();
+    s.v1Level         = pV1Lvl->load() * 0.01f;
+    s.v1Pan           = pV1Pan->load() * 0.01f;
+    s.v2Enabled       = pV2On->load() >= 0.5f;
+    s.v2IntervalSt    = pV2St->load();
+    s.v2Level         = pV2Lvl->load() * 0.01f;
+    s.v2Pan           = pV2Pan->load() * 0.01f;
+    s.smartScale      = pSmartScale->load() >= 0.5f;
+    s.rootKeyC0       = juce::jlimit (0, 11, juce::roundToInt (pKey->load()));
+    s.scaleIndex      = juce::jlimit (0, 7, juce::roundToInt (pScale->load()));
+    s.formantPreserve = pFormant->load() >= 0.5f;
+    s.doublerAmount   = pDoublerAmt->load() * 0.01f;
+    s.doublerMs       = pDoublerMs->load();
+    s.dryLevel        = pDry->load() * 0.01f;
+    s.mix             = pMix->load() * 0.01f;
+
+    float* L = buffer.getWritePointer (0);
+    float* R = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) : L;
+    harmony.process (L, R, n, s);
+}
+
+juce::AudioProcessorEditor* HarmonyPlugin::createEditor() { return new HarmonyEditor (*this); }
+
+void HarmonyPlugin::setCurrentProgram (int index)
+{
+    if (! juce::isPositiveAndBelow (index, (int) std::size (kHarmonyPresets)))
+        return;
+    currentProgram = index;
+    const auto& p = kHarmonyPresets[(size_t) index];
+    auto setVal = [this] (const juce::String& id, float v)
+    {
+        if (auto* param = apvts.getParameter (id))
+            param->setValueNotifyingHost (param->convertTo0to1 (v));
+    };
+    setVal ("v1Enabled",       p.v1On ? 1.0f : 0.0f);
+    setVal ("v2Enabled",       p.v2On ? 1.0f : 0.0f);
+    setVal ("smartScale",      p.smart ? 1.0f : 0.0f);
+    setVal ("formantPreserve", p.formant ? 1.0f : 0.0f);
+    setVal ("v1Interval",      p.v1St);
+    setVal ("v1Level",         p.v1Lvl);
+    setVal ("v1Pan",           p.v1Pan);
+    setVal ("v2Interval",      p.v2St);
+    setVal ("v2Level",         p.v2Lvl);
+    setVal ("v2Pan",           p.v2Pan);
+    setVal ("doublerAmount",   p.dblAmt);
+    setVal ("doublerMs",       p.dblMs);
+    setVal ("dryLevel",        p.dry);
+    setVal ("mix",             p.mix);
+}
+
+const juce::String HarmonyPlugin::getProgramName (int index)
+{
+    return juce::isPositiveAndBelow (index, (int) std::size (kHarmonyPresets))
+        ? juce::String (kHarmonyPresets[(size_t) index].name) : juce::String();
+}
+
+void HarmonyPlugin::getStateInformation (juce::MemoryBlock& destData)
+{
+    if (auto xml = apvts.copyState().createXml())
+        copyXmlToBinary (*xml, destData);
+}
+
+void HarmonyPlugin::setStateInformation (const void* data, int sizeInBytes)
 {
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
         if (xml->hasTagName (apvts.state.getType()))

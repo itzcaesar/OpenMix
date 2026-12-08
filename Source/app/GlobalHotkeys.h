@@ -34,6 +34,8 @@ public:
         MediaDmcaToggle     // toggle DMCA safe mode (mute media on virtual B buses)
     };
 
+    enum class MediaKey { PlayPause = 0, Next, Prev, Stop };
+
     static constexpr int kPadSnapBusOffset = 1000;
     static constexpr int encodeStripPadSnapshot (int strip, int snap) noexcept { return strip * 4 + snap; }
     static constexpr int encodeBusPadSnapshot   (int bus,   int snap) noexcept { return kPadSnapBusOffset + bus * 4 + snap; }
@@ -91,6 +93,8 @@ public:
     // Called on the message thread. down = key pressed, false = released (only sent for
     // push-to-talk bindings).
     std::function<void (const Binding&, bool down)> onAction;
+    std::function<void (MediaKey)> onMediaKey;
+    void setMediaKeysEnabled (bool enabled);
 
     // Capture the next key combination (for setting a binding). Escape alone cancels (keys.vk = 0).
     void captureNext (std::function<void (Keys)> callback);
@@ -119,6 +123,7 @@ private:
     std::function<void (Keys)> captureCallback;
     std::vector<int> held;   // vks currently down that fired a binding (to ignore auto-repeat)
     std::atomic<juce::uint32> lastFireMs { 0 };
+    std::atomic<bool> mediaKeysEnabled { false };
     std::thread hookThread;
     std::atomic<unsigned long> hookThreadId { 0 };
 };

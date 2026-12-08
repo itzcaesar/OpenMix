@@ -76,7 +76,7 @@ void GlobalHotkeys::updateHook()
     bool wanted;
     {
         const std::lock_guard<std::mutex> l (lock);
-        wanted = ! bindings.empty() || captureCallback != nullptr;
+        wanted = ! bindings.empty() || captureCallback != nullptr || mediaKeysEnabled.load (std::memory_order_relaxed);
     }
 
     if (wanted && ! hookThread.joinable())
@@ -96,6 +96,12 @@ void GlobalHotkeys::updateHook()
     {
         stopHookThread();
     }
+}
+
+void GlobalHotkeys::setMediaKeysEnabled (bool enabled)
+{
+    mediaKeysEnabled.store (enabled, std::memory_order_relaxed);
+    updateHook();
 }
 
 void GlobalHotkeys::stopHookThread()
@@ -191,6 +197,21 @@ bool GlobalHotkeys::handleKey (int vk, bool down)
                 continue;
             fired = true;
             juce::MessageManager::callAsync ([this, b, a = alive] { if (*a && onAction) onAction (b, true); });
+        }
+        if (mediaKeysEnabled.load (std::memory_order_relaxed)
+            && ! keys.ctrl && ! keys.shift && ! keys.alt && ! keys.win)
+        {
+            std::optional<MediaKey> mk;
+            if (vk == VK_MEDIA_PLAY_PAUSE) mk = MediaKey::PlayPause;
+            else if (vk == VK_MEDIA_NEXT_TRACK) mk = MediaKey::Next;
+            else if (vk == VK_MEDIA_PREV_TRACK) mk = MediaKey::Prev;
+            else if (vk == VK_MEDIA_STOP) mk = MediaKey::Stop;
+            if (mk.has_value())
+            {
+                fired = true;
+                const auto val = *mk;
+                juce::MessageManager::callAsync ([this, val, a = alive] { if (*a && onMediaKey) onMediaKey (val); });
+            }
         }
         if (fired)
         {

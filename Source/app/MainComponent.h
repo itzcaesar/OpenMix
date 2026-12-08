@@ -15,6 +15,9 @@
 #include "ui/SideBar.h"
 #include "ui/SidebarPanels.h"
 #include "ui/MediaPlayerPanel.h"
+#include "ui/CommandPalette.h"
+#include "creator/ObsClient.h"
+#include "creator/WindowsMediaKeys.h"
 
 // The console: input strips on the left, the master section (buses) on the right.
 // The bus row is split into two visual groups -- HARDWARE (slots 0-2) and VIRTUAL
@@ -222,7 +225,14 @@ private:
     std::unique_ptr<MediaPlayerPanel> mediaPanel;
     std::unique_ptr<MiniNowPlayingBar> miniMediaBar;
     bool sidebarPinned = false;   // shown by hand on a window too narrow for it (the desk scrolls)
+    juce::String computeReplayStemSignature() const;
+    juce::String lastReplayStemSignature;
     void applyRemote();   // Phone / WebSocket remote, from AppSettings
+    void applyObs();
+    void applyMediaKeys();
+    void handleMediaTransport (WindowsMediaKeys::Command);
+    void showCommandPalette();
+    void hideCommandPalette();
     void showNote (const juce::String&);
     void showShortcuts();
     void showFirstRunHints (int step = 0);
@@ -303,6 +313,14 @@ private:
     juce::Rectangle<int> restoreBounds;   // set while maximised: the size to go back to
     GlobalHotkeys hotkeys;
     RemoteServer remoteServer { engine };
+    ObsClient obsClient;
+    WindowsMediaKeys mediaKeys;
+    std::unique_ptr<CommandPalette> commandPalette;
+    bool dmcaBeforeObsStream = false;
+    bool obsStreamOverrodeDmca = false;
+    juce::uint32 lastMediaKeyMs = 0;
+    juce::String lastSmtcTrackId;
+    bool lastSmtcPlaying = false;
     UpdateChecker updater;
     UpdateReleaseInfo latestUpdate;
     juce::Component::SafePointer<juce::DialogWindow> updateWindow;

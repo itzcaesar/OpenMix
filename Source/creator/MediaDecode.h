@@ -20,6 +20,8 @@ bool inspectMediaFile (const juce::File& file, MediaMetadata& out, bool loadArtw
 
 // An AudioFormatReader for the file's first audio stream (32-bit float), or nullptr.
 std::unique_ptr<juce::AudioFormatReader> createMediaFoundationReader (const juce::File&);
+// Same for HTTP/HTTPS direct audio streams, Icecast/Shoutcast, or HLS (.m3u8) URLs.
+std::unique_ptr<juce::AudioFormatReader> createMediaFoundationUrlReader (const juce::String& url);
 
 // Decodes the frame at a given time of a video file on its own thread, with hardware-accelerated
 // Media Foundation transforms when available. Supports smooth audio-clocked playback and instant

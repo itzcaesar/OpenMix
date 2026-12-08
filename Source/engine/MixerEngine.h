@@ -313,6 +313,28 @@ public:
     juce::String getDropoutBreakdown (bool withRates = false) const;
     void resetDropoutCounters();
 
+    struct HealthPoint
+    {
+        juce::uint32 timeMs = 0;
+        float cpuPct = 0.0f;
+        float maxBridgeMs = 0.0f;
+        int dropoutDelta = 0;
+    };
+    struct BridgeHealthRow
+    {
+        juce::String name;
+        bool isInput = true;
+        float delayMs = 0.0f;
+        int underruns = 0;
+        int overruns = 0;
+        float ratioPpm = 0.0f;
+        int writerBlock = 0;
+        int readerBlock = 0;
+    };
+    void sampleHealthTimeline();
+    std::vector<HealthPoint> getHealthTimeline() const;
+    std::vector<BridgeHealthRow> getBridgeHealthRows() const;
+
     // True when the main device takes input and output from two different Windows devices.
     // JUCE doesn't correct clock drift between those, which causes periodic crackles.
     bool mainDeviceHasSplitClocks() const;
@@ -393,6 +415,10 @@ private:
     // CPU meter (see the public getters above).
     omx::CpuMeter cpuMeter;
     std::atomic<float> cpuUsagePercent { 0.0f };
+
+    mutable juce::CriticalSection healthLock;
+    std::vector<HealthPoint> healthTimeline;
+    int lastHealthDropouts = 0;
 
     int maxBlock = 512;
     std::atomic<int> maxBlockSizeAtomic { 512 };

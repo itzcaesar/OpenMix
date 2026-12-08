@@ -4,7 +4,7 @@
 #include "engine/MixerEngine.h"
 
 // Tabbed Settings window: General, Console & UI, Audio & Recording, Plugins, Phone Remote, Updates & About.
-class SettingsPanel : public juce::Component, private juce::ChangeListener
+class SettingsPanel : public juce::Component, private juce::ChangeListener, private juce::Timer
 {
 public:
     enum class Tab
@@ -37,6 +37,9 @@ public:
         std::function<void()> resetSession;
         std::function<void()> checkUpdatesNow;
         std::function<void()> openUpdater;
+        std::function<void()> obsChanged;
+        std::function<void()> mediaKeysChanged;
+        std::function<std::tuple<juce::String, juce::String, bool, bool>()> getObsStatus;
     };
 
     SettingsPanel (MixerEngine&, Callbacks callbacks,
@@ -89,6 +92,7 @@ private:
     void updateVisibilityForTab();
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    void timerCallback() override;
     void updateScanText();
     void updateScanPathsUi();
     void confirmAndAddScanPaths (const juce::StringArray& paths);
@@ -152,6 +156,9 @@ private:
     juce::TextEditor recordingsFolderBox;
     juce::TextButton browseRecFolderBtn { "Browse..." }, resetRecFolderBtn { "Default" }, openRecFolderBtn { "Open" };
     juce::ComboBox replaySecondsBox, replayBusBox;
+    juce::ToggleButton replayMultiTrackToggle { "Multi-track replay folder (Mix + active strips & buses)" };
+    juce::TextButton resetDropoutsBtn { "Reset dropout counters" };
+    juce::Rectangle<int> healthChartBox, healthRowsBox;
     juce::String audioDeviceTitle, audioDeviceSpecs;
     bool audioDeviceActive = false;
     juce::Rectangle<int> audioStatusBox;
@@ -168,7 +175,7 @@ private:
     juce::ToggleButton pluginSandbox { "Isolate live plugin audio in worker processes (+latency)" };
     juce::Rectangle<int> scanStatusBox;
 
-    // --- Tab 4: Phone Remote ---
+    // --- Tab 4: Phone Remote & Integrations ---
     juce::ToggleButton wsEnabled { "Enable Phone / Browser Remote & WebSocket API" };
     juce::ToggleButton wsRequirePin { "Require 6-digit Pairing PIN (auto-embedded in QR link)" };
     bool phoneFirewallBlocked = false;   // Windows Firewall would stop phones reaching the remote
@@ -177,10 +184,19 @@ private:
     juce::TextButton copyPhoneUrlButton { "Copy link" }, qrPhoneButton { "QR / Open..." };
     juce::Rectangle<int> wsPortLabelArea, wsPinLabelArea;
 
+    juce::ToggleButton obsEnabledToggle { "Connect to OBS WebSocket v5" };
+    juce::ToggleButton obsAutoDmcaToggle { "Auto-enable DMCA Safe when OBS goes live (restores when stream stops)" };
+    juce::ToggleButton obsSyncScenesToggle { "Sync Program scene changes between OBS and OpenMix by matching scene name" };
+    juce::TextEditor obsHostBox, obsPortBox, obsPassBox;
+    juce::Rectangle<int> obsStatusBox, obsHostLabelArea, obsPortLabelArea, obsPassLabelArea;
+
+    juce::ToggleButton mediaKeysToggle { "Enable Windows Media Keys (Play/Pause, Next, Prev, Stop) & SMTC overlay" };
+
     // --- Tab 5: Updates & About ---
     juce::ToggleButton checkUpdates { "Automatically check GitHub Releases for new versions" };
     juce::TextButton checkNowButton { "Check for updates" };
-    juce::TextButton logsButton { "Open logs & config folder" }, aboutRecFolderBtn { "Open recordings folder" }, githubButton { "GitHub page..." };
+    juce::TextButton logsButton { "Open logs & config folder" }, aboutRecFolderBtn { "Open recordings folder" },
+                     githubButton { "OpenMix Repo..." }, authorGithubButton { "@itzcaesar..." }, releasesButton { "Releases..." };
     juce::Rectangle<int> updateStatusBox, aboutSummaryBox;
 
     juce::String scanText, updateStatusText, availableVersion;
