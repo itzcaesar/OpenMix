@@ -4,6 +4,25 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.43] - 2026-12-08
+
+### Fixed
+
+- **Audio Seek Hang, Progressive YouTube Video & Fast Resolve (`MediaDecode`, `StreamResolver`, `MediaPlayer`):**
+  - Added a single-seek guard in `readSamples()` so `.m4a`/AAC keyframe jumps earlier than the target
+    timestamp advance forward smoothly instead of stalling `DecodeThread` in an infinite seek loop.
+  - Verified video sample decodability inside `inspectMediaFile()`, purged legacy unplayable
+    `ftypdash` `_vid.mp4` cache files, and resolved YouTube URLs with progressive muxed H.264+AAC
+    MP4 preference + direct HTTP cache downloads (`downloadDirectToCache()`) in a single resolve pass.
+  - Fixed `play()` natural-EOF rewind/reload (including with active crossfade), `pause()` clearing
+    pending stream resolve waits, and unanalysed track duration fallback inside `loadDeck()`.
+- **Media Player Panel UI & Transport Sync (`MediaPlayerPanel`):**
+  - Switched `Play`/`Pause`, `Fav` (renamed from `*`), and Hot Cue (`C1`–`C4`) buttons to `key`
+    lamps with explicit state sync (`setClickingTogglesState(false)`), added a `Hot cues` legend beside
+    `C1`–`C4`, balanced the transport row, and hid `Trim` when no editable local track is loaded.
+  - Expanded stage fallback artwork cleanly above the live spectrum strip, compacted empty stage height
+    so playlists get more room, added section dividers, and replaced duplicated empty drop hints.
+
 ## [0.2.42] - 2026-12-08
 
 ### Fixed

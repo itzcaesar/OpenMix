@@ -5,6 +5,13 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.43 (2026-12-08)
+
+Fixed `.m4a`/AAC seek hangs causing silent audio playback, switched YouTube video caching to
+decodable progressive muxed MP4 with single-pass direct HTTP caching, fixed Play/Pause state and EOF
+replay, and refined the **Media Player** UI with clearer `Shuffle`/`Repeat`/`DMCA Safe`/`Fav`
+labels, labeled **`Hot cues`** (`C1`–`C4`), centered artwork previews, and cleaner section dividers.
+
 ## 0.2.42 (2026-12-08)
 
 Improved **Media Player** startup and track-loading responsiveness by eliminating bulk background

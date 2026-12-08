@@ -42,6 +42,7 @@ public:
     static juce::File findCachedAudio (const juce::String& pageUrl);
     static juce::File findCachedVideo (const juce::String& pageUrl);
     static juce::File downloadAudioToCache (const juce::String& pageUrl, juce::String& outError);
+    static juce::File downloadDirectToCache (const juce::String& directUrl, const juce::String& pageUrl, juce::String& outError);
     static juce::File downloadVideoToCache (const juce::String& pageUrl, juce::String& outError);
     static juce::int64 getStreamCacheBytes();
     static void clearStreamCache (const juce::StringArray& keepUrls = {});

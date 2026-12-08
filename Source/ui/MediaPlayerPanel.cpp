@@ -48,7 +48,13 @@ namespace
         }
         else if (track != nullptr)
         {
-            if (track->artwork.isValid())
+            if (track->artwork.isValid() && inner.getHeight() >= 90)
+            {
+                auto artRegion = inner.withTrimmedBottom (44).reduced (4);
+                g.drawImageWithin (track->artwork, artRegion.getX(), artRegion.getY(), artRegion.getWidth(), artRegion.getHeight(),
+                                   juce::RectanglePlacement::centred);
+            }
+            else if (track->artwork.isValid())
             {
                 auto artBox = inner.withTrimmedLeft (8).withSizeKeepingCentre (juce::jmin (inner.getHeight() - 12, 72),
                                                                                 juce::jmin (inner.getHeight() - 12, 72));
@@ -60,7 +66,9 @@ namespace
 
             // Live 24-band level spectrum visual for audio-only playback.
             auto spec = inner.reduced (12, 10);
-            if (track->artwork.isValid() && inner.getWidth() > 160)
+            if (track->artwork.isValid() && inner.getHeight() >= 90)
+                spec = inner.withTrimmedTop (juce::jmax (0, inner.getHeight() - 44)).reduced (12, 6);
+            else if (track->artwork.isValid() && inner.getWidth() > 160)
                 spec.removeFromLeft (juce::jmin (inner.getHeight() - 12, 72) + 12);
             const int nBins = MediaPlayer::kSpectrumBins;
             const float bw = (float) spec.getWidth() / (float) nBins;
@@ -117,6 +125,12 @@ public:
         const double dur = tr.has_value() ? tr->durationSec : 0.0;
         if (! tr.has_value() || dur <= 0.0)
         {
+            const auto line = area.reduced (8.0f, 0.0f);
+            g.setColour (t.line.withAlpha (0.55f));
+            g.drawHorizontalLine ((int) area.getCentreY(), line.getX(), line.getRight());
+            g.setColour (t.textFaint);
+            g.setFont (Theme::mono (9.5f));
+            g.drawText ("0:00", line, juce::Justification::centredRight);
             g.setColour (t.line);
             g.drawRoundedRectangle (area.reduced (0.5f), 4.0f, 1.0f);
             return;
@@ -480,7 +494,8 @@ public:
         addAndMakeVisible (splitBtn);
         addAndMakeVisible (resetBtn);
 
-        makeLamp (playBtn, "accent");
+        makeLamp (playBtn, "key");
+        playBtn.setClickingTogglesState (false);
         makeLamp (snapBtn, "key");
         makeLamp (varispeedBtn, "key");
         snapBtn.setClickingTogglesState (true);
@@ -1431,7 +1446,8 @@ public:
         addAndMakeVisible (nextBtn);
         addAndMakeVisible (editBtn);
         addAndMakeVisible (fsBtn);
-        makeLamp (playBtn, "accent");
+        makeLamp (playBtn, "key");
+        playBtn.setClickingTogglesState (false);
 
         prevBtn.onClick = [this] { player.previous(); };
         playBtn.onClick = [this] { player.togglePlayPause(); };
@@ -1553,7 +1569,8 @@ MediaPlayerPanel::MediaPlayerPanel (MixerEngine& e)
         cb.setButtonText ("C" + juce::String (c + 1));
         cb.setTooltip ("Hot Cue " + juce::String (c + 1) + ": click to set or jump; right-click to clear.");
         makeClickable (cb);
-        makeLamp (cb, "accent");
+        makeLamp (cb, "key");
+        cb.setClickingTogglesState (false);
         cb.addMouseListener (this, false);
         cb.onClick = [this, c]
         {
@@ -1564,14 +1581,19 @@ MediaPlayerPanel::MediaPlayerPanel (MixerEngine& e)
         addAndMakeVisible (cb);
     }
 
-    makeLamp (playPauseButton, "accent");
+    makeLamp (playPauseButton, "key");
+    playPauseButton.setClickingTogglesState (false);
     makeLamp (shuffleButton, "key");
+    shuffleButton.setClickingTogglesState (false);
     makeLamp (repeatButton, "key");
+    repeatButton.setClickingTogglesState (false);
     makeLamp (dmcaButton, "mute");
     makeLamp (lufsButton, "key");
     makeLamp (tracksTabBtn, "key");
     makeLamp (queueTabBtn, "key");
-    makeLamp (likeButton, "accent");
+    makeLamp (likeButton, "key");
+    likeButton.setClickingTogglesState (false);
+    likeButton.setTooltip ("Mark or unmark the active track as a Favorite.");
 
     popOutButton.setTooltip ("Open full Cinema video player window.");
     collapseStageButton.setTooltip ("Show or hide the video/visualizer preview.");
@@ -1840,12 +1862,25 @@ void MediaPlayerPanel::paint (juce::Graphics& g)
         }
         else
         {
-            g.drawText ("Drop audio or video files below", metaArea, juce::Justification::centredLeft);
+            const int n = (int) player.getTracksForPlaylist (player.getActivePlaylistId()).size();
+            g.drawText (n == 0 ? "Empty playlist" : (juce::String (n) + (n == 1 ? " track ready" : " tracks ready")),
+                        metaArea, juce::Justification::centredLeft);
         }
     }
 
+    Theme::drawLegend (g, "Hot cues", cuesLegend);
+    if (mixDividerY > 0)
+    {
+        g.setColour (t.line.withAlpha (0.65f));
+        g.drawHorizontalLine (mixDividerY, 0.0f, (float) getWidth());
+    }
     Theme::drawLegend (g, "Play on", sendsLegend);
     Theme::drawLegend (g, "Duck under", duckLegend);
+    if (libDividerY > 0)
+    {
+        g.setColour (t.line.withAlpha (0.65f));
+        g.drawHorizontalLine (libDividerY, 0.0f, (float) getWidth());
+    }
 
     g.setColour (t.well);
     g.fillRoundedRectangle (listFrame.toFloat(), 5.0f);
@@ -1860,11 +1895,14 @@ void MediaPlayerPanel::paint (juce::Graphics& g)
         const bool isCustomPl = curPl != MediaPlayer::kAllPlaylistId
                              && curPl != MediaPlayer::kFavoritesPlaylistId
                              && curPl != MediaPlayer::kVideosPlaylistId;
+        const bool hasSearch = searchEdit.getText().trim().isNotEmpty();
         const juce::String emptyTxt = viewingQueue
             ? "Queue is empty"
-            : isCustomPl
-                ? "Playlist is empty. Click + Add or + URL above, or right-click tracks in All Media to add here."
-                : "No tracks match. Click + Add or drop media files here.";
+            : hasSearch
+                ? ("No tracks match \"" + searchEdit.getText().trim() + "\".")
+                : isCustomPl
+                    ? "Playlist is empty. Click + Add or + URL above, or right-click tracks in All Media."
+                    : "No tracks yet. Click + Add, + URL, or drop audio/video files here.";
         g.drawFittedText (emptyTxt, listFrame.reduced (14), juce::Justification::centred, 3);
     }
 }
@@ -1873,18 +1911,20 @@ void MediaPlayerPanel::resized()
 {
     auto r = getLocalBounds();
     const int w = r.getWidth();
+    const bool hasActive = player.getActiveTrack().has_value();
 
-    // Stage bar (supports up to 16:9 across widened sidebars while leaving room for controls & playlist).
+    // Stage bar (compact dropzone when empty so playlist stays spacious; expands cleanly to 16:9 when playing).
     if (! stageCollapsed)
     {
-        const int maxForLayout = juce::jmax (96, r.getHeight() - 364);
-        const int stageH = juce::jlimit (84, juce::jmin (280, maxForLayout), (w * 9) / 16);
+        const int maxForLayout = juce::jmax (96, r.getHeight() - 372);
+        const int targetH = hasActive ? juce::jmin (220, (w * 9) / 16) : 104;
+        const int stageH = juce::jlimit (84, juce::jmin (220, maxForLayout), targetH);
         stageBounds = r.removeFromTop (stageH);
         auto topRight = stageBounds.reduced (6).removeFromTop (22);
         collapseStageButton.setBounds (topRight.removeFromRight (44));
         topRight.removeFromRight (4);
         popOutButton.setBounds (topRight.removeFromRight (58));
-        r.removeFromTop (4);
+        r.removeFromTop (5);
     }
     else
     {
@@ -1898,7 +1938,6 @@ void MediaPlayerPanel::resized()
         r.removeFromTop (2);
     }
 
-    if (! stageCollapsed)
     {
         auto titleRow = r.removeFromTop (20);
         if (editTrackButton.isVisible())
@@ -1906,44 +1945,45 @@ void MediaPlayerPanel::resized()
             editTrackButton.setBounds (titleRow.removeFromRight (42));
             titleRow.removeFromRight (3);
         }
-        likeButton.setBounds (titleRow.removeFromRight (24));
+        likeButton.setBounds (titleRow.removeFromRight (36));
         titleRow.removeFromRight (4);
-        titleArea = titleRow;
-    }
-    else
-    {
-        auto titleRow = r.removeFromTop (20);
-        if (editTrackButton.isVisible())
-        {
-            editTrackButton.setBounds (titleRow.removeFromRight (42));
-            titleRow.removeFromRight (3);
-        }
-        likeButton.setBounds (titleRow.removeFromRight (24));
+        if (! stageCollapsed)
+            titleArea = titleRow;
     }
 
     metaArea = r.removeFromTop (16);
     r.removeFromTop (4);
-    miniWave->setBounds (r.removeFromTop (28));
+    miniWave->setBounds (r.removeFromTop (26));
     r.removeFromTop (6);
 
-    // Transport buttons row.
+    // Balanced Transport row: Shuffle on left, centered [Prev | Play | Next], Repeat on right.
     {
-        auto trRow = r.removeFromTop (26);
-        const int gap = 3;
-        const int shufW = juce::jmin (40, trRow.getWidth() / 6);
-        const int stepW = juce::jmin (32, trRow.getWidth() / 8);
-        const int repW  = juce::jmin (44, trRow.getWidth() / 6);
-        shuffleButton.setBounds (trRow.removeFromLeft (shufW));     trRow.removeFromLeft (gap);
-        prevButton.setBounds (trRow.removeFromLeft (stepW));        trRow.removeFromLeft (gap);
-        repeatButton.setBounds (trRow.removeFromRight (repW));      trRow.removeFromRight (gap);
-        nextButton.setBounds (trRow.removeFromRight (stepW));       trRow.removeFromRight (gap);
-        playPauseButton.setBounds (trRow);
+        auto trRow = r.removeFromTop (28);
+        const int shufW = w >= 340 ? 58 : 42;
+        const int repW  = w >= 340 ? 66 : 48;
+        const int stepW = 32;
+        shuffleButton.setButtonText (w >= 340 ? "Shuffle" : "Shuf");
+        const int rep = player.getRepeatMode();
+        repeatButton.setButtonText (rep == MediaPlayer::RepeatTrack ? (w < 340 ? "1x" : "Rep: 1x")
+                                    : rep == MediaPlayer::RepeatPlaylist ? (w < 340 ? "All" : "Rep: All")
+                                                                         : (w < 340 ? "Off" : "Rep: Off"));
+        shuffleButton.setBounds (trRow.removeFromLeft (shufW));
+        repeatButton.setBounds (trRow.removeFromRight (repW));
+        auto mid = trRow.reduced (6, 0);
+        const int playW = juce::jlimit (64, 110, mid.getWidth() - stepW * 2 - 8);
+        const int clusterW = stepW * 2 + playW + 8;
+        auto cluster = mid.withSizeKeepingCentre (clusterW, mid.getHeight());
+        prevButton.setBounds (cluster.removeFromLeft (stepW));      cluster.removeFromLeft (4);
+        playPauseButton.setBounds (cluster.removeFromLeft (playW)); cluster.removeFromLeft (4);
+        nextButton.setBounds (cluster);
     }
-    r.removeFromTop (6);
+    r.removeFromTop (5);
 
-    // Hot Cue pills (C1..C4).
+    // Hot Cues row with explicit legend so C1..C4 are immediately clear.
     {
         auto cueRow = r.removeFromTop (20);
+        cuesLegend = cueRow.removeFromLeft (60);
+        cueRow.removeFromLeft (4);
         const int cw = (cueRow.getWidth() - 9) / 4;
         for (int c = 0; c < 4; ++c)
         {
@@ -1952,14 +1992,16 @@ void MediaPlayerPanel::resized()
         }
     }
     r.removeFromTop (6);
+    mixDividerY = r.getY();
+    r.removeFromTop (6);
 
-    // Volume + compact stereo meter + quick FX chips.
+    // Mix & Routing group: Volume + Meter, DMCA / LUFS / Xfade chips, Duck, Play On buses.
     {
         auto volRow = r.removeFromTop (24);
         meter.setBounds (volRow.removeFromRight (14));
         volRow.removeFromRight (4);
         volume.setBounds (volRow);
-        r.removeFromTop (4);
+        r.removeFromTop (5);
 
         auto fxRow = r.removeFromTop (22);
         const int chipW = (fxRow.getWidth() - 6) / 3;
@@ -1967,7 +2009,7 @@ void MediaPlayerPanel::resized()
         lufsButton.setBounds (fxRow.removeFromLeft (chipW)); fxRow.removeFromLeft (3);
         xfadeButton.setBounds (fxRow);
     }
-    r.removeFromTop (6);
+    r.removeFromTop (5);
 
     // Duck under Strip row.
     {
@@ -1977,7 +2019,7 @@ void MediaPlayerPanel::resized()
         dRow.removeFromRight (4);
         duckCombo.setBounds (dRow);
     }
-    r.removeFromTop (4);
+    r.removeFromTop (5);
 
     // Bus sends grid.
     sendsLegend = r.removeFromTop (14);
@@ -2008,6 +2050,8 @@ void MediaPlayerPanel::resized()
             ++col;
         }
     }
+    r.removeFromTop (5);
+    libDividerY = r.getY();
     r.removeFromTop (6);
 
     // Playlist bar + search + Playlist/Queue tabs + TrackList.
@@ -2075,13 +2119,23 @@ void MediaPlayerPanel::refresh()
     playPauseButton.setToggleState (player.isPlaying(), juce::dontSendNotification);
     shuffleButton.setToggleState (player.isShuffle(), juce::dontSendNotification);
     const int rep = player.getRepeatMode();
-    repeatButton.setButtonText (rep == MediaPlayer::RepeatTrack ? "1x" : rep == MediaPlayer::RepeatPlaylist ? "All" : "Off");
+    const bool narrow = getWidth() < 340;
+    repeatButton.setButtonText (rep == MediaPlayer::RepeatTrack ? (narrow ? "1x" : "Rep: 1x")
+                                : rep == MediaPlayer::RepeatPlaylist ? (narrow ? "All" : "Rep: All")
+                                                                     : (narrow ? "Off" : "Rep: Off"));
     repeatButton.setToggleState (rep != MediaPlayer::RepeatOff, juce::dontSendNotification);
 
+    likeButton.setEnabled (active.has_value());
     likeButton.setToggleState (active && active->liked, juce::dontSendNotification);
     const bool allowTrimEdit = active.has_value() && ! active->isStreamUrl;
-    editTrackButton.setVisible (! active.has_value() || ! active->isStreamUrl);
+    const bool wasTrimVis = editTrackButton.isVisible();
+    editTrackButton.setVisible (allowTrimEdit);
     editTrackButton.setEnabled (allowTrimEdit);
+    if (allowTrimEdit != wasTrimVis || active.has_value() != hadActiveTrackForLayout)
+    {
+        hadActiveTrackForLayout = active.has_value();
+        resized();
+    }
     for (int c = 0; c < 4; ++c)
     {
         const bool isLive = ! active.has_value() || (active->isStreamUrl && active->durationSec <= 0.0);
@@ -2092,7 +2146,7 @@ void MediaPlayerPanel::refresh()
 
     const bool dmca = player.dmcaSafe.load();
     dmcaButton.setToggleState (dmca, juce::dontSendNotification);
-    dmcaButton.setButtonText (dmca ? "Safe ON" : "Safe");
+    dmcaButton.setButtonText (dmca ? "DMCA ON" : "DMCA Safe");
     lufsButton.setToggleState (player.autoLufs.load(), juce::dontSendNotification);
     const float xf = player.crossfadeSec.load();
     xfadeButton.setButtonText (xf < 0.5f ? "Xfade Off" : ("Xfade " + juce::String (juce::roundToInt (xf)) + "s"));
@@ -2758,7 +2812,9 @@ void MiniNowPlayingBar::paint (juce::Graphics& g)
 
     if (tr && (tr->artwork.isValid() || tr->hasVideo))
     {
-        const auto img = tr->hasVideo ? mp.getVideoFrames().getFrame() : tr->artwork;
+        auto img = tr->hasVideo ? mp.getVideoFrames().getFrame() : juce::Image();
+        if (! img.isValid())
+            img = tr->artwork;
         if (img.isValid())
             g.drawImageWithin (img, thumbArea.getX(), thumbArea.getY(), thumbArea.getWidth(), thumbArea.getHeight(),
                                juce::RectanglePlacement::centred);

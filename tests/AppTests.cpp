@@ -4509,6 +4509,138 @@ int main (int argc, char** argv)
         juce::ignoreUnused (u2);
     });
 
+    run ("MediaPlayer & StreamResolver: progressive MP4 preference, pause-on-resolve, EOF replay & Play lamp sync", []
+    {
+        // Progressive H.264+AAC MP4 is preferred over HLS/m3u8 and audio-only when not marked video-only.
+        const juce::String ytMuxedJson =
+            "{\"title\":\"Czardas\",\"uploader\":\"Kassia\",\"duration\":238,"
+            "\"webpage_url\":\"https://www.youtube.com/watch?v=prog1234567\","
+            "\"formats\":["
+            "{\"url\":\"https://cdn.test/hls.m3u8\",\"acodec\":\"mp4a\",\"vcodec\":\"avc1\",\"ext\":\"mp4\"},"
+            "{\"url\":\"https://cdn.test/audio_only.m4a\",\"acodec\":\"mp4a\",\"vcodec\":\"none\",\"ext\":\"m4a\",\"abr\":128},"
+            "{\"url\":\"https://cdn.test/fmt18.mp4\",\"acodec\":\"mp4a.40.2\",\"vcodec\":\"avc1.42001E\",\"ext\":\"mp4\",\"height\":360}"
+            "]}";
+        const auto prog = StreamResolver::parseYtDlpJson (ytMuxedJson, "https://www.youtube.com/watch?v=prog1234567");
+        CHECK (prog.ok && ! prog.entries.empty() && prog.entries[0].directAudioUrl == "https://cdn.test/fmt18.mp4",
+               "Expected progressive muxed mp4 preference, got %s",
+               prog.entries.empty() ? "<empty>" : prog.entries[0].directAudioUrl.toRawUTF8());
+
+        juce::String m3u8Err;
+        CHECK (! StreamResolver::downloadDirectToCache ("https://cdn.test/master.m3u8",
+                                                      "https://www.youtube.com/watch?v=prog1234567", m3u8Err).existsAsFile(),
+               "downloadDirectToCache must reject HLS .m3u8 playlist URLs");
+
+        // Pausing while stream resolve is pending must clear resolving indicator instead of leaving Play/Pause stuck.
+        MixerEngine engine;
+        auto& mp = engine.getMediaPlayer();
+        const auto streamId = mp.addUrl ("https://www.youtube.com/watch?v=95f90c-YsD0", "Pending Stream");
+        mp.playTrack (streamId);
+        CHECK (mp.isPlaying() && mp.isResolvingActiveTrack(), "Expected pending stream to report playing + resolving");
+        mp.pause();
+        CHECK (! mp.isPlaying() && ! mp.isResolvingActiveTrack(), "pause() must clear pending stream resolve wait state");
+
+        // Regression test for playPauseButton, Fav button & Hot Cue pills: key lamps & crisp narrow/wide resize.
+        MediaPlayerPanel panel (engine);
+        panel.setSize (380, 740);
+        juce::TextButton* ppBtn = nullptr;
+        juce::TextButton* favBtn = nullptr;
+        juce::TextButton* c1Btn = nullptr;
+        for (int i = 0; i < panel.getNumChildComponents(); ++i)
+        {
+            if (auto* b = dynamic_cast<juce::TextButton*> (panel.getChildComponent (i)))
+            {
+                if (b->getButtonText() == "Play" || b->getButtonText() == "Pause") ppBtn = b;
+                else if (b->getButtonText() == "Fav") favBtn = b;
+                else if (b->getButtonText() == "C1") c1Btn = b;
+            }
+        }
+        CHECK (ppBtn != nullptr && favBtn != nullptr && c1Btn != nullptr,
+               "Play/Pause, Fav, or C1 button missing from MediaPlayerPanel");
+        if (ppBtn != nullptr)
+        {
+            CHECK (ppBtn->getProperties()["lamp"].toString() == "key", "playPauseButton should use key lamp");
+            CHECK (! ppBtn->getClickingTogglesState(), "playPauseButton must sync strictly from player.isPlaying()");
+        }
+        if (favBtn != nullptr && c1Btn != nullptr)
+        {
+            CHECK (favBtn->getProperties()["lamp"].toString() == "key" && ! favBtn->getClickingTogglesState(),
+                   "Fav button should use key lamp without toggle desync");
+            CHECK (c1Btn->getProperties()["lamp"].toString() == "key" && ! c1Btn->getClickingTogglesState(),
+                   "Hot Cue C1 button should use key lamp without toggle desync");
+        }
+        for (auto sz : std::initializer_list<juce::Point<int>> { { 300, 680 }, { 390, 820 } })
+        {
+            panel.setSize (sz.x, sz.y);
+            panel.refresh();
+            juce::Image uiShot (juce::Image::ARGB, sz.x, sz.y, true);
+            juce::Graphics ug (uiShot);
+            panel.paintEntireComponent (ug, true);
+        }
+
+        // Real WAV playback + EOF replay + seek rendering produces non-zero audio.
+        const auto tmpWav = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                .getChildFile ("openmix_replay_test_" + juce::Uuid().toString().substring (0, 8) + ".wav");
+        {
+            std::unique_ptr<juce::OutputStream> st = std::make_unique<juce::FileOutputStream> (tmpWav);
+            auto writer = juce::WavAudioFormat().createWriterFor (
+                st, juce::AudioFormatWriterOptions{}.withSampleRate (48000.0).withNumChannels (2).withBitsPerSample (16));
+            CHECK (writer != nullptr, "Failed to create WAV writer");
+            if (writer != nullptr)
+            {
+                juce::AudioBuffer<float> tone (2, 12000); // 0.25 s at 48 kHz
+                for (int i = 0; i < 12000; ++i)
+                {
+                    const float v = 0.25f * std::sin (2.0f * juce::MathConstants<float>::pi * 440.0f * (float) i / 48000.0f);
+                    tone.setSample (0, i, v);
+                    tone.setSample (1, i, v);
+                }
+                writer->writeFromAudioSampleBuffer (tone, 0, 12000);
+            }
+        }
+        MediaPlayer mpWav;
+        mpWav.prepare (48000.0);
+        mpWav.busOn[0].store (true);
+        mpWav.muted.store (false);
+        mpWav.volumeDb.store (0.0f);
+        mpWav.crossfadeSec.store (2.0f);
+        const auto wavId = mpWav.addFile (tmpWav);
+        mpWav.playTrack (wavId, 0.22); // start near end so natural EOF triggers rapidly
+
+        juce::AudioBuffer<float> mix (2, 256), bA1 (2, 256);
+        std::array<float*, kNumBuses> busL {}, busR {};
+        std::array<float, kNumBuses> gStart {}, gEnd {};
+        gStart[0] = gEnd[0] = 1.0f;
+        for (int i = 0; i < 80; ++i)
+        {
+            juce::Thread::sleep (15);
+            mix.clear(); bA1.clear();
+            busL[0] = bA1.getWritePointer (0); busR[0] = bA1.getWritePointer (1);
+            mpWav.renderToBuses (mix.getWritePointer (0), mix.getWritePointer (1),
+                                 busL, busR, gStart, gEnd, 1.0f, 1.0f, 256);
+            if (! mpWav.isPlaying() && i > 8)
+                break;
+        }
+        // Calling play() after natural track end must rewind and play audio again cleanly.
+        mpWav.play();
+        CHECK (mpWav.isPlaying(), "play() after EOF should restart playback");
+
+        bool gotReplayAudio = false;
+        for (int i = 0; i < 60 && ! gotReplayAudio; ++i)
+        {
+            juce::Thread::sleep (15);
+            mix.clear(); bA1.clear();
+            busL[0] = bA1.getWritePointer (0); busR[0] = bA1.getWritePointer (1);
+            if (mpWav.renderToBuses (mix.getWritePointer (0), mix.getWritePointer (1),
+                                     busL, busR, gStart, gEnd, 1.0f, 1.0f, 256))
+                if (bA1.getMagnitude (0, 0, 256) > 1.0e-4f)
+                    gotReplayAudio = true;
+        }
+        CHECK (gotReplayAudio, "Replay after EOF produced silent audio (playing=%d pos=%.3f size=%lld)",
+               mpWav.isPlaying() ? 1 : 0, mpWav.getPositionSeconds(), (long long) tmpWav.getSize());
+        mpWav.stop();
+        tmpWav.deleteFile();
+    });
+
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);
     return failures == 0 ? 0 : 1;
 }

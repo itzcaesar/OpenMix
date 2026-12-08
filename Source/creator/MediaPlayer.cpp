@@ -414,9 +414,11 @@ private:
         dec.reader = std::move (reader);
         dec.chunk.setSize (2, 4096);
         const bool liveStream = dec.track.isStreamUrl && dec.track.durationSec <= 0.0;
+        const double readerDur = (double) dec.reader->lengthInSamples / dec.reader->sampleRate;
+        if (! liveStream && dec.track.durationSec <= 0.0 && readerDur > 0.0)
+            dec.track.durationSec = readerDur;
         const double t0 = liveStream ? 0.0 : MediaPlayer::effectiveTrimStart (dec.track);
-        const double t1 = liveStream ? ((double) dec.reader->lengthInSamples / dec.reader->sampleRate)
-                                     : MediaPlayer::effectiveTrimEnd (dec.track);
+        const double t1 = liveStream ? readerDur : MediaPlayer::effectiveTrimEnd (dec.track);
         const double seekT = (! liveStream && startSec >= 0.0) ? juce::jlimit (t0, t1, startSec) : t0;
         dec.nextSample = (juce::int64) std::llround (seekT * dec.reader->sampleRate);
 
@@ -820,6 +822,7 @@ private:
                         {
                             owner.playingFlag.store (false, std::memory_order_release);
                             decs[(size_t) pri].close();
+                            owner.decks[(size_t) pri]->active.store (false, std::memory_order_release);
                             owner.notifyStateChanged();
                         }
                     }
@@ -1044,7 +1047,12 @@ private:
                                           && tr->durationSec > 0.0 && tr->durationSec <= 1800.0
                                           && (isWaitingToPlay || ! fetchedPlaylist);
                 if (wantVodDownload && ! threadShouldExit())
-                    cachedAud = StreamResolver::downloadAudioToCache (tr->streamUrl, dlErr);
+                {
+                    if (tr->resolvedStreamUrl.isNotEmpty())
+                        cachedAud = StreamResolver::downloadDirectToCache (tr->resolvedStreamUrl, tr->streamUrl, dlErr);
+                    if (! cachedAud.existsAsFile() && ! threadShouldExit())
+                        cachedAud = StreamResolver::downloadAudioToCache (tr->streamUrl, dlErr);
+                }
 
                 if (threadShouldExit())
                     continue;
@@ -1793,8 +1801,16 @@ void MediaPlayer::play()
     }
 
     const int pri = primaryDeck.load (std::memory_order_acquire);
-    if (! decks[(size_t) pri]->active.load (std::memory_order_acquire))
-        playTrack (activeId, playbackPosSec.load (std::memory_order_relaxed));
+    const auto& pd = *decks[(size_t) pri];
+    const auto tr = getTrack (activeId);
+    const bool atEnd = pd.endOfStream.load (std::memory_order_acquire)
+                    || (tr && tr->durationSec > 0.1
+                        && playbackPosSec.load (std::memory_order_relaxed) >= effectiveTrimEnd (*tr) - 0.05);
+    if (! pd.active.load (std::memory_order_acquire) || atEnd)
+    {
+        const double startPos = (atEnd && tr) ? effectiveTrimStart (*tr) : playbackPosSec.load (std::memory_order_relaxed);
+        playTrack (activeId, startPos);
+    }
     else
     {
         playingFlag.store (true, std::memory_order_release);
@@ -1804,6 +1820,10 @@ void MediaPlayer::play()
 
 void MediaPlayer::pause()
 {
+    {
+        const juce::ScopedLock sl (lock);
+        pendingPlayAfterResolveId.clear();
+    }
     playingFlag.store (false, std::memory_order_release);
     notifyStateChanged();
 }

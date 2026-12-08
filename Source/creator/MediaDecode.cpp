@@ -188,6 +188,7 @@ public:
             start += n; offset += n; num -= n;
         };
 
+        bool seekAttempted = false;
         while (num > 0)
         {
             const auto end = bufStart + bufFrames;
@@ -236,15 +237,23 @@ public:
                 continue;
             }
 
-            // Not buffered: decode on when it's just ahead, otherwise seek there first.
-            if (! liveStream && (start < bufStart || start > end + (juce::int64) sampleRate) && ! seekTo (start))
-                return false;
+            // Not buffered: decode sequentially when at or near cursor; seek at most once per read
+            // (AAC/M4A keyframe seeks can land > 1 s prior to `start`, so we must advance forward cleanly
+            // rather than looping seekTo() forever!).
+            if (! liveStream && ! seekAttempted && (start < bufStart || start > end + (juce::int64) sampleRate * 2))
+            {
+                seekAttempted = true;
+                if (! seekTo (start))
+                    return false;
+            }
             if (! decodeNext())
             {
                 if (decodeErrored || liveStream)
                     return false;
                 break;
             }
+            if (! liveStream && afterSeek == false && bufFrames > 0 && bufStart + bufFrames <= start)
+                continue;   // still catching up from an earlier seek keyframe
             if (! liveStream && start < bufStart)
                 silence ((int) juce::jmin ((juce::int64) num, bufStart - start));   // the decoder resumed just past it
             else if (liveStream && bufFrames > 0)
@@ -353,16 +362,33 @@ bool inspectMediaFile (const juce::File& file, MediaMetadata& out, bool loadArtw
         }
     }
 
-    // Open reader cleanly to query exact duration & optional video stream geometry.
+    // Open reader cleanly to query exact duration & verify at least one decodable video frame
+    // (filters out unplayable YouTube DASH fmp4 containers where Windows MF returns ENDOFSTREAM at t=0).
     if (auto vid = openReader (file, true))
     {
         ComPtr<IMFMediaType> type;
         if (SUCCEEDED (vid->GetCurrentMediaType ((DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM, &type)))
         {
+            DWORD vFlags = 0;
+            LONGLONG vTs = 0;
+            ComPtr<IMFSample> probeSample;
+            bool canDecodeFrame = false;
+            for (int tries = 0; tries < 4; ++tries)
+            {
+                if (FAILED (vid->ReadSample ((DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, nullptr, &vFlags, &vTs, &probeSample))
+                    || (vFlags & readFailed) != 0)
+                    break;
+                if (probeSample != nullptr)
+                {
+                    canDecodeFrame = true;
+                    break;
+                }
+            }
+
             UINT32 w = 0, h = 0, num = 0, den = 0;
             MFGetAttributeSize (type.Get(), MF_MT_FRAME_SIZE, &w, &h);
             MFGetAttributeRatio (type.Get(), MF_MT_FRAME_RATE, &num, &den);
-            if (w > 0 && h > 0)
+            if (canDecodeFrame && w > 0 && h > 0)
             {
                 out.hasVideo = true;
                 out.videoWidth = (int) w;
