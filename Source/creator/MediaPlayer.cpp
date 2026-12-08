@@ -1051,12 +1051,93 @@ private:
 
                 if (cachedAud.existsAsFile())
                 {
-                    // Fetch cover art if missing from XML/playlist import.
-                    juce::Image art = tr->artwork;
-                    if (! art.isValid() && tr->thumbnailUrl.isNotEmpty())
-                        art = StreamResolver::fetchThumbnail (tr->thumbnailUrl);
+                    // Load cached peak/BPM/art XML if already scanned for this cached audio file.
+                    loadCachedAnalysis (*tr, cachedAud);
 
-                    // Populate real waveform peaks, LUFS gain & BPM from cached audio.
+                    bool hasVid = tr->hasVideo;
+                    int vidW = tr->videoWidth, vidH = tr->videoHeight;
+                    double vidFps = tr->fps;
+                    if (! hasVid)
+                    {
+                        if (auto cachedVid = StreamResolver::findCachedVideo (tr->streamUrl); cachedVid.existsAsFile())
+                        {
+                            MediaMetadata vmeta;
+                            if (inspectMediaFile (cachedVid, vmeta, false) && vmeta.hasVideo)
+                            {
+                                hasVid = true;
+                                vidW = vmeta.videoWidth;
+                                vidH = vmeta.videoHeight;
+                                vidFps = vmeta.fps;
+                            }
+                        }
+                    }
+
+                    // Start audio playback IMMEDIATELY before waiting on thumbnail, waveform peaks, or BPM analysis!
+                    bool shouldAutoPlay = false;
+                    double autoPlayStartSec = -1.0;
+                    int autoPlayPri = 0;
+                    {
+                        const juce::ScopedLock sl (owner.lock);
+                        for (auto& dst : owner.library)
+                        {
+                            if (dst.id == id)
+                            {
+                                if (tr->durationSec > 0.0) dst.durationSec = tr->durationSec;
+                                if (tr->minPeaks.size() == kPeakBuckets)
+                                {
+                                    dst.lufsGainDb = tr->lufsGainDb;
+                                    dst.bpm        = tr->bpm;
+                                    dst.minPeaks   = tr->minPeaks;
+                                    dst.maxPeaks   = tr->maxPeaks;
+                                }
+                                if (tr->artwork.isValid()) dst.artwork = tr->artwork;
+                                if (hasVid)
+                                {
+                                    dst.hasVideo = true;
+                                    dst.videoWidth = vidW;
+                                    dst.videoHeight = vidH;
+                                    dst.fps = vidFps;
+                                }
+                                dst.allowPlaylistExpand = false;
+                                dst.missing  = false;
+                                dst.analysed = true;
+                                break;
+                            }
+                        }
+                        if (owner.pendingPlayAfterResolveId == id && owner.activeTrackId == id)
+                        {
+                            shouldAutoPlay = true;
+                            autoPlayStartSec = owner.pendingPlayAfterResolveStartSec;
+                            autoPlayPri = owner.primaryDeck.load (std::memory_order_acquire);
+                            owner.pendingPlayAfterResolveId.clear();
+                        }
+                    }
+
+                    if (shouldAutoPlay)
+                    {
+                        owner.decoder->requestLoad (autoPlayPri, id, autoPlayStartSec, true);
+                        owner.notifyStateChanged();
+                    }
+
+                    if (! hasVid && (shouldAutoPlay || isWaitingToPlay))
+                        launchVideoFetch();
+
+                    // Yield immediately if user already clicked a newer track to play.
+                    const bool supersededByPriority = [&, this]
+                    {
+                        const juce::ScopedLock sl (owner.lock);
+                        return owner.pendingPlayAfterResolveId.isNotEmpty() && owner.pendingPlayAfterResolveId != id;
+                    }();
+                    if (supersededByPriority || threadShouldExit())
+                        continue;
+
+                    // Background artwork & peak/BPM/LUFS scan runs cleanly while track already plays.
+                    bool updatedBg = false;
+                    if (! tr->artwork.isValid() && tr->thumbnailUrl.isNotEmpty())
+                    {
+                        tr->artwork = StreamResolver::fetchThumbnail (tr->thumbnailUrl);
+                        updatedBg = tr->artwork.isValid();
+                    }
                     if ((tr->minPeaks.size() != kPeakBuckets || tr->bpm <= 0.0) && ! threadShouldExit())
                     {
                         if (auto reader = owner.openAudioReader (cachedAud))
@@ -1101,67 +1182,28 @@ private:
                                 }
                                 if (tr->bpm <= 0.0)
                                     tr->bpm = estimateBpmFromReader (*reader);
+                                saveCachedAnalysis (*tr, cachedAud);
+                                updatedBg = true;
                             }
                         }
                     }
-
-                    bool hasVid = false;
-                    int vidW = 0, vidH = 0;
-                    double vidFps = 0.0;
-                    if (auto cachedVid = StreamResolver::findCachedVideo (tr->streamUrl); cachedVid.existsAsFile())
-                    {
-                        MediaMetadata vmeta;
-                        if (inspectMediaFile (cachedVid, vmeta, false) && vmeta.hasVideo)
-                        {
-                            hasVid = true;
-                            vidW = vmeta.videoWidth;
-                            vidH = vmeta.videoHeight;
-                            vidFps = vmeta.fps;
-                        }
-                    }
-
-                    bool shouldAutoPlay = false;
-                    double autoPlayStartSec = -1.0;
-                    int autoPlayPri = 0;
+                    if (updatedBg)
                     {
                         const juce::ScopedLock sl (owner.lock);
                         for (auto& dst : owner.library)
                         {
                             if (dst.id == id)
                             {
-                                dst.durationSec = tr->durationSec;
-                                dst.lufsGainDb  = tr->lufsGainDb;
-                                dst.bpm         = tr->bpm;
-                                dst.minPeaks    = std::move (tr->minPeaks);
-                                dst.maxPeaks    = std::move (tr->maxPeaks);
-                                if (art.isValid()) dst.artwork = art;
-                                if (hasVid)
-                                {
-                                    dst.hasVideo = true;
-                                    dst.videoWidth = vidW;
-                                    dst.videoHeight = vidH;
-                                    dst.fps = vidFps;
-                                }
-                                dst.allowPlaylistExpand = false;
-                                dst.missing  = false;
-                                dst.analysed = true;
+                                if (tr->durationSec > 0.0) dst.durationSec = tr->durationSec;
+                                dst.lufsGainDb = tr->lufsGainDb;
+                                dst.bpm        = tr->bpm;
+                                dst.minPeaks   = std::move (tr->minPeaks);
+                                dst.maxPeaks   = std::move (tr->maxPeaks);
+                                if (tr->artwork.isValid()) dst.artwork = tr->artwork;
                                 break;
                             }
                         }
-                        if (owner.pendingPlayAfterResolveId == id && owner.activeTrackId == id)
-                        {
-                            shouldAutoPlay = true;
-                            autoPlayStartSec = owner.pendingPlayAfterResolveStartSec;
-                            autoPlayPri = owner.primaryDeck.load (std::memory_order_acquire);
-                            owner.pendingPlayAfterResolveId.clear();
-                        }
                     }
-
-                    if (shouldAutoPlay)
-                        owner.decoder->requestLoad (autoPlayPri, id, autoPlayStartSec, true);
-
-                    if (! hasVid && (shouldAutoPlay || isWaitingToPlay))
-                        launchVideoFetch();
                 }
                 else if (resolveSucceeded && tr->resolvedStreamUrl.isNotEmpty())
                 {
@@ -2397,6 +2439,19 @@ bool MediaPlayer::exportM3U (const juce::File& out, const juce::String& playlist
     return out.replaceWithText (text);
 }
 
+MediaPlayer::PlaylistCounts MediaPlayer::getPlaylistCounts() const
+{
+    const juce::ScopedLock sl (lock);
+    PlaylistCounts c;
+    c.all = (int) library.size();
+    for (const auto& t : library)
+    {
+        if (t.liked) ++c.favorites;
+        if (t.hasVideo) ++c.videos;
+    }
+    return c;
+}
+
 std::vector<MediaPlayer::Playlist> MediaPlayer::getPlaylists() const
 {
     const juce::ScopedLock sl (lock);
@@ -3120,13 +3175,18 @@ void MediaPlayer::restoreState (std::vector<Track> tracks, std::vector<Playlist>
         for (auto& t : library)
         {
             if (t.isStreamUrl)
+            {
                 t.allowPlaylistExpand = false;
+                if (auto cached = StreamResolver::findCachedAudio (t.streamUrl); cached.existsAsFile())
+                    loadCachedAnalysis (t, cached);
+            }
             t.missing = (! t.isStreamUrl) && ! t.file.existsAsFile();
             if (! t.isStreamUrl)
                 loadCachedAnalysis (t);
             if (t.id == activeTrackId)
                 initPos = effectiveTrimStart (t);
-            if ((t.isStreamUrl && StreamResolver::isWebPageUrl (t.streamUrl))
+            // Do NOT bulk-download all playlist web URLs on app startup; only resolve tracks missing metadata, or local files missing peaks.
+            if ((t.isStreamUrl && StreamResolver::isWebPageUrl (t.streamUrl) && t.durationSec <= 0.0)
                 || (! t.isStreamUrl && ! t.missing && (t.durationSec <= 0.0 || t.minPeaks.size() != kPeakBuckets || t.bpm <= 0.0)))
                 analyzer->enqueue (t.id);
         }
@@ -3169,12 +3229,13 @@ void MediaPlayer::enqueueAnalysisPrefetch (const juce::String& trackId)
         analyzer->enqueue (trackId);
 }
 
-void MediaPlayer::loadCachedAnalysis (Track& track)
+void MediaPlayer::loadCachedAnalysis (Track& track, const juce::File& sourceFile)
 {
-    if (! track.file.existsAsFile())
+    const auto& src = sourceFile.existsAsFile() ? sourceFile : track.file;
+    if (! src.existsAsFile())
         return;
     const auto dir = getMediaCacheFolder();
-    const auto key = cacheKeyForFile (track.file);
+    const auto key = cacheKeyForFile (src);
     const auto peakFile = dir.getChildFile (key + ".xml");
     if (peakFile.existsAsFile())
     {
@@ -3206,14 +3267,15 @@ void MediaPlayer::loadCachedAnalysis (Track& track)
         track.artwork = juce::ImageFileFormat::loadFrom (artFile);
 }
 
-void MediaPlayer::saveCachedAnalysis (const Track& track)
+void MediaPlayer::saveCachedAnalysis (const Track& track, const juce::File& sourceFile)
 {
-    if (! track.file.existsAsFile() || track.minPeaks.size() != kPeakBuckets)
+    const auto& src = sourceFile.existsAsFile() ? sourceFile : track.file;
+    if (! src.existsAsFile() || track.minPeaks.size() != kPeakBuckets)
         return;
     const auto dir = getMediaCacheFolder();
     if (! dir.createDirectory())
         return;
-    const auto key = cacheKeyForFile (track.file);
+    const auto key = cacheKeyForFile (src);
 
     juce::XmlElement xml ("MediaCache");
     xml.setAttribute ("dur", track.durationSec);

@@ -4504,6 +4504,8 @@ int main (int argc, char** argv)
         CHECK (amp.peekNextTrackId() == u2 && amp.getManualQueue().size() == 1,
                "peekNextTrackId must inspect next track without popping queue");
         CHECK (StreamResolver::getStreamCacheBytes() >= 0, "getStreamCacheBytes should return non-negative size");
+        const auto counts = amp.getPlaylistCounts();
+        CHECK (counts.all == (int) amp.getAllTracks().size(), "getPlaylistCounts().all mismatch");
         juce::ignoreUnused (u2);
     });
 

@@ -5,6 +5,13 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.42 (2026-12-08)
+
+Improved **Media Player** startup and track-loading responsiveness by eliminating bulk background
+playlist downloads on launch, starting playback before background waveform/BPM/artwork scans, caching
+`yt-dlp.exe` discovery and lightweight playlist counts, and clipping the mini-waveform playhead
+cleanly inside its rounded border.
+
 ## 0.2.41 (2026-12-08)
 
 Added reliable local stream caching & H.264 **YouTube video playback** with background
