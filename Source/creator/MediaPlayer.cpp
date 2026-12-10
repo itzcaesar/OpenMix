@@ -280,8 +280,22 @@ struct MediaPlayer::Deck
     std::vector<float> bufL, bufR;
     std::vector<double> timeRing;
     std::atomic<juce::uint64> writePos { 0 };
-    std::atomic<juce::uint64> readPos { 0 };
+    std::atomic<juce::uint64> readPos { 0 };       // written only by the audio thread
+    std::atomic<juce::uint64> discardBefore { 0 }; // decoder's flush marker: everything before it is stale
     std::atomic<bool> active { false };
+
+    // Effective read cursor: the decoder never writes readPos, it flushes by advancing discardBefore.
+    juce::uint64 readCursor() const noexcept
+    {
+        return juce::jmax (readPos.load (std::memory_order_acquire), discardBefore.load (std::memory_order_acquire));
+    }
+
+    // Decoder thread: drop buffered audio without racing the audio thread's readPos store.
+    // shortcut: new writes may overwrite stale slots the audio thread is mid-reading, a one-block blip at a seek point only.
+    void flush() noexcept
+    {
+        discardBefore.store (writePos.load (std::memory_order_relaxed), std::memory_order_release);
+    }
     std::atomic<bool> endOfStream { false };
 
     // Live track parameters mirrored atomically so audio thread computes fades/gains glitch-free.
@@ -326,6 +340,15 @@ public:
         notify();
     }
 
+    void requestRetime (int deckIdx)
+    {
+        {
+            const juce::ScopedLock sl (reqLock);
+            retimeFlags[(size_t) deckIdx] = true;
+        }
+        notify();
+    }
+
     void requestClear (int deckIdx)
     {
         {
@@ -355,9 +378,19 @@ private:
         bool triggeredPrefetch = false;
         bool wsolaFlushed = false;
 
+        // Crossfade target whose stream is being opened off-thread (network opens can take seconds).
+        struct PendingOpen
+        {
+            Track track;
+            std::unique_ptr<juce::AudioFormatReader> reader;
+            std::atomic<bool> done { false };
+        };
+        std::shared_ptr<PendingOpen> pendingXf;
+
         void close()
         {
             reader.reset();
+            pendingXf.reset();
             resampSrcL.clear();
             resampSrcR.clear();
             resampSrcT.clear();
@@ -386,7 +419,7 @@ private:
         }
 
         auto reader = owner.openTrackReader (*tr);
-        if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
+        if (! isUsable (reader))
         {
             if (tr->isStreamUrl)
             {
@@ -400,17 +433,34 @@ private:
             }
             else
             {
-                const juce::ScopedLock sl (owner.lock);
-                for (auto& item : owner.library)
-                    if (item.id == trackId)
-                        item.missing = true;
+                {
+                    const juce::ScopedLock sl (owner.lock);
+                    for (auto& item : owner.library)
+                        if (item.id == trackId)
+                            item.missing = true;
+                }
+                owner.notifyStateChanged();
             }
             d.endOfStream.store (true, std::memory_order_release);
             d.active.store (false, std::memory_order_release);
             return false;
         }
 
-        dec.track = *tr;
+        return attachDeck (idx, *tr, std::move (reader), startSec, clearRing);
+    }
+
+    static bool isUsable (const std::unique_ptr<juce::AudioFormatReader>& r)
+    {
+        return r != nullptr && r->sampleRate > 0.0 && r->lengthInSamples > 0;
+    }
+
+    bool attachDeck (int idx, const Track& tr, std::unique_ptr<juce::AudioFormatReader> reader, double startSec, bool clearRing)
+    {
+        auto& d = *owner.decks[(size_t) idx];
+        auto& dec = decs[(size_t) idx];
+        const auto& trackId = tr.id;
+        dec.close();
+        dec.track = tr;
         dec.reader = std::move (reader);
         dec.chunk.setSize (2, 4096);
         const bool liveStream = dec.track.isStreamUrl && dec.track.durationSec <= 0.0;
@@ -423,19 +473,16 @@ private:
         dec.nextSample = (juce::int64) std::llround (seekT * dec.reader->sampleRate);
 
         if (clearRing)
-        {
-            d.readPos.store (0, std::memory_order_release);
-            d.writePos.store (0, std::memory_order_release);
-        }
+            d.flush();
 
         d.loadedTrackId = trackId;
         d.trimStartSec.store (t0, std::memory_order_relaxed);
         d.trimEndSec.store (t1, std::memory_order_relaxed);
-        d.fadeInSec.store (tr->fadeInMs * 0.001f, std::memory_order_relaxed);
-        d.fadeOutSec.store (tr->fadeOutMs * 0.001f, std::memory_order_relaxed);
-        d.fadeCurve.store (tr->fadeCurve, std::memory_order_relaxed);
-        const float lufs = owner.autoLufs.load (std::memory_order_relaxed) ? tr->lufsGainDb : 0.0f;
-        d.trackGainLin.store (dbToGain (tr->gainDb + lufs), std::memory_order_relaxed);
+        d.fadeInSec.store (tr.fadeInMs * 0.001f, std::memory_order_relaxed);
+        d.fadeOutSec.store (tr.fadeOutMs * 0.001f, std::memory_order_relaxed);
+        d.fadeCurve.store (tr.fadeCurve, std::memory_order_relaxed);
+        const float lufs = owner.autoLufs.load (std::memory_order_relaxed) ? tr.lufsGainDb : 0.0f;
+        d.trackGainLin.store (dbToGain (tr.gainDb + lufs), std::memory_order_relaxed);
         d.endOfStream.store (false, std::memory_order_release);
         d.active.store (true, std::memory_order_release);
         return true;
@@ -462,11 +509,44 @@ private:
         dec.fracPos = 0.0;
         dec.reachedTrimEnd = false;
         dec.triggeredXfade = false;
+        dec.pendingXf.reset();
         dec.wsolaFlushed = false;
         dec.nextSample = (juce::int64) std::llround (clamped * dec.reader->sampleRate);
 
-        d.readPos.store (0, std::memory_order_release);
-        d.writePos.store (0, std::memory_order_release);
+        d.flush();
+        d.endOfStream.store (false, std::memory_order_release);
+    }
+
+    // Live edit while playing: keep ~200 ms of what is already buffered (longer than any audio block, so the
+    // audio thread never reads a slot being rewritten) and re-decode the rest with the new track settings.
+    // Only the producer's writePos moves; readPos stays owned by the audio thread.
+    void retimeDeck (int idx)
+    {
+        syncTrackParameters (idx);
+        auto& d = *owner.decks[(size_t) idx];
+        auto& dec = decs[(size_t) idx];
+        if (dec.reader == nullptr || (dec.track.isStreamUrl && dec.track.durationSec <= 0.0))
+            return;
+
+        const auto keep = (juce::uint64) (owner.outputSampleRate.load (std::memory_order_relaxed) * 0.2);
+        const auto rp = d.readCursor();
+        const auto wp = d.writePos.load (std::memory_order_relaxed);
+        if (wp - rp <= keep)
+            return;
+
+        const auto newWrite = rp + keep;
+        const double resumeSec = d.timeRing[(size_t) ((newWrite - 1) & Deck::kRingMask)];
+        dec.resampSrcL.clear();
+        dec.resampSrcR.clear();
+        dec.resampSrcT.clear();
+        dec.wsola.reset();
+        dec.fracPos = 0.0;
+        dec.reachedTrimEnd = false;
+        dec.wsolaFlushed = false;
+        dec.nextSample = (juce::int64) std::llround (juce::jlimit (MediaPlayer::effectiveTrimStart (dec.track),
+                                                                   MediaPlayer::effectiveTrimEnd (dec.track), resumeSec)
+                                                     * dec.reader->sampleRate);
+        d.writePos.store (newWrite, std::memory_order_release);
         d.endOfStream.store (false, std::memory_order_release);
     }
 
@@ -509,7 +589,7 @@ private:
         while (! threadShouldExit())
         {
             const auto wp = d.writePos.load (std::memory_order_relaxed);
-            const auto rp = d.readPos.load (std::memory_order_acquire);
+            const auto rp = d.readCursor();
             if (wp - rp >= targetFill)
                 break;
 
@@ -594,12 +674,29 @@ private:
                     && curSec >= t1 - (double) xfSec)
                 {
                     dec.triggeredXfade = true;
-                    juce::String nextId = owner.pickNextTrackId (false, false);
-                    if (nextId.isNotEmpty())
+                    // Peek only: the Up Next item is consumed when the crossfade commits, so a seek or
+                    // Next press in this window does not silently drop it.
+                    const auto upcoming = owner.getTrack (owner.pickNextTrackId (false, false, false));
+                    if (upcoming.has_value())
                     {
                         const int other = 1 - idx;
-                        if (loadDeck (other, nextId, -1.0, true))
-                            owner.crossfadeDeck.store (other, std::memory_order_release);
+                        if (auto r = owner.openTrackReader (*upcoming, false); isUsable (r))
+                        {
+                            if (attachDeck (other, *upcoming, std::move (r), -1.0, true))
+                                owner.crossfadeDeck.store (other, std::memory_order_release);
+                        }
+                        else if (upcoming->isStreamUrl)
+                        {
+                            // Network open off this thread so the playing deck keeps filling.
+                            auto job = std::make_shared<DeckDecoder::PendingOpen>();
+                            job->track = *upcoming;
+                            dec.pendingXf = job;
+                            juce::Thread::launch ([job]
+                            {
+                                job->reader = MediaPlayer::openNetworkReader (job->track);
+                                job->done.store (true, std::memory_order_release);
+                            });
+                        }
                     }
                 }
             }
@@ -747,6 +844,7 @@ private:
             {
                 bool doClear = false;
                 bool doSeek = false;
+                bool doRetime = false;
                 double seekSec = 0.0;
                 Request req;
                 {
@@ -755,6 +853,15 @@ private:
                     clearFlags[(size_t) i] = false;
                     doSeek = seekFlags[(size_t) i];
                     seekFlags[(size_t) i] = false;
+                    // Throttled: a slider drag sends dozens of edits a second; re-render at most every 120 ms
+                    // (the flag stays set, so the last edit is always applied).
+                    const auto nowMs = juce::Time::getMillisecondCounter();
+                    doRetime = retimeFlags[(size_t) i] && nowMs - lastRetimeMs[(size_t) i] >= 120;
+                    if (doRetime)
+                    {
+                        retimeFlags[(size_t) i] = false;
+                        lastRetimeMs[(size_t) i] = nowMs;
+                    }
                     seekSec = seekTargets[(size_t) i];
                     req = requests[(size_t) i];
                     requests[(size_t) i].pending = false;
@@ -769,6 +876,24 @@ private:
                     loadDeck (req.deckIndex, req.trackId, req.startSec, req.clearRing);
                 else if (doSeek)
                     seekDeck (i, seekSec);
+                else if (doRetime)
+                    retimeDeck (i);
+            }
+
+            for (int i = 0; i < 2; ++i)
+            {
+                auto& dec = decs[(size_t) i];
+                if (dec.pendingXf == nullptr || ! dec.pendingXf->done.load (std::memory_order_acquire))
+                    continue;
+                const auto job = std::move (dec.pendingXf);
+                const auto& pd = *owner.decks[(size_t) i];
+                const int curXf = owner.crossfadeDeck.load (std::memory_order_acquire);
+                const bool stillPlaying = i == owner.primaryDeck.load (std::memory_order_acquire)
+                                       && (curXf < 0 || ! owner.decks[(size_t) curXf]->active.load (std::memory_order_acquire))
+                                       && pd.readCursor() < pd.writePos.load (std::memory_order_acquire);
+                if (stillPlaying && isUsable (job->reader)
+                    && attachDeck (1 - i, job->track, std::move (job->reader), -1.0, true))
+                    owner.crossfadeDeck.store (1 - i, std::memory_order_release);
             }
 
             const auto chg = owner.changeCounter.load (std::memory_order_acquire);
@@ -793,7 +918,7 @@ private:
             {
                 const auto& pd = *owner.decks[(size_t) pri];
                 if (pd.endOfStream.load (std::memory_order_acquire)
-                    && pd.readPos.load (std::memory_order_acquire) >= pd.writePos.load (std::memory_order_acquire))
+                    && pd.readCursor() >= pd.writePos.load (std::memory_order_acquire))
                 {
                     const int xf = owner.crossfadeDeck.load (std::memory_order_acquire);
                     if (xf >= 0 && owner.decks[(size_t) xf]->active.load (std::memory_order_acquire))
@@ -808,11 +933,13 @@ private:
                             owner.activeTrackId = nextTrack;
                             if (nextTrack.isNotEmpty())
                                 owner.playHistory.push_back (nextTrack);
+                            owner.consumeQueuedLocked (nextTrack);
                         }
                         owner.notifyStateChanged();
                     }
                     else
                     {
+                        decs[(size_t) pri].pendingXf.reset();
                         const juce::String nextId = owner.pickNextTrackId (false, true);
                         if (nextId.isNotEmpty())
                         {
@@ -839,6 +966,8 @@ private:
     std::array<bool, 2> seekFlags { false, false };
     std::array<double, 2> seekTargets { 0.0, 0.0 };
     std::array<bool, 2> clearFlags { false, false };
+    std::array<bool, 2> retimeFlags { false, false };
+    std::array<juce::uint32, 2> lastRetimeMs { 0, 0 };
     std::array<DeckDecoder, 2> decs;
 };
 
@@ -914,20 +1043,22 @@ private:
                     const int reqHeight = MediaPlayer::maxStreamHeightForPreview (
                         owner.previewQuality.load (std::memory_order_relaxed));
                     auto alive = owner.aliveFlag;
-                    std::thread ([this, alive, trackId, pageUrl, reqHeight]
+                    auto* player = &owner;   // only dereferenced while `alive` is held and true
+                    std::thread ([player, alive, trackId, pageUrl, reqHeight]
                     {
-                        if (! alive->load (std::memory_order_acquire))
-                            return;
                         juce::String vidErr;
                         const auto vidFile = StreamResolver::downloadVideoToCache (pageUrl, vidErr, reqHeight);
-                        if (! alive->load (std::memory_order_acquire) || ! vidFile.existsAsFile())
+                        if (! vidFile.existsAsFile())
                             return;
                         MediaMetadata vmeta;
                         if (! inspectMediaFile (vidFile, vmeta, false) || ! vmeta.hasVideo)
                             return;
+                        const std::lock_guard<std::mutex> lk (alive->m);
+                        if (! alive->alive)
+                            return;
                         {
-                            const juce::ScopedLock sl (owner.lock);
-                            for (auto& dst : owner.library)
+                            const juce::ScopedLock sl (player->lock);
+                            for (auto& dst : player->library)
                             {
                                 if (dst.id == trackId)
                                 {
@@ -939,7 +1070,7 @@ private:
                                 }
                             }
                         }
-                        owner.notifyStateChanged();
+                        player->notifyStateChanged();
                     }).detach();
                 };
 
@@ -1031,8 +1162,12 @@ private:
                                     owner.library.push_back (std::move (extra));
                                 }
                                 owner.playlists.push_back (std::move (pl));
-                                owner.activePlaylistId = owner.playlists.back().id;
-                                owner.rebuildShuffleOrderLocked();
+                                // Only follow the new playlist when it is what's playing; otherwise leave the user's view alone.
+                                if (owner.activeTrackId == id || owner.pendingPlayAfterResolveId == id)
+                                {
+                                    owner.activePlaylistId = owner.playlists.back().id;
+                                    owner.rebuildShuffleOrderLocked();
+                                }
                             }
                             isWaitingToPlay = (owner.pendingPlayAfterResolveId == id || owner.activeTrackId == id);
                         }
@@ -1445,7 +1580,10 @@ MediaPlayer::MediaPlayer()
 MediaPlayer::~MediaPlayer()
 {
     if (aliveFlag)
-        aliveFlag->store (false, std::memory_order_release);
+    {
+        const std::lock_guard<std::mutex> lk (aliveFlag->m);
+        aliveFlag->alive = false;
+    }
     playingFlag.store (false, std::memory_order_release);
     if (decoder != nullptr)
         decoder->stopThread (2000);
@@ -1470,7 +1608,7 @@ std::unique_ptr<juce::AudioFormatReader> MediaPlayer::openAudioReader (const juc
     return std::unique_ptr<juce::AudioFormatReader> (formats.createReaderFor (file));
 }
 
-std::unique_ptr<juce::AudioFormatReader> MediaPlayer::openTrackReader (const Track& tr) const
+std::unique_ptr<juce::AudioFormatReader> MediaPlayer::openTrackReader (const Track& tr, bool allowNetwork) const
 {
     if (tr.isStreamUrl)
     {
@@ -1483,19 +1621,24 @@ std::unique_ptr<juce::AudioFormatReader> MediaPlayer::openTrackReader (const Tra
                 return r;
         }
 
-        const auto nowMs = juce::Time::currentTimeMillis();
-        if (tr.resolvedStreamUrl.isNotEmpty() && (nowMs - tr.resolvedAtMs) < 5400000)
-        {
-            if (auto cachedReader = createMediaFoundationUrlReader (tr.resolvedStreamUrl))
-                return cachedReader;
-        }
-
-        if (! StreamResolver::isWebPageUrl (tr.streamUrl))
-            return createMediaFoundationUrlReader (tr.streamUrl);
-
-        return {};   // webpage resolution always runs off DecodeThread inside AnalysisThread
+        return allowNetwork ? openNetworkReader (tr) : nullptr;
     }
     return openAudioReader (tr.file);
+}
+
+std::unique_ptr<juce::AudioFormatReader> MediaPlayer::openNetworkReader (const Track& tr)
+{
+    const auto nowMs = juce::Time::currentTimeMillis();
+    if (tr.resolvedStreamUrl.isNotEmpty() && (nowMs - tr.resolvedAtMs) < 5400000)
+    {
+        if (auto cachedReader = createMediaFoundationUrlReader (tr.resolvedStreamUrl))
+            return cachedReader;
+    }
+
+    if (! StreamResolver::isWebPageUrl (tr.streamUrl))
+        return createMediaFoundationUrlReader (tr.streamUrl);
+
+    return {};   // webpage resolution always runs off DecodeThread inside AnalysisThread
 }
 
 void MediaPlayer::prepare (double sampleRate)
@@ -1542,7 +1685,7 @@ bool MediaPlayer::renderToBuses (float* mixL, float* mixR,
         return false;
 
     auto& d1 = *decks[(size_t) pri];
-    const auto r1 = d1.readPos.load (std::memory_order_relaxed);
+    const auto r1 = d1.readCursor();
     const auto w1 = d1.writePos.load (std::memory_order_acquire);
     const int avail1 = (int) juce::jmin ((juce::uint64) numSamples, w1 > r1 ? w1 - r1 : 0);
 
@@ -1552,7 +1695,7 @@ bool MediaPlayer::renderToBuses (float* mixL, float* mixR,
     if (hasXf)
     {
         auto& d2 = *decks[(size_t) xf];
-        r2 = d2.readPos.load (std::memory_order_relaxed);
+        r2 = d2.readCursor();
         const auto w2 = d2.writePos.load (std::memory_order_acquire);
         avail2 = (int) juce::jmin ((juce::uint64) numSamples, w2 > r2 ? w2 - r2 : 0);
         if (avail2 == 0)
@@ -1633,6 +1776,11 @@ bool MediaPlayer::renderToBuses (float* mixL, float* mixR,
 
             if (i >= avail1)
                 lastTime = curT2;
+
+            // Fade the incoming deck by its own elapsed time, so a deck that attached late (slow stream
+            // open) still rises from silence instead of entering partway up the curve.
+            const float uNext = (float) juce::jlimit (0.0, 1.0, (curT2 - t0_2) / xfSpan);
+            wNext = std::sin (uNext * juce::MathConstants<float>::halfPi);
 
             outL += d2.bufL[idx2] * env2 * wNext;
             outR += d2.bufR[idx2] * env2 * wNext;
@@ -1891,20 +2039,40 @@ void MediaPlayer::previous()
         playTrack (prevId);
 }
 
-juce::String MediaPlayer::pickNextTrackId (bool userInitiated, bool allowRepeatTrack)
+bool MediaPlayer::isPlayableLocked (const juce::String& trackId) const
+{
+    for (const auto& t : library)
+        if (t.id == trackId)
+            return ! t.missing;
+    return false;
+}
+
+void MediaPlayer::consumeQueuedLocked (const juce::String& trackId)
+{
+    while (! manualQueue.empty() && manualQueue.front() != trackId && ! isPlayableLocked (manualQueue.front()))
+        manualQueue.erase (manualQueue.begin());
+    if (! manualQueue.empty() && manualQueue.front() == trackId)
+        manualQueue.erase (manualQueue.begin());
+}
+
+juce::String MediaPlayer::pickNextTrackId (bool userInitiated, bool allowRepeatTrack, bool consumeQueue)
 {
     const juce::ScopedLock sl (lock);
     if (allowRepeatTrack && repeatMode.load (std::memory_order_relaxed) == RepeatTrack && activeTrackId.isNotEmpty())
         return activeTrackId;
 
-    while (! manualQueue.empty())
+    for (const auto& queued : manualQueue)
     {
-        const auto id = manualQueue.front();
-        manualQueue.erase (manualQueue.begin());
-        for (const auto& t : library)
-            if (t.id == id && ! t.missing)
-                return id;
+        if (isPlayableLocked (queued))
+        {
+            const auto id = queued;   // copy: consuming erases the element `queued` refers to
+            if (consumeQueue)
+                consumeQueuedLocked (id);
+            return id;
+        }
     }
+    if (consumeQueue)
+        manualQueue.clear();   // only unplayable entries were left
 
     const auto list = getTracksForPlaylist (activePlaylistId);
     if (list.empty())
@@ -2486,6 +2654,14 @@ std::vector<MediaPlayer::Track> MediaPlayer::getAllTracks() const
     return library;
 }
 
+// Snapshot without waveform peaks (~8 KB per track): lists and next-track picking never draw them.
+static MediaPlayer::Track listCopy (const MediaPlayer::Track& t)
+{
+    MediaPlayer::Track c;
+    static_cast<MediaPlayer::TrackInfo&> (c) = t;
+    return c;
+}
+
 std::vector<MediaPlayer::Track> MediaPlayer::getTracksForPlaylist (const juce::String& playlistId, const juce::String& filter) const
 {
     const juce::ScopedLock sl (lock);
@@ -2502,17 +2678,17 @@ std::vector<MediaPlayer::Track> MediaPlayer::getTracksForPlaylist (const juce::S
     if (playlistId == kAllPlaylistId || playlistId.isEmpty())
     {
         for (const auto& t : library)
-            if (matches (t)) out.push_back (t);
+            if (matches (t)) out.push_back (listCopy (t));
     }
     else if (playlistId == kFavoritesPlaylistId)
     {
         for (const auto& t : library)
-            if (t.liked && matches (t)) out.push_back (t);
+            if (t.liked && matches (t)) out.push_back (listCopy (t));
     }
     else if (playlistId == kVideosPlaylistId)
     {
         for (const auto& t : library)
-            if (t.hasVideo && matches (t)) out.push_back (t);
+            if (t.hasVideo && matches (t)) out.push_back (listCopy (t));
     }
     else
     {
@@ -2522,7 +2698,7 @@ std::vector<MediaPlayer::Track> MediaPlayer::getTracksForPlaylist (const juce::S
             {
                 for (const auto& id : pl.trackIds)
                     for (const auto& t : library)
-                        if (t.id == id && matches (t)) { out.push_back (t); break; }
+                        if (t.id == id && matches (t)) { out.push_back (listCopy (t)); break; }
                 break;
             }
         }
@@ -2609,7 +2785,7 @@ std::vector<MediaPlayer::Track> MediaPlayer::getUpNextTracks (int limit) const
     {
         if ((int) out.size() >= limit) return out;
         for (const auto& t : library)
-            if (t.id == id) { out.push_back (t); break; }
+            if (t.id == id) { out.push_back (listCopy (t)); break; }
     }
     const auto list = getTracksForPlaylist (activePlaylistId);
     if (list.empty())
@@ -2634,7 +2810,7 @@ void MediaPlayer::markTrackUpdated (const juce::String& trackId, bool affectsDec
         if (juce::isPositiveAndBelow (pri, 2) && decks[(size_t) pri]->active.load (std::memory_order_acquire))
         {
             if (isPlaying())
-                decoder->notify();
+                decoder->requestRetime (pri);   // re-render the buffered audio with the new speed/pitch/loops
             else
                 decoder->requestSeek (pri, playbackPosSec.load (std::memory_order_relaxed));
         }
@@ -2695,7 +2871,7 @@ void MediaPlayer::setTrackFades (const juce::String& id, float fadeInMs, float f
                 break;
             }
     }
-    markTrackUpdated (id, true);
+    markTrackUpdated (id, false);   // fades are applied live on the audio thread
 }
 
 void MediaPlayer::setTrackGain (const juce::String& id, float gainDb)
@@ -2705,7 +2881,7 @@ void MediaPlayer::setTrackGain (const juce::String& id, float gainDb)
         for (auto& t : library)
             if (t.id == id) { t.gainDb = juce::jlimit (-36.0f, 12.0f, gainDb); break; }
     }
-    markTrackUpdated (id, true);
+    markTrackUpdated (id, false);   // gain is applied live on the audio thread
 }
 
 float MediaPlayer::normalizeTrack (const juce::String& id, float targetLufs)
@@ -2724,7 +2900,7 @@ float MediaPlayer::normalizeTrack (const juce::String& id, float targetLufs)
             }
         }
     }
-    markTrackUpdated (id, true);
+    markTrackUpdated (id, false);   // gain is applied live on the audio thread
     return outDb;
 }
 
@@ -3168,7 +3344,14 @@ void MediaPlayer::syncVideoToPlayback (bool isViewingVideo, int maxDisplayWidth,
         return;
 
     const auto tr = getActiveTrack();
-    const juce::File videoFile = tr ? (tr->isStreamUrl ? StreamResolver::findCachedVideo (tr->streamUrl) : tr->file) : juce::File();
+    if (tr.has_value() && tr->hasVideo && videoOpen && videoTrackId == tr->id)
+    {
+        // Hot path (30x/s from the UI timer): skip the cache lookup, which stats and opens files.
+        video.setTime (juce::jmax (effectiveTrimStart (*tr),
+                                   playbackPosSec.load (std::memory_order_relaxed) - juce::jmax (0.0, audioLatencySec)));
+        return;
+    }
+    const juce::File videoFile = (tr && tr->hasVideo) ? (tr->isStreamUrl ? StreamResolver::findCachedVideo (tr->streamUrl) : tr->file) : juce::File();
     if (! tr.has_value() || ! tr->hasVideo || ! videoFile.existsAsFile())
     {
         if (videoOpen)

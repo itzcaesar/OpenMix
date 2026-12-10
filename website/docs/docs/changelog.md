@@ -5,6 +5,14 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.45 (2026-12-10)
+
+Stability release for the **Media Player** and recorder: Up Next items are kept until a crossfade
+actually commits, late streams fade in cleanly, live speed/pitch edits are throttled, partial
+stream downloads can no longer poison the cache, Queue-tab drag and filtered deletes hit the right
+rows, and library deletes ask first. Also fixed multitrack stem drift, a replay-buffer race on
+reconfigure, and a UI stall when switching OBS scenes.
+
 ## 0.2.44 (2026-12-09)
 
 Added **Preview Quality** (`Auto` / `360p` / `480p` / `720p` / `Full`) selection with smooth 2x2

@@ -48,6 +48,7 @@ private:
     void timerCallback() override;
     void rebuildPlaylistMenu();
     void rebuildDuckMenu();
+    int playlistIndexForRow (int row) const;
     void showPlaylistActionsMenu();
     void showPreviewOptionsMenu();
     void showTrackContextMenu (const MediaPlayer::Track& track, int rowIndex);
@@ -73,6 +74,8 @@ private:
     int mixDividerY = 0, libDividerY = 0;
     juce::Rectangle<int> stageBounds, titleArea, metaArea, stageOverlayBounds, cuesLegend;
     juce::uint64 seenChangeCounter = 0;
+    juce::uint32 lastRefreshMs = 0;
+    juce::StringArray playlistMenuSig, duckMenuSig;   // skip ComboBox rebuilds when nothing changed
     juce::uint64 seenVideoSeq = 0;
     juce::String lastVideoTrackId;
 

@@ -4,6 +4,48 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.45] - 2026-12-10
+
+### Changed
+
+- **Media Player Queue & Library Safety (`MediaPlayerPanel`):**
+  - Dragging an upcoming playlist row on the Queue tab now enqueues it at the drop position, and
+    `Delete` on the Queue tab only removes real queue entries.
+  - `Delete` on library views (All / Favorites / Videos, or `Shift+Delete`) now asks for
+    confirmation before removing tracks from the library.
+  - Playlist removals (key, single and multi-select menu) now map filtered rows to the correct
+    playlist index, so removing a track under a search filter removes the right row.
+  - Panel refresh is capped at 200 ms and playlist/duck menus rebuild only when their labels change.
+- **Lighter Track Snapshots (`MediaPlayer`):** split `Track` into `TrackInfo` plus waveform peaks;
+  playlist and Up Next listings no longer copy peak data.
+
+### Fixed
+
+- **Crossfade & Up Next (`MediaPlayer`):**
+  - The next track is preloaded without consuming the queue; the queue item is only removed when
+    the crossfade commits. Uncached streams open on a background job instead of stalling the decoder.
+  - A late-opening incoming deck now fades in from silence instead of jumping in mid-fade.
+  - Fixed a dangling reference when skipping unplayable queued tracks, and the queue is cleared
+    when only unplayable entries remain.
+  - Ring-buffer flushes no longer race the audio thread's read cursor.
+- **Live Speed/Pitch Re-render (`MediaPlayer`):** edits while playing re-time the buffered audio,
+  throttled to once per 120 ms so slider drags no longer pin a CPU core; fades, gain and normalize
+  no longer force a re-decode.
+- **Media Decoding (`MediaDecode`):** channel count is re-read per block (no over-read on format
+  change), video geometry is re-read on `MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED`, and embedded
+  artwork only accepts `VT_STREAM` properties.
+- **Stream Cache (`StreamResolver`):** dropped `--no-part` so partial yt-dlp downloads never sit
+  under the final cache name, and direct downloads shorter than the reported length are rejected.
+- **Web Playlist Expansion & Video Fetch (`MediaPlayer`):** expanding a web playlist only switches
+  the active playlist when it is the playing or pending track, and the detached video-fetch thread
+  checks a locked alive token before touching the library.
+- **Multitrack Stem Drift (`Recorder`):** the once-per-second disk maintenance no longer holds the
+  recorder lock, which made the audio thread drop whole blocks from one stem but not the others.
+- **Replay Buffer Race (`Recorder`):** `ReplayBuffer::configure()` now waits for in-flight audio
+  writes before rebuilding a ring slot, fixing possible memory corruption on quick reconfigures.
+- **OBS Scene Switch Stall (`ObsClient`):** the socket wait under `txLock` dropped from 250 ms to
+  20 ms, so scene switches no longer freeze the UI for up to a quarter second.
+
 ## [0.2.44] - 2026-12-09
 
 ### Added

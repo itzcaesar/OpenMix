@@ -343,7 +343,9 @@ juce::File StreamResolver::downloadAudioToCache (const juce::String& pageUrl, ju
     int code = -1;
     juce::StringArray args {
         exe.getFullPathName(),
-        "--no-warnings", "--ignore-config", "--no-playlist", "--no-part",
+        // No --no-part: yt-dlp must write to .part and rename at the end, so a timed-out or in-progress
+        // download never sits under the final name that findCachedAudio() treats as complete.
+        "--no-warnings", "--ignore-config", "--no-playlist",
         "-f", "18/best[vcodec^=avc1][acodec!=none][ext=mp4]/bestaudio[ext=m4a]/bestaudio[ext=mp3]/best[ext=mp4]/bestaudio/best",
         "-o", outTmpl
     };
@@ -398,14 +400,18 @@ juce::File StreamResolver::downloadDirectToCache (const juce::String& directUrl,
     const auto targetFile = dir.getChildFile (key + ext);
     tmpFile.deleteFile();
 
+    const auto expectedBytes = stream->getTotalLength();
+    juce::int64 written = 0;
     {
         juce::FileOutputStream out (tmpFile);
         if (out.failedToOpen())
             return {};
-        out.writeFromInputStream (*stream, -1);
+        written = out.writeFromInputStream (*stream, -1);
         out.flush();
     }
-    if (tmpFile.getSize() <= 4096 || isBrokenDashMp4 (tmpFile) || ! tmpFile.moveFileTo (targetFile))
+    // A dropped connection ends the stream early: never cache a truncated file as complete.
+    const bool truncated = expectedBytes > 0 && written != expectedBytes;
+    if (truncated || tmpFile.getSize() <= 4096 || isBrokenDashMp4 (tmpFile) || ! tmpFile.moveFileTo (targetFile))
     {
         tmpFile.deleteFile();
         outError = "Direct stream download incomplete.";
@@ -463,7 +469,7 @@ juce::File StreamResolver::downloadVideoToCache (const juce::String& pageUrl, ju
     int code = -1;
     juce::StringArray args {
         exe.getFullPathName(),
-        "--no-warnings", "--ignore-config", "--no-playlist", "--no-part",
+        "--no-warnings", "--ignore-config", "--no-playlist",   // .part until complete, see downloadAudioToCache
         "-f", fmt,
         "-o", outTmpl
     };

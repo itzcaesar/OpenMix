@@ -4418,6 +4418,99 @@ int main (int argc, char** argv)
         CHECK (k1.length() == 24 && k2.length() == 24 && k1 != k2, "streamCacheKey must return distinct fixed hashes");
     });
 
+    run ("MediaPlayer: crossfade preload keeps the Up Next item until the crossfade commits", []
+    {
+        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                             .getChildFile ("OpenMixTest_Xfq_" + juce::String (juce::Random::getSystemRandom().nextInt()));
+        dir.createDirectory();
+        auto writeTone = [] (const juce::File& dst, double seconds)
+        {
+            std::unique_ptr<juce::OutputStream> st = std::make_unique<juce::FileOutputStream> (dst);
+            auto w = juce::WavAudioFormat().createWriterFor (
+                st, juce::AudioFormatWriterOptions{}.withSampleRate (48000.0).withNumChannels (2).withBitsPerSample (16));
+            CHECK (w != nullptr, "Failed to create WAV writer");
+            const int total = (int) (48000.0 * seconds);
+            juce::AudioBuffer<float> buf (2, total);
+            for (int i = 0; i < total; ++i)
+            {
+                const float s = 0.2f * std::sin ((float) i * 0.05f);
+                buf.setSample (0, i, s);
+                buf.setSample (1, i, s);
+            }
+            w->writeFromAudioSampleBuffer (buf, 0, total);
+        };
+        const auto fa = dir.getChildFile ("a.wav"), fb = dir.getChildFile ("b.wav"), fc = dir.getChildFile ("c.wav");
+        writeTone (fa, 2.5); writeTone (fb, 2.5); writeTone (fc, 2.5);
+
+        MediaPlayer mp;
+        mp.prepare (48000.0);
+        mp.crossfadeSec.store (1.0f);
+        const auto a = mp.addFile (fa), b = mp.addFile (fb), c = mp.addFile (fc);
+        juce::ignoreUnused (b);
+        mp.enqueueTrack (c, false);
+
+        mp.playTrack (a, 1.6);   // already inside the 1 s crossfade window: the decoder preloads the next deck
+        juce::Thread::sleep (150);
+        CHECK (mp.getManualQueue().size() == 1, "crossfade preload must not consume the Up Next item");
+
+        mp.seek (1.6);           // drops the preloaded deck; the queued track must survive
+        juce::Thread::sleep (150);
+        CHECK (mp.getManualQueue().size() == 1, "seek during crossfade window dropped the Up Next item");
+
+        juce::AudioBuffer<float> mix (2, 256);
+        std::array<float*, kNumBuses> busL {}, busR {};
+        std::array<float, kNumBuses> g {};
+        for (int i = 0; i < 600 && mp.getActiveTrackId() != c; ++i)
+        {
+            mp.renderToBuses (mix.getWritePointer (0), mix.getWritePointer (1), busL, busR, g, g, 1.0f, 1.0f, 256);
+            juce::Thread::sleep (2);
+        }
+        CHECK (mp.getActiveTrackId() == c, "crossfade should hand over to the queued track");
+        CHECK (mp.getManualQueue().empty(), "committed crossfade should consume the queued track");
+        mp.stop();
+        dir.deleteRecursively();
+    });
+
+    run ("MediaPlayerPanel: Delete with a search filter removes the filtered row's track from the playlist", []
+    {
+        MixerEngine engine;
+        MediaPlayerPanel panel (engine);
+        panel.setSize (360, 720);
+        auto& mp = engine.getMediaPlayer();
+        const auto pl = mp.createPlaylist ("Filter Test");
+        mp.addUrl ("https://www.youtube.com/watch?v=alpha111111", "Alpha", pl);
+        mp.addUrl ("https://www.youtube.com/watch?v=beta2222222", "Beta", pl);
+        const auto gamma = mp.addUrl ("https://www.youtube.com/watch?v=gamma333333", "Gamma", pl);
+        mp.setActivePlaylist (pl);
+
+        std::function<juce::Component* (juce::Component&, std::function<bool (juce::Component&)>)> findChild;
+        findChild = [&] (juce::Component& c, std::function<bool (juce::Component&)> pred) -> juce::Component*
+        {
+            for (auto* ch : c.getChildren())
+            {
+                if (pred (*ch)) return ch;
+                if (auto* hit = findChild (*ch, pred)) return hit;
+            }
+            return nullptr;
+        };
+        auto* search = dynamic_cast<juce::TextEditor*> (findChild (panel, [] (juce::Component& c) { return dynamic_cast<juce::TextEditor*> (&c) != nullptr; }));
+        auto* list = dynamic_cast<juce::ListBox*> (findChild (panel, [] (juce::Component& c) { return dynamic_cast<juce::ListBox*> (&c) != nullptr; }));
+        CHECK (search != nullptr && list != nullptr, "panel search box or track list missing");
+        if (search == nullptr || list == nullptr)
+            return;
+
+        search->setText ("Gamma", true);
+        panel.refresh();
+        CHECK (list->getModel() != nullptr && list->getModel()->getNumRows() == 1, "search should leave one row");
+        list->selectRow (0);
+        panel.keyPressed (juce::KeyPress (juce::KeyPress::deleteKey));
+
+        const auto left = mp.getTracksForPlaylist (pl);
+        CHECK (left.size() == 2, "exactly one track should be removed, %d left", (int) left.size());
+        for (const auto& t : left)
+            CHECK (t.id != gamma, "Delete removed the wrong track: Gamma is still in the playlist");
+    });
+
     run ("MediaPlayer: deletePlaylist keeps or purges tracks cleanly without touching shared tracks", []
     {
         MediaPlayer mp;

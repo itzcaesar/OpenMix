@@ -419,7 +419,17 @@ public:
             return;
 
         if (owner.viewingQueue)
-            owner.player.moveQueueItem (fromRow, toRow);
+        {
+            // Rows past the manual queue are upcoming playlist tracks: dragging one queues it at the drop point.
+            const int qSize = (int) owner.player.getManualQueue().size();
+            if (fromRow < qSize)
+                owner.player.moveQueueItem (fromRow, juce::jmin (toRow, qSize - 1));
+            else
+            {
+                owner.player.enqueueTrack (model.items[(size_t) fromRow].id, false);
+                owner.player.moveQueueItem (qSize, juce::jmin (toRow, qSize));
+            }
+        }
         else
             owner.player.moveTrackInPlaylist (owner.player.getActivePlaylistId(), fromRow, toRow);
 
@@ -1846,15 +1856,41 @@ bool MediaPlayerPanel::keyPressed (const juce::KeyPress& key)
         std::sort (rows.rbegin(), rows.rend());
         const auto pl = player.getActivePlaylistId();
         const bool isCustomPl = pl != MediaPlayer::kAllPlaylistId && pl != MediaPlayer::kFavoritesPlaylistId && pl != MediaPlayer::kVideosPlaylistId;
+        const int qSize = (int) player.getManualQueue().size();
+        std::vector<juce::String> libraryIds;
         for (int r : rows)
         {
             const auto id = listModel->items[(size_t) r].id;
             if (viewingQueue)
-                player.removeQueueItem (r);
+            {
+                if (r < qSize)   // rows past the queue are upcoming playlist tracks, not queue entries
+                    player.removeQueueItem (r);
+            }
             else if (key.getModifiers().isShiftDown() || ! isCustomPl)
-                player.removeTrack (id);
+                libraryIds.push_back (id);
             else
-                player.removeTrackFromPlaylist (r, pl);
+                player.removeTrackFromPlaylist (playlistIndexForRow (r), pl);
+        }
+        if (! libraryIds.empty())
+        {
+            // Library deletes have no undo and Backspace is easy to hit: ask first.
+            auto* aw = new juce::AlertWindow ("Delete from library",
+                                              libraryIds.size() == 1 ? juce::String ("Remove this track from the Media Player library?")
+                                                                     : "Remove " + juce::String ((int) libraryIds.size()) + " tracks from the Media Player library?",
+                                              juce::MessageBoxIconType::WarningIcon);
+            aw->addButton ("Delete", 1, juce::KeyPress (juce::KeyPress::returnKey));
+            aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            aw->enterModalState (true, juce::ModalCallbackFunction::create ([this, aw, libraryIds] (int res)
+            {
+                if (res == 1)
+                {
+                    for (const auto& id : libraryIds)
+                        player.removeTrack (id);
+                    if (onChanged) onChanged();
+                    refresh();
+                }
+                delete aw;
+            }));
         }
         if (onChanged) onChanged();
         refresh();
@@ -2156,8 +2192,10 @@ void MediaPlayerPanel::timerCallback()
     player.syncVideoToPlayback (showVideo, isCinemaOpen() ? 1280 : juce::jmax (320, stageBounds.getWidth()),
                                 false, engine.getOutputLatencySeconds());
 
+    // Bursts of changes (library analysis, imports) refresh at most ~5x/s; a lone change refreshes at once.
     const auto chg = player.getChangeCounter();
-    if (chg != seenChangeCounter)
+    const auto nowMs = juce::Time::getMillisecondCounter();
+    if (chg != seenChangeCounter && nowMs - lastRefreshMs >= 200)
     {
         seenChangeCounter = chg;
         refresh();
@@ -2175,6 +2213,7 @@ void MediaPlayerPanel::timerCallback()
 
 void MediaPlayerPanel::refresh()
 {
+    lastRefreshMs = juce::Time::getMillisecondCounter();
     const auto active = player.getActiveTrack();
     playPauseButton.setButtonText (player.isPlaying() ? "Pause" : "Play");
     playPauseButton.setToggleState (player.isPlaying(), juce::dontSendNotification);
@@ -2240,18 +2279,35 @@ void MediaPlayerPanel::refresh()
     repaint();
 }
 
+// List rows may be a search-filtered subset: map a row to its index in the active playlist's trackIds.
+int MediaPlayerPanel::playlistIndexForRow (int row) const
+{
+    const auto& items = listModel->items;
+    if (! juce::isPositiveAndBelow (row, (int) items.size()))
+        return -1;
+    const auto id = items[(size_t) row].id;
+    int nth = 0;   // the same track can appear more than once in a playlist
+    for (int i = 0; i < row; ++i)
+        if (items[(size_t) i].id == id)
+            ++nth;
+    const auto activeId = player.getActivePlaylistId();
+    for (const auto& pl : player.getPlaylists())
+        if (pl.id == activeId)
+            for (int i = 0; i < (int) pl.trackIds.size(); ++i)
+                if (pl.trackIds[(size_t) i] == id && nth-- == 0)
+                    return i;
+    return -1;
+}
+
 void MediaPlayerPanel::rebuildPlaylistMenu()
 {
-    playlistCombo.clear (juce::dontSendNotification);
     const auto counts = player.getPlaylistCounts();
-    playlistCombo.addItem ("All Media (" + juce::String (counts.all) + ")", 1);
-    playlistCombo.addItem ("Favorites (" + juce::String (counts.favorites) + ")", 2);
-    playlistCombo.addItem ("Videos Only (" + juce::String (counts.videos) + ")", 3);
     const auto pls = player.getPlaylists();
-    for (int i = 0; i < (int) pls.size(); ++i)
-        playlistCombo.addItem (pls[(size_t) i].name + " (" + juce::String ((int) pls[(size_t) i].trackIds.size()) + ")", 4 + i);
-    playlistCombo.addSeparator();
-    playlistCombo.addItem ("+ New Playlist...", 9001);
+    juce::StringArray labels { "All Media (" + juce::String (counts.all) + ")",
+                               "Favorites (" + juce::String (counts.favorites) + ")",
+                               "Videos Only (" + juce::String (counts.videos) + ")" };
+    for (const auto& pl : pls)
+        labels.add (pl.name + " (" + juce::String ((int) pl.trackIds.size()) + ")");
 
     const auto activeId = player.getActivePlaylistId();
     int selId = 1;
@@ -2260,16 +2316,34 @@ void MediaPlayerPanel::rebuildPlaylistMenu()
     else
         for (int i = 0; i < (int) pls.size(); ++i)
             if (pls[(size_t) i].id == activeId) { selId = 4 + i; break; }
+
+    if (labels != playlistMenuSig || playlistCombo.getNumItems() == 0)
+    {
+        playlistMenuSig = labels;
+        playlistCombo.clear (juce::dontSendNotification);
+        for (int i = 0; i < labels.size(); ++i)
+            playlistCombo.addItem (labels[i], 1 + i);
+        playlistCombo.addSeparator();
+        playlistCombo.addItem ("+ New Playlist...", 9001);
+    }
     playlistCombo.setSelectedId (selId, juce::dontSendNotification);
 }
 
 void MediaPlayerPanel::rebuildDuckMenu()
 {
-    duckCombo.clear (juce::dontSendNotification);
-    duckCombo.addItem ("Off", 1);
+    juce::StringArray sig;
     for (int s : engine.getStripDisplayOrder())
         if (engine.getStrip (s).active.load())
-            duckCombo.addItem (engine.getStripName (s), 2 + s);
+            sig.add (juce::String (s) + ":" + engine.getStripName (s));
+    if (sig != duckMenuSig || duckCombo.getNumItems() == 0)
+    {
+        duckMenuSig = sig;
+        duckCombo.clear (juce::dontSendNotification);
+        duckCombo.addItem ("Off", 1);
+        for (int s : engine.getStripDisplayOrder())
+            if (engine.getStrip (s).active.load())
+                duckCombo.addItem (engine.getStripName (s), 2 + s);
+    }
     const int ds = player.duckStrip.load();
     duckCombo.setSelectedId (ds >= 0 && engine.getStrip (ds).active.load() ? (2 + ds) : 1, juce::dontSendNotification);
     duckAmountBtn.setButtonText (juce::String (juce::roundToInt (player.duckDb.load())) + " dB");
@@ -2483,12 +2557,15 @@ void MediaPlayerPanel::showTrackContextMenu (const MediaPlayer::Track& tr, int r
         const auto curPl = player.getActivePlaylistId();
         if (! viewingQueue && curPl != MediaPlayer::kAllPlaylistId && curPl != MediaPlayer::kFavoritesPlaylistId && curPl != MediaPlayer::kVideosPlaylistId)
         {
-            m.addItem ("Remove " + juce::String (count) + " tracks from playlist", [this, selectedRows, curPl]
+            std::vector<int> plIndices;   // resolved now: rows may be a search-filtered subset
+            for (int r : selectedRows)
+                plIndices.push_back (playlistIndexForRow (r));
+            m.addItem ("Remove " + juce::String (count) + " tracks from playlist", [this, plIndices, curPl]
             {
-                auto sorted = selectedRows;
+                auto sorted = plIndices;
                 std::sort (sorted.rbegin(), sorted.rend());
-                for (int r : sorted)
-                    player.removeTrackFromPlaylist (r, curPl);
+                for (int idx : sorted)
+                    player.removeTrackFromPlaylist (idx, curPl);
                 if (onChanged) onChanged();
             });
         }
@@ -2628,9 +2705,9 @@ void MediaPlayerPanel::showTrackContextMenu (const MediaPlayer::Track& tr, int r
     const auto curPl = player.getActivePlaylistId();
     if (! viewingQueue && curPl != MediaPlayer::kAllPlaylistId && curPl != MediaPlayer::kFavoritesPlaylistId && curPl != MediaPlayer::kVideosPlaylistId)
     {
-        m.addItem ("Remove from playlist", [this, row, curPl]
+        m.addItem ("Remove from playlist", [this, plIndex = playlistIndexForRow (row), curPl]
         {
-            player.removeTrackFromPlaylist (row, curPl);
+            player.removeTrackFromPlaylist (plIndex, curPl);
             if (onChanged) onChanged();
         });
     }
