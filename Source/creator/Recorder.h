@@ -151,8 +151,10 @@ private:
         bool isMulti = false;
         int keepSamples = 0;
         double rate = 48000.0;
+        std::atomic<int> users { 0 };   // audio-thread pushes in flight; configure() waits for 0 before rebuilding
     };
 
+    struct SlotUse;
     void pushToBuffer (juce::AudioBuffer<float>& buf, std::atomic<uint64_t>& totalWr,
                        const float* left, const float* right, int numSamples) noexcept;
     void pushStem (int kind, int index, const float* left, const float* right, int numSamples) noexcept;

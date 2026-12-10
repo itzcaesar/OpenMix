@@ -131,7 +131,7 @@ juce::Image readPropArtwork (IPropertyStore* store)
     PROPVARIANT pv;
     PropVariantInit (&pv);
     juce::Image img;
-    if (SUCCEEDED (store->GetValue (PKEY_ThumbnailStream, &pv)) && (pv.vt == VT_STREAM || pv.vt == VT_UNKNOWN) && pv.pStream != nullptr)
+    if (SUCCEEDED (store->GetValue (PKEY_ThumbnailStream, &pv)) && pv.vt == VT_STREAM && pv.pStream != nullptr)
     {
         STATSTG st {};
         if (SUCCEEDED (pv.pStream->Stat (&st, STATFLAG_NONAME)) && st.cbSize.QuadPart > 0 && st.cbSize.QuadPart <= 8 * 1024 * 1024)
@@ -179,7 +179,6 @@ public:
     bool readSamples (int* const* dest, int numDest, int offset, juce::int64 start, int num) override
     {
         startMediaFoundation();   // COM on the read-ahead or waveform thread
-        const auto ch = (int) numChannels;
         auto silence = [&] (int n)
         {
             for (int c = 0; c < numDest; ++c)
@@ -194,6 +193,7 @@ public:
             const auto end = bufStart + bufFrames;
             if (start >= bufStart && start < end)
             {
+                const auto ch = (int) numChannels;   // per block: a mid-stream format change can alter it
                 const int n = (int) juce::jmin ((juce::int64) num, end - start);
                 const float* src = buf.data() + (start - bufStart) * ch;
                 for (int c = 0; c < numDest; ++c)
@@ -475,6 +475,31 @@ struct VideoFrames::Reader
     bool ended = false;
 };
 
+// Frame size, stride, visible aperture and rotation of the reader's current video type.
+bool VideoFrames::readGeometry (Reader& r)
+{
+    ComPtr<IMFMediaType> type;
+    if (FAILED (r.source->GetCurrentMediaType ((DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM, &type)))
+        return false;
+    UINT32 w = 0, h = 0;
+    MFGetAttributeSize (type.Get(), MF_MT_FRAME_SIZE, &w, &h);
+    if (w == 0 || h == 0)
+        return false;
+    r.width = (int) w;
+    r.height = (int) h;
+    r.stride = (LONG) (INT32) MFGetAttributeUINT32 (type.Get(), MF_MT_DEFAULT_STRIDE, w * 4);
+
+    // Decoders pad the frame (1080 lines come out as 1088): show only the picture.
+    MFVideoArea area {};
+    if (SUCCEEDED (type->GetBlob (MF_MT_MINIMUM_DISPLAY_APERTURE, (UINT8*) &area, sizeof (area), nullptr)))
+    {
+        r.width = juce::jlimit (1, (int) w, (int) area.Area.cx);
+        r.height = juce::jlimit (1, (int) h, (int) area.Area.cy);
+    }
+    r.rotation = (int) MFGetAttributeUINT32 (type.Get(), MF_MT_VIDEO_ROTATION, 0);
+    return true;
+}
+
 VideoFrames::VideoFrames() : juce::Thread ("OpenMix video frames") {}
 
 VideoFrames::~VideoFrames()
@@ -486,30 +511,13 @@ bool VideoFrames::open (const juce::File& file)
 {
     close();
     auto source = openReader (file, true, true);
-    ComPtr<IMFMediaType> type;
-    if (source == nullptr || FAILED (source->GetCurrentMediaType ((DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM, &type)))
-        return false;
-
-    UINT32 w = 0, h = 0;
-    MFGetAttributeSize (type.Get(), MF_MT_FRAME_SIZE, &w, &h);
-    if (w == 0 || h == 0)
+    if (source == nullptr)
         return false;
 
     auto r = std::make_unique<Reader>();
     r->source = std::move (source);
-    r->width = (int) w;
-    r->height = (int) h;
-    r->stride = (LONG) (INT32) MFGetAttributeUINT32 (type.Get(), MF_MT_DEFAULT_STRIDE, w * 4);
-
-    // Decoders pad the frame (1080 lines come out as 1088): show only the picture.
-    MFVideoArea area {};
-    if (SUCCEEDED (type->GetBlob (MF_MT_MINIMUM_DISPLAY_APERTURE, (UINT8*) &area, sizeof (area), nullptr)))
-    {
-        r->width = juce::jlimit (1, (int) w, (int) area.Area.cx);
-        r->height = juce::jlimit (1, (int) h, (int) area.Area.cy);
-    }
-
-    r->rotation = (int) MFGetAttributeUINT32 (type.Get(), MF_MT_VIDEO_ROTATION, 0);
+    if (! readGeometry (*r))
+        return false;
     const bool swapped = (r->rotation == 90 || r->rotation == 270);
     naturalW.store (swapped ? r->height : r->width, std::memory_order_relaxed);
     naturalH.store (swapped ? r->width  : r->height, std::memory_order_relaxed);
@@ -686,6 +694,10 @@ void VideoFrames::run()
                 || (flags & readFailed) != 0)
             {
                 r.ended = true;
+            }
+            else if ((flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) != 0 && ! readGeometry (r))
+            {
+                r.ended = true;   // new frame layout unknown: stop rather than read past the buffer
             }
             else if (sample != nullptr)
             {

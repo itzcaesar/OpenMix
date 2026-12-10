@@ -1,6 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include <mutex>
 #include "engine/ChannelStrip.h"   // kNumBuses, kNumStrips
 #include "dsp/Metering.h"
 #include "creator/MediaDecode.h"
@@ -37,7 +38,8 @@ public:
         juce::uint32 colourArgb = 0xfff0a23b;
     };
 
-    struct Track
+    // Everything about a track except its waveform peaks; list snapshots copy only this part.
+    struct TrackInfo
     {
         juce::String id;
         juce::File file;
@@ -72,10 +74,13 @@ public:
         double abLoopB = -1.0;
         std::array<double, 4> hotCues { -1.0, -1.0, -1.0, -1.0 };
         std::vector<Section> sections;
-
-        // Cached waveform peaks (populated on background AnalysisThread).
-        std::vector<float> minPeaks, maxPeaks;
         juce::Image artwork;
+    };
+
+    struct Track : TrackInfo
+    {
+        // Cached waveform peaks (populated on background AnalysisThread). Empty in playlist/queue snapshots.
+        std::vector<float> minPeaks, maxPeaks;
     };
 
     struct Playlist
@@ -247,13 +252,16 @@ private:
     struct Deck;
 
     std::unique_ptr<juce::AudioFormatReader> openAudioReader (const juce::File&) const;
-    std::unique_ptr<juce::AudioFormatReader> openTrackReader (const Track&) const;
+    std::unique_ptr<juce::AudioFormatReader> openTrackReader (const Track&, bool allowNetwork = true) const;
+    static std::unique_ptr<juce::AudioFormatReader> openNetworkReader (const Track&);
     void markTrackUpdated (const juce::String& trackId, bool affectsDecode = true);
     void notifyStateChanged();
     void notifyError (const juce::String& message);
     void enqueueAnalysisPriority (const juce::String& trackId);
     void enqueueAnalysisPrefetch (const juce::String& trackId);
-    juce::String pickNextTrackId (bool userInitiated, bool allowRepeatTrack);
+    juce::String pickNextTrackId (bool userInitiated, bool allowRepeatTrack, bool consumeQueue = true);
+    bool isPlayableLocked (const juce::String& trackId) const;
+    void consumeQueuedLocked (const juce::String& trackId);
     juce::String pickPreviousTrackId();
     void rebuildShuffleOrderLocked();
     void startTransitionLocked (const juce::String& trackId, double startAtSec, bool crossfade);
@@ -283,7 +291,10 @@ private:
     std::atomic<juce::uint64> changeCounter { 0 };
     std::atomic<bool> spectrumOn { false };
     std::array<std::atomic<float>, kSpectrumBins> spectrumBins {};
-    std::shared_ptr<std::atomic<bool>> aliveFlag { std::make_shared<std::atomic<bool>> (true) };
+    // Detached helper threads lock this and check `alive` before touching the player, so the destructor
+    // (which clears it under the same lock) never races a late library update.
+    struct AliveToken { std::mutex m; bool alive = true; };
+    std::shared_ptr<AliveToken> aliveFlag { std::make_shared<AliveToken>() };
 
     std::array<std::unique_ptr<Deck>, 2> decks;
     std::atomic<int> primaryDeck { 0 };

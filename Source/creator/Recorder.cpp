@@ -321,12 +321,11 @@ bool Recorder::checkMaintenance (juce::String& message, bool& stoppedOut)
     {
         const uint64_t maxBytes = maxWavBytesOverride > 0 ? maxWavBytesOverride : kDefaultMaxWavBytes;
         const uint64_t bytesPerFrame = (uint64_t) (2 * (activeBits / 8));
+        // No lock: slots is only replaced on this (message) thread, and the audio thread's write() only
+        // try-locks, so holding the lock here made it drop whole blocks from one stem but not the others.
         uint64_t maxFramesSeen = 0;
-        {
-            const juce::ScopedLock sl (lock);
-            for (const auto& s : slots)
-                maxFramesSeen = std::max (maxFramesSeen, s.framesInPart.load (std::memory_order_relaxed));
-        }
+        for (const auto& s : slots)
+            maxFramesSeen = std::max (maxFramesSeen, s.framesInPart.load (std::memory_order_relaxed));
         if (bytesPerFrame > 0 && maxFramesSeen * bytesPerFrame >= maxBytes)
         {
             juce::String splitErr;
@@ -398,6 +397,11 @@ void ReplayBuffer::configure (double sampleRate, double newSeconds, std::vector<
     const int next = (cur == 0) ? 1 : 0;
     auto& slot = slots[(size_t) next];
 
+    // Two quick reconfigures make `next` the slot the audio thread was writing a moment ago: wait for any
+    // in-flight push to leave it before reallocating its rings (at most one audio block).
+    while (slot.users.load (std::memory_order_seq_cst) != 0)
+        juce::Thread::yield();
+
     slot.keepSamples = juce::jmax (1, (int) std::llround (sampleRate * effSeconds));
     const int totalCap = slot.keepSamples + kGuardSamples;
     slot.rate = sampleRate;
@@ -436,9 +440,22 @@ void ReplayBuffer::configure (double sampleRate, double newSeconds, std::vector<
     }
 
     multiTrack.store (useMulti, std::memory_order_release);
-    activeSlot.store (next, std::memory_order_release);
+    activeSlot.store (next, std::memory_order_seq_cst);
     enabled.store (true, std::memory_order_release);
 }
+
+// Marks a slot in use for one push; refuses if configure() switched away from it after we read activeSlot.
+struct ReplayBuffer::SlotUse
+{
+    SlotUse (RingSlot& s, const std::atomic<int>& active, int idx) noexcept : slot (s)
+    {
+        slot.users.fetch_add (1, std::memory_order_seq_cst);
+        ok = active.load (std::memory_order_seq_cst) == idx;
+    }
+    ~SlotUse() { slot.users.fetch_sub (1, std::memory_order_seq_cst); }
+    RingSlot& slot;
+    bool ok = false;
+};
 
 void ReplayBuffer::pushToBuffer (juce::AudioBuffer<float>& buf, std::atomic<uint64_t>& totalWr,
                                  const float* left, const float* right, int numSamples) noexcept
@@ -472,7 +489,9 @@ void ReplayBuffer::push (const float* left, const float* right, int numSamples) 
         return;
 
     auto& slot = slots[(size_t) idx];
-    pushToBuffer (slot.ring, slot.totalWritten, left, right, numSamples);
+    const SlotUse use (slot, activeSlot, idx);
+    if (use.ok)
+        pushToBuffer (slot.ring, slot.totalWritten, left, right, numSamples);
 }
 
 void ReplayBuffer::pushStem (int kind, int index, const float* left, const float* right, int numSamples) noexcept
@@ -485,6 +504,9 @@ void ReplayBuffer::pushStem (int kind, int index, const float* left, const float
         return;
 
     auto& slot = slots[(size_t) idx];
+    const SlotUse use (slot, activeSlot, idx);
+    if (! use.ok)
+        return;
     for (auto& st : slot.stems)
     {
         if (st->kind == kind && (kind == StemTarget::Mix || st->index == index))

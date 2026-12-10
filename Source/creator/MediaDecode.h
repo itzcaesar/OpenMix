@@ -49,6 +49,7 @@ private:
     void run() override;
 
     struct Reader;
+    static bool readGeometry (Reader&);
     std::unique_ptr<Reader> reader;
     std::atomic<double> target { 0.0 };
     std::atomic<bool> forceSeek { false };

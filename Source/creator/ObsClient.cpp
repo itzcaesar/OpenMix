@@ -435,7 +435,9 @@ bool ObsClient::connectAndHandshake()
             const juce::ScopedLock sl (txLock);
             if (socket == nullptr || ! socket->isConnected())
                 break;
-            ready = socket->waitUntilReady (true, 250);
+            // Short wait: txLock is held here, and sendSwitchScene() on the message thread needs it,
+            // so a long wait stalled the UI on every scene switch.
+            ready = socket->waitUntilReady (true, 20);
         }
         if (ready < 0)
             break;
