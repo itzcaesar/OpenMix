@@ -3825,7 +3825,9 @@ int main (int argc, char** argv)
                                  "Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue\n");
             juce::String err;
             CHECK (UpdateInstaller::launchDetachedScript (scr, err), "launchDetachedScript failed: %s", err.toRawUTF8());
-            for (int w = 0; w < 60 && ! out.existsAsFile(); ++w)
+            // CI runners can take well over 6 s to cold-start PowerShell; poll for the content, not
+            // just the file, so a half-written ran.txt isn't read.
+            for (int w = 0; w < 300 && ! (out.existsAsFile() && out.loadFileAsString().trim() == "ok"); ++w)
                 juce::Thread::sleep (100);
             CHECK (out.existsAsFile() && out.loadFileAsString().trim() == "ok",
                    "Detached updater helper PowerShell script did not execute cleanly");
