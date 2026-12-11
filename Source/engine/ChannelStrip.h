@@ -12,6 +12,7 @@
 #include "dsp/Metering.h"
 #include "dsp/Reverb.h"
 #include "dsp/TruePeak.h"
+#include "dsp/VoiceCleanup.h"
 
 // Capacity. Slots 0..kNumUserStrips-1 are the 8 regular input strips; the last slot
 // (kVirtualCableStrip) is reserved solely for the temporary Workaround #1 virtual-cable
@@ -161,6 +162,17 @@ struct ProcessingParams
     std::atomic<bool>  deessWideband { false };
     std::atomic<bool>  deessListen { false };
 
+    // Clean-up (after noise removal, before the gate): breaths, plosives, mouth clicks.
+    std::atomic<bool>  breathOn { false };
+    std::atomic<float> breathDb { -12.0f };   // -24..0 dB
+    std::atomic<bool>  plosiveOn { false };
+    std::atomic<bool>  clickOn { false };
+    bool anyCleanup() const noexcept
+    {
+        return breathOn.load (std::memory_order_relaxed) || plosiveOn.load (std::memory_order_relaxed)
+            || clickOn.load (std::memory_order_relaxed);
+    }
+
     // HPF/LPF, before the EQ (see ChannelStrip::process). Cutoffs are clamped
     // by the setters to their useful ranges; the DSP clamps them again to Nyquist.
     std::atomic<bool>  hpfOn { false };
@@ -196,7 +208,7 @@ struct ProcessingParams
     std::atomic<bool>  limiterAudition { false };   // 1:1 gain-matched distortion audition
 
     // Meters for the UI: lowest gain since the UI last read it (1 = nothing happening), plus input/output levels.
-    std::atomic<float> gateGain { 1.0f }, compGain { 1.0f }, deessGain { 1.0f }, duckGain { 1.0f }, limiterGain { 1.0f };
+    std::atomic<float> gateGain { 1.0f }, compGain { 1.0f }, deessGain { 1.0f }, cleanupGain { 1.0f }, duckGain { 1.0f }, limiterGain { 1.0f };
     std::atomic<float> gateInDb { -100.0f }, compInDb { -100.0f }, deessScDb { -100.0f }, duckScDb { -100.0f }, limiterOutDb { -100.0f };
     std::array<std::atomic<float>, 3> compTtmBandDb {};
     std::atomic<float> voiceProbability { 0.0f };
@@ -329,6 +341,9 @@ public:
     // state blobs are stored). Never touches name, colour, source, mute, solo or
     // active state. Safe to call with a preset whose plugins are missing.
     omx::StripPreset savePreset() const;
+    // Built-in processing only (denoise..limiter, HPF/LPF): leaves fader, sends, ducking, pad and inserts alone.
+    void loadProcessing (const omx::StripPreset&);
+    int cleanupLookaheadSamples() const noexcept { return cleanup.lookaheadSamples(); }   // Clicks stage, ~2 ms
     // isBlocked (optional): plugin files known to crash (the scanner's skip list) are
     // skipped and counted as missing instead of being loaded into the mixer.
     int loadPreset (const omx::StripPreset&, juce::AudioPluginFormatManager& formats,
@@ -436,6 +451,13 @@ public:
     std::atomic<float> peakL { 0.0f }, peakR { 0.0f };
     std::atomic<float> rmsL { 0.0f }, rmsR { 0.0f };   // sustained level, for the RMS meter
     std::atomic<float> sidechainLevel { 0.0f };
+
+    // Level history graph: own peak/min holds so it never steals the panel meters' resets.
+    // Audio thread holds the extreme since the last read; StripHistoryPanel exchanges them back.
+    struct History
+    {
+        std::atomic<float> inPeak { 0.0f }, outPeak { 0.0f }, gateGain { 1.0f }, compGain { 1.0f };
+    } history;
     std::atomic<bool> inputClipped { false };   // the raw source hit full scale; latched until the UI clears it
     std::atomic<float> inputPeak { -1.0f };   // raw source peak since the UI last reset it to -1; stays -1 with no source   // pre-fader peak of the last block, for ducking
 
@@ -463,6 +485,8 @@ private:
     omx::ParametricEq eq;
     omx::Compressor comp;
     omx::DeEsser deesser;
+    omx::VoiceCleanup cleanup;
+    bool cleanupWasOn = false;
     omx::Reverb reverb;
     bool eqWasOn = false;
     bool compWasOn = false;

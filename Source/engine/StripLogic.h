@@ -100,6 +100,7 @@ namespace omx
         int compStyle = 0; bool compAutoMakeup = true; float compMakeupDb = 0.0f, compMix = 1.0f, compScHpfHz = 20.0f, compLookaheadMs = 0.0f;
         bool deessOn = false;     float deessThresholdDb = -30.0f, deessMaxDb = 10.0f;
         float deessFreqHz = 6500.0f; bool deessWideband = false;
+        bool breathOn = false;    float breathDb = -12.0f;   bool plosiveOn = false, clickOn = false;
         bool duckOn = false;      int duckSource = -1;   // strip index, -1 = none
         float duckDepthDb = -12.0f, duckThresholdDb = -40.0f;
         float duckAttackMs = 8.0f, duckHoldMs = 60.0f, duckReleaseMs = 200.0f;

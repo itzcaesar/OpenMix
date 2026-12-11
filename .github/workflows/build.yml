@@ -87,6 +87,16 @@ jobs:
           SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
         run: ./installer/sign.ps1 (Get-ChildItem installer-out/*.exe).FullName
 
+      # Hash after signing: the in-app updater refuses any download that doesn't match this file.
+      - name: SHA-256 checksums (version tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $files = @(Get-Item OpenMix-windows-x64.zip) + @(Get-ChildItem installer-out/*.exe)
+          $lines = foreach ($f in $files) { "{0}  {1}" -f (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower(), $f.Name }
+          Set-Content -Path SHA256SUMS.txt -Value $lines -Encoding ascii
+          Get-Content SHA256SUMS.txt
+
       - name: Release notes from CHANGELOG (version tags only)
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
@@ -102,3 +112,4 @@ jobs:
           files: |
             OpenMix-windows-x64.zip
             installer-out/*.exe
+            SHA256SUMS.txt

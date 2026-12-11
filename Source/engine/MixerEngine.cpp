@@ -2025,6 +2025,7 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
                     || st.fx.reverbOn.load (std::memory_order_relaxed) || st.fx.limiterOn.load (std::memory_order_relaxed)
                     || st.fx.eqOn.load (std::memory_order_relaxed) || st.fx.compOn.load (std::memory_order_relaxed)
                     || st.fx.gateOn.load (std::memory_order_relaxed) || st.fx.deessOn.load (std::memory_order_relaxed)
+                    || st.fx.anyCleanup()
                     || st.pad.isModeActive (VoicePadParams::Binaural)))
                 ++heavyStrips;
         }

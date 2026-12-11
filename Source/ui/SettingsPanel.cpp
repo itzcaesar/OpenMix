@@ -2205,42 +2205,6 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                 }
                 c.finish();
             }
-            {
-                CardBuilder c (*this, applyBounds, y, "OBS Studio WebSocket v5 Integration", innerX, innerW);
-                auto st = c.take (50, 8);
-                auto topRow = c.take (26, 8);
-                auto epRow = c.take (kRowH, 8);
-                auto dRow = c.take (26, 6);
-                auto sRow = c.take (26);
-                if (applyBounds)
-                {
-                    obsStatusBox = st;
-                    obsEnabledToggle.setBounds (topRow);
-
-                    obsHostLabelArea = epRow.removeFromLeft (36);
-                    epRow.removeFromLeft (6);
-                    obsHostBox.setBounds (epRow.removeFromLeft (150));
-                    epRow.removeFromLeft (10);
-                    obsPortLabelArea = epRow.removeFromLeft (34);
-                    epRow.removeFromLeft (6);
-                    obsPortBox.setBounds (epRow.removeFromLeft (64));
-                    epRow.removeFromLeft (10);
-                    obsPassLabelArea = epRow.removeFromLeft (64);
-                    epRow.removeFromLeft (6);
-                    obsPassBox.setBounds (epRow);
-
-                    obsAutoDmcaToggle.setBounds (dRow);
-                    obsSyncScenesToggle.setBounds (sRow);
-                }
-                c.finish();
-            }
-            {
-                CardBuilder c (*this, applyBounds, y, "Windows Media Keys & SMTC Overlay", innerX, innerW);
-                auto r1 = c.take (26);
-                if (applyBounds)
-                    mediaKeysToggle.setBounds (r1);
-                c.finish();
-            }
             break;
         }
 
@@ -2284,42 +2248,6 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                     btnRow.removeFromLeft (8);
                     routingButton.setBounds (btnRow);
                 }
-                c.finish();
-            }
-            {
-                CardBuilder c (*this, applyBounds, y, "OBS Studio WebSocket v5 Integration", innerX, innerW);
-                auto st = c.take (50, 8);
-                auto topRow = c.take (26, 8);
-                auto epRow = c.take (kRowH, 8);
-                auto dRow = c.take (26, 6);
-                auto sRow = c.take (26);
-                if (applyBounds)
-                {
-                    obsStatusBox = st;
-                    obsEnabledToggle.setBounds (topRow);
-
-                    obsHostLabelArea = epRow.removeFromLeft (36);
-                    epRow.removeFromLeft (6);
-                    obsHostBox.setBounds (epRow.removeFromLeft (150));
-                    epRow.removeFromLeft (10);
-                    obsPortLabelArea = epRow.removeFromLeft (34);
-                    epRow.removeFromLeft (6);
-                    obsPortBox.setBounds (epRow.removeFromLeft (64));
-                    epRow.removeFromLeft (10);
-                    obsPassLabelArea = epRow.removeFromLeft (64);
-                    epRow.removeFromLeft (6);
-                    obsPassBox.setBounds (epRow);
-
-                    obsAutoDmcaToggle.setBounds (dRow);
-                    obsSyncScenesToggle.setBounds (sRow);
-                }
-                c.finish();
-            }
-            {
-                CardBuilder c (*this, applyBounds, y, "Windows Media Keys & SMTC Overlay", innerX, innerW);
-                auto r1 = c.take (26);
-                if (applyBounds)
-                    mediaKeysToggle.setBounds (r1);
                 c.finish();
             }
             break;
@@ -2410,42 +2338,6 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                 }
                 c.finish();
             }
-            {
-                CardBuilder c (*this, applyBounds, y, "OBS Studio WebSocket v5 Integration", innerX, innerW);
-                auto st = c.take (50, 8);
-                auto topRow = c.take (26, 8);
-                auto epRow = c.take (kRowH, 8);
-                auto dRow = c.take (26, 6);
-                auto sRow = c.take (26);
-                if (applyBounds)
-                {
-                    obsStatusBox = st;
-                    obsEnabledToggle.setBounds (topRow);
-
-                    obsHostLabelArea = epRow.removeFromLeft (36);
-                    epRow.removeFromLeft (6);
-                    obsHostBox.setBounds (epRow.removeFromLeft (150));
-                    epRow.removeFromLeft (10);
-                    obsPortLabelArea = epRow.removeFromLeft (34);
-                    epRow.removeFromLeft (6);
-                    obsPortBox.setBounds (epRow.removeFromLeft (64));
-                    epRow.removeFromLeft (10);
-                    obsPassLabelArea = epRow.removeFromLeft (64);
-                    epRow.removeFromLeft (6);
-                    obsPassBox.setBounds (epRow);
-
-                    obsAutoDmcaToggle.setBounds (dRow);
-                    obsSyncScenesToggle.setBounds (sRow);
-                }
-                c.finish();
-            }
-            {
-                CardBuilder c (*this, applyBounds, y, "Windows Media Keys & SMTC Overlay", innerX, innerW);
-                auto r1 = c.take (26);
-                if (applyBounds)
-                    mediaKeysToggle.setBounds (r1);
-                c.finish();
-            }
             break;
         }
 
@@ -2503,42 +2395,6 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                 }
                 c.finish();
             }
-            {
-                CardBuilder c (*this, applyBounds, y, "OBS Studio WebSocket v5 Integration", innerX, innerW);
-                auto st = c.take (50, 8);
-                auto topRow = c.take (26, 8);
-                auto epRow = c.take (kRowH, 8);
-                auto dRow = c.take (26, 6);
-                auto sRow = c.take (26);
-                if (applyBounds)
-                {
-                    obsStatusBox = st;
-                    obsEnabledToggle.setBounds (topRow);
-
-                    obsHostLabelArea = epRow.removeFromLeft (36);
-                    epRow.removeFromLeft (6);
-                    obsHostBox.setBounds (epRow.removeFromLeft (150));
-                    epRow.removeFromLeft (10);
-                    obsPortLabelArea = epRow.removeFromLeft (34);
-                    epRow.removeFromLeft (6);
-                    obsPortBox.setBounds (epRow.removeFromLeft (64));
-                    epRow.removeFromLeft (10);
-                    obsPassLabelArea = epRow.removeFromLeft (64);
-                    epRow.removeFromLeft (6);
-                    obsPassBox.setBounds (epRow);
-
-                    obsAutoDmcaToggle.setBounds (dRow);
-                    obsSyncScenesToggle.setBounds (sRow);
-                }
-                c.finish();
-            }
-            {
-                CardBuilder c (*this, applyBounds, y, "Windows Media Keys & SMTC Overlay", innerX, innerW);
-                auto r1 = c.take (26);
-                if (applyBounds)
-                    mediaKeysToggle.setBounds (r1);
-                c.finish();
-            }
             break;
         }
 
@@ -2582,6 +2438,7 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
             }
             {
                 CardBuilder c (*this, applyBounds, y, "OBS Studio WebSocket v5 Integration", innerX, innerW);
+                auto about = c.take (34, 8);
                 auto st = c.take (50, 8);
                 auto topRow = c.take (26, 8);
                 auto epRow = c.take (kRowH, 8);
@@ -2589,6 +2446,9 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                 auto sRow = c.take (26);
                 if (applyBounds)
                 {
+                    notes.push_back ({ about, "Connects to OBS on this PC so OpenMix can show when you are live, switch OBS scenes "
+                                              "with your OpenMix scenes, and turn on DMCA Safe while streaming. "
+                                              "In OBS, enable Tools > WebSocket Server Settings and copy its port and password here." });
                     obsStatusBox = st;
                     obsEnabledToggle.setBounds (topRow);
 
@@ -2611,9 +2471,14 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
             }
             {
                 CardBuilder c (*this, applyBounds, y, "Windows Media Keys & SMTC Overlay", innerX, innerW);
+                auto about = c.take (34, 8);
                 auto r1 = c.take (26);
                 if (applyBounds)
+                {
+                    notes.push_back ({ about, "Your keyboard's Play/Pause, Next, Previous and Stop keys control the OpenMix Media Player, "
+                                              "and Windows shows the current track in its media overlay (volume pop-up and lock screen)." });
                     mediaKeysToggle.setBounds (r1);
+                }
                 c.finish();
             }
             break;

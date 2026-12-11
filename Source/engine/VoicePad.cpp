@@ -82,6 +82,11 @@ void VoicePadProcessor::prepare (double sampleRate, int maxBlockSize)
     spaceDelayL.assign (spaceMaxDelay, 0.0f);
     spaceDelayR.assign (spaceMaxDelay, 0.0f);
     spaceWritePos = 0;
+    // A small, slightly dark room; the wet share is set per block from the distance.
+    spaceVerb.roomSize = 0.55f; spaceVerb.damping = 0.55f; spaceVerb.preDelayMs = 6.0f;
+    spaceVerb.width = 0.8f; spaceVerb.brightness = -0.3f; spaceVerb.hpfHz = 150.0f; spaceVerb.mix = 0.0f;
+    spaceVerb.prepare (sampleRate);
+    spaceVerbRunning = false;
 
     smPanX.reset (sampleRate, 0.05);
     smPanY.reset (sampleRate, 0.05);
@@ -169,6 +174,8 @@ void VoicePadProcessor::reset() noexcept
     std::fill (spaceDelayL.begin(), spaceDelayL.end(), 0.0f);
     std::fill (spaceDelayR.begin(), spaceDelayR.end(), 0.0f);
     spaceWritePos = 0;
+    spaceVerb.reset();
+    spaceVerbRunning = false;
 
     binShadowL.reset(); binShadowR.reset(); binPinnaNotch.reset(); binPinnaRim.reset();
     std::fill (binDelayBuf.begin(), binDelayBuf.end(), 0.0f);
@@ -410,7 +417,9 @@ void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSample
             if ((i & 31) == 0)
                 updateSpaceFilter (d);
 
-            const float level = juce::Decibels::decibelsToGain (-9.0f * d);
+            // Inverse-distance law from 1 m (home) to 4 m: -12 dB direct at the top of the pad
+            // (the room tail's crossfade below lowers it a few dB more and fills in the level).
+            const float level = 1.0f / (1.0f + 3.0f * d);
             const float mono = 0.5f * (L[i] + R[i]);
             const float dark = spaceDark.process (mono, 0) * level;
 
@@ -434,12 +443,23 @@ void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSample
             L[i] += mix * (spL - L[i]);
             R[i] += mix * (spR - R[i]);
         }
+
+        // Room tail: the reverberant field stays roughly constant while the direct sound falls,
+        // so its share rises with distance. Started clean so an old tail can't come back.
+        if (! spaceVerbRunning)
+        {
+            spaceVerb.reset();
+            spaceVerbRunning = true;
+        }
+        spaceVerb.mix = 0.45f * smSpaceY.getCurrentValue() * smSpaceMix.getCurrentValue();
+        spaceVerb.process (L, R, numSamples);
     }
     else
     {
         smSpaceX.skip (numSamples);
         smSpaceY.skip (numSamples);
         smSpaceMix.skip (numSamples);
+        spaceVerbRunning = false;
     }
 
     // 4. Pan (stereo width + constant-power pan)

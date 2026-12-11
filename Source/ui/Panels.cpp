@@ -489,6 +489,33 @@ ProcessorPanel::ProcessorPanel (MixerEngine& e, ProcessingParams& params, Proces
         makeClickable (denoiseModel);
         addAndMakeVisible (denoiseModel);
 
+        // Clean-up runs on its own switches (the panel's On is noise removal only).
+        cleanupLabel.setText ("Clean-up", juce::dontSendNotification);
+        addAndMakeVisible (cleanupLabel);
+        struct CleanupSpec { const char* text; const char* tip; std::atomic<bool>* flag; };
+        const CleanupSpec specs[] {
+            { "Breaths",  "Turn down breaths between phrases by Breath cut.", &fx.breathOn },
+            { "Plosives", "Soften \"p\" and \"b\" pops by ducking only the low end during the burst.", &fx.plosiveOn },
+            { "Clicks",   "Remove short mouth clicks and lip smacks above 3 kHz.", &fx.clickOn },
+        };
+        for (size_t i = 0; i < cleanupToggles.size(); ++i)
+        {
+            auto& b = cleanupToggles[i];
+            auto* flag = specs[i].flag;
+            b.setButtonText (specs[i].text);
+            makeLamp (b, "key");
+            b.setClickingTogglesState (true);
+            b.setToggleState (flag->load(), juce::dontSendNotification);
+            b.setTitle (juce::String ("Clean-up: ") + specs[i].text);
+            b.setTooltip (specs[i].tip);
+            b.onClick = [this, &b, flag]
+            {
+                flag->store (b.getToggleState());
+                if (onChange) onChange();
+            };
+            addAndMakeVisible (b);
+        }
+
         getDeepFilterModelButton.setButtonText ("Download");
         getDeepFilterModelButton.setTooltip ("Download and install the pinned official DeepFilterNet 3 model.");
         getDeepFilterModelButton.setTitle ("Download DeepFilterNet 3 model");
@@ -806,10 +833,12 @@ void ProcessorPanel::rebuildUi (bool simple)
             case Processor::Denoise:
                 setVisual (std::make_unique<SimpleDenoiseVisual> (fx, onVisualEdit), 146);
                 addKnob ({ "Amount", 0, 100, 1, " %", fx.denoiseAmount, 0.0, 100.0 });
-                setMeter (nullptr, {});
+                addKnob ({ "Breath cut", -24, 0, 0.5, " dB", fx.breathDb, 0.0 });
+                setMeter (&fx.cleanupGain, "Clean-up");
                 setHelp ("RNNoise is lightweight (20 ms). DeepFilterNet 3 gives higher quality with more CPU (about 43 ms); "
-                         "the low latency version cuts that to about 23 ms. Download installs the verified official model for the selected option. Install... imports a local copy. Amount blends processed audio with delayed dry audio.");
-                height = 430;
+                         "the low latency version cuts that to about 23 ms. Amount blends processed audio with delayed dry audio. "
+                         "Clean-up (no latency) turns down breaths, plosive pops and mouth clicks; Breath cut sets how far breaths drop.");
+                height = 500;
                 break;
 
             case Processor::Gate:
@@ -897,8 +926,11 @@ void ProcessorPanel::rebuildUi (bool simple)
             case Processor::Denoise:
                 width = 580;
                 setVisual (std::make_unique<ProDenoiseVisual> (fx, onVisualEdit), 250);
-                setHelp ("RNNoise is lightweight (20 ms); DeepFilterNet 3 gives higher quality (about 43 ms, low latency version about 23 ms). Drag Suppression bar/pill or choose a preset.");
-                height = 416;
+                addKnob ({ "Breath cut", -24, 0, 0.5, " dB", fx.breathDb, 0.0 });
+                setMeter (&fx.cleanupGain, "Clean-up");
+                setHelp ("RNNoise is lightweight (20 ms); DeepFilterNet 3 gives higher quality (about 43 ms, low latency version about 23 ms). "
+                         "Clean-up (no latency) turns down breaths, plosive pops and mouth clicks.");
+                height = 556;
                 break;
 
             case Processor::Gate:
@@ -1206,6 +1238,15 @@ void ProcessorPanel::layoutExtra (juce::Rectangle<int>& r)
         auto progressRow = r.removeFromTop (16);
         progressRow.removeFromLeft (46);
         deepFilterModelProgressBar.setBounds (progressRow);
+        r.removeFromTop (Theme::s3);
+        auto cleanRow = r.removeFromTop (28);
+        cleanupLabel.setBounds (cleanRow.removeFromLeft (64));
+        for (auto& b : cleanupToggles)
+        {
+            b.setBounds (cleanRow.removeFromLeft (80));
+            cleanRow.removeFromLeft (4);
+        }
+        r.removeFromTop (Theme::s3);
         return;
     }
 
@@ -1517,4 +1558,127 @@ void PhoneRemotePanel::resized()
         r.removeFromTop (6);
         settingsButton.setBounds (r.removeFromTop (24));
     }
+}
+
+//==============================================================================
+// StripHistoryPanel
+
+StripHistoryPanel::StripHistoryPanel (ChannelStrip& s, const juce::String& stripName)
+    : strip (s), name (stripName)
+{
+    setTitle (stripName + " level history");
+    setSize (560, 270);
+    // Drop whatever piled up before the panel opened, so the first point is current.
+    strip.history.inPeak.exchange (0.0f);
+    strip.history.outPeak.exchange (0.0f);
+    strip.history.gateGain.exchange (1.0f);
+    strip.history.compGain.exchange (1.0f);
+    startTimerHz (kHz);
+}
+
+void StripHistoryPanel::timerCallback()
+{
+    auto& h = strip.history;
+    Point p;
+    p.inDb   = juce::Decibels::gainToDecibels (h.inPeak.exchange (0.0f), -90.0f);
+    p.outDb  = juce::Decibels::gainToDecibels (h.outPeak.exchange (0.0f), -90.0f);
+    p.compDb = -juce::Decibels::gainToDecibels (h.compGain.exchange (1.0f), -60.0f);
+    const float gateGain = h.gateGain.exchange (1.0f);
+    p.gateOn = strip.fx.gateOn.load();
+    p.gateClosed = p.gateOn && gateGain < 0.5f;   // more than 6 dB of gate reduction
+    points[(size_t) head] = p;
+    head = (head + 1) % kPoints;
+    repaint();
+}
+
+void StripHistoryPanel::paint (juce::Graphics& g)
+{
+    const auto& t = Theme::p();
+    g.fillAll (t.panel);
+
+    auto r = getLocalBounds().reduced (12);
+    auto top = r.removeFromTop (20);
+    g.setColour (t.text);
+    g.setFont (Theme::ui (13.0f, true));
+    g.drawText (name + "  -  last 10 seconds", top, juce::Justification::centredLeft);
+
+    // Legend
+    g.setFont (Theme::ui (11.0f));
+    struct Key { const char* text; juce::Colour c; };
+    const Key keys[] { { "Input", t.textFaint }, { "Output", t.accent }, { "Comp", t.meterHigh }, { "Gate open", t.meterLow } };
+    auto lg = top;
+    for (int i = (int) std::size (keys) - 1; i >= 0; --i)
+    {
+        auto k = lg.removeFromRight (juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), keys[i].text) + 18);
+        g.setColour (keys[i].c);
+        g.fillRect (k.removeFromLeft (10).withSizeKeepingCentre (10, 4));
+        g.setColour (t.textDim);
+        g.drawText (keys[i].text, k.withTrimmedLeft (4), juce::Justification::centredLeft);
+        lg.removeFromRight (6);
+    }
+
+    r.removeFromTop (8);
+    auto xLabels = r.removeFromBottom (14);
+    auto gateLane = r.removeFromBottom (10);
+    r.removeFromBottom (4);
+    auto axis = r.removeFromLeft (30);
+    const auto plot = r.toFloat();
+
+    g.setColour (t.well);
+    g.fillRoundedRectangle (plot, 3.0f);
+
+    const float minDb = -60.0f;
+    auto yOf = [&] (float db) { return plot.getY() + plot.getHeight() * juce::jlimit (0.0f, 1.0f, db / minDb); };
+    auto xOf = [&] (int i) { return plot.getX() + plot.getWidth() * (float) i / (float) (kPoints - 1); };
+
+    g.setFont (Theme::ui (10.0f));
+    for (float db : { 0.0f, -12.0f, -24.0f, -36.0f, -48.0f })
+    {
+        const float y = yOf (db);
+        g.setColour (t.line);
+        g.drawHorizontalLine ((int) y, plot.getX(), plot.getRight());
+        g.setColour (t.textFaint);
+        g.drawText (juce::String ((int) db), axis.withY ((int) y - 6).withHeight (12).withTrimmedRight (4),
+                    juce::Justification::centredRight);
+    }
+
+    juce::Path in, out;
+    in.startNewSubPath (plot.getX(), plot.getBottom());
+    for (int i = 0; i < kPoints; ++i)
+    {
+        const auto& p = points[(size_t) ((head + i) % kPoints)];
+        const float x = xOf (i);
+        in.lineTo (x, yOf (p.inDb));
+        if (i == 0) out.startNewSubPath (x, yOf (p.outDb));
+        else        out.lineTo (x, yOf (p.outDb));
+
+        // Compressor gain reduction hangs from the top: 24 dB fills 40% of the height.
+        if (p.compDb > 0.1f)
+        {
+            g.setColour (t.meterHigh.withAlpha (0.55f));
+            const float w = plot.getWidth() / (float) (kPoints - 1) + 0.5f;
+            g.fillRect (x - w * 0.5f, plot.getY(), w, plot.getHeight() * 0.4f * juce::jmin (1.0f, p.compDb / 24.0f));
+        }
+
+        if (p.gateOn)
+        {
+            g.setColour (p.gateClosed ? t.textFaint.withAlpha (0.35f) : t.meterLow);
+            const float w = (float) gateLane.getWidth() / (float) (kPoints - 1) + 0.5f;
+            g.fillRect ((float) gateLane.getX() + (float) gateLane.getWidth() * (float) i / (float) (kPoints - 1) - w * 0.5f,
+                        (float) gateLane.getY(), w, (float) gateLane.getHeight());
+        }
+    }
+    in.lineTo (plot.getRight(), plot.getBottom());
+    in.closeSubPath();
+    g.setColour (t.textFaint.withAlpha (0.35f));
+    g.fillPath (in);
+    g.setColour (t.accent);
+    g.strokePath (out, juce::PathStrokeType (1.5f));
+
+    g.setColour (t.textFaint);
+    g.drawText (strip.fx.gateOn.load() ? "" : "Gate off", gateLane.withX ((int) plot.getX()).withWidth ((int) plot.getWidth()),
+                juce::Justification::centred);
+    auto xl = xLabels.withX ((int) plot.getX()).withWidth ((int) plot.getWidth());
+    g.drawText ("-10 s", xl, juce::Justification::centredLeft);
+    g.drawText ("now", xl, juce::Justification::centredRight);
 }

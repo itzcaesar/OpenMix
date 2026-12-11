@@ -5,6 +5,7 @@
 #include "engine/AppCapture.h"
 #include "ui/BusView.h"
 #include "ui/DeskEvents.h"
+#include "engine/FactoryPresets.h"
 
 // A small rotary knob for the narrow strip (green value ring, see OpenMixLookAndFeel).
 static void setupKnob (DbSlider& k, double lo, double hi, double mid, double home)
@@ -855,7 +856,7 @@ void StripView::updateKeys()
     for (int k = 0; k < (int) processKeys.size(); ++k)
     {
         const auto proc = (Processor) k;
-        const bool on = processorOn (strip.fx, proc).load();
+        const bool on = processorOn (strip.fx, proc).load() || (proc == Processor::Denoise && strip.fx.anyCleanup());
         auto& key = processKeys[(size_t) k];
         key.setToggleState (on, juce::dontSendNotification);
         key.setTitle (processorName (proc) + (on ? ", on" : ", off"));
@@ -990,6 +991,8 @@ void StripView::showLatencyBreakdown()
     menu.addSectionHeader ("Latency: " + displayName());
     if (fx.denoiseOn.load())
         menu.addItem (-1, "Noise removal: " + juce::String (fx.denoiseLatencyMs.load()) + " ms", false);
+    if (fx.clickOn.load())
+        menu.addItem (-1, "Click removal lookahead: " + ms (strip.cleanupLookaheadSamples()), false);
     if (fx.gateOn.load())
         menu.addItem (-1, "Gate lookahead: " + ms (lookahead (fx.gateLookaheadMs.load())), false);
     if (fx.compOn.load())
@@ -1144,6 +1147,12 @@ void StripView::showStripMenu()
         engine.externalChanges.fetch_add (1);   // the header shows or hides Talk
         Session::save (engine);
     });
+    menu.addItem ("Level history...", [this]
+    {
+        auto* top = popupParent();
+        juce::CallOutBox::launchAsynchronously (std::make_unique<StripHistoryPanel> (strip, displayName()),
+                                                top->getLocalArea (this, getLocalBounds()), top);
+    });
     menu.addSeparator();
     menu.addSectionHeader ("Presets & Templates");
 
@@ -1163,6 +1172,29 @@ void StripView::showStripMenu()
         presets.addSubMenu ("Delete preset", del);
     }
     menu.addSubMenu ("Strip presets", presets);
+
+    // Factory presets: processing only (fader, sends, VoicePad and inserts stay), undo in the toast.
+    juce::PopupMenu factory;
+    for (const auto& fp : omx::factoryPresets())
+        factory.addItem (juce::String (fp.name) + "  -  " + fp.description, ! strip.locked.load(), false, [this, &fp]
+        {
+            std::shared_ptr<juce::XmlElement> before (Session::copyStrip (engine, index));
+            engine.getStrip (index).loadProcessing (omx::makeFactoryPreset (fp));
+            selectedPreset.clear();
+            refreshFromStrip();
+            Session::save (engine);
+            juce::Component::SafePointer<StripView> safe (this);
+            DeskEvents::showToast ("\"" + juce::String (fp.name) + "\" applied", [safe, before]
+            {
+                if (safe == nullptr || before == nullptr)
+                    return;
+                safe->inserts.closeAllEditors();
+                Session::pasteStrip (*before, safe->engine, safe->index);
+                safe->refreshFromStrip();
+                Session::save (safe->engine);
+            });
+        });
+    menu.addSubMenu ("Factory presets", factory);
 
     // Templates: the whole strip (plugins and sends too) as a file, for a new strip.
     juce::PopupMenu templates;
@@ -1774,7 +1806,7 @@ void StripView::paint (juce::Graphics& g)
                          || strip.fx.lpfOn.load() || strip.invertPolarity.load() || strip.mono.load();
     bool procActive = false;
     for (int p = 0; p < (int) processKeys.size() && ! procActive; ++p)
-        procActive = processorOn (strip.fx, (Processor) p).load();
+        procActive = processorOn (strip.fx, (Processor) p).load() || (p == (int) Processor::Denoise && strip.fx.anyCleanup());
     const bool insActive = strip.inserts.getNumPlugins() > 0;
     bool sendsActive = false;
     for (int b = 0; b < kNumBuses && ! sendsActive; ++b)
