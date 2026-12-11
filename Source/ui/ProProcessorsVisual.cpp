@@ -463,17 +463,20 @@ void ProSuiteVisual::paint (juce::Graphics& g)
     const auto& t = Theme::p();
     const float frameBottom = (! pills.empty() ? pillRowRect.getY() : bottomBarRect.getY()) - 4.0f;
     const auto frame = getLocalBounds().toFloat().withBottom (frameBottom);
-    g.setColour (t.meterWell);
-    g.fillRoundedRectangle (frame, Theme::controlRadius);
-    g.setColour (t.line);
-    g.drawRoundedRectangle (frame.reduced (0.5f), Theme::controlRadius, 1.0f);
+    {
+        const Theme::ScopedDarkPalette dark;
+        g.setColour (t.meterWell);
+        g.fillRoundedRectangle (frame, Theme::controlRadius);
+        g.setColour (t.line);
+        g.drawRoundedRectangle (frame.reduced (0.5f), Theme::controlRadius, 1.0f);
 
-    drawOverviewItems (g, headerRect);
-    g.setColour (t.line);
-    g.fillRect (frame.getX() + 1.0f, headerRect.getBottom() + 1.0f, frame.getWidth() - 2.0f, 1.0f);
+        drawOverviewItems (g, headerRect);
+        g.setColour (t.line);
+        g.fillRect (frame.getX() + 1.0f, headerRect.getBottom() + 1.0f, frame.getWidth() - 2.0f, 1.0f);
 
-    if (plotRect.getWidth() >= 40.0f && plotRect.getHeight() >= 40.0f)
-        paintPlot (g, plotRect);
+        if (plotRect.getWidth() >= 40.0f && plotRect.getHeight() >= 40.0f)
+            paintPlot (g, plotRect);
+    }
 
     // Parameter pill row
     if (! pills.empty())
@@ -513,14 +516,14 @@ void ProSuiteVisual::paint (juce::Graphics& g)
     {
         if (r.isEmpty()) return;
         g.setColour (! enabled ? t.well.withAlpha (0.35f)
-                    : active   ? t.accent.withAlpha (0.20f)
+                    : active   ? t.accent.withAlpha (t.dark ? 0.20f : 0.38f)
                     : hot      ? t.raised
                                : t.raised.withAlpha (0.45f));
         g.fillRoundedRectangle (r, 4.0f);
         g.setColour (active ? t.accent : t.line);
         g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 0.9f);
         g.setFont (Theme::ui (9.8f, active));
-        g.setColour (! enabled ? t.textFaint : (active ? t.accent : t.textDim));
+        g.setColour (! enabled ? t.textFaint : (active ? (t.dark ? t.accent : t.text) : t.textDim));
         g.drawText (label, r, juce::Justification::centred, true);
     };
 

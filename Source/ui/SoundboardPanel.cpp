@@ -70,19 +70,24 @@ public:
 
         if (empty)
         {
-            auto fill = t.well;
-            if (down)             fill = fill.darker (0.12f);
-            else if (highlighted) fill = t.dark ? fill.brighter (0.08f) : fill.darker (0.04f);
-            g.setColour (fill);
-            g.fillRoundedRectangle (r, Theme::controlRadius);
-            g.setColour (highlighted ? t.controlEdge : t.line);
-            g.drawRoundedRectangle (r, Theme::controlRadius, 1.0f);
+            // Empty slot: a dashed outline only, so loaded pads are what the eye finds first.
+            if (down || highlighted)
+            {
+                g.setColour (t.text.withAlpha (down ? 0.10f : 0.05f));
+                g.fillRoundedRectangle (r, Theme::controlRadius);
+            }
+            juce::Path outline, dashed;
+            outline.addRoundedRectangle (r.reduced (0.5f), Theme::controlRadius);
+            const float dashes[] { 4.0f, 3.0f };
+            juce::PathStrokeType (1.0f).createDashedStroke (dashed, outline, dashes, 2);
+            g.setColour (highlighted ? t.controlEdge : t.line.interpolatedWith (t.controlEdge, 0.35f));
+            g.fillPath (dashed);
 
             auto inner = getLocalBounds().reduced (8, 6);
             g.setColour (t.textFaint);
             g.setFont (Theme::mono (10.5f));
             g.drawText (juce::String (key), inner.removeFromTop (14), juce::Justification::centredRight);
-            g.setColour (highlighted ? t.text : t.textDim);
+            g.setColour (highlighted ? t.text : t.textFaint);
             g.setFont (Theme::ui (12.0f));
             g.drawText ("+ Load", inner, juce::Justification::centred);
         }

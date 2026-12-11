@@ -90,6 +90,15 @@ namespace Theme
         current() = shouldBeDark ? darkPalette() : lightPalette();
     }
 
+    // Meter and graph windows stay dark in both themes (DESIGN.md), so what is drawn inside
+    // them uses the dark tokens. Message thread only, like setDark().
+    struct ScopedDarkPalette
+    {
+        ScopedDarkPalette() : saved (current()) { current() = darkPalette(); }
+        ~ScopedDarkPalette() { current() = saved; }
+        Palette saved;
+    };
+
     // Fold mode: every strip and bus shrinks to its fader, meter, name plate and mute key.
     inline bool& foldStorage()               { static bool f = false; return f; }
     inline bool isDeskFolded()               { return foldStorage(); }
@@ -243,13 +252,24 @@ namespace Theme
         g.setColour (hovered ? t.text : (collapsed ? t.textDim : t.textFaint));
         g.setFont (ui (10.0f, true).withExtraKerningFactor (0.04f));
         auto textArea = area.reduced (13, 0);
+        const int textW = juce::jmin (textArea.getWidth(), (int) std::ceil (juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), label.toUpperCase())) + 2);
         if (centreX >= 0)
         {
-            const int w = juce::jmin (textArea.getWidth(), (int) std::ceil (juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), label.toUpperCase())) + 2);
-            const int x = juce::jlimit (textArea.getX(), textArea.getRight() - w, centreX - w / 2);
-            textArea = textArea.withX (x).withWidth (w);
+            const int x = juce::jlimit (textArea.getX(), textArea.getRight() - textW, centreX - textW / 2);
+            textArea = textArea.withX (x).withWidth (textW);
         }
         g.drawText (label.toUpperCase(), textArea, juce::Justification::centred, true);
+
+        // Open section with something engaged inside: a small lamp before the label.
+        if (! collapsed && hasActiveSummary)
+        {
+            const float textX = (float) textArea.getCentreX() - (float) textW * 0.5f;
+            if (textX - 8.0f >= (float) area.getX() + 12.0f)
+            {
+                g.setColour (t.accent);
+                g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre ({ textX - 5.0f, (float) area.getCentreY() }));
+            }
+        }
 
         if (collapsed && hasActiveSummary)
         {
@@ -269,15 +289,18 @@ namespace Theme
     // Module panel behind a strip, bus or the soundboard: flat, with a one-pixel edge.
     inline void drawFaceplate (juce::Graphics& g, juce::Rectangle<float> area)
     {
+        // Machined faceplate: a touch lighter at the top, a 1 px top highlight and a hairline edge.
         const auto& t = p();
-        g.setColour (t.panel);
-        g.fillRoundedRectangle (area, panelRadius - 1.0f);
-        if (t.dark && area.getHeight() > 24.0f)
+        const float r = juce::jmin (8.0f, area.getHeight() * 0.25f);
+        g.setGradientFill (juce::ColourGradient::vertical (t.panel.brighter (t.dark ? 0.03f : 0.30f), area.getY(),
+                                                           t.panel, area.getY() + juce::jmin (160.0f, area.getHeight())));
+        g.fillRoundedRectangle (area, r);
+        if (area.getHeight() > 24.0f)
         {
-            g.setColour (juce::Colours::white.withAlpha (0.03f));
-            g.fillRect (area.getX() + 4.0f, area.getY() + 1.0f, juce::jmax (0.0f, area.getWidth() - 8.0f), 1.0f);
+            g.setColour (juce::Colours::white.withAlpha (t.dark ? 0.07f : 0.55f));
+            g.fillRect (area.getX() + r, area.getY() + 1.0f, juce::jmax (0.0f, area.getWidth() - r * 2.0f), 1.0f);
         }
         g.setColour (t.line);
-        g.drawRoundedRectangle (area.reduced (0.5f), panelRadius - 1.0f, 1.0f);
+        g.drawRoundedRectangle (area.reduced (0.5f), r, 1.0f);
     }
 }

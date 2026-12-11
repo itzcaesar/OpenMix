@@ -6,6 +6,12 @@
 #include "engine/PluginSandbox.h"
 #include "app/AppSettings.h"
 #include "ui/TrayIcon.h"
+#include "ui/StripView.h"
+#include "ui/BusView.h"
+#include "ui/Widgets.h"
+#include "ui/SoundboardPanel.h"
+#include "ui/MediaPlayerPanel.h"
+#include "ui/Panels.h"
 
 // Windows 11 rounded window corners (DWM). Declared here to keep <windows.h> out of this file.
 #pragma comment (lib, "dwmapi.lib")
@@ -26,6 +32,173 @@ static bool isPluginAudioWorker()
     return juce::JUCEApplicationBase::getCommandLineParameters().contains (PluginSandbox::workerFlag);
 }
 
+// Dev aid: OpenMix.exe --ui-snapshot <folder> draws three strips and three buses offscreen in
+// both themes and writes desk-dark.png / desk-light.png there. It uses its own MixerEngine with
+// no audio device, and opens no window, tray icon, remote server or session.
+static constexpr const char* uiSnapshotFlag = "--ui-snapshot";
+
+static bool isUiSnapshot()
+{
+    return juce::JUCEApplicationBase::getCommandLineParameters().contains (uiSnapshotFlag);
+}
+
+class UiSnapshot : private juce::Timer
+{
+public:
+    UiSnapshot (juce::File folder, std::function<void (int)> onDone)
+        : dir (std::move (folder)), done (std::move (onDone))
+    {
+        const char* stripNames[] { "Mic", "Music", "Game" };
+        const int stripColours[] { 1, 2, 3 };
+        for (int i = 0; i < 3; ++i)
+        {
+            const int s = engine.getStrip (i).active.load() ? i : engine.addStrip();
+            if (s < 0)
+                continue;
+            auto& st = engine.getStrip (s);
+            st.name = stripNames[i];
+            st.colour = stripColours[i];
+            stripIdx.push_back (s);
+        }
+        auto& mic = engine.getStrip (stripIdx.front());
+        mic.fx.denoiseOn.store (true); mic.fx.gateOn.store (true); mic.fx.eqOn.store (true);
+        mic.fx.compOn.store (true);    mic.fx.hpfOn.store (true);  mic.busOn[0].store (true);
+        for (int b : { 0, 4, 5 })
+        {
+            if (! engine.getBus (b).active.load())
+                engine.addBus (b, b >= 4);
+            busIdx.push_back (b);
+        }
+
+        for (int s : stripIdx)
+            desk.addAndMakeVisible (strips.add (new StripView (engine, s)));
+        for (int b : busIdx)
+            desk.addAndMakeVisible (buses.add (new BusView (engine, b)));
+        int x = 8;
+        for (auto* v : strips) { v->setBounds (x, 8, 124, 900); x += 130; }
+        x += 12;
+        for (auto* v : buses)  { v->setBounds (x, 8, 128, 900); x += 134; }
+        desk.setSize (x + 2, 916);
+
+        startTimer (30);   // let the meters pick up some level first
+    }
+
+private:
+    // Second sheet: the sidebar's two tabs, two processor popups and a menu. Rebuilt per theme,
+    // as the app builds a popup when it opens (some controls take their colours at construction).
+    void buildSheet()
+    {
+        for (auto* c : std::initializer_list<juce::Component*> { soundboard.get(), media.get(), comp.get(), denoise.get(), eq.get() })
+            if (c != nullptr)
+                sheet.removeChildComponent (c);
+        auto& mic = engine.getStrip (stripIdx.front());
+        soundboard = std::make_unique<SoundboardPanel> (engine);
+        media = std::make_unique<MediaPlayerPanel> (engine);
+        comp = std::make_unique<ProcessorPanel> (engine, mic.fx, Processor::Comp, stripIdx.front());
+        denoise = std::make_unique<ProcessorPanel> (engine, mic.fx, Processor::Denoise, stripIdx.front());
+        soundboard->setBounds (8, 8, 300, juce::jlimit (200, 900, soundboard->preferredHeight (300)));
+        media->setBounds (soundboard->getRight() + 12, 8, 320, 700);
+        comp->setTopLeftPosition (media->getRight() + 12, 8);
+        denoise->setTopLeftPosition (comp->getRight() + 12, 8);
+        eq = std::make_unique<ProcessorPanel> (engine, mic.fx, Processor::Eq, stripIdx.front());
+        eq->setTopLeftPosition (comp->getX(), juce::jmax (comp->getBottom(), denoise->getBottom()) + 16);
+        for (auto* c : std::initializer_list<juce::Component*> { soundboard.get(), media.get(), comp.get(), denoise.get(), eq.get(), &menu })
+            sheet.addAndMakeVisible (c);
+        menu.setBounds (eq->getRight() + 16, eq->getY(), 230, 250);
+        sheet.setSize (juce::jmax (denoise->getRight(), menu.getRight()) + 8,
+                       juce::jmax (soundboard->getBottom(), media->getBottom(), menu.getBottom(), eq->getBottom()) + 8);
+    }
+
+    void timerCallback() override
+    {
+        const float lv[] { 0.55f, 0.32f, 0.12f };
+        for (size_t i = 0; i < stripIdx.size(); ++i)
+        {
+            auto& st = engine.getStrip (stripIdx[i]);
+            st.peakL.store (lv[i % 3]); st.peakR.store (lv[i % 3] * 0.9f);
+            st.rmsL.store (lv[i % 3] * 0.5f); st.rmsR.store (lv[i % 3] * 0.45f);
+        }
+        std::function<void (juce::Component&)> tickMeters = [&] (juce::Component& c)
+        {
+            if (auto* m = dynamic_cast<LevelMeter*> (&c))
+                m->tick();
+            for (auto* ch : c.getChildren())
+                tickMeters (*ch);
+        };
+        tickMeters (desk);
+        if (++ticks < 25)
+            return;
+        stopTimer();
+
+        const bool wasDark = Theme::isDark();
+        bool ok = dir.createDirectory().wasOk();
+        for (const bool dark : { true, false })
+        {
+            Theme::setDark (dark);
+            if (auto* laf = dynamic_cast<OpenMixLookAndFeel*> (&juce::LookAndFeel::getDefaultLookAndFeel()))
+                laf->applyPalette();
+            desk.sendLookAndFeelChange();
+            buildSheet();
+            sheet.sendLookAndFeelChange();
+            for (auto [comp, name] : { std::pair<juce::Component*, const char*> { &desk, "desk" }, { &sheet, "panels" } })
+            {
+                juce::Image img (juce::Image::ARGB, comp->getWidth() * 2, comp->getHeight() * 2, true);
+                {
+                    juce::Graphics g (img);
+                    g.addTransform (juce::AffineTransform::scale (2.0f));
+                    g.fillAll (Theme::p().window);
+                    comp->paintEntireComponent (g, true);
+                }
+                const auto file = dir.getChildFile (juce::String (name) + (dark ? "-dark.png" : "-light.png"));
+                file.deleteFile();
+                juce::FileOutputStream out (file);
+                ok = ok && out.openedOk() && juce::PNGImageFormat().writeImageToStream (img, out);
+            }
+        }
+        Theme::setDark (wasDark);
+        done (ok ? 0 : 1);
+    }
+
+    juce::File dir;
+    std::function<void (int)> done;
+    MixerEngine engine;
+    juce::Component desk;
+    juce::OwnedArray<StripView> strips;
+    juce::OwnedArray<BusView> buses;
+    std::vector<int> stripIdx, busIdx;
+    int ticks = 0;
+
+    // A popup menu as the look-and-feel draws it (a real PopupMenu needs a desktop window).
+    struct MenuSample : juce::Component
+    {
+        void paint (juce::Graphics& g) override
+        {
+            auto& laf = getLookAndFeel();
+            laf.drawPopupMenuBackground (g, getWidth(), getHeight());
+            struct Item { const char* text; bool sep, ticked, sub, hi; const char* key; };
+            const Item items[] { { "Rename...", false, false, false, false, "F2" }, { "Colour", false, false, true, false, "" },
+                                 { "", true, false, false, false, "" }, { "Show inserts", false, true, false, true, "" },
+                                 { "Show sends", false, true, false, false, "" }, { "Compact strip", false, false, false, false, "" },
+                                 { "", true, false, false, false, "" }, { "Copy settings", false, false, false, false, "Ctrl+C" },
+                                 { "Remove strip", false, false, false, false, "" } };
+            int y = 6;
+            for (const auto& it : items)
+            {
+                const int h = it.sep ? 9 : 26;
+                laf.drawPopupMenuItem (g, { 0, y, getWidth(), h }, it.sep, true, it.hi, it.ticked, it.sub,
+                                       it.text, it.key, nullptr, nullptr);
+                y += h;
+            }
+        }
+    };
+
+    juce::Component sheet;
+    std::unique_ptr<SoundboardPanel> soundboard;
+    std::unique_ptr<MediaPlayerPanel> media;
+    std::unique_ptr<ProcessorPanel> comp, denoise, eq;
+    MenuSample menu;
+};
+
 // If OpenMix crashes, leave a stack trace next to the session so the cause can be found.
 static void writeCrashReport (void*)
 {
@@ -43,7 +216,7 @@ public:
     const juce::String getApplicationVersion() override { return JUCE_APPLICATION_VERSION_STRING; }
 
     // Scanner, probe and audio worker children run next to the main app.
-    bool moreThanOneInstanceAllowed() override          { return isScanChild() || isProbeChild() || isPluginAudioWorker(); }
+    bool moreThanOneInstanceAllowed() override          { return isScanChild() || isProbeChild() || isPluginAudioWorker() || isUiSnapshot(); }
 
     void initialise (const juce::String& commandLine) override
     {
@@ -97,6 +270,16 @@ public:
             return;
         }
 
+        if (isUiSnapshot())
+        {
+            const auto args = juce::StringArray::fromTokens (commandLine, true);
+            const int i = args.indexOf (uiSnapshotFlag);
+            juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
+            uiSnapshot = std::make_unique<UiSnapshot> (juce::File (i >= 0 && i + 1 < args.size() ? args[i + 1].unquoted() : juce::String()),
+                                                       [this] (int code) { setApplicationReturnValue (code); quit(); });
+            return;
+        }
+
         juce::SystemStats::setApplicationCrashHandler (writeCrashReport);
         logger.reset (juce::FileLogger::createDefaultAppLogger ("OpenMix", "openmix.log",
                                                                 "OpenMix " + getApplicationVersion() + " started"));
@@ -122,6 +305,7 @@ public:
             sandboxWorker->stopThread (2000);
             sandboxWorker.reset();
         }
+        uiSnapshot.reset();
         mainWindow.reset();
         tray.reset();
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
@@ -219,6 +403,7 @@ private:
     std::unique_ptr<TrayIcon> tray;
     std::unique_ptr<MainWindow> mainWindow;
     std::unique_ptr<PluginSandboxWorkerThread> sandboxWorker;
+    std::unique_ptr<UiSnapshot> uiSnapshot;
 };
 
 START_JUCE_APPLICATION (OpenMixApplication)

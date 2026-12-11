@@ -245,6 +245,7 @@ void SimpleEqVisual::setSelected (int band)
 
 void SimpleEqVisual::paint (juce::Graphics& g)
 {
+    const Theme::ScopedDarkPalette dark;   // the whole visual is a meter window
     const auto& t = Theme::p();
     const bool active = fx.eqOn.load();
     const bool hpfOn = showFilters && fx.hpfOn.load();
@@ -707,6 +708,7 @@ SimpleCompVisual::SimpleCompVisual (ProcessingParams& p, std::function<float()> 
 
 void SimpleCompVisual::paint (juce::Graphics& g)
 {
+    const Theme::ScopedDarkPalette dark;   // the whole visual is a meter window
     const auto& t = Theme::p();
     const bool active = fx.compOn.load();
     omx::Compressor c;
@@ -935,6 +937,7 @@ SimpleGateVisual::SimpleGateVisual (ProcessingParams& p, std::function<float()> 
 
 void SimpleGateVisual::paint (juce::Graphics& g)
 {
+    const Theme::ScopedDarkPalette dark;   // the whole visual is a meter window
     const auto& t = Theme::p();
     const bool active = fx.gateOn.load();
     const float thr = fx.gateThresholdDb.load();
@@ -1134,6 +1137,7 @@ SimpleDeEssVisual::SimpleDeEssVisual (MixerEngine& e, ProcessingParams& p, std::
 
 void SimpleDeEssVisual::paint (juce::Graphics& g)
 {
+    const Theme::ScopedDarkPalette dark;   // the whole visual is a meter window
     const auto& t = Theme::p();
     const bool active = fx.deessOn.load();
     const float thr = fx.deessThresholdDb.load();
@@ -1369,6 +1373,7 @@ SimpleDuckVisual::SimpleDuckVisual (MixerEngine& e, ProcessingParams& p, std::fu
 
 void SimpleDuckVisual::paint (juce::Graphics& g)
 {
+    const Theme::ScopedDarkPalette dark;   // the whole visual is a meter window
     const auto& t = Theme::p();
     const bool active = fx.duckOn.load();
     const int src = fx.duckSource.load();
@@ -1543,6 +1548,7 @@ SimpleReverbVisual::SimpleReverbVisual (ProcessingParams& p, std::function<void(
 
 void SimpleReverbVisual::paint (juce::Graphics& g)
 {
+    const Theme::ScopedDarkPalette dark;   // the whole visual is a meter window
     const auto& t = Theme::p();
     const bool active = fx.reverbOn.load();
     const float room = std::clamp (fx.reverbRoom.load(), 0.0f, 1.0f);
@@ -1702,6 +1708,7 @@ SimpleLimiterVisual::SimpleLimiterVisual (ProcessingParams& p, std::function<flo
 
 void SimpleLimiterVisual::paint (juce::Graphics& g)
 {
+    const Theme::ScopedDarkPalette dark;   // the whole visual is a meter window
     const auto& t = Theme::p();
     const bool active = fx.limiterOn.load();
     const float drive = std::clamp (fx.limiterDriveDb.load(), 0.0f, 24.0f);
@@ -1867,6 +1874,7 @@ void SimpleDenoiseVisual::pushSample()
 
 void SimpleDenoiseVisual::paint (juce::Graphics& g)
 {
+    const Theme::ScopedDarkPalette dark;   // the whole visual is a meter window
     const auto& t = Theme::p();
     const bool unavail = fx.denoiseUnavailable.load();
     const bool loading = fx.denoiseLoading.load();

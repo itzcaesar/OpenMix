@@ -4,6 +4,37 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.47] - 2026-12-11
+
+### Changed
+
+- **Desk Finish (`Theme`, `OpenMixLookAndFeel`, `LevelMeter`):**
+  - Strip, bus and card faceplates get softer 8 px corners, a faint top-to-bottom shade and a
+    top highlight.
+  - Fader caps are cream with a dark index line, matching the app icon, in both themes; the
+    fader well drops its evenly spaced rule lines (the dB scale beside it marks levels).
+  - Knob bodies are shaded; the gain knob's arc is neutral white, filters and sends stay green.
+  - Unlit meter segments are much dimmer, so the level reads first.
+  - An open section with something engaged inside shows a small amber lamp before its name.
+- **Soundboard Pads (`SoundboardPanel`):** empty pads are dashed outlines with faint "+ Load"
+  text, so loaded pads stand out.
+- **Noise Removal Panel (`ProcessorPanel`):** the model row gets a "Model" label and shares one
+  grid with the Clean-up row; the panel is taller so its help text stays readable.
+- **UI Snapshot (`Main`):** `OpenMix.exe --ui-snapshot <folder>` renders sample strips, buses,
+  the sidebar tabs and processor popups offscreen in both themes, for checking the look without
+  an audio device.
+
+### Fixed
+
+- **Light Theme Graph Windows (`ProSuiteVisual`, `ProEqVisual`, simple processor visuals):** the
+  always-dark graph windows drew with light-theme colours, so readouts such as STYLE, THRESH,
+  VOICE and LAT were dark on dark and the level history and GR meter showed as grey boxes. They
+  now draw with the dark palette in both themes.
+- **Light Theme Lit Keys (`ProSuiteVisual`, `ProEqVisual`):** Auto Gain, [A] / B, HPF and other
+  lit popup keys used amber text on pale amber; they now use dark text on a stronger amber.
+- **Shrunken Help Text (`PanelBase`):** long panel help wraps to up to five lines instead of
+  shrinking to an unreadable size.
+
 ## [0.2.46] - 2026-12-11
 
 ### Added
