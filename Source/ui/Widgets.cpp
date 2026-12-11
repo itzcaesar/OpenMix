@@ -345,7 +345,7 @@ void LevelMeter::drawLadder (juce::Graphics& g, juce::Rectangle<float> r, const 
         const bool lit = seg.prop <= litProp || i == holdSeg;
 
         const float y = r.getBottom() - (float) (i + 1) * (segH + gap) + gap;
-        g.setColour (lit ? colour : colour.withAlpha (0.12f));
+        g.setColour (lit ? colour : colour.withAlpha (0.06f));   // unlit LEDs stay a faint ghost so the level reads first
         g.fillRect (r.getX(), y, r.getWidth(), segH);
     }
 

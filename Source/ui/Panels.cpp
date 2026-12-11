@@ -419,7 +419,7 @@ void PanelBase::paint (juce::Graphics& g)
     {
         g.setFont (Theme::ui (12.0f));
         g.setColour (t.textDim);
-        g.drawFittedText (help, helpArea, juce::Justification::topLeft, 3);
+        g.drawFittedText (help, helpArea, juce::Justification::topLeft, 5);   // long help wraps instead of shrinking
     }
 }
 
@@ -490,8 +490,13 @@ ProcessorPanel::ProcessorPanel (MixerEngine& e, ProcessingParams& params, Proces
         addAndMakeVisible (denoiseModel);
 
         // Clean-up runs on its own switches (the panel's On is noise removal only).
+        modelLabel.setText ("Model", juce::dontSendNotification);
         cleanupLabel.setText ("Clean-up", juce::dontSendNotification);
-        addAndMakeVisible (cleanupLabel);
+        for (auto* l : { &modelLabel, &cleanupLabel })
+        {
+            l->setFont (Theme::ui (13.0f));
+            addAndMakeVisible (l);
+        }
         struct CleanupSpec { const char* text; const char* tip; std::atomic<bool>* flag; };
         const CleanupSpec specs[] {
             { "Breaths",  "Turn down breaths between phrases by Breath cut.", &fx.breathOn },
@@ -838,7 +843,7 @@ void ProcessorPanel::rebuildUi (bool simple)
                 setHelp ("RNNoise is lightweight (20 ms). DeepFilterNet 3 gives higher quality with more CPU (about 43 ms); "
                          "the low latency version cuts that to about 23 ms. Amount blends processed audio with delayed dry audio. "
                          "Clean-up (no latency) turns down breaths, plosive pops and mouth clicks; Breath cut sets how far breaths drop.");
-                height = 500;
+                height = 532;   // room for three lines of help under the meter
                 break;
 
             case Processor::Gate:
@@ -930,7 +935,7 @@ void ProcessorPanel::rebuildUi (bool simple)
                 setMeter (&fx.cleanupGain, "Clean-up");
                 setHelp ("RNNoise is lightweight (20 ms); DeepFilterNet 3 gives higher quality (about 43 ms, low latency version about 23 ms). "
                          "Clean-up (no latency) turns down breaths, plosive pops and mouth clicks.");
-                height = 556;
+                height = 588;   // room for three lines of help under the meter
                 break;
 
             case Processor::Gate:
@@ -1227,24 +1232,26 @@ void ProcessorPanel::layoutExtra (juce::Rectangle<int>& r)
 {
     if (kind == Processor::Denoise)
     {
-        auto row = r.removeFromTop (30);
-        row.removeFromLeft (46);
-        denoiseModel.setBounds (row.removeFromLeft (128));
-        row.removeFromLeft (4);
-        getDeepFilterModelButton.setBounds (row.removeFromLeft (78));
-        row.removeFromLeft (4);
-        installDeepFilterModelButton.setBounds (row.removeFromLeft (78));
-        r.removeFromTop (Theme::s3);
+        // Two rows on one grid: label column, then 92 px cells (the model menu spans two).
+        constexpr int labelW = 72, cellW = 92, gap = 6;
+        auto row = r.removeFromTop (28);
+        modelLabel.setBounds (row.removeFromLeft (labelW));
+        denoiseModel.setBounds (row.removeFromLeft (cellW * 2 + gap));
+        row.removeFromLeft (gap);
+        getDeepFilterModelButton.setBounds (row.removeFromLeft (cellW));
+        row.removeFromLeft (gap);
+        installDeepFilterModelButton.setBounds (row.removeFromLeft (cellW));
+        r.removeFromTop (Theme::s1);
         auto progressRow = r.removeFromTop (16);
-        progressRow.removeFromLeft (46);
-        deepFilterModelProgressBar.setBounds (progressRow);
-        r.removeFromTop (Theme::s3);
+        progressRow.removeFromLeft (labelW);
+        deepFilterModelProgressBar.setBounds (progressRow.withWidth (cellW * 4 + gap * 3));
+        r.removeFromTop (Theme::s1);
         auto cleanRow = r.removeFromTop (28);
-        cleanupLabel.setBounds (cleanRow.removeFromLeft (64));
+        cleanupLabel.setBounds (cleanRow.removeFromLeft (labelW));
         for (auto& b : cleanupToggles)
         {
-            b.setBounds (cleanRow.removeFromLeft (80));
-            cleanRow.removeFromLeft (4);
+            b.setBounds (cleanRow.removeFromLeft (cellW));
+            cleanRow.removeFromLeft (gap);
         }
         r.removeFromTop (Theme::s3);
         return;

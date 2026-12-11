@@ -860,14 +860,16 @@ void OpenMixLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int 
     {
         juce::Path value;
         value.addCentredArc (centre.x, centre.y, ringR, ringR, 0.0f, juce::jmin (from, angle), juce::jmax (from, angle), true);
-        g.setColour ((off ? t.textFaint : t.meterLow).withMultipliedAlpha (alpha));
+        // Gain (bipolar) reads as a neutral amount, filters and sends as "engaged" green.
+        g.setColour ((off ? t.textFaint : bipolar ? t.text : t.meterLow).withMultipliedAlpha (alpha));
         g.strokePath (value, juce::PathStrokeType (ringW, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
     }
 
     // Cap and pointer.
     const float capR = ringR - ringW * 0.5f - 2.0f;
     const auto cap = juce::Rectangle<float> (capR * 2.0f, capR * 2.0f).withCentre (centre);
-    g.setColour (t.raised.withMultipliedAlpha (alpha));
+    g.setGradientFill (juce::ColourGradient::vertical (t.raised.brighter (t.dark ? 0.12f : 0.4f).withMultipliedAlpha (alpha), cap.getY(),
+                                                       t.raised.darker (t.dark ? 0.12f : 0.06f).withMultipliedAlpha (alpha), cap.getBottom()));
     g.fillEllipse (cap);
     g.setColour (t.controlEdge.withMultipliedAlpha (0.6f * alpha));
     g.drawEllipse (cap.reduced (0.5f), 1.0f);
@@ -932,10 +934,6 @@ void OpenMixLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int 
     g.setColour (t.line);
     g.drawRoundedRectangle (area.reduced (1.5f, 0.5f), Theme::controlRadius, 1.0f);
 
-    g.setColour (t.line.withAlpha (0.55f));
-    for (float ty = area.getY() + 10.0f; ty < area.getBottom() - 8.0f; ty += 16.0f)
-        g.fillRect (area.getX() + 5.0f, ty, area.getWidth() - 10.0f, 1.0f);
-
     const auto slot = juce::Rectangle<float> (cx - 2.0f, area.getY() + 6.0f, 4.0f, juce::jmax (4.0f, area.getHeight() - 12.0f));
     g.setColour (t.meterWell.withAlpha (t.dark ? 0.75f : 0.35f));
     g.fillRoundedRectangle (slot, 2.0f);
@@ -946,17 +944,20 @@ void OpenMixLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int 
     g.setColour (juce::Colours::black.withAlpha (t.dark ? 0.55f : 0.22f));
     g.fillRoundedRectangle (cap.translated (0.0f, 2.0f), Theme::controlRadius);
 
-    const auto top = t.dark ? t.raised.brighter (0.18f) : juce::Colours::white;
-    const auto bottom = t.dark ? t.raised.darker (0.08f) : juce::Colour (0xffd9d9de);
-    g.setGradientFill (juce::ColourGradient (top, cap.getX(), cap.getY(), bottom, cap.getX(), cap.getBottom(), false));
+    // Cream cap with a dark index line: the same cap as the app icon, in both themes.
+    const auto cream = juce::Colour (0xffe9e3d2);
+    g.setGradientFill (juce::ColourGradient (cream.brighter (0.25f), cap.getX(), cap.getY(),
+                                             cream.darker (0.14f), cap.getX(), cap.getBottom(), false));
     g.fillRoundedRectangle (cap, Theme::controlRadius);
-    g.setColour (t.controlEdge);
+    g.setColour (juce::Colours::white.withAlpha (0.7f));
+    g.fillRect (cap.getX() + 3.0f, cap.getY() + 1.0f, cap.getWidth() - 6.0f, 1.0f);
+    g.setColour (juce::Colours::black.withAlpha (t.dark ? 0.55f : 0.35f));
     g.drawRoundedRectangle (cap.reduced (0.5f), Theme::controlRadius, 1.0f);
 
-    g.setColour (t.controlEdge.withAlpha (0.55f));
+    g.setColour (juce::Colour (0xff1a1a1e).withAlpha (0.14f));
     g.fillRect (cap.getX() + 5.0f, cap.getY() + 5.0f, cap.getWidth() - 10.0f, 1.0f);
     g.fillRect (cap.getX() + 5.0f, cap.getBottom() - 6.0f, cap.getWidth() - 10.0f, 1.0f);
-    g.setColour (t.text);
+    g.setColour (juce::Colour (0xff1a1a1e));
     g.fillRect (cap.getX() + 4.0f, cap.getCentreY() - 1.0f, cap.getWidth() - 8.0f, 2.0f);
 
     if (slider.hasKeyboardFocus (false))

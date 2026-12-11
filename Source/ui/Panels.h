@@ -132,7 +132,7 @@ private:
     juce::ComboBox duckSource;
     juce::Label duckLabel;
     juce::ComboBox denoiseModel;
-    juce::Label cleanupLabel;
+    juce::Label modelLabel, cleanupLabel;
     std::array<juce::TextButton, 3> cleanupToggles;   // breaths, plosives, clicks
     juce::TextButton getDeepFilterModelButton { "Get model" }, installDeepFilterModelButton { "Install..." };
     std::unique_ptr<juce::FileChooser> deepFilterModelChooser;

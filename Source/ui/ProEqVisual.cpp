@@ -2431,14 +2431,14 @@ void ProEqVisual::drawBottomBar (juce::Graphics& g) const
         if (r.isEmpty()) return;
         const bool hot = (hoveredZone == z);
         g.setColour (! enabled ? t.well.withAlpha (0.35f)
-                    : active   ? t.accent.withAlpha (0.20f)
+                    : active   ? t.accent.withAlpha (t.dark ? 0.20f : 0.38f)
                     : hot      ? t.raised
                                : t.raised.withAlpha (0.45f));
         g.fillRoundedRectangle (r, 4.0f);
         g.setColour (active ? t.accent : t.line);
         g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 0.9f);
         g.setFont (Theme::ui (10.0f, active));
-        g.setColour (! enabled ? t.textFaint : (active ? t.accent : t.textDim));
+        g.setColour (! enabled ? t.textFaint : (active ? (t.dark ? t.accent : t.text) : t.textDim));
         g.drawText (label, r, juce::Justification::centred, true);
     };
 
@@ -2547,25 +2547,28 @@ void ProEqVisual::paint (juce::Graphics& g)
 {
     const auto& t = Theme::p();
     const auto frame = getLocalBounds().toFloat().withBottom (bottomBarRect.getY() - 4.0f);
-    g.setColour (t.meterWell);
-    g.fillRoundedRectangle (frame, Theme::controlRadius);
-    g.setColour (t.line);
-    g.drawRoundedRectangle (frame.reduced (0.5f), Theme::controlRadius, 1.0f);
-
-    if (plot.getWidth() >= 40.0f && plot.getHeight() >= 40.0f)
     {
-        drawGrid (g);
-        g.saveState();
-        g.reduceClipRegion (plot.toNearestInt());
-        drawSpectrum (g);
-        drawEqCurves (g);
-        g.restoreState();
+        const Theme::ScopedDarkPalette dark;
+        g.setColour (t.meterWell);
+        g.fillRoundedRectangle (frame, Theme::controlRadius);
+        g.setColour (t.line);
+        g.drawRoundedRectangle (frame.reduced (0.5f), Theme::controlRadius, 1.0f);
 
-        drawNodes (g);
-        drawFloatingHud (g);
-        drawHoverTag (g);
+        if (plot.getWidth() >= 40.0f && plot.getHeight() >= 40.0f)
+        {
+            drawGrid (g);
+            g.saveState();
+            g.reduceClipRegion (plot.toNearestInt());
+            drawSpectrum (g);
+            drawEqCurves (g);
+            g.restoreState();
+
+            drawNodes (g);
+            drawFloatingHud (g);
+            drawHoverTag (g);
+        }
+
+        drawPianoRoll (g);
     }
-
-    drawPianoRoll (g);
     drawBottomBar (g);
 }

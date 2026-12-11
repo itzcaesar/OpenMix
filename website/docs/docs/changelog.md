@@ -5,6 +5,14 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.47 (2026-12-11)
+
+A visual polish pass on the desk: softer faceplates, cream fader caps like the app icon, shaded
+knobs, calmer meters and an amber lamp on open sections with something engaged. Empty soundboard
+pads are now dashed outlines, and the Noise removal panel is laid out on one grid. Fixed the
+light theme's processor graph windows, whose readouts were unreadable dark-on-dark, and lit popup
+keys that were hard to read in the light theme.
+
 ## 0.2.46 (2026-12-11)
 
 Added **Voice Clean-up** (breath, plosive and mouth-click reduction) in the Noise removal panel,
