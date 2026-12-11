@@ -32,6 +32,7 @@ void ChannelStrip::prepare (double newSampleRate, int maxBlockSize)
     eq.prepare (sampleRate);
     comp.prepare (sampleRate);
     deesser.prepare (sampleRate);
+    cleanup.prepare (sampleRate);
     reverb.prepare (sampleRate);
     reverbWasOn = false;
     stripLimiter.prepare (sampleRate, 0.10f);
@@ -116,6 +117,7 @@ void ChannelStrip::resetToDefaults()
     fx.compMix.store (1.0f); fx.compScHpfHz.store (20.0f); fx.compLookaheadMs.store (0.0f);
     fx.deessOn.store (false);    fx.deessThresholdDb.store (-30.0f); fx.deessMaxDb.store (10.0f);
     fx.deessFreqHz.store (6500.0f); fx.deessWideband.store (false); fx.deessListen.store (false);
+    fx.breathOn.store (false); fx.breathDb.store (-12.0f); fx.plosiveOn.store (false); fx.clickOn.store (false);
     fx.duckOn.store (false);     fx.duckSource.store (-1); fx.duckDepthDb.store (-12.0f); fx.duckThresholdDb.store (-40.0f);
     fx.duckAttackMs.store (8.0f); fx.duckHoldMs.store (60.0f); fx.duckReleaseMs.store (200.0f);
     fx.reverbOn.store (false);   fx.reverbRoom.store (0.45f); fx.reverbDamp.store (0.50f);
@@ -177,6 +179,7 @@ omx::StripPreset ChannelStrip::savePreset() const
     p.compScHpfHz = fx.compScHpfHz.load(); p.compLookaheadMs = fx.compLookaheadMs.load();
     p.deessOn = fx.deessOn.load();           p.deessThresholdDb = fx.deessThresholdDb.load(); p.deessMaxDb = fx.deessMaxDb.load();
     p.deessFreqHz = fx.deessFreqHz.load();   p.deessWideband = fx.deessWideband.load();
+    p.breathOn = fx.breathOn.load(); p.breathDb = fx.breathDb.load(); p.plosiveOn = fx.plosiveOn.load(); p.clickOn = fx.clickOn.load();
     p.duckOn = fx.duckOn.load();             p.duckSource = fx.duckSource.load();
     p.duckDepthDb = fx.duckDepthDb.load();   p.duckThresholdDb = fx.duckThresholdDb.load();
     p.duckAttackMs = fx.duckAttackMs.load(); p.duckHoldMs = fx.duckHoldMs.load(); p.duckReleaseMs = fx.duckReleaseMs.load();
@@ -237,13 +240,8 @@ omx::StripPreset ChannelStrip::savePreset() const
     return p;
 }
 
-int ChannelStrip::loadPreset (const omx::StripPreset& p, juce::AudioPluginFormatManager& formats,
-                              const std::function<bool (const juce::String&)>& isBlocked)
+void ChannelStrip::loadProcessing (const omx::StripPreset& p)
 {
-    gainDb.store (p.gainDb);   faderDb.store (p.faderDb);
-    mono.store (p.mono);       invertPolarity.store (p.invertPolarity);
-    soloSafe.store (p.soloSafe);
-
     fx.denoiseOn.store (p.denoiseOn);       fx.denoiseAmount.store (juce::jlimit (0.0f, 1.0f, p.denoiseAmount));
     fx.denoiseModel.store (juce::jlimit (0, omx::Denoiser::numModels - 1, p.denoiseModel));
     fx.gateOn.store (p.gateOn);             fx.gateThresholdDb.store (p.gateThresholdDb); fx.gateRangeDb.store (p.gateRangeDb);
@@ -289,12 +287,8 @@ int ChannelStrip::loadPreset (const omx::StripPreset& p, juce::AudioPluginFormat
     fx.deessOn.store (p.deessOn);           fx.deessThresholdDb.store (p.deessThresholdDb); fx.deessMaxDb.store (p.deessMaxDb);
     fx.deessFreqHz.store (juce::jlimit (2500.0f, 12000.0f, p.deessFreqHz));
     fx.deessWideband.store (p.deessWideband); fx.deessListen.store (false);
-    fx.duckOn.store (p.duckOn);
-    fx.duckSource.store (juce::isPositiveAndBelow (p.duckSource, kNumStrips) ? p.duckSource : -1);
-    fx.duckDepthDb.store (p.duckDepthDb);   fx.duckThresholdDb.store (p.duckThresholdDb);
-    fx.duckAttackMs.store (juce::jlimit (1.0f, 100.0f, p.duckAttackMs));
-    fx.duckHoldMs.store (juce::jlimit (0.0f, 500.0f, p.duckHoldMs));
-    fx.duckReleaseMs.store (juce::jlimit (20.0f, 1500.0f, p.duckReleaseMs));
+    fx.breathOn.store (p.breathOn); fx.breathDb.store (juce::jlimit (-24.0f, 0.0f, p.breathDb));
+    fx.plosiveOn.store (p.plosiveOn); fx.clickOn.store (p.clickOn);
     fx.reverbOn.store (p.reverbOn);
     fx.reverbRoom.store (juce::jlimit (0.0f, 1.0f, p.reverbRoom));
     fx.reverbDamp.store (juce::jlimit (0.0f, 1.0f, p.reverbDamp));
@@ -309,6 +303,22 @@ int ChannelStrip::loadPreset (const omx::StripPreset& p, juce::AudioPluginFormat
     fx.limiterReleaseMs.store (juce::jlimit (10.0f, 500.0f, p.limiterReleaseMs));
     fx.limiterStyle.store (juce::jlimit (0, (int) omx::TruePeakLimiter::Style::Dynamic, p.limiterStyle));
     fx.limiterAudition.store (false);
+}
+
+int ChannelStrip::loadPreset (const omx::StripPreset& p, juce::AudioPluginFormatManager& formats,
+                              const std::function<bool (const juce::String&)>& isBlocked)
+{
+    gainDb.store (p.gainDb);   faderDb.store (p.faderDb);
+    mono.store (p.mono);       invertPolarity.store (p.invertPolarity);
+    soloSafe.store (p.soloSafe);
+
+    loadProcessing (p);
+    fx.duckOn.store (p.duckOn);
+    fx.duckSource.store (juce::isPositiveAndBelow (p.duckSource, kNumStrips) ? p.duckSource : -1);
+    fx.duckDepthDb.store (p.duckDepthDb);   fx.duckThresholdDb.store (p.duckThresholdDb);
+    fx.duckAttackMs.store (juce::jlimit (1.0f, 100.0f, p.duckAttackMs));
+    fx.duckHoldMs.store (juce::jlimit (0.0f, 500.0f, p.duckHoldMs));
+    fx.duckReleaseMs.store (juce::jlimit (20.0f, 1500.0f, p.duckReleaseMs));
 
     for (int b = 0; b < kNumBuses; ++b)
     {
@@ -434,6 +444,8 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
             inputClipped.store (true, std::memory_order_relaxed);
         if (inPeak > inputPeak.load (std::memory_order_relaxed))
             inputPeak.store (inPeak, std::memory_order_relaxed);
+        if (inPeak > history.inPeak.load (std::memory_order_relaxed))
+            history.inPeak.store (inPeak, std::memory_order_relaxed);
 
         if (! inGain.isSmoothing() && ! sumToMono)
         {
@@ -497,6 +509,8 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
     {
         if (denoiseOn)
             latency += denoiser.getLatency (denoiseModel);
+        if (fx.clickOn.load())
+            latency += cleanup.lookaheadSamples();
         if (fx.gateOn.load())
             latency += std::clamp ((int) std::lround (std::clamp (fx.gateLookaheadMs.load(), 0.0f, 10.0f) * 0.001 * sampleRate),
                                    0, omx::Gate::kMaxLookahead - 1);
@@ -556,10 +570,28 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
     else
         fx.denoiseLoading.store (false);
 
+    if (fx.anyCleanup())
+    {
+        cleanup.breathOn  = fx.breathOn.load (std::memory_order_relaxed);
+        cleanup.breathDb  = fx.breathDb.load (std::memory_order_relaxed);
+        cleanup.plosiveOn = fx.plosiveOn.load (std::memory_order_relaxed);
+        cleanup.clickOn   = fx.clickOn.load (std::memory_order_relaxed);
+        storeMin (fx.cleanupGain, cleanup.process (L, R, numSamples));
+        latency += cleanup.latencySamples();
+        cleanupWasOn = true;
+    }
+    else if (cleanupWasOn)
+    {
+        cleanup.reset();   // no stale envelopes or gains when switched back on
+        cleanupWasOn = false;
+    }
+
     if (fx.gateOn.load())
     {
         fx.syncToGate (gate);
-        storeMin (fx.gateGain, gate.process (L, R, numSamples));
+        const float gateG = gate.process (L, R, numSamples);
+        storeMin (fx.gateGain, gateG);
+        storeMin (history.gateGain, gateG);
         fx.gateInDb.store (gate.lastInputDb, std::memory_order_relaxed);
         latency += std::clamp ((int) std::lround (std::clamp (gate.lookaheadMs, 0.0f, 10.0f) * 0.001 * sampleRate),
                                0, omx::Gate::kMaxLookahead - 1);
@@ -653,7 +685,9 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
     if (fx.compOn.load (std::memory_order_relaxed))
     {
         fx.syncToComp (comp);
-        storeMin (fx.compGain, comp.process (L, R, numSamples));
+        const float compG = comp.process (L, R, numSamples);
+        storeMin (fx.compGain, compG);
+        storeMin (history.compGain, compG);
         fx.publishCompTelemetry (comp);
         latency += std::clamp ((int) std::lround (std::clamp (comp.lookaheadMs, 0.0f, 10.0f) * 0.001 * sampleRate),
                                0, omx::Compressor::kMaxLookahead - 1);
@@ -735,7 +769,7 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
         padProcessor.reset();
         dcBlocker.reset();
         hpf.reset(); lpf.reset();
-        gate.reset(); eq.reset(); comp.reset(); deesser.reset(); reverb.reset(); stripLimiter.reset(); denoiser.reset();
+        gate.reset(); eq.reset(); comp.reset(); deesser.reset(); cleanup.reset(); reverb.reset(); stripLimiter.reset(); denoiser.reset();
     }
 
     // Automix level: before ducking and the automix gain itself, so it never feeds back.
@@ -871,6 +905,8 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
     // 8. Meters (post-fader; peak hold and decay are done by the UI)
     if (pl > peakL.load (std::memory_order_relaxed)) peakL.store (pl, std::memory_order_relaxed);
     if (pr > peakR.load (std::memory_order_relaxed)) peakR.store (pr, std::memory_order_relaxed);
+    if (const float po = std::max (pl, pr); po > history.outPeak.load (std::memory_order_relaxed))
+        history.outPeak.store (po, std::memory_order_relaxed);
     rmsL.store (rmsMeterL.push (out.getReadPointer (0), numSamples), std::memory_order_relaxed);
     rmsR.store (rmsMeterR.push (out.getReadPointer (1), numSamples), std::memory_order_relaxed);
 }

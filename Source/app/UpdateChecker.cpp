@@ -93,7 +93,9 @@ UpdateReleaseInfo UpdateChecker::parseReleaseJson (const juce::String& jsonText)
             if (! isTrustedReleaseUrl (dlUrl))
                 continue;
 
-            if (assetName.endsWithIgnoreCase ("-setup.exe"))
+            if (assetName.equalsIgnoreCase ("SHA256SUMS.txt"))
+                info.checksumsUrl = dlUrl;
+            else if (assetName.endsWithIgnoreCase ("-setup.exe"))
             {
                 info.installerName  = assetName;
                 info.installerUrl   = dlUrl;
@@ -169,6 +171,7 @@ UpdateReleaseInfo UpdateChecker::parseReleaseAtom (const juce::String& atomText)
     info.installerUrl  = base + info.installerName;
     info.zipName       = "OpenMix-windows-x64.zip";
     info.zipUrl        = base + info.zipName;
+    info.checksumsUrl  = base + "SHA256SUMS.txt";
     return info;
 }
 
@@ -589,6 +592,21 @@ bool UpdateInstaller::saveDownload (juce::InputStream& in, const juce::File& tar
     return true;
 }
 
+juce::String UpdateInstaller::findChecksum (const juce::String& sumsText, const juce::String& fileName)
+{
+    for (const auto& rawLine : juce::StringArray::fromLines (sumsText))
+    {
+        const auto line = rawLine.trim();
+        const auto hex  = line.upToFirstOccurrenceOf (" ", false, false).toLowerCase();
+        auto name = line.fromFirstOccurrenceOf (" ", false, false).trim();
+        if (name.startsWithChar ('*'))
+            name = name.substring (1);
+        if (hex.length() == 64 && hex.containsOnly ("0123456789abcdef") && name.equalsIgnoreCase (fileName))
+            return hex;
+    }
+    return {};
+}
+
 void UpdateInstaller::run()
 {
     const auto guard = alive;
@@ -613,6 +631,34 @@ void UpdateInstaller::run()
     if (! UpdateChecker::isTrustedReleaseUrl (dlUrl))
     {
         fail ("Update download URL is missing or untrusted.");
+        return;
+    }
+
+    // Fetch the checksum first: a release without one (or without a line for this package) is
+    // never installed, so a corrupted or swapped download can't be run.
+    juce::String expectedSha;
+    if (UpdateChecker::isTrustedReleaseUrl (releaseInfo.checksumsUrl))
+    {
+        int sumsStatus = 0;
+        if (auto sums = juce::URL (releaseInfo.checksumsUrl).createInputStream (
+                juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+                    .withConnectionTimeoutMs (15000)
+                    .withNumRedirectsToFollow (5)
+                    .withStatusCode (&sumsStatus)
+                    .withExtraHeaders ("User-Agent: OpenMix-updater\r\nAccept: application/octet-stream"));
+            sums != nullptr && sumsStatus < 400)
+        {
+            juce::MemoryBlock text;
+            sums->readIntoMemoryBlock (text, 64 * 1024);
+            expectedSha = findChecksum (text.toString(), fileNm);
+        }
+    }
+    if (threadShouldExit())
+        return;
+    if (expectedSha.isEmpty())
+    {
+        fail ("This release has no checksum for " + fileNm + ", so it can't be verified. "
+              "Download it from the release page instead.");
         return;
     }
 
@@ -678,8 +724,16 @@ void UpdateInstaller::run()
     juce::MessageManager::callAsync ([this, guard, fileNm]
     {
         if (guard->load() && onProgress)
-            onProgress (1.0, 1, 1, "Preparing " + fileNm + "...");
+            onProgress (1.0, 1, 1, "Verifying " + fileNm + "...");
     });
+
+    if (juce::SHA256 (targetFile).toHexString().toLowerCase() != expectedSha)
+    {
+        targetFile.deleteFile();
+        fail ("The downloaded " + fileNm + " doesn't match the release checksum, so it was deleted. "
+              "Try again, or download it from the release page.");
+        return;
+    }
 
     juce::String launchErr;
     if (! launchDownloadedUpdate (targetFile, useInstaller, launchErr))

@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 #include "dsp/Biquad.h"
+#include "dsp/Reverb.h"
 
 // Shared state between the pad UI (message thread) and the DSP (audio thread).
 struct VoicePadParams
@@ -254,7 +255,8 @@ struct VoicePadParams
 // Pan mode:      X = constant-power pan, Y = stereo width (100% .. 200%).
 // Color mode:    the four corners are voice characters (warm, bright, radio, close mic);
 //                the puck blends between them (transparent at home).
-// Space mode:    X = pan, Y = distance (quieter, darker, more short room reflections; transparent at home).
+// Space mode:    X = pan, Y = distance: inverse-distance level, air absorption, short reflections and a
+//                room tail whose share grows with distance (direct-to-reverb ratio falls; transparent at home).
 // Binaural mode: 5.1/7.1 virtual surround stage (Front LCR at bottom, Side Ls/Rs at middle, Rear Lrs/Rrs at top)
 //                with spherical-head ITD, head-shadow ILD, front/rear pinna concha cues, and a sparse pinna +
 //                early-reflection stage run as direct taps (transparent at home).
@@ -298,6 +300,8 @@ private:
     Biquad spaceDark;
     std::vector<float> spaceDelayL, spaceDelayR;
     int spaceWritePos = 0;
+    omx::Reverb spaceVerb;
+    bool spaceVerbRunning = false;
 
     // Pan module state
     juce::SmoothedValue<float> smPanX, smPanY;

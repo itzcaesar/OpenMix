@@ -32,6 +32,7 @@
 #include "app/GlobalHotkeys.h"
 #include "app/MixHistory.h"
 #include "app/UpdateChecker.h"
+#include "engine/FactoryPresets.h"
 #include "ui/UpdatePanel.h"
 #include "app/QrCode.h"
 #include "creator/MediaDecode.h"
@@ -247,6 +248,132 @@ int main (int argc, char** argv)
             stereoTest.setSample (0, i, 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 440.0 * i / fs));
         homePad.process (stereoTest, 1024);
         CHECK (stereoTest.getRMSLevel (1, 0, 1024) < 1.0e-6f, "home pads must not leak L into R");
+    });
+
+    run ("VoicePad: Space distance lowers the direct sound and adds a room tail", []
+    {
+        const double fs = 48000.0;
+        const int n = 24000;
+        auto render = [&] (float y)
+        {
+            VoicePadParams params;
+            params.setModeAndSync (VoicePadParams::Space);
+            params.setPosition (0.0f, y);
+            VoicePadProcessor pad (params);
+            pad.prepare (fs, n);
+            juce::AudioBuffer<float> buf (2, n);
+            buf.clear();
+            for (int i = 0; i < 2400; ++i)   // 50 ms burst, then silence
+            {
+                const float s = 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 500.0 * i / fs);
+                buf.setSample (0, i, s);
+                buf.setSample (1, i, s);
+            }
+            pad.process (buf, n);
+            return std::pair { buf.getRMSLevel (0, 1200, 1200), buf.getRMSLevel (0, 9600, 4800) };   // direct, 200-300 ms tail
+        };
+        const auto nearSpace = render (-0.9f);
+        const auto farSpace  = render (1.0f);
+        CHECK (farSpace.first < nearSpace.first * 0.5f, "far Space should be at least 6 dB quieter direct (%f vs %f)", farSpace.first, nearSpace.first);
+        CHECK (farSpace.second > 1.0e-3f && farSpace.second > nearSpace.second * 4.0f,
+               "far Space should leave a room tail after the burst (%f vs %f)", farSpace.second, nearSpace.second);
+    });
+
+    run ("VoiceCleanup: transparent on clean speech, reduces plosives, clicks and breaths", []
+    {
+        const double fs = 48000.0;
+        const int n = 48000;
+        auto tone = [&] (juce::AudioBuffer<float>& b, int from, int to, double hz, float amp)
+        {
+            for (int i = from; i < to; ++i)
+                for (int ch = 0; ch < 2; ++ch)
+                    b.addSample (ch, i, amp * (float) std::sin (juce::MathConstants<double>::twoPi * hz * i / fs));
+        };
+
+        // Clean, voiced-like signal: bit-exact with every stage armed.
+        {
+            omx::VoiceCleanup vc; vc.prepare (fs);
+            vc.breathOn = vc.plosiveOn = vc.clickOn = true;
+            juce::AudioBuffer<float> b (2, n); b.clear();
+            tone (b, 0, n, 220.0, 0.3f);
+            tone (b, 0, n, 660.0, 0.15f);
+            for (int ch = 0; ch < 2; ++ch)   // speech fades in; a hard digital start is itself a click
+                b.applyGainRamp (ch, 0, 960, 0.0f, 1.0f);
+            juce::AudioBuffer<float> ref (b);
+            vc.process (b.getWritePointer (0), b.getWritePointer (1), n);
+            const int d = vc.latencySamples();   // the click stage looks ahead
+            float maxDiff = 0.0f;
+            for (int i = d; i < n; ++i)
+                maxDiff = std::max (maxDiff, std::abs (b.getSample (0, i) - ref.getSample (0, i - d)));
+            CHECK (maxDiff < 1.0e-4f, "clean voiced signal must pass untouched, below -80 dB (max diff %f)", maxDiff);
+        }
+
+        // Plosive: a loud 40 Hz pop over quiet speech.
+        {
+            omx::VoiceCleanup vc; vc.prepare (fs); vc.plosiveOn = true;
+            juce::AudioBuffer<float> b (2, n); b.clear();
+            tone (b, 0, n, 1000.0, 0.02f);
+            tone (b, 12000, 14400, 40.0, 0.6f);
+            const float before = b.getRMSLevel (0, 12480, 1920);
+            vc.process (b.getWritePointer (0), b.getWritePointer (1), n);
+            CHECK (b.getRMSLevel (0, 12480, 1920) < before * 0.5f, "plosive should drop at least 6 dB");
+        }
+
+        // Click: a one-sample spike on a low tone.
+        {
+            omx::VoiceCleanup vc; vc.prepare (fs); vc.clickOn = true;
+            juce::AudioBuffer<float> b (2, n); b.clear();
+            tone (b, 0, n, 200.0, 0.1f);
+            for (int ch = 0; ch < 2; ++ch)
+                b.addSample (ch, 24000, 0.6f);
+            const float spike = std::abs (b.getSample (0, 24000));
+            vc.process (b.getWritePointer (0), b.getWritePointer (1), n);
+            CHECK (std::abs (b.getSample (0, 24000 + vc.latencySamples())) < spike * 0.6f, "click spike should be cut");
+        }
+
+        // Breath: loud voiced phrase, then 400 ms of quiet airy noise.
+        {
+            omx::VoiceCleanup vc; vc.prepare (fs); vc.breathOn = true; vc.breathDb = -12.0f;
+            juce::AudioBuffer<float> b (2, n); b.clear();
+            tone (b, 0, 24000, 200.0, 0.5f);
+            juce::Random rng (7);
+            float prev = 0.0f;
+            for (int i = 24000; i < 43200; ++i)
+            {
+                const float w = rng.nextFloat() * 2.0f - 1.0f;
+                const float hp = 0.03f * (w - prev);   // first difference: tilted to high frequencies
+                prev = w;
+                b.setSample (0, i, hp);
+                b.setSample (1, i, hp);
+            }
+            const float before = b.getRMSLevel (0, 36000, 6000);
+            vc.process (b.getWritePointer (0), b.getWritePointer (1), n);
+            const float after = b.getRMSLevel (0, 36000, 6000);
+            CHECK (after < before * 0.4f, "breath should be turned down (%f -> %f)", before, after);
+        }
+    });
+
+    run ("Factory presets: change processing only, leave fader, sends and inserts alone", []
+    {
+        MixerEngine engine;
+        auto& strip = engine.getStrip (0);
+        strip.faderDb.store (-7.0f);
+        strip.sendDb[2].store (-9.0f);
+        strip.busOn[2].store (true);
+        strip.fx.reverbOn.store (true);
+        for (const auto& fp : omx::factoryPresets())
+        {
+            strip.loadProcessing (omx::makeFactoryPreset (fp));
+            CHECK (strip.faderDb.load() == -7.0f && strip.sendDb[2].load() == -9.0f && strip.busOn[2].load(),
+                   "%s must not touch fader or sends", fp.name);
+        }
+        const auto& podcast = omx::factoryPresets()[0];
+        strip.loadProcessing (omx::makeFactoryPreset (podcast));
+        CHECK (strip.fx.compOn.load() && strip.fx.hpfOn.load() && strip.fx.breathOn.load() && ! strip.fx.reverbOn.load(),
+               "Podcast should set its processing and clear what it doesn't use");
+        strip.loadProcessing (omx::makeFactoryPreset (omx::factoryPresets().back()));
+        CHECK (! strip.fx.compOn.load() && ! strip.fx.gateOn.load() && ! strip.fx.anyCleanup(),
+               "Clean should switch every processor off");
     });
 
     run ("RemoteCommands: validation, displayName, and soundboardNames", []
@@ -1557,6 +1684,8 @@ int main (int argc, char** argv)
                   "browser_download_url": "https://github.com/itzcaesar/OpenMix/releases/download/v0.2.3/OpenMix-0.2.3-setup.exe" },
                 { "name": "OpenMix-windows-x64.zip", "size": 9876543,
                   "browser_download_url": "https://github.com/itzcaesar/OpenMix/releases/download/v0.2.3/OpenMix-windows-x64.zip" },
+                { "name": "SHA256SUMS.txt", "size": 200,
+                  "browser_download_url": "https://github.com/itzcaesar/OpenMix/releases/download/v0.2.3/SHA256SUMS.txt" },
                 { "name": "bad-setup.exe", "size": 1000,
                   "browser_download_url": "https://evil.example.com/bad-setup.exe" }
             ]
@@ -1568,6 +1697,18 @@ int main (int argc, char** argv)
         CHECK (info.installerName == "OpenMix-0.2.3-setup.exe" && info.installerBytes == 12345678, "installer mismatch");
         CHECK (info.zipName == "OpenMix-windows-x64.zip" && info.zipBytes == 9876543, "zip mismatch");
         CHECK (! UpdateChecker::isTrustedReleaseUrl ("https://evil.example.com/bad-setup.exe"), "untrusted URL accepted");
+        CHECK (info.checksumsUrl.endsWith ("/v0.2.3/SHA256SUMS.txt"), "checksum asset not picked up");
+
+        // SHA256SUMS.txt parsing: both sha256sum styles, case-insensitive names, junk rejected.
+        const juce::String hexA = juce::String::repeatedString ("ab", 32), hexB = juce::String::repeatedString ("0f", 32);
+        const juce::String sums = hexA.toUpperCase() + "  OpenMix-windows-x64.zip\r\n"
+                                + hexB + " *OpenMix-0.2.3-setup.exe\n"
+                                + "nothex  other.exe\n" + hexA.substring (2) + "  short.exe\n";
+        CHECK (UpdateInstaller::findChecksum (sums, "openmix-windows-x64.zip") == hexA, "zip checksum not found");
+        CHECK (UpdateInstaller::findChecksum (sums, "OpenMix-0.2.3-setup.exe") == hexB, "binary-mode checksum not found");
+        CHECK (UpdateInstaller::findChecksum (sums, "other.exe").isEmpty()
+               && UpdateInstaller::findChecksum (sums, "short.exe").isEmpty()
+               && UpdateInstaller::findChecksum (sums, "missing.zip").isEmpty(), "malformed checksum lines must be ignored");
 
         // Releases feed fallback (API rate limit): newest entry, assets at the CI names.
         const char* atom = R"(<?xml version="1.0" encoding="UTF-8"?>
@@ -1583,7 +1724,8 @@ int main (int argc, char** argv)
         const auto feed = UpdateChecker::parseReleaseAtom (atom);
         CHECK (feed.isValid() && feed.version == "v0.2.23" && feed.publishedAt == "2026-12-05", "feed version/date mismatch");
         CHECK (feed.installerUrl == "https://github.com/itzcaesar/OpenMix/releases/download/v0.2.23/OpenMix-0.2.23-setup.exe"
-               && feed.zipUrl.endsWith ("/v0.2.23/OpenMix-windows-x64.zip"), "feed asset URLs wrong");
+               && feed.zipUrl.endsWith ("/v0.2.23/OpenMix-windows-x64.zip")
+               && feed.checksumsUrl.endsWith ("/v0.2.23/SHA256SUMS.txt"), "feed asset URLs wrong");
         CHECK (feed.notes.contains ("Lock a strip & more") && ! feed.notes.contains ("<"), "feed notes not plain text: %s", feed.notes.toRawUTF8());
         CHECK (! UpdateChecker::parseReleaseAtom ("<feed><entry><link href=\"https://evil.example.com/releases/tag/v9\"/></entry></feed>").isValid(),
                "a feed pointing elsewhere must be refused");

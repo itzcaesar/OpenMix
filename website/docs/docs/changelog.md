@@ -5,6 +5,15 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.46 (2026-12-11)
+
+Added **Voice Clean-up** (breath, plosive and mouth-click reduction) in the Noise removal panel,
+seven **Factory voice presets** (Podcast, Deep Radio, Bright Streamer, Calls, Gaming Headset Mic,
+Singing, Clean) that change only built-in processing, a 10-second **Level history** graph per strip
+(input/output, compressor reduction, gate state), a more realistic **VoicePad Space** mode with
+distance falloff and a room tail, and SHA-256 verification for in-app updates. Also removed empty
+OBS / Media Keys cards that showed on every settings tab.
+
 ## 0.2.45 (2026-12-10)
 
 Stability release for the **Media Player** and recorder: Up Next items are kept until a crossfade

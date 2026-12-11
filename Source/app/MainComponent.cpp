@@ -2408,6 +2408,10 @@ uint64_t fastMixHash (const MixerEngine& engine) noexcept
         hashFloat (h, st.fx.deessMaxDb.load());
         hashFloat (h, st.fx.deessFreqHz.load());
         hashCombine (h, (uint64_t) st.fx.deessWideband.load());
+        hashCombine (h, (uint64_t) st.fx.breathOn.load());
+        hashFloat (h, st.fx.breathDb.load());
+        hashCombine (h, (uint64_t) st.fx.plosiveOn.load());
+        hashCombine (h, (uint64_t) st.fx.clickOn.load());
         hashCombine (h, (uint64_t) st.fx.duckOn.load());
         hashCombine (h, (uint64_t) st.fx.duckSource.load());
         hashFloat (h, st.fx.duckDepthDb.load());

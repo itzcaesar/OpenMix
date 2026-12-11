@@ -210,6 +210,10 @@ static void saveProcessing (juce::XmlElement& x, const ProcessingParams& fx)
     e->setAttribute ("deessMax", fx.deessMaxDb.load());
     e->setAttribute ("deessFreq", fx.deessFreqHz.load());
     e->setAttribute ("deessWideband", fx.deessWideband.load());
+    e->setAttribute ("breathOn", fx.breathOn.load());
+    e->setAttribute ("breathDb", fx.breathDb.load());
+    e->setAttribute ("plosiveOn", fx.plosiveOn.load());
+    e->setAttribute ("clickOn", fx.clickOn.load());
     e->setAttribute ("duckOn", fx.duckOn.load());
     e->setAttribute ("duckSource", fx.duckSource.load());
     e->setAttribute ("duckDepth", fx.duckDepthDb.load());
@@ -345,6 +349,10 @@ static void loadProcessing (const juce::XmlElement* e, ProcessingParams& fx)
     fx.deessFreqHz.store (juce::jlimit (2500.0f, 12000.0f, f ("deessFreq", 6500.0f)));
     fx.deessWideband.store (e->getBoolAttribute ("deessWideband", false));
     fx.deessListen.store (false);
+    fx.breathOn.store (e->getBoolAttribute ("breathOn", false));
+    fx.breathDb.store (juce::jlimit (-24.0f, 0.0f, f ("breathDb", -12.0f)));
+    fx.plosiveOn.store (e->getBoolAttribute ("plosiveOn", false));
+    fx.clickOn.store (e->getBoolAttribute ("clickOn", false));
     fx.duckOn.store (e->getBoolAttribute ("duckOn"));
     fx.duckSource.store (e->getIntAttribute ("duckSource", -1));
     fx.duckDepthDb.store (f ("duckDepth", -12.0));
@@ -602,6 +610,10 @@ static void saveStripPresetXml (juce::XmlElement& parent, const juce::String& na
     fx->setAttribute ("deessMax", p.deessMaxDb);
     fx->setAttribute ("deessFreq", p.deessFreqHz);
     fx->setAttribute ("deessWideband", p.deessWideband);
+    fx->setAttribute ("breathOn", p.breathOn);
+    fx->setAttribute ("breathDb", p.breathDb);
+    fx->setAttribute ("plosiveOn", p.plosiveOn);
+    fx->setAttribute ("clickOn", p.clickOn);
     fx->setAttribute ("duckOn", p.duckOn);
     fx->setAttribute ("duckSource", p.duckSource);
     fx->setAttribute ("duckDepth", p.duckDepthDb);
@@ -738,6 +750,10 @@ static bool loadStripPresetXml (const juce::XmlElement& e, juce::String& name, o
         p.deessMaxDb = (float) fx->getDoubleAttribute ("deessMax", 10.0);
         p.deessFreqHz = juce::jlimit (2500.0f, 12000.0f, (float) fx->getDoubleAttribute ("deessFreq", 6500.0));
         p.deessWideband = fx->getBoolAttribute ("deessWideband", false);
+        p.breathOn = fx->getBoolAttribute ("breathOn", false);
+        p.breathDb = juce::jlimit (-24.0f, 0.0f, (float) fx->getDoubleAttribute ("breathDb", -12.0));
+        p.plosiveOn = fx->getBoolAttribute ("plosiveOn", false);
+        p.clickOn = fx->getBoolAttribute ("clickOn", false);
         p.duckOn = fx->getBoolAttribute ("duckOn");
         p.duckSource = fx->getIntAttribute ("duckSource", -1);
         p.duckDepthDb = (float) fx->getDoubleAttribute ("duckDepth", -12.0);

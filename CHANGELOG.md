@@ -4,6 +4,42 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.46] - 2026-12-11
+
+### Added
+
+- **Voice Clean-up (`VoiceCleanup`, `ChannelStrip`, `ProcessorPanel`, `Session`):**
+  - New Clean-up row in the Noise removal panel with independent **Breaths**, **Plosives** and
+    **Clicks** switches, a **Breath cut** knob (`-24`..`0 dB`, default `-12 dB`) and a reduction meter.
+  - Plosives duck only the band below ~150 Hz (up to `-18 dB`) during "p"/"b" pops; Breaths turn
+    down quiet, airy sounds lasting over 120 ms; Clicks dip the band above 3 kHz for ~1.5 ms on
+    bursts shorter than 1 ms (about 2 ms lookahead, shown in the strip's LATENCY breakdown).
+  - The strip's NR key lights when noise removal or any Clean-up stage is on; settings are saved
+    in sessions, presets and templates.
+- **Factory Voice Presets (`FactoryPresets`, `StripView`):** seven built-in starting points
+  (Podcast, Deep Radio, Bright Streamer, Calls (Discord / Zoom), Gaming Headset Mic, Singing,
+  Clean) under the strip menu. They set built-in processing only (fader, sends, ducking, VoicePad
+  and inserts are kept), with Undo in the toast.
+- **Strip Level History (`StripHistoryPanel`):** "Level history..." in the strip menu shows the
+  last 10 seconds of input and output peaks, compressor gain reduction and gate open/closed state,
+  using its own telemetry so the processor panel meters are unaffected.
+- **Update Checksums (`UpdateChecker`, CI):** tag builds publish `SHA256SUMS.txt`; the in-app
+  updater refuses any package without a matching SHA-256 and deletes mismatched downloads.
+
+### Changed
+
+- **VoicePad Space Mode (`VoicePad`):** distance now follows an inverse-distance law (`-12 dB`
+  direct at the top of the pad) and adds a small-room reverb tail whose share grows with distance.
+- **Settings Remote Cards (`SettingsPanel`):** the OBS WebSocket and Windows Media Keys cards each
+  open with a short explanation of what they do.
+
+### Fixed
+
+- **Empty Settings Cards (`SettingsPanel`):** the OBS WebSocket and Media Keys cards were drawn on
+  every settings tab with no controls; they now appear only on the Remote tab.
+- **Flaky Updater Test (`AppTests`):** the detached PowerShell probe now waits up to 30 s for its
+  output, fixing intermittent CI failures on slow runners.
+
 ## [0.2.45] - 2026-12-10
 
 ### Changed

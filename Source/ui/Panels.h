@@ -132,6 +132,8 @@ private:
     juce::ComboBox duckSource;
     juce::Label duckLabel;
     juce::ComboBox denoiseModel;
+    juce::Label cleanupLabel;
+    std::array<juce::TextButton, 3> cleanupToggles;   // breaths, plosives, clicks
     juce::TextButton getDeepFilterModelButton { "Get model" }, installDeepFilterModelButton { "Install..." };
     std::unique_ptr<juce::FileChooser> deepFilterModelChooser;
     double deepFilterModelProgressValue = 0.0;
@@ -192,4 +194,25 @@ private:
 
     struct QrCanvas;
     std::unique_ptr<QrCanvas> qrCanvas;
+};
+
+// The last 10 s of one strip: input peak (shaded), output peak (line), compressor gain reduction
+// hanging from the top, and a lane under the graph showing when the gate held the mic closed.
+// Answers "why is my mic cutting out / pumping" at a glance.
+class StripHistoryPanel : public juce::Component, private juce::Timer
+{
+public:
+    StripHistoryPanel (ChannelStrip&, const juce::String& stripName);
+
+private:
+    struct Point { float inDb = -90.0f, outDb = -90.0f, compDb = 0.0f; bool gateOn = false, gateClosed = false; };
+    static constexpr int kHz = 30, kSeconds = 10, kPoints = kHz * kSeconds;
+
+    void timerCallback() override;
+    void paint (juce::Graphics&) override;
+
+    ChannelStrip& strip;
+    juce::String name;
+    std::array<Point, kPoints> points {};
+    int head = 0;   // next write = oldest point
 };

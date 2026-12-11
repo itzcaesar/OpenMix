@@ -17,6 +17,7 @@ struct UpdateReleaseInfo
     juce::String zipUrl;
     juce::String zipName;
     juce::int64  zipBytes = 0;
+    juce::String checksumsUrl;   // SHA256SUMS.txt published by CI next to the packages
 
     bool isValid() const noexcept { return version.isNotEmpty() && pageUrl.isNotEmpty(); }
     bool hasDownload() const noexcept { return installerUrl.isNotEmpty() || zipUrl.isNotEmpty(); }
@@ -84,6 +85,10 @@ public:
     // Fails (with `error` set) on a read/write error or a file under 100 KB.
     static bool saveDownload (juce::InputStream& in, const juce::File& target, const std::function<bool()>& shouldStop,
                               const std::function<void (juce::int64)>& onBytes, juce::String& error);
+
+    // Lower-case SHA-256 hex for `fileName` from `sha256sum`-style text ("<hex>  <name>" or
+    // "<hex> *<name>" per line); empty if absent or malformed.
+    static juce::String findChecksum (const juce::String& sumsText, const juce::String& fileName);
 
 private:
     void run() override;
