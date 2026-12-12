@@ -719,7 +719,7 @@ void FaderSection::paint (juce::Graphics& g)
         if (db != 0.0)
             lastLabelY = y;
 
-        const auto label = db <= -60.0 ? juce::String ("inf") : (db > 0 ? "+" : "") + juce::String ((int) db);
+        const auto label = db <= -60.0 ? juce::String::fromUTF8 ("-\xe2\x88\x9e") : (db > 0 ? "+" : "") + juce::String ((int) db);
         g.drawText (label, 0, y - 6, scaleRight - 8, 12, juce::Justification::centredRight);
     }
 }
@@ -1235,7 +1235,7 @@ void ChipButton::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown
 
     g.setColour (waiting ? t.textDim : t.text);
     g.setFont (Theme::ui (12.0f));
-    g.drawText (text, content, juce::Justification::centredLeft, true);
+    g.drawFittedText (text, content, juce::Justification::centredLeft, 1, 0.82f);   // squeeze a little before cutting
 
     if (hasKeyboardFocus (false))
         Theme::drawFocusRing (g, getLocalBounds().toFloat(), radius);

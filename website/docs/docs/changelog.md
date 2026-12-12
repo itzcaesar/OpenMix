@@ -5,6 +5,12 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.50 (2026-12-12)
+
+Small desk tidy-up: open sections no longer show an amber lamp (folded ones still do when
+something inside is on), long source names squeeze before they are cut short, and the fader scale
+ends at -∞ instead of "inf".
+
 ## 0.2.49 (2026-12-12)
 
 Removed the **Command Palette** (`Ctrl+K`), which could crash OpenMix when opened. The amber dot
