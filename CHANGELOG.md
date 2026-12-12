@@ -4,6 +4,17 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.50] - 2026-12-12
+
+### Changed
+
+- **Section Lamps (`Theme::drawCollapsibleLegend`):** open sections no longer show the amber lamp
+  before their name; their lit keys already show what is engaged. A folded section still shows a
+  dot at the right when something inside is on.
+- **Source Chip Names (`ChipButton`):** long device and app names squeeze slightly before they are
+  cut short, so more of the name shows.
+- **Fader Scale (`FaderSection`):** the bottom mark reads "-∞" instead of "inf".
+
 ## [0.2.49] - 2026-12-12
 
 ### Changed

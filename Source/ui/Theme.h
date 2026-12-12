@@ -260,17 +260,8 @@ namespace Theme
         }
         g.drawText (label.toUpperCase(), textArea, juce::Justification::centred, true);
 
-        // Open section with something engaged inside: a small lamp before the label.
-        if (! collapsed && hasActiveSummary)
-        {
-            const float textX = (float) textArea.getCentreX() - (float) textW * 0.5f;
-            if (textX - 8.0f >= (float) area.getX() + 12.0f)
-            {
-                g.setColour (t.accent);
-                g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre ({ textX - 5.0f, (float) area.getCentreY() }));
-            }
-        }
-
+        // Folded section with something engaged inside: a dot at the right. An open one needs
+        // none, its lit keys already say so.
         if (collapsed && hasActiveSummary)
         {
             const auto dot = area.withLeft (area.getRight() - 11).toFloat().withSizeKeepingCentre (5.5f, 5.5f);
