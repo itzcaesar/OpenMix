@@ -307,9 +307,9 @@ namespace
         juce::TextButton eyedropper { "Pick from screen" };
     };
 
-    // Every name-plate icon in a grid with a search box. Hover names the icon, a click picks it,
-    // Enter in the search box picks the first match.
-    class IconBrowserComponent final : public juce::Component
+    // Every name-plate icon in a grid with a search box. Hover names the icon, a click picks it.
+    // Arrow keys move an outline through the grid while typing; Enter picks the outlined icon.
+    class IconBrowserComponent final : public juce::Component, private juce::KeyListener
     {
     public:
         IconBrowserComponent (int currentIcon, std::function<void (int)> callback)
@@ -321,7 +321,8 @@ namespace
             search.setIndents (8, 0);
             search.setTitle ("Search icons");
             search.onTextChange = [this] { filter(); };
-            search.onReturnKey = [this] { if (! shown.empty()) pick (shown.front()); };
+            search.onReturnKey = [this] { if (juce::isPositiveAndBelow (cursor, (int) shown.size())) pick (shown[(size_t) cursor]); };
+            search.addKeyListener (this);
             addAndMakeVisible (search);
             filter();
             setSize (pad * 2 + cols * cell, pad + 28 + pad + rows() * cell + pad + 18 + pad);
@@ -342,13 +343,18 @@ namespace
             {
                 const int icon = shown[k];
                 const auto r = cellBounds ((int) k).toFloat().reduced (3.0f);
-                const bool sel = icon == current, hov = icon == hovered;
+                const bool sel = icon == current, hov = icon == hovered || (int) k == cursor;
                 g.setColour (hov ? t.raised.brighter (t.dark ? 0.12f : 0.0f) : t.raised.withAlpha (0.55f));
                 g.fillRoundedRectangle (r, 5.0f);
                 if (sel)
                 {
                     g.setColour (t.accent);
                     g.drawRoundedRectangle (r.reduced (0.75f), 5.0f, 1.6f);
+                }
+                if ((int) k == cursor && ! sel)
+                {
+                    g.setColour (t.textDim);
+                    g.drawRoundedRectangle (r.reduced (0.75f), 5.0f, 1.2f);
                 }
                 if (icon == 0)   // "None": an empty circle with a slash
                 {
@@ -369,7 +375,9 @@ namespace
             if (shown.empty())
                 g.drawText ("No icon matches \"" + search.getText() + "\"", footer, juce::Justification::centredLeft, true);
             else
-                g.drawText (StripIcons::name (hovered >= 0 ? hovered : current), footer, juce::Justification::centredLeft, true);
+                g.drawText (StripIcons::name (hovered >= 0 ? hovered
+                                              : juce::isPositiveAndBelow (cursor, (int) shown.size()) ? shown[(size_t) cursor] : current),
+                            footer, juce::Justification::centredLeft, true);
         }
 
         void mouseMove (const juce::MouseEvent& e) override
@@ -408,6 +416,18 @@ namespace
             return -1;
         }
 
+        bool keyPressed (const juce::KeyPress& key, juce::Component*) override
+        {
+            const int step = key == juce::KeyPress::leftKey ? -1 : key == juce::KeyPress::rightKey ? 1
+                           : key == juce::KeyPress::upKey ? -cols : key == juce::KeyPress::downKey ? cols : 0;
+            if (step == 0 || shown.empty())
+                return false;
+            cursor = juce::jlimit (0, (int) shown.size() - 1, cursor + step);
+            hovered = -1;
+            repaint();
+            return true;
+        }
+
         void filter()
         {
             const auto q = search.getText().trim();
@@ -416,6 +436,8 @@ namespace
                 if (q.isEmpty() || juce::String (StripIcons::name (i)).containsIgnoreCase (q))
                     shown.push_back (i);
             hovered = -1;
+            const auto it = std::find (shown.begin(), shown.end(), current);
+            cursor = shown.empty() ? -1 : q.isEmpty() && it != shown.end() ? (int) (it - shown.begin()) : 0;
             repaint();
         }
 
@@ -428,7 +450,7 @@ namespace
                 box->dismiss();
         }
 
-        int current, hovered = -1;
+        int current, hovered = -1, cursor = -1;   // cursor: index into shown
         std::function<void (int)> onPick;
         std::vector<int> shown;
         juce::TextEditor search;

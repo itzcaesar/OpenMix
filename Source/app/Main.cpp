@@ -122,7 +122,7 @@ private:
     void buildChrome()
     {
         chrome.removeAllChildren();
-        settingsConsole.reset(); settingsAudio.reset();
+        for (auto& s : settings) s.reset();
         statusBar = std::make_unique<StatusBar>();
         statusDisplay = std::make_unique<StatusDisplay>();
         StatusBar::Telemetry tel;
@@ -145,13 +145,17 @@ private:
         chrome.addAndMakeVisible (*statusBar);
         chrome.addAndMakeVisible (*statusDisplay);
 
-        settingsConsole = std::make_unique<SettingsPanel> (engine, SettingsPanel::Callbacks {}, false, juce::String(), SettingsPanel::Tab::Console);
-        settingsAudio = std::make_unique<SettingsPanel> (engine, SettingsPanel::Callbacks {}, false, juce::String(), SettingsPanel::Tab::Audio);
-        settingsConsole->setBounds (0, 52, SettingsPanel::preferredWidth, SettingsPanel::preferredHeight);
-        settingsAudio->setBounds (SettingsPanel::preferredWidth + 12, 52, SettingsPanel::preferredWidth, SettingsPanel::preferredHeight);
-        chrome.addAndMakeVisible (*settingsConsole);
-        chrome.addAndMakeVisible (*settingsAudio);
-        chrome.setSize (w, settingsAudio->getBottom());
+        using Tab = SettingsPanel::Tab;
+        const Tab tabs[] { Tab::Console, Tab::Audio, Tab::General, Tab::Plugins, Tab::Remote, Tab::About };
+        for (size_t i = 0; i < settings.size(); ++i)
+        {
+            settings[i] = std::make_unique<SettingsPanel> (engine, SettingsPanel::Callbacks {}, false, juce::String(), tabs[i]);
+            settings[i]->setBounds ((int) (i % 2) * (SettingsPanel::preferredWidth + 12),
+                                    52 + (int) (i / 2) * (SettingsPanel::preferredHeight + 12),
+                                    SettingsPanel::preferredWidth, SettingsPanel::preferredHeight);
+            chrome.addAndMakeVisible (*settings[i]);
+        }
+        chrome.setSize (w, settings.back()->getBottom());
     }
 
     void timerCallback() override
@@ -258,7 +262,7 @@ private:
     juce::Component sheet, chrome;
     std::unique_ptr<StatusBar> statusBar;
     std::unique_ptr<StatusDisplay> statusDisplay;
-    std::unique_ptr<SettingsPanel> settingsConsole, settingsAudio;
+    std::array<std::unique_ptr<SettingsPanel>, 6> settings;
     std::unique_ptr<SoundboardPanel> soundboard;
     std::unique_ptr<MediaPlayerPanel> media;
     std::unique_ptr<ProcessorPanel> comp, denoise, eq;

@@ -4,6 +4,19 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.53] - 2026-12-12
+
+### Added
+- **Arrow keys in the icon browser**: while typing in the search box, the arrow keys move an outline around the grid and Enter picks the outlined icon, which starts on the current one (`Widgets`).
+
+### Changed
+- **Plugins empty state**: with no plugins found, the scan status reads "No VST3 plugins found yet…" with an amber dot instead of a green "0 plugins ready" (`SettingsPanel`).
+- **One primary button per Settings card**: Export Rig, Import Rig and Add folder… are now neutral buttons, leaving amber for each card's main action (`SettingsPanel`).
+- **UI snapshot**: renders all six Settings tabs.
+
+### Fixed
+- **Light-theme folder tags**: the MISSING, DEFAULT and CUSTOM tags on plugin folders use darker text so they read on the pale background (`SettingsPanel`).
+
 ## [0.2.52] - 2026-12-12
 
 ### Added

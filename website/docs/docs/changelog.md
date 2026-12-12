@@ -5,6 +5,10 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.53 (2026-12-12)
+
+The icon browser now takes arrow keys: move the outline around the grid while you type and press Enter to pick. In Settings, the Plugins tab says plainly when no plugins have been found yet, each card keeps a single amber button for its main action, and the plugin folder tags are easier to read in the light theme.
+
 ## 0.2.52 (2026-12-12)
 
 Added an **Icon browser**: choose "Icon" in a strip's or bus's menu to pick from a searchable grid

@@ -225,7 +225,7 @@ public:
         const auto badgeCol = ! exists ? t.meterMid : isDefault ? t.textDim : t.accent;
         g.setColour (badgeCol.withAlpha (selected ? 0.22f : 0.14f));
         g.fillRoundedRectangle (badgeRect.toFloat(), 3.0f);
-        g.setColour (badgeCol);
+        g.setColour (t.dark ? badgeCol : badgeCol.darker (0.6f));   // yellow on pale needs darker text
         g.setFont (Theme::mono (9.5f));
         g.drawText (badge, badgeRect, juce::Justification::centred, false);
 
@@ -420,10 +420,10 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
     importSessionBtn.onClick = [this] { if (cb.importSession) cb.importSession(); };
     makeClickable (exportSessionBtn);
     exportSessionBtn.onClick = [this] { if (cb.exportSession) cb.exportSession(); };
-    makeButtonVariant (importRigBtn, "primary");
+    makeClickable (importRigBtn);
     importRigBtn.setTooltip ("Import a portable .openmix Rig Bundle (session, scenes, presets, hotkeys, and soundboard clips).");
     importRigBtn.onClick = [this] { if (cb.importRigBundle) cb.importRigBundle(); };
-    makeButtonVariant (exportRigBtn, "primary");
+    makeClickable (exportRigBtn);
     exportRigBtn.setTooltip ("Export the complete mixer setup, hotkeys, and soundboard clips into a single .openmix bundle.");
     exportRigBtn.onClick = [this] { if (cb.exportRigBundle) cb.exportRigBundle(); };
     makeButtonVariant (resetSessionBtn, "danger");
@@ -895,7 +895,7 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
     };
     content.addChildComponent (addScanPathBtn);
 
-    makeButtonVariant (browseScanPathBtn, "primary");
+    makeClickable (browseScanPathBtn);
     browseScanPathBtn.setTooltip ("Choose a custom folder of VST3 plugins to add to the scan list and scan immediately.");
     browseScanPathBtn.onClick = [this]
     {
@@ -1557,6 +1557,10 @@ void SettingsPanel::updateScanText()
                  + juce::String (scanner.getNumToScan()) + " files checked"
                  + (cur.isNotEmpty() ? " (" + cur + ")..." : "...");
     }
+    else if (found == 0 && skipped == 0)
+    {
+        scanText = "No VST3 plugins found yet. Install some or add a folder, then Scan for new plugins.";
+    }
     else
     {
         scanText = juce::String (found) + (found == 1 ? " plugin ready" : " plugins ready")
@@ -1988,7 +1992,8 @@ void SettingsPanel::paintContent (juce::Graphics& g)
 
         auto inner = scanStatusBox.reduced (12, 0);
         const bool scanning = engine.getScanner().isScanning();
-        g.setColour (scanning ? t.accent : t.meterLow);
+        const bool none = engine.getScanner().getPlugins().isEmpty();
+        g.setColour (scanning || none ? t.accent : t.meterLow);
         g.fillEllipse (inner.removeFromLeft (10).withSizeKeepingCentre (7, 7).toFloat());
         inner.removeFromLeft (6);
         g.setFont (Theme::ui (12.5f));
