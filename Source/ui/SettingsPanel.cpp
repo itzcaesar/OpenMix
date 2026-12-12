@@ -647,7 +647,7 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
 
     hotkeysButton.setTooltip ("Global hotkeys for mute, push to talk, soundboard pads, recording and scenes.");
     hotkeysButton.onClick = [this] { if (cb.openHotkeys) cb.openHotkeys(); };
-    makeButtonVariant (hotkeysButton, "primary");
+    makeClickable (hotkeysButton);
     content.addChildComponent (hotkeysButton);
 
     routingButton.setTooltip ("Open the full strip-to-bus and bus-to-bus routing matrix.");
@@ -2291,7 +2291,7 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                     restartEngineBtn.setBounds (btnRow);
                     lowLatencyExtToggle.setBounds (llRow);
                     notes.push_back ({ llNote.withTrimmedLeft (28),
-                                       "Shaves ~12-18 ms off 2.4 GHz wireless/USB strip mics, extra bus outputs, and app/desktop capture (falls back automatically on Bluetooth or legacy drivers)." });
+                                       "About 12-18 ms less delay on wireless and USB mics, extra bus outputs and app capture. Bluetooth and older drivers fall back to normal mode by themselves." });
                 }
                 c.finish();
             }

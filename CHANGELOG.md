@@ -4,6 +4,20 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.51] - 2026-12-12
+
+### Changed
+
+- **Disconnect Note (`MainComponent`):** the note beside the red Disconnected badge says what to do
+  ("Reconnects when it's back, or click the red badge to restart.") instead of repeating the
+  badge, and fits the status bar.
+- **Low-latency Option (`SettingsPanel`):** reads "Low-latency mode for extra devices and app
+  capture" with a plain-words description, without the WASAPI and ClockBridge jargon.
+- **Configure Hotkeys (`SettingsPanel`):** a plain button like Routing Matrix beside it; amber stays
+  on main actions.
+- **UI Snapshot (`Main`):** also renders the status bar and the Console & UI and Audio & Recording
+  Settings tabs (`chrome-dark.png`, `chrome-light.png`).
+
 ## [0.2.50] - 2026-12-12
 
 ### Changed

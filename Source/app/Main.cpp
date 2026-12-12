@@ -115,6 +115,42 @@ private:
                        juce::jmax (soundboard->getBottom(), media->getBottom(), menu.getBottom(), eq->getBottom()) + 8);
     }
 
+    // The bottom status bar (with a lost device, a recording and remote chips) and two Settings tabs.
+    void buildChrome()
+    {
+        chrome.removeAllChildren();
+        settingsConsole.reset(); settingsAudio.reset();
+        statusBar = std::make_unique<StatusBar>();
+        statusDisplay = std::make_unique<StatusDisplay>();
+        StatusBar::Telemetry tel;
+        tel.live = true; tel.cpuPercent = 7; tel.recBadge = "REC 01:24";
+        tel.deviceBadge = "Disconnected: Microphone (USB Audio)";
+        tel.noteText = "Reconnects when it's back, or click the red badge to restart.";
+        statusBar->setTelemetry (tel);
+        statusBar->setServices ({ { "Phone", "Web", ":8080", StatusBar::ServiceState::Running },
+                                  { "OSC", "OSC", "Standby", StatusBar::ServiceState::Standby },
+                                  { "MIDI", "MIDI", "No device", StatusBar::ServiceState::Error } });
+        StatusDisplay::State audio;
+        audio.active = true; audio.driverBadge = "WASAPI"; audio.deviceName = "Speakers (Realtek(R) Audio)";
+        audio.rateAndBuf = juce::String::fromUTF8 ("48.0 kHz \xc2\xb7 480"); audio.latency = "20.0 ms"; audio.dropouts = 3;
+        statusDisplay->setAudioState (audio);
+        const int w = 2 * SettingsPanel::preferredWidth + 12;
+        statusBar->setBounds (0, 0, w, 40);
+        const int pillW = statusDisplay->idealWidth (580);
+        statusDisplay->setBounds (w - 12 - pillW, 7, pillW, 26);
+        statusBar->setReservedRight (pillW + 16);
+        chrome.addAndMakeVisible (*statusBar);
+        chrome.addAndMakeVisible (*statusDisplay);
+
+        settingsConsole = std::make_unique<SettingsPanel> (engine, SettingsPanel::Callbacks {}, false, juce::String(), SettingsPanel::Tab::Console);
+        settingsAudio = std::make_unique<SettingsPanel> (engine, SettingsPanel::Callbacks {}, false, juce::String(), SettingsPanel::Tab::Audio);
+        settingsConsole->setBounds (0, 52, SettingsPanel::preferredWidth, SettingsPanel::preferredHeight);
+        settingsAudio->setBounds (SettingsPanel::preferredWidth + 12, 52, SettingsPanel::preferredWidth, SettingsPanel::preferredHeight);
+        chrome.addAndMakeVisible (*settingsConsole);
+        chrome.addAndMakeVisible (*settingsAudio);
+        chrome.setSize (w, settingsAudio->getBottom());
+    }
+
     void timerCallback() override
     {
         const float lv[] { 0.55f, 0.32f, 0.12f };
@@ -146,7 +182,9 @@ private:
             desk.sendLookAndFeelChange();
             buildSheet();
             sheet.sendLookAndFeelChange();
-            for (auto [shot, name] : { std::pair<juce::Component*, const char*> { &desk, "desk" }, { &sheet, "panels" } })
+            buildChrome();
+            chrome.sendLookAndFeelChange();
+            for (auto [shot, name] : { std::pair<juce::Component*, const char*> { &desk, "desk" }, { &sheet, "panels" }, { &chrome, "chrome" } })
             {
                 juce::Image img (juce::Image::ARGB, shot->getWidth() * 2, shot->getHeight() * 2, true);
                 {
@@ -214,7 +252,10 @@ private:
         }
     };
 
-    juce::Component sheet;
+    juce::Component sheet, chrome;
+    std::unique_ptr<StatusBar> statusBar;
+    std::unique_ptr<StatusDisplay> statusDisplay;
+    std::unique_ptr<SettingsPanel> settingsConsole, settingsAudio;
     std::unique_ptr<SoundboardPanel> soundboard;
     std::unique_ptr<MediaPlayerPanel> media;
     std::unique_ptr<ProcessorPanel> comp, denoise, eq;
