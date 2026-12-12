@@ -18,7 +18,6 @@
 #include "ui/SoundboardPanel.h"
 #include "ui/SoundboardBrowser.h"
 #include "ui/MediaPlayerPanel.h"
-#include "ui/CommandPalette.h"
 #include "creator/ObsClient.h"
 #include "creator/StreamResolver.h"
 #include "creator/WindowsMediaKeys.h"
@@ -4463,7 +4462,7 @@ int main (int argc, char** argv)
         tmpDir.deleteRecursively();
     });
 
-    run ("OBS WebSocket v5 & CommandPalette: SHA-256 auth, event dispatch, and fuzzy search", []
+    run ("OBS WebSocket v5: SHA-256 auth and event dispatch", []
     {
         const auto auth1 = ObsClient::computeV5AuthString ("supersecretpassword", "someSalt", "someChallenge");
         CHECK (auth1.isNotEmpty() && auth1.length() == 44 && auth1.endsWithChar ('='),
@@ -4506,16 +4505,6 @@ int main (int argc, char** argv)
         juce::MessageManager::getInstance()->runDispatchLoopUntil (30);
         CHECK (obs.isStreaming() && lastStreaming, "OBS StreamStateChanged(true) did not fire");
         CHECK (obs.getCurrentScene() == "Gaming" && lastScene == "Gaming", "OBS scene sync did not fire");
-
-        std::vector<CommandPaletteItem> items {
-            { "Scene", "Recall: Podcast", "", nullptr },
-            { "Media", "Turn DMCA Safe ON", "Mute virtual B buses", nullptr },
-            { "Strip", "Mute Host Mic", "", nullptr },
-        };
-        const auto dmcaRank = CommandPalette::rankItems (items, "dmca");
-        CHECK (! dmcaRank.empty() && dmcaRank[0] == 1, "CommandPalette ranking mismatch");
-        const auto fuzzyRank = CommandPalette::rankItems (items, "rpod");
-        CHECK (! fuzzyRank.empty() && fuzzyRank[0] == 0, "CommandPalette fuzzy subsequence mismatch");
     });
 
     run ("StreamResolver: webpage URL classification & yt-dlp JSON parsing (YouTube Music / SoundCloud)", []

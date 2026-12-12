@@ -1813,8 +1813,6 @@ void StripView::paint (juce::Graphics& g)
         return;
     }
 
-    const bool trimActive = std::abs (strip.gainDb.load()) > 0.05f || strip.fx.hpfOn.load()
-                         || strip.fx.lpfOn.load() || strip.invertPolarity.load() || strip.mono.load();
     bool procActive = false;
     for (int p = 0; p < (int) processKeys.size() && ! procActive; ++p)
         procActive = processorOn (strip.fx, (Processor) p).load() || (p == (int) Processor::Denoise && strip.fx.anyCleanup());
@@ -1825,7 +1823,7 @@ void StripView::paint (juce::Graphics& g)
 
     Theme::drawCollapsibleLegend (g, isReservedVirtualStrip (index) ? juce::String ("Virtual Cable")
                                                                     : "Input " + juce::String (engine.getStripNumber (index)),
-                                  inputLegend, isSectionCollapsed (SecTrim), hoveredSection == SecTrim, trimActive, getWidth() / 2);
+                                  inputLegend, isSectionCollapsed (SecTrim), hoveredSection == SecTrim, false, getWidth() / 2);   // gain, filters, polarity and mono never light it
     if (! processLegend.isEmpty())
         Theme::drawCollapsibleLegend (g, "Processing", processLegend, isSectionCollapsed (SecProcessing), hoveredSection == SecProcessing, procActive);
     if (! abArea.isEmpty())

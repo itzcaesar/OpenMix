@@ -2803,14 +2803,6 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         saveReplay();
         return true;
     }
-    if (mods.isCtrlDown() && ! mods.isShiftDown() && ! mods.isAltDown() && code == 'K')
-    {
-        if (commandPalette != nullptr)
-            hideCommandPalette();
-        else
-            showCommandPalette();
-        return true;
-    }
 
     // Keyboard mixing: Left / Right pick a strip, Up / Down move its fader (Shift: 0.1 dB),
     // M mutes, S solos. Only keys no focused control used reach here.
@@ -2909,7 +2901,6 @@ void MainComponent::showShortcuts()
                           "  Ctrl+Shift+R: Start / stop recording\n"
                           "  Ctrl+Shift+S: Save a replay\n"
                           "  Ctrl+Shift+F: Fold the desk\n"
-                          "  Ctrl+K: Command Palette (quick jump)\n"
                           "  Ctrl+B: Show or hide the sidebar\n"
                           "  1-9, 0: Soundboard pads (when shown)\n"
                           "  ?: This list\n\n"
@@ -3514,92 +3505,6 @@ void MainComponent::handleMediaTransport (WindowsMediaKeys::Command cmd)
         case WindowsMediaKeys::Command::Previous: mp.previous(); break;
     }
     engine.externalChanges.fetch_add (1);
-}
-
-void MainComponent::showCommandPalette()
-{
-    std::vector<CommandPaletteItem> items;
-
-    // 1. Scenes
-    for (int i = 0; i < (int) engine.scenes.size(); ++i)
-    {
-        const auto& sc = engine.scenes[(size_t) i];
-        items.push_back ({ "Scene", "Recall: " + sc.name,
-                           (engine.currentScene == i ? "Active" : ""),
-                           [this, i] { recallScene (i); } });
-    }
-
-    // 2. Media Player Transport & Tracks
-    items.push_back ({ "Media", engine.getMediaPlayer().isPlaying() ? "Pause Media Player" : "Play Media Player", "Space",
-                       [this] { engine.getMediaPlayer().togglePlayPause(); engine.externalChanges.fetch_add (1); } });
-    items.push_back ({ "Media", "Next Track", "", [this] { engine.getMediaPlayer().next (true); engine.externalChanges.fetch_add (1); } });
-    items.push_back ({ "Media", "Previous Track", "", [this] { engine.getMediaPlayer().previous(); engine.externalChanges.fetch_add (1); } });
-    items.push_back ({ "Media", engine.getMediaPlayer().dmcaSafe.load() ? "Turn DMCA Safe OFF" : "Turn DMCA Safe ON",
-                       "Mute virtual B buses",
-                       [this] { auto& mp = engine.getMediaPlayer(); mp.dmcaSafe.store (! mp.dmcaSafe.load()); engine.externalChanges.fetch_add (1); } });
-    for (const auto& tr : engine.getMediaPlayer().getAllTracks())
-    {
-        items.push_back ({ "Track", tr.title,
-                           tr.artist.isNotEmpty() ? tr.artist : (tr.isStreamUrl ? "Stream" : tr.file.getFileName()),
-                           [this, id = tr.id] { engine.getMediaPlayer().playTrack (id); sidebarView.setActiveTab (1); setSidebarShown (true); } });
-    }
-
-    // 3. Soundboard Pads
-    items.push_back ({ "Sound", "Stop All Sounds", "", [this] { engine.getSoundboard().stopAll(); } });
-    for (int p = 0; p < Soundboard::numPads; ++p)
-    {
-        const auto info = engine.getSoundboard().getPadInfo (p);
-        if (info.file.isEmpty()) continue;
-        const char pg = (char) ('A' + p / Soundboard::padsPerPage);
-        const int slot = (p % Soundboard::padsPerPage + 1) % 10;
-        items.push_back ({ "Sound", "Trigger Pad: " + (info.name.isNotEmpty() ? info.name : juce::File (info.file).getFileNameWithoutExtension()),
-                           juce::String::charToString (pg) + juce::String (slot),
-                           [this, p] { engine.getSoundboard().trigger (p); } });
-    }
-
-    // 4. Active Strips & Buses
-    for (int s : engine.getStripDisplayOrder())
-    {
-        if (! engine.getStrip (s).active.load()) continue;
-        const auto name = engine.getStripName (s);
-        items.push_back ({ "Strip", (engine.getStrip (s).mute.load() ? "Unmute " : "Mute ") + name, "",
-                           [this, s] { auto& st = engine.getStrip (s); st.mute.store (! st.mute.load()); engine.externalChanges.fetch_add (1); } });
-        items.push_back ({ "Strip", (engine.getStrip (s).solo.load() ? "Unsolo " : "Solo ") + name, "",
-                           [this, s] { auto& st = engine.getStrip (s); st.solo.store (! st.solo.load()); engine.externalChanges.fetch_add (1); } });
-    }
-    for (int b : engine.getBusDisplayOrder())
-    {
-        if (! engine.getBus (b).active.load()) continue;
-        const auto name = engine.getBusName (b);
-        items.push_back ({ "Bus", (engine.getBus (b).mute.load() ? "Unmute " : "Mute ") + name, "",
-                           [this, b] { auto& bs = engine.getBus (b); bs.mute.store (! bs.mute.load()); engine.externalChanges.fetch_add (1); } });
-    }
-
-    // 5. Console & App Actions
-    items.push_back ({ "App", engine.getRecorder().isRecording() ? "Stop Recording" : "Start Recording", "Ctrl+Shift+R", [this] { toggleRecording(); } });
-    items.push_back ({ "App", "Save Replay Buffer", "Ctrl+Shift+S", [this] { saveReplay(); } });
-    items.push_back ({ "App", Theme::isDeskFolded() ? "Unfold Desk Strips" : "Fold Desk Strips", "Ctrl+Shift+F", [this] { setDeskFolded (! Theme::isDeskFolded()); } });
-    items.push_back ({ "App", "Open Media Cinema Window", "", [this] { if (mediaPanel != nullptr) mediaPanel->openCinemaWindow(); } });
-    items.push_back ({ "App", "Open Routing Matrix", "", [this] { showRouting(); } });
-    items.push_back ({ "App", "Open Global Hotkeys", "", [this] { showHotkeys(); } });
-    items.push_back ({ "App", "Open Settings", "", [this] { showSettings(); } });
-    items.push_back ({ "App", "Toggle Dark / Light Theme", "", [this] { toggleTheme(); } });
-
-    commandPalette = std::make_unique<CommandPalette> (std::move (items), [this] { hideCommandPalette(); });
-    addAndMakeVisible (*commandPalette);
-    commandPalette->setBounds (getLocalBounds());
-    commandPalette->toFront (true);
-    commandPalette->focusSearch();
-}
-
-void MainComponent::hideCommandPalette()
-{
-    if (commandPalette != nullptr)
-    {
-        removeChildComponent (commandPalette.get());
-        commandPalette.reset();
-        grabKeyboardFocus();
-    }
 }
 
 //==============================================================================
@@ -4463,8 +4368,6 @@ void MainComponent::showViewMenu()
 {
     juce::PopupMenu menu;
     menu.addSectionHeader ("Panels & Media");
-    menu.addItem ("Command palette... (Ctrl+K)", [this] { showCommandPalette(); });
-    menu.addSeparator();
     menu.addItem ("Sidebar (Ctrl+B)", true, sidebarView.isVisible(), [this] { setSidebarShown (! sidebarView.isVisible()); });
     menu.addItem ("Soundboard (in the sidebar)", true, sidebar.isShown ("soundboard") && sidebarView.isVisible(), [this]
     {
@@ -5188,6 +5091,4 @@ void MainComponent::resized()
     console->setSize (juce::jmax (r.getWidth() - (r.getHeight() < console->minimumHeight() ? consoleView.getScrollBarThickness() : 0), minW),
                       juce::jmax (r.getHeight() - (r.getWidth() < minW ? consoleView.getScrollBarThickness() : 0),
                                   console->minimumHeight()));
-    if (commandPalette != nullptr)
-        commandPalette->setBounds (getLocalBounds());
 }

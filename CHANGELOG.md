@@ -4,6 +4,18 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.49] - 2026-12-12
+
+### Changed
+
+- **Input Name Lamp (`StripView`):** the amber dot before a strip's input name no longer lights
+  for gain, HPF, LPF, polarity or mono; those controls show their own state.
+
+### Removed
+
+- **Command Palette (`CommandPalette`, `MainComponent`):** opening it could crash OpenMix, so it is
+  gone, along with `Ctrl+K` and its View menu item.
+
 ## [0.2.48] - 2026-12-12
 
 ### Added

@@ -15,7 +15,6 @@
 #include "ui/SideBar.h"
 #include "ui/SidebarPanels.h"
 #include "ui/MediaPlayerPanel.h"
-#include "ui/CommandPalette.h"
 #include "creator/ObsClient.h"
 #include "creator/WindowsMediaKeys.h"
 
@@ -233,8 +232,6 @@ private:
     void applyObs();
     void applyMediaKeys();
     void handleMediaTransport (WindowsMediaKeys::Command);
-    void showCommandPalette();
-    void hideCommandPalette();
     void showNote (const juce::String&);
     void showShortcuts();
     void showFirstRunHints (int step = 0);
@@ -317,7 +314,6 @@ private:
     RemoteServer remoteServer { engine };
     ObsClient obsClient;
     WindowsMediaKeys mediaKeys;
-    std::unique_ptr<CommandPalette> commandPalette;
     bool dmcaBeforeObsStream = false;
     bool obsStreamOverrodeDmca = false;
     juce::uint32 lastMediaKeyMs = 0;
