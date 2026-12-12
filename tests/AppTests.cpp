@@ -3645,6 +3645,59 @@ int main (int argc, char** argv)
                 CHECK (StripIcons::makeDrawable (i) != nullptr, "icon %d drawable missing", i);
         }
 
+        // Icon browser: the outline starts on the current icon, arrows move it (6 per row), Enter picks it;
+        // typing filters and Enter picks the first match.
+        {
+            int picked = -1;
+            auto browser = makeIconBrowser (1, [&picked] (int i) { picked = i; });
+            juce::TextEditor* searchBox = nullptr;
+            for (auto* ch : browser->getChildren())
+                if (auto* ed = dynamic_cast<juce::TextEditor*> (ch))
+                    searchBox = ed;
+            CHECK (searchBox != nullptr && searchBox->onReturnKey != nullptr, "icon browser has no search box");
+            if (searchBox != nullptr)
+            {
+                browser->keyPressed (juce::KeyPress (juce::KeyPress::rightKey));   // 1 -> 2
+                browser->keyPressed (juce::KeyPress (juce::KeyPress::downKey));    // 2 -> 8
+                browser->keyPressed (juce::KeyPress (juce::KeyPress::leftKey));    // 8 -> 7
+                searchBox->onReturnKey();
+                CHECK (picked == 7, "arrow keys should land on icon 7, picked %d", picked);
+
+                browser->keyPressed (juce::KeyPress (juce::KeyPress::upKey));      // from 7 back up to 1
+                browser->keyPressed (juce::KeyPress (juce::KeyPress::upKey));      // clamps at the top row
+                searchBox->onReturnKey();
+                CHECK (picked == 1, "up twice from 7 should clamp at icon 1, picked %d", picked);
+
+                searchBox->setText ("head", juce::sendNotification);
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (20);   // the text-change notice is async
+                searchBox->onReturnKey();
+                CHECK (juce::String (StripIcons::name (picked)).containsIgnoreCase ("head"),
+                       "typing 'head' then Enter should pick a matching icon, picked %d", picked);
+            }
+        }
+
+        // Name plate: a double-click on the icon opens the browser, elsewhere it renames (doesn't open it).
+        {
+            TapeLabel plate (true);
+            plate.setBounds (0, 0, 200, 26);
+            plate.setIcon (3);
+            int iconClicks = 0;
+            plate.onIconDoubleClick = [&iconClicks] { ++iconClicks; };
+            auto dbl = [&plate] (float x)
+            {
+                const auto now = juce::Time::getCurrentTime();
+                return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), { x, 13.0f }, juce::ModifierKeys(),
+                                         0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &plate, &plate, now, { x, 13.0f }, now, 2, false);
+            };
+            plate.mouseDoubleClick (dbl (10.0f));
+            CHECK (iconClicks == 1, "double-click on the plate icon should open the icon browser");
+            plate.mouseDoubleClick (dbl (120.0f));
+            CHECK (iconClicks == 1, "double-click on the plate name must rename, not open the icon browser");
+            plate.setIcon (0);
+            plate.mouseDoubleClick (dbl (10.0f));
+            CHECK (iconClicks == 1, "a plate without an icon has nothing to double-click");
+        }
+
         // Session & copy/paste round-trip for expanded strip/bus colours, custom ARGB, icons & custom tpCeilingDb
         MixerEngine engA;
         engA.getStrip (0).colour = 22;   // Lime (> old 8)

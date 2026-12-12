@@ -4,6 +4,24 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.56] - 2026-12-12
+
+### Added
+- **Media player icons**: shuffle, previous, next and repeat are drawn icons instead of "Shuf", "<|", "|>" and "All"; repeat shows a 1 when repeating one track, and each has a tooltip (`MediaPlayerPanel`, `OpenMixLookAndFeel`).
+- **Toolbar tooltips** in the processor editors: Factory, A/B, A>B, undo, redo and Reset, plus the EQ's Low cut, High cut, Analyzer, Character, Auto, Out and range buttons, explain themselves on hover (`ProEqVisual`, `ProSuiteVisual`).
+- **Bus IDs in bus headers**: e.g. "B2 · Virtual out", so buses of the same kind can be told apart at the top of the column (`BusView`, `MixerEngine::getBusId`).
+- **UI snapshot** renders the Gate, De-esser, Ducking, Reverb and Limiter editors too (`editors-*.png`).
+- **Tests** for the icon browser's arrow keys and search, and for double-clicking a name plate's icon versus its name.
+
+### Changed
+- **Plain-words tooltips and Simple-mode help** for every processor graph, without spec lists or jargon; the reverb's HPF pill is now **LOW CUT**.
+- **EQ hint** shows only when the graph has no bands.
+- **Noise removal editor**: the Suppression control sits in the toolbar's empty left side, giving the graph more room (`ProSuiteVisual`).
+- **Loudness box** on buses reads "Off" instead of "Norm off", and short drop-downs use slightly smaller text.
+
+### Fixed
+- **Icon browser**: pressing up on the top row (or down on the last) no longer jumps the outline to another column (`Widgets`).
+
 ## [0.2.55] - 2026-12-12
 
 ### Changed

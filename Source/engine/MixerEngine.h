@@ -205,6 +205,7 @@ public:
     // findNextFreeSlotInGroup returns the slot the next bus of that group takes,
     // or -1 when there is none. Groups are never name-based.
     juce::String getBusName (int bus) const;
+    juce::String getBusId (int bus) const;   // "A1", "B2"...; ignores a custom name
     void setBusName (int bus, const juce::String& name);
     int findNextFreeSlotInGroup (bool virtualGroup) const noexcept;
     bool isVirtualBus (int bus) const noexcept;

@@ -501,6 +501,58 @@ void OpenMixLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& 
         Theme::drawFocusRing (g, bounds.expanded (0.5f), radius);
 }
 
+// Transport glyphs for buttons with a "glyph" property (prev, next, shuffle, repeat, repeat1).
+// The button text stays as the accessible name; only the drawing changes.
+static void drawButtonGlyph (juce::Graphics& g, const juce::String& name, juce::Rectangle<float> box)
+{
+    const float s = box.getHeight();
+    auto P = [&] (float x, float y) { return juce::Point<float> (box.getX() + x * s, box.getY() + y * s); };
+    auto arrowHead = [&] (juce::Point<float> tip, float dir)   // dir +1 points right, -1 left
+    {
+        juce::Path a;
+        a.addTriangle (tip, tip + juce::Point<float> (-dir * s * 0.24f, -s * 0.16f), tip + juce::Point<float> (-dir * s * 0.24f, s * 0.16f));
+        g.fillPath (a);
+    };
+    const juce::PathStrokeType stroke (juce::jmax (1.4f, s * 0.11f), juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+
+    if (name == "prev" || name == "next")
+    {
+        const bool next = name == "next";
+        auto x = [&] (float v) { return next ? 1.0f - v : v; };
+        g.fillRect (juce::Rectangle<float> (P (x (next ? 0.24f : 0.12f), 0.16f), P (x (next ? 0.12f : 0.24f), 0.84f)));
+        juce::Path tri;
+        tri.addTriangle (P (x (0.90f), 0.16f), P (x (0.90f), 0.84f), P (x (0.28f), 0.5f));
+        g.fillPath (tri);
+    }
+    else if (name == "shuffle")
+    {
+        juce::Path a, b;
+        a.startNewSubPath (P (0.04f, 0.26f)); a.cubicTo (P (0.48f, 0.26f), P (0.46f, 0.74f), P (0.84f, 0.74f));
+        b.startNewSubPath (P (0.04f, 0.74f)); b.cubicTo (P (0.48f, 0.74f), P (0.46f, 0.26f), P (0.84f, 0.26f));
+        g.strokePath (a, stroke);
+        g.strokePath (b, stroke);
+        arrowHead (P (1.0f, 0.26f), 1.0f);
+        arrowHead (P (1.0f, 0.74f), 1.0f);
+    }
+    else if (name == "repeat" || name == "repeat1")
+    {
+        juce::Path top, bottom;
+        top.startNewSubPath (P (0.08f, 0.56f)); top.lineTo (P (0.08f, 0.42f));
+        top.quadraticTo (P (0.08f, 0.22f), P (0.28f, 0.22f)); top.lineTo (P (0.80f, 0.22f));
+        bottom.startNewSubPath (P (0.92f, 0.44f)); bottom.lineTo (P (0.92f, 0.58f));
+        bottom.quadraticTo (P (0.92f, 0.78f), P (0.72f, 0.78f)); bottom.lineTo (P (0.20f, 0.78f));
+        g.strokePath (top, stroke);
+        g.strokePath (bottom, stroke);
+        arrowHead (P (0.96f, 0.22f), 1.0f);
+        arrowHead (P (0.04f, 0.78f), -1.0f);
+        if (name == "repeat1")
+        {
+            g.setFont (Theme::ui (s * 0.46f, true));
+            g.drawText ("1", juce::Rectangle<float> (P (0.2f, 0.26f), P (0.8f, 0.76f)), juce::Justification::centred);
+        }
+    }
+}
+
 void OpenMixLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& button, bool isHighlighted, bool)
 {
     const auto& t = Theme::p();
@@ -535,6 +587,12 @@ void OpenMixLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& bu
         textCol = t.textFaint.withMultipliedAlpha (0.75f);
 
     g.setColour (textCol);
+    if (const auto glyph = button.getProperties()["glyph"].toString(); glyph.isNotEmpty())
+    {
+        const float size = juce::jmin (16.0f, button.getHeight() * 0.52f);
+        drawButtonGlyph (g, glyph, button.getLocalBounds().toFloat().withSizeKeepingCentre (size, size));
+        return;
+    }
     g.drawFittedText (button.getButtonText(), area, juce::Justification::centred, 1);
 }
 
@@ -615,9 +673,9 @@ void OpenMixLookAndFeel::drawComboBox (juce::Graphics& g, int width, int height,
     g.strokePath (p, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
-juce::Font OpenMixLookAndFeel::getComboBoxFont (juce::ComboBox&)
+juce::Font OpenMixLookAndFeel::getComboBoxFont (juce::ComboBox& box)
 {
-    return Theme::ui (13.0f);
+    return Theme::ui (juce::jlimit (11.0f, 13.0f, (float) box.getHeight() * 0.6f));   // small combos (bus strips) get smaller text
 }
 
 void OpenMixLookAndFeel::fillTextEditorBackground (juce::Graphics& g, int width, int height, juce::TextEditor& ed)

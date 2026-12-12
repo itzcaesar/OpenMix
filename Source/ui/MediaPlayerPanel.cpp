@@ -6,6 +6,24 @@
 
 namespace
 {
+    // Icon-only transport buttons: the text stays as the accessible name.
+    void setGlyph (juce::TextButton& b, const char* glyph, const juce::String& name)
+    {
+        b.getProperties().set ("glyph", glyph);
+        b.setButtonText (name);
+        b.setTitle (name);
+        b.setTooltip (name);
+    }
+
+    void showRepeatMode (juce::TextButton& b, int rep)
+    {
+        setGlyph (b, rep == MediaPlayer::RepeatTrack ? "repeat1" : "repeat",
+                  rep == MediaPlayer::RepeatTrack    ? "Repeat: this track. Click to turn repeat off."
+                  : rep == MediaPlayer::RepeatPlaylist ? "Repeat: whole playlist. Click to repeat this track."
+                                                       : "Repeat: off. Click to repeat the whole playlist.");
+        b.setToggleState (rep != MediaPlayer::RepeatOff, juce::dontSendNotification);
+    }
+
     juce::String previewQualityTag (int q)
     {
         switch (q)
@@ -1480,6 +1498,8 @@ public:
         playBtn.setClickingTogglesState (false);
         qualBtn.setTooltip ("Choose video preview decoding quality.");
 
+        setGlyph (prevBtn, "prev", "Previous track");
+        setGlyph (nextBtn, "next", "Next track");
         prevBtn.onClick = [this] { player.previous(); };
         playBtn.onClick = [this] { player.togglePlayPause(); };
         nextBtn.onClick = [this] { player.next (true); };
@@ -1641,6 +1661,9 @@ MediaPlayerPanel::MediaPlayerPanel (MixerEngine& e)
     playPauseButton.setClickingTogglesState (false);
     makeLamp (shuffleButton, "key");
     shuffleButton.setClickingTogglesState (false);
+    setGlyph (shuffleButton, "shuffle", "Shuffle");
+    setGlyph (prevButton, "prev", "Previous track");
+    setGlyph (nextButton, "next", "Next track");
     makeLamp (repeatButton, "key");
     repeatButton.setClickingTogglesState (false);
     makeLamp (dmcaButton, "mute");
@@ -2056,14 +2079,8 @@ void MediaPlayerPanel::resized()
     // Balanced Transport row: Shuffle on left, centered [Prev | Play | Next], Repeat on right.
     {
         auto trRow = r.removeFromTop (28);
-        const int shufW = w >= 340 ? 58 : 42;
-        const int repW  = w >= 340 ? 66 : 48;
-        const int stepW = 32;
-        shuffleButton.setButtonText (w >= 340 ? "Shuffle" : "Shuf");
-        const int rep = player.getRepeatMode();
-        repeatButton.setButtonText (rep == MediaPlayer::RepeatTrack ? (w < 340 ? "1x" : "Rep: 1x")
-                                    : rep == MediaPlayer::RepeatPlaylist ? (w < 340 ? "All" : "Rep: All")
-                                                                         : (w < 340 ? "Off" : "Rep: Off"));
+        const int shufW = 36, repW = 36, stepW = 32;
+        showRepeatMode (repeatButton, player.getRepeatMode());
         shuffleButton.setBounds (trRow.removeFromLeft (shufW));
         repeatButton.setBounds (trRow.removeFromRight (repW));
         auto mid = trRow.reduced (6, 0);
@@ -2218,12 +2235,7 @@ void MediaPlayerPanel::refresh()
     playPauseButton.setButtonText (player.isPlaying() ? "Pause" : "Play");
     playPauseButton.setToggleState (player.isPlaying(), juce::dontSendNotification);
     shuffleButton.setToggleState (player.isShuffle(), juce::dontSendNotification);
-    const int rep = player.getRepeatMode();
-    const bool narrow = getWidth() < 340;
-    repeatButton.setButtonText (rep == MediaPlayer::RepeatTrack ? (narrow ? "1x" : "Rep: 1x")
-                                : rep == MediaPlayer::RepeatPlaylist ? (narrow ? "All" : "Rep: All")
-                                                                     : (narrow ? "Off" : "Rep: Off"));
-    repeatButton.setToggleState (rep != MediaPlayer::RepeatOff, juce::dontSendNotification);
+    showRepeatMode (repeatButton, player.getRepeatMode());
 
     likeButton.setEnabled (active.has_value());
     likeButton.setToggleState (active && active->liked, juce::dontSendNotification);
@@ -3050,6 +3062,7 @@ MiniNowPlayingBar::MiniNowPlayingBar (MixerEngine& eng, std::function<void()> sw
 {
     makeClickable (playBtn);
     makeClickable (nextBtn);
+    setGlyph (nextBtn, "next", "Next track");
     makeLamp (playBtn, "accent");
     playBtn.onClick = [this] { engine.getMediaPlayer().togglePlayPause(); };
     nextBtn.onClick = [this] { engine.getMediaPlayer().next (true); };

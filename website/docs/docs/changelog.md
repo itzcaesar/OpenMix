@@ -5,6 +5,10 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.56 (2026-12-12)
+
+The media player's shuffle, previous, next and repeat buttons are now icons with tooltips. The processor editors explain their toolbar buttons on hover, and the tooltips and Simple-mode help are rewritten in plain words. Bus headers show the bus ID (such as B2), the Noise removal editor gives its graph more room, and the loudness box simply says Off.
+
 ## 0.2.55 (2026-12-12)
 
 In the processor editors, the toolbar button with the built-in presets is now called Factory, so it's no longer confused with the Presets button in the header, which holds your saved presets. The help line under each graph is rewritten in plain words and fits on one line.

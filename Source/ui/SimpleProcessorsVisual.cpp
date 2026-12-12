@@ -226,8 +226,8 @@ SimpleEqVisual::SimpleEqVisual (MixerEngine& e, ProcessingParams& p, bool hasFil
     rtaDb.fill (kRtaFloorDb);
     fx.eqRtaActive.fetch_add (1, std::memory_order_relaxed);
     makeClickable (*this);
-    setTooltip ("Live post-EQ RTA spectrum behind 8 draggable bands. Drag a handle for frequency and gain, "
-                "scroll to adjust Q, or double-click a handle to reset.");
+    setTooltip ("Eight bands over the live sound. Drag a handle to move it, scroll to change its width, "
+                "double-click to reset it.");
     startTimerHz (25);
 }
 
@@ -703,7 +703,7 @@ SimpleCompVisual::SimpleCompVisual (ProcessingParams& p, std::function<float()> 
     : fx (p), getGrDb (std::move (grFn)), notifyEdit (std::move (onEdit))
 {
     makeClickable (*this);
-    setTooltip ("Drag T left/right for Threshold, or R up/down for Ratio. Set Knee, Attack and Release with the knobs below.");
+    setTooltip ("Drag T sideways for the threshold, or R up and down for the ratio. The knobs below set how fast it reacts.");
 }
 
 void SimpleCompVisual::paint (juce::Graphics& g)
@@ -932,7 +932,7 @@ SimpleGateVisual::SimpleGateVisual (ProcessingParams& p, std::function<float()> 
     : fx (p), getGrDb (std::move (grFn)), notifyEdit (std::move (onEdit))
 {
     makeClickable (*this);
-    setTooltip ("Drag T left/right for Threshold, or F up/down for Range floor. Set Attack, Hold and Release with the knobs below.");
+    setTooltip ("Drag T sideways for when the gate opens, or F up and down for how far it closes. The knobs set its timing.");
 }
 
 void SimpleGateVisual::paint (juce::Graphics& g)
@@ -1132,7 +1132,7 @@ SimpleDeEssVisual::SimpleDeEssVisual (MixerEngine& e, ProcessingParams& p, std::
     : engine (e), fx (p), getGrDb (std::move (grFn)), notifyEdit (std::move (onEdit))
 {
     makeClickable (*this);
-    setTooltip ("Drag the Max cut node vertically, or drag the left Threshold marker. Set the detector frequency with the knob below.");
+    setTooltip ("Drag the node up or down for the most it may cut, or the left marker for when it reacts. The knob picks the frequency.");
 }
 
 void SimpleDeEssVisual::paint (juce::Graphics& g)
@@ -1368,7 +1368,7 @@ SimpleDuckVisual::SimpleDuckVisual (MixerEngine& e, ProcessingParams& p, std::fu
     : engine (e), fx (p), getGrDb (std::move (grFn)), notifyEdit (std::move (onEdit))
 {
     makeClickable (*this);
-    setTooltip ("Drag the node left/right for Threshold and up/down for Depth. Double-click to reset.");
+    setTooltip ("Drag the node sideways for how loud the trigger must be, up or down for how far it dips. Double-click to reset.");
 }
 
 void SimpleDuckVisual::paint (juce::Graphics& g)
@@ -1543,7 +1543,7 @@ SimpleReverbVisual::SimpleReverbVisual (ProcessingParams& p, std::function<void(
     : fx (p), notifyEdit (std::move (onEdit))
 {
     makeClickable (*this);
-    setTooltip ("Drag left/right for Room size and up/down for Wet mix. Double-click to reset.");
+    setTooltip ("Drag sideways for room size, up or down for how much reverb. Double-click to reset.");
 }
 
 void SimpleReverbVisual::paint (juce::Graphics& g)
@@ -1703,7 +1703,7 @@ SimpleLimiterVisual::SimpleLimiterVisual (ProcessingParams& p, std::function<flo
     : fx (p), getGrDb (std::move (grFn)), notifyEdit (std::move (onEdit))
 {
     makeClickable (*this);
-    setTooltip ("Drag left/right for Drive and up/down for Ceiling. Double-click to reset.");
+    setTooltip ("Drag sideways to push the level up, up or down for the ceiling. Double-click to reset.");
 }
 
 void SimpleLimiterVisual::paint (juce::Graphics& g)
@@ -1860,7 +1860,7 @@ SimpleDenoiseVisual::SimpleDenoiseVisual (ProcessingParams& p, std::function<voi
     : fx (p), notifyEdit (std::move (onEdit))
 {
     makeClickable (*this);
-    setTooltip ("Shows live activity estimate vs steady noise. Drag across the amount lane to set suppression.");
+    setTooltip ("Shows speech against steady noise. Drag across the amount lane to set how much noise it removes.");
 }
 
 void SimpleDenoiseVisual::pushSample()

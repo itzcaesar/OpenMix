@@ -880,8 +880,13 @@ juce::String MixerEngine::getBusName (int bus) const
     if (! juce::isPositiveAndBelow (bus, kNumBuses))
         return {};
     const auto& custom = buses[(size_t) bus].customName;
-    if (custom.isNotEmpty())
-        return custom;
+    return custom.isNotEmpty() ? custom : getBusId (bus);
+}
+
+juce::String MixerEngine::getBusId (int bus) const
+{
+    if (! juce::isPositiveAndBelow (bus, kNumBuses))
+        return {};
     return buses[(size_t) bus].borrowed ? borrowedBusName (bus) : juce::String (kBusNames[bus]);
 }
 

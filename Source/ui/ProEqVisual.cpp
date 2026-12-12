@@ -162,8 +162,8 @@ ProEqVisual::ProEqVisual (MixerEngine& e, ProcessingParams& p, bool hasFilters, 
     fx.eqRtaActive.fetch_add (1, std::memory_order_relaxed);
     setWantsKeyboardFocus (true);
     makeClickable (*this);
-    setTooltip ("EQ: Double-click plot to add band, drag for Freq/Gain, wheel for Q, "
-                "Ctrl+drag vertically for Dynamic Range, Alt+drag to Solo, right-click node for Shape/Slope/Stereo.");
+    setTooltip ("Double-click to add a band, drag it to move it, scroll to change its width. "
+                "Ctrl+drag makes it dynamic, Alt+drag plays it alone, right-click for its shape and slope.");
 
     // Select first currently used band if one exists (keeps existing sessions immediately editable).
     for (int b = 0; b < omx::kEqBands; ++b)
@@ -1712,6 +1712,27 @@ void ProEqVisual::openBandContextMenu (int band)
         });
 }
 
+juce::String ProEqVisual::getTooltip()
+{
+    const auto p = getMouseXYRelative().toFloat();
+    const auto& z = barZones;
+    if (z.add.contains (p))       return "Add a band.";
+    if (z.hpf.contains (p))       return "Low cut: removes rumble below its frequency. Right-click to type the frequency.";
+    if (z.lpf.contains (p))       return "High cut: removes hiss above its frequency. Right-click to type the frequency.";
+    if (z.presets.contains (p))   return "Built-in starting points. Your own saved presets are under Presets at the top.";
+    if (z.ab.contains (p))        return "Keep two versions of these settings, A and B, and switch between them to compare.";
+    if (z.abCopy.contains (p))    return "Copy the version you're on over the other one.";
+    if (z.undo.contains (p))      return "Undo";
+    if (z.redo.contains (p))      return "Redo";
+    if (z.reset.contains (p))     return "Back to a flat EQ.";
+    if (z.analyzer.contains (p))  return "What the background spectrum shows.";
+    if (z.character.contains (p)) return "The EQ's sound: clean, or with some colour.";
+    if (z.autoGain.contains (p))  return "Keeps the overall level steady while you boost or cut, so louder doesn't fool you.";
+    if (z.outGain.contains (p))   return "Level after the EQ. Drag to change it, right-click to type a value.";
+    if (z.range.contains (p))     return "How tall the graph is in dB. Click for more, right-click for less.";
+    return juce::SettableTooltipClient::getTooltip();
+}
+
 void ProEqVisual::openPresetMenu()
 {
     juce::PopupMenu m;
@@ -2268,7 +2289,10 @@ void ProEqVisual::drawFloatingHud (juce::Graphics& g) const
     const auto& t = Theme::p();
     if (selectedBand < 0 || selectedBand >= omx::kEqBands || ! fx.eqUsed[(size_t) selectedBand].load())
     {
-        // Minimal translucent hint when canvas is empty / nothing selected
+        // Hint only on an empty graph; the help line under the panel covers the rest.
+        for (const auto& used : fx.eqUsed)
+            if (used.load())
+                return;
         const auto hint = hudRect.withSizeKeepingCentre (330.0f, 24.0f);
         g.setColour (t.well.withAlpha (0.78f));
         g.fillRoundedRectangle (hint, 12.0f);
@@ -2276,7 +2300,7 @@ void ProEqVisual::drawFloatingHud (juce::Graphics& g) const
         g.drawRoundedRectangle (hint.reduced (0.5f), 12.0f, 1.0f);
         g.setFont (Theme::ui (10.5f));
         g.setColour (t.textFaint);
-        g.drawText ("Double-click plot or click + Band to create an EQ band", hint, juce::Justification::centred);
+        g.drawText ("Double-click the graph or click + Band to add a band", hint, juce::Justification::centred);
         return;
     }
 

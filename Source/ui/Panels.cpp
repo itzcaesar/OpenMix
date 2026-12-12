@@ -855,7 +855,7 @@ void ProcessorPanel::rebuildUi (bool simple)
                 addKnob ({ "Hold", 0, 500, 1, " ms", fx.gateHoldMs, 80.0 });
                 addKnob ({ "Release", 10, 1000, 1, " ms", fx.gateReleaseMs, 120.0 });
                 setMeter (&fx.gateGain, "Reduction");
-                setHelp ("Attack: 0.1-100 ms. Hold: 0-500 ms. Release: 10-1000 ms. Controls how quickly the gate opens, waits, and closes. Range sets the closed level.");
+                setHelp ("Attack, Hold and Release set how fast the gate opens, how long it stays open and how fast it closes. Range sets how quiet it gets when closed.");
                 height = 410;
                 break;
 
@@ -875,8 +875,8 @@ void ProcessorPanel::rebuildUi (bool simple)
                 addKnob ({ "Attack", 0.1, 100, 0.1, " ms", fx.compAttackMs, 5.0 });
                 addKnob ({ "Release", 10, 1000, 1, " ms", fx.compReleaseMs, 120.0 });
                 setMeter (&fx.compGain, "Reduction");
-                setHelp (onBus ? "Knee: 0-18 dB. Attack: 0.1-100 ms. Release: 10-1000 ms. Attack sets response speed; Release sets recovery; the safety limiter catches peaks after it."
-                               : "Knee: 0-18 dB. Attack: 0.1-100 ms. Release: 10-1000 ms. Knee shapes the transition; Attack sets response speed; Release sets recovery.");
+                setHelp (onBus ? "Attack sets how fast it turns loud parts down and Release how fast it lets go. The safety limiter catches peaks after it."
+                               : "Knee softens the point where it starts. Attack sets how fast it turns loud parts down and Release how fast it lets go.");
                 height = 410;
                 break;
 
@@ -886,7 +886,7 @@ void ProcessorPanel::rebuildUi (bool simple)
                 addKnob ({ "Max cut", 0, 20, 0.5, " dB", fx.deessMaxDb });
                 addKnob ({ "Detect Hz", 2500, 12000, 50, " Hz", fx.deessFreqHz, 6500.0 });
                 setMeter (&fx.deessGain, "Reduction");
-                setHelp ("Moves the sibilance detector from 2.5 to 12 kHz; the high-shelf cut starts just below the selected frequency. Threshold sets when it reacts; Max cut caps the reduction.");
+                setHelp ("Frequency picks where harsh S sounds are (2.5 to 12 kHz). Threshold sets when it reacts and Max cut the most it turns them down.");
                 height = 410;
                 break;
 
@@ -895,7 +895,7 @@ void ProcessorPanel::rebuildUi (bool simple)
                 addKnob ({ "Depth", -40, 0, 0.5, " dB", fx.duckDepthDb });
                 addKnob ({ "Threshold", -80, 0, 0.5, " dB", fx.duckThresholdDb });
                 setMeter (&fx.duckGain, "Ducking");
-                setHelp ("Ducks this strip while the selected sidechain strip rises above Threshold.");
+                setHelp ("Turns this strip down while the trigger strip is louder than Threshold.");
                 height = 450;
                 break;
 
@@ -908,7 +908,7 @@ void ProcessorPanel::rebuildUi (bool simple)
                 addKnob ({ "Pre-delay", 0, 100, 1, " ms", fx.reverbPreDelayMs, 20.0 });
                 addKnob ({ "Width", 0, 100, 1, " %", fx.reverbWidth, 0.0, 100.0 });
                 setMeter (nullptr, {});
-                setHelp ("Stereo room reverb after inserts. Pre-delay separates speech clarity from the tail; Damping rolls off high frequencies.");
+                setHelp ("Adds room sound after the inserts. Pre-delay keeps speech clear of the tail and Damping darkens it.");
                 height = 400;
                 break;
 
@@ -919,7 +919,7 @@ void ProcessorPanel::rebuildUi (bool simple)
                 addKnob ({ "Ceiling", -24, -0.1, 0.1, " dB", fx.limiterCeilingDb });
                 addKnob ({ "Release", 10, 500, 1, " ms", fx.limiterReleaseMs, 100.0 });
                 setMeter (&fx.limiterGain, "Reduction");
-                setHelp ("4x-oversampled true-peak lookahead limiter (~0.15 ms latency). Drive boosts into Ceiling so peaks stay clean without clipping.");
+                setHelp ("Keeps peaks under the ceiling without clipping (adds about 0.15 ms). Drive pushes the level up into it for a louder sound.");
                 height = 410;
                 break;
         }

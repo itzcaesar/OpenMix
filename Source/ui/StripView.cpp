@@ -1857,7 +1857,8 @@ void StripView::paint (juce::Graphics& g)
                                                                     : "Input " + juce::String (engine.getStripNumber (index)),
                                   inputLegend, isSectionCollapsed (SecTrim), hoveredSection == SecTrim, false, getWidth() / 2);   // gain, filters, polarity and mono never light it
     if (! processLegend.isEmpty())
-        Theme::drawCollapsibleLegend (g, "Processing", processLegend, isSectionCollapsed (SecProcessing), hoveredSection == SecProcessing, procActive);
+        Theme::drawCollapsibleLegend (g, "Processing", processLegend, isSectionCollapsed (SecProcessing), hoveredSection == SecProcessing, procActive,
+                                      getWidth() / 2);   // centred on the column like the other headers, even with the A/B key beside it
     if (! abArea.isEmpty())
     {
         // A/B compare key: which processing setup is playing. Click to swap.

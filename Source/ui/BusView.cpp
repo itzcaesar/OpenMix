@@ -124,7 +124,7 @@ BusView::BusView (MixerEngine& e, int i)
 
     // Loudness normalisation, in the LOUDNESS section (mockup style): a slow gain
     // that pulls this bus towards the target. Same choices as the bus menu.
-    normCombo.addItem ("Norm off", 1);
+    normCombo.addItem ("Off", 1);   // the LOUDNESS header says what it is
     normCombo.addItem ("-23 LUFS", 2);
     normCombo.addItem ("-16 LUFS", 3);
     normCombo.addItem ("-14 LUFS", 4);
@@ -1288,7 +1288,9 @@ void BusView::paint (juce::Graphics& g)
     const bool limActive  = limiting || limiterReductionDb > 0.1f || bus.tpLimitOn.load();
     const bool loudActive = bus.normOn.load();
 
-    Theme::drawLegend (g, isVirtual() ? "Virtual out" : "Output", outputLegend, juce::Justification::centred);
+    // The ID tells same-kind buses apart at the top of the column (the name plate is at the bottom).
+    Theme::drawLegend (g, engine.getBusId (index) + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + (isVirtual() ? "Virtual out" : "Output"),
+                       outputLegend, juce::Justification::centred);
     const auto legend = [&] (const char* name, juce::Rectangle<int> area, SectionBit sec, bool active)
     {
         if (! area.isEmpty())   // empty = hidden in "Show on this bus"

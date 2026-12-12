@@ -118,6 +118,26 @@ private:
                        juce::jmax (soundboard->getBottom(), media->getBottom(), iconBrowser->getBottom(), eq->getBottom()) + 8);
     }
 
+    // Third sheet: the processor editors the second one leaves out, in a 3-column grid.
+    void buildEditors()
+    {
+        editors.removeAllChildren();
+        auto& mic = engine.getStrip (stripIdx.front());
+        const Processor kinds[] { Processor::Gate, Processor::DeEss, Processor::Duck, Processor::Reverb, Processor::Limiter };
+        int x = 8, y = 8, rowBottom = 0, right = 0;
+        for (size_t i = 0; i < moreEditors.size(); ++i)
+        {
+            moreEditors[i] = std::make_unique<ProcessorPanel> (engine, mic.fx, kinds[i], stripIdx.front());
+            if (i == 3) { x = 8; y = rowBottom + 16; }
+            moreEditors[i]->setTopLeftPosition (x, y);
+            editors.addAndMakeVisible (*moreEditors[i]);
+            x = moreEditors[i]->getRight() + 12;
+            rowBottom = juce::jmax (rowBottom, moreEditors[i]->getBottom());
+            right = juce::jmax (right, moreEditors[i]->getRight());
+        }
+        editors.setSize (right + 8, rowBottom + 8);
+    }
+
     // The bottom status bar (with a lost device, a recording and remote chips) and two Settings tabs.
     void buildChrome()
     {
@@ -191,7 +211,10 @@ private:
             sheet.sendLookAndFeelChange();
             buildChrome();
             chrome.sendLookAndFeelChange();
-            for (auto [shot, name] : { std::pair<juce::Component*, const char*> { &desk, "desk" }, { &sheet, "panels" }, { &chrome, "chrome" } })
+            buildEditors();
+            editors.sendLookAndFeelChange();
+            for (auto [shot, name] : { std::pair<juce::Component*, const char*> { &desk, "desk" }, { &sheet, "panels" }, { &chrome, "chrome" },
+                                       { &editors, "editors" } })
             {
                 juce::Image img (juce::Image::ARGB, shot->getWidth() * 2, shot->getHeight() * 2, true);
                 {
@@ -259,13 +282,14 @@ private:
         }
     };
 
-    juce::Component sheet, chrome;
+    juce::Component sheet, chrome, editors;
     std::unique_ptr<StatusBar> statusBar;
     std::unique_ptr<StatusDisplay> statusDisplay;
     std::array<std::unique_ptr<SettingsPanel>, 6> settings;
     std::unique_ptr<SoundboardPanel> soundboard;
     std::unique_ptr<MediaPlayerPanel> media;
     std::unique_ptr<ProcessorPanel> comp, denoise, eq;
+    std::array<std::unique_ptr<ProcessorPanel>, 5> moreEditors;
     std::unique_ptr<juce::Component> iconBrowser;
     MenuSample menu;
 };

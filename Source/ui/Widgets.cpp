@@ -336,6 +336,9 @@ namespace
 
         void resized() override { search.setBounds (pad, pad, getWidth() - pad * 2, 28); }
 
+        // Arrow keys work with the browser itself focused too, not only from the search box.
+        bool keyPressed (const juce::KeyPress& key) override { return keyPressed (key, &search); }
+
         void paint (juce::Graphics& g) override
         {
             const auto& t = Theme::p();
@@ -422,7 +425,11 @@ namespace
                            : key == juce::KeyPress::upKey ? -cols : key == juce::KeyPress::downKey ? cols : 0;
             if (step == 0 || shown.empty())
                 return false;
-            cursor = juce::jlimit (0, (int) shown.size() - 1, cursor + step);
+            const int next = cursor + step;
+            if (juce::isPositiveAndBelow (next, (int) shown.size()))
+                cursor = next;
+            else if (std::abs (step) == 1)   // up/down past the edge stays in its column
+                cursor = juce::jlimit (0, (int) shown.size() - 1, next);
             hovered = -1;
             repaint();
             return true;

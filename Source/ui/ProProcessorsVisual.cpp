@@ -159,10 +159,12 @@ void ProSuiteVisual::copyAB()
 void ProSuiteVisual::resized()
 {
     auto r = getLocalBounds().toFloat();
-    bottomBarRect = r.removeFromBottom (32.0f);
+    // With no mode chips the bar's left side would sit empty, so a pill or two goes there instead of in a row of its own.
+    const bool pillsInBar = chips.empty() && ! pills.empty() && pills.size() <= 2;
+    bottomBarRect = r.removeFromBottom (pillsInBar ? 38.0f : 32.0f);
     r.removeFromBottom (4.0f);
 
-    if (! pills.empty())
+    if (! pills.empty() && ! pillsInBar)
     {
         pillRowRect = r.removeFromBottom (38.0f);
         r.removeFromBottom (4.0f);
@@ -176,6 +178,16 @@ void ProSuiteVisual::resized()
     headerRect = frame.removeFromTop (24.0f).reduced (8.0f, 0.0f);
     plotRect = frame.reduced (8.0f, 6.0f);
 
+    auto bb = bottomBarRect.reduced (4.0f, 4.0f);
+    resetRect   = bb.removeFromRight (46.0f); bb.removeFromRight (4.0f);
+    redoRect    = bb.removeFromRight (24.0f); bb.removeFromRight (3.0f);
+    undoRect    = bb.removeFromRight (24.0f); bb.removeFromRight (5.0f);
+    abCopyRect  = bb.removeFromRight (30.0f); bb.removeFromRight (3.0f);
+    abRect      = bb.removeFromRight (42.0f); bb.removeFromRight (4.0f);
+    presetRect  = bb.removeFromRight (68.0f); bb.removeFromRight (6.0f);
+    if (pillsInBar)
+        pillRowRect = bb.expanded (0.0f, 2.0f);
+
     if (! pills.empty())
     {
         auto pr = pillRowRect.reduced (4.0f, 2.0f);
@@ -188,15 +200,7 @@ void ProSuiteVisual::resized()
         }
     }
 
-    // Bottom Utility Bar: Left mode chips, Right utilities (Presets, A/B, Copy, <, >, Reset)
-    auto bb = bottomBarRect.reduced (4.0f, 4.0f);
-    resetRect   = bb.removeFromRight (46.0f); bb.removeFromRight (4.0f);
-    redoRect    = bb.removeFromRight (24.0f); bb.removeFromRight (3.0f);
-    undoRect    = bb.removeFromRight (24.0f); bb.removeFromRight (5.0f);
-    abCopyRect  = bb.removeFromRight (30.0f); bb.removeFromRight (3.0f);
-    abRect      = bb.removeFromRight (42.0f); bb.removeFromRight (4.0f);
-    presetRect  = bb.removeFromRight (68.0f); bb.removeFromRight (6.0f);
-
+    // Mode chips fill the bar's left side; the utilities (Factory, A/B, Copy, <, >, Reset) are on the right.
     for (auto& c : chips)
     {
         if (bb.getWidth() >= c.width)
@@ -461,7 +465,7 @@ void ProSuiteVisual::cancelInlineEdit()
 void ProSuiteVisual::paint (juce::Graphics& g)
 {
     const auto& t = Theme::p();
-    const float frameBottom = (! pills.empty() ? pillRowRect.getY() : bottomBarRect.getY()) - 4.0f;
+    const float frameBottom = juce::jmin (pillRowRect.isEmpty() ? bottomBarRect.getY() : pillRowRect.getY(), bottomBarRect.getY()) - 4.0f;
     const auto frame = getLocalBounds().toFloat().withBottom (frameBottom);
     {
         const Theme::ScopedDarkPalette dark;
@@ -477,6 +481,12 @@ void ProSuiteVisual::paint (juce::Graphics& g)
         if (plotRect.getWidth() >= 40.0f && plotRect.getHeight() >= 40.0f)
             paintPlot (g, plotRect);
     }
+
+    // Bottom bar background first: pills may sit inside it
+    g.setColour (t.well.withAlpha (0.65f));
+    g.fillRoundedRectangle (bottomBarRect, 5.0f);
+    g.setColour (t.line);
+    g.drawRoundedRectangle (bottomBarRect.reduced (0.5f), 5.0f, 1.0f);
 
     // Parameter pill row
     if (! pills.empty())
@@ -506,12 +516,6 @@ void ProSuiteVisual::paint (juce::Graphics& g)
         }
     }
 
-    // Bottom bar
-    g.setColour (t.well.withAlpha (0.65f));
-    g.fillRoundedRectangle (bottomBarRect, 5.0f);
-    g.setColour (t.line);
-    g.drawRoundedRectangle (bottomBarRect.reduced (0.5f), 5.0f, 1.0f);
-
     auto drawBtn = [&] (juce::Rectangle<float> r, const juce::String& label, bool active, bool hot, bool enabled = true)
     {
         if (r.isEmpty()) return;
@@ -539,6 +543,18 @@ void ProSuiteVisual::paint (juce::Graphics& g)
     drawBtn (undoRect,   "<", false, hoveredUtil == 3, ! undoStack.empty());
     drawBtn (redoRect,   ">", false, hoveredUtil == 4, ! redoStack.empty());
     drawBtn (resetRect,  "Reset", false, hoveredUtil == 5);
+}
+
+juce::String ProSuiteVisual::getTooltip()
+{
+    const auto p = getMouseXYRelative().toFloat();
+    if (presetRect.contains (p)) return "Built-in starting points. Your own saved presets are under Presets at the top.";
+    if (abRect.contains (p))     return "Keep two versions of these settings, A and B, and switch between them to compare.";
+    if (abCopyRect.contains (p)) return "Copy the version you're on over the other one.";
+    if (undoRect.contains (p))   return "Undo";
+    if (redoRect.contains (p))   return "Redo";
+    if (resetRect.contains (p))  return "Back to the default settings.";
+    return juce::SettableTooltipClient::getTooltip();
 }
 
 void ProSuiteVisual::drawMetricChips (juce::Graphics& g, juce::Rectangle<float> header,
@@ -682,7 +698,7 @@ ProCompVisual::ProCompVisual (ProcessingParams& p, std::function<float()> grFn, 
 {
     inHist.fill (-60.0f);
     grHist.fill (0.0f);
-    setTooltip ("Pro Compressor: Drag T/R on transfer curve, adjust pills below, or pick Style + Presets.");
+    setTooltip ("Drag T (threshold) and R (ratio) on the curve, or pick a style. Drag a pill below to change its value.");
 
     addPill ({ "THRESH", &fx.compThresholdDb, -60.0f, 0.0f, 0.5f, -18.0f, 1.0f, false,
                [] (float v) { return juce::String (v, 1) + " dB"; }, {} });
@@ -1119,7 +1135,7 @@ ProGateVisual::ProGateVisual (ProcessingParams& p, std::function<float()> grFn, 
 {
     inHist.fill (-80.0f);
     attenHist.fill (0.0f);
-    setTooltip ("Pro Gate: Drag T for Threshold or F for Range floor. Bottom pills edit Hysteresis, SC HPF, and Lookahead.");
+    setTooltip ("Drag T to set when the gate opens and F for how far it closes. Drag a pill below to change its value.");
 
     addPill ({ "THRESH", &fx.gateThresholdDb, -80.0f, 0.0f, 0.5f, -50.0f, 1.0f, false,
                [] (float v) { return juce::String (v, 1) + " dB"; }, {} });
@@ -1381,7 +1397,7 @@ ProDeEssVisual::ProDeEssVisual (MixerEngine& e, ProcessingParams& p, std::functi
 {
     scHist.fill (-80.0f);
     cutHist.fill (0.0f);
-    setTooltip ("Pro De-Esser: Drag node for Detect Hz + Max Cut, drag left Thr bar, or toggle Listen to solo sibilance.");
+    setTooltip ("Drag the node to pick the harsh frequency and the most it may cut. Drag the left bar to set when it reacts.");
 
     addPill ({ "THRESH", &fx.deessThresholdDb, -60.0f, 0.0f, 0.5f, -30.0f, 1.0f, false,
                [] (float v) { return juce::String (v, 1) + " dB"; }, {} });
@@ -1640,7 +1656,7 @@ ProDuckVisual::ProDuckVisual (MixerEngine& e, ProcessingParams& p, std::function
 {
     scHist.fill (-80.0f);
     duckHist.fill (0.0f);
-    setTooltip ("Pro Ducking: Drag D node on transfer curve, adjust Attack / Hold / Release envelope pills below.");
+    setTooltip ("Drag D to set how loud the trigger must be and how far this strip dips. Attack, Hold and Release are below.");
 
     addPill ({ "THRESH", &fx.duckThresholdDb, -80.0f, 0.0f, 0.5f, -40.0f, 1.0f, false,
                [] (float v) { return juce::String (v, 1) + " dB"; }, {} });
@@ -1848,7 +1864,7 @@ bool ProDuckVisual::handlePlotDoubleClick (const juce::MouseEvent&)
 ProReverbVisual::ProReverbVisual (ProcessingParams& p, std::function<void()> onEdit)
     : ProSuiteVisual (p, std::move (onEdit))
 {
-    setTooltip ("Pro Reverb: Drag R node for Room size + Mix. Adjust Pre-delay, Damping, Brightness, HPF & Width below.");
+    setTooltip ("Drag R to set room size and mix. Shape the tail with the pills below.");
 
     addPill ({ "ROOM", &fx.reverbRoom, 0.0f, 1.0f, 0.01f, 0.45f, 100.0f, false,
                [] (float v) { return juce::String (juce::roundToInt (v * 100.0f)) + "%"; }, {} });
@@ -1858,7 +1874,7 @@ ProReverbVisual::ProReverbVisual (ProcessingParams& p, std::function<void()> onE
                [] (float v) { return juce::String (juce::roundToInt (v)) + " ms"; }, {} });
     addPill ({ "BRIGHT", &fx.reverbBrightness, -1.0f, 1.0f, 0.02f, 0.0f, 100.0f, false,
                [] (float v) { return fmtSigned (v * 100.0f, 0) + "%"; }, {} });
-    addPill ({ "HPF", &fx.reverbHpfHz, 20.0f, 500.0f, 2.0f, 120.0f, 1.0f, true,
+    addPill ({ "LOW CUT", &fx.reverbHpfHz, 20.0f, 500.0f, 2.0f, 120.0f, 1.0f, true,
                [] (float v) { return juce::String (juce::roundToInt (v)) + " Hz"; }, {} });
     addPill ({ "WIDTH", &fx.reverbWidth, 0.0f, 1.0f, 0.01f, 1.0f, 100.0f, false,
                [] (float v) { return juce::String (juce::roundToInt (v * 100.0f)) + "%"; }, {} });
@@ -2029,7 +2045,7 @@ ProLimiterVisual::ProLimiterVisual (ProcessingParams& p, std::function<float()> 
 {
     outHist.fill (-30.0f);
     grHist.fill (0.0f);
-    setTooltip ("Pro Limiter: Drag L node for Drive + Ceiling. Toggle 1:1 Audition to hear limiting at unity loudness.");
+    setTooltip ("Drag L to set drive and ceiling. 1:1 Audition plays it at the original loudness, so you hear the change.");
 
     addPill ({ "DRIVE", &fx.limiterDriveDb, 0.0f, 24.0f, 0.5f, 0.0f, 1.0f, false,
                [] (float v) { return "+" + juce::String (v, 1) + " dB"; }, {} });
@@ -2267,7 +2283,7 @@ ProDenoiseVisual::ProDenoiseVisual (ProcessingParams& p, std::function<void()> o
     : ProSuiteVisual (p, std::move (onEdit))
 {
     voiceHist.fill (0.0f);
-    setTooltip ("Pro Noise Removal: Shows live Voice Activity history. Drag suppression bar or pill below.");
+    setTooltip ("Shows how sure it is that someone is speaking. Drag the Suppression bar to set how much noise it removes.");
 
     addPill ({ "SUPPRESSION", &fx.denoiseAmount, 0.0f, 1.0f, 0.01f, 1.0f, 100.0f, false,
                [] (float v) { return juce::String (juce::roundToInt (v * 100.0f)) + "%"; }, {} });
