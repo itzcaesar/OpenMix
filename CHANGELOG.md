@@ -4,6 +4,16 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.57] - 2026-12-13
+
+Includes everything listed under 0.2.56, whose installer was never published because its release build failed.
+
+### Changed
+- **Tests run offline**: the app tests switch the stream helper's network off, so they no longer download yt-dlp or look up YouTube links, and a slow connection can't fail a release build (`StreamResolver::setOffline`).
+
+### Fixed
+- **Crash when a media player closed during a link lookup**: the yt-dlp download, the audio cache download and the yt-dlp process now stop as soon as the player shuts down, instead of the player force-stopping its background thread after 2 seconds (`StreamResolver`).
+
 ## [0.2.56] - 2026-12-12
 
 ### Added

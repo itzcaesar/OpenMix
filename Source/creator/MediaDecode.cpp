@@ -1,4 +1,5 @@
 #include "creator/MediaDecode.h"
+#include "creator/StreamResolver.h"
 
 #ifndef NOMINMAX
  #define NOMINMAX
@@ -454,6 +455,8 @@ std::unique_ptr<juce::AudioFormatReader> createMediaFoundationReader (const juce
 
 std::unique_ptr<juce::AudioFormatReader> createMediaFoundationUrlReader (const juce::String& url)
 {
+    if (StreamResolver::isOffline())
+        return {};
     auto source = openUrlReader (url, false);
     if (source == nullptr)
         return {};

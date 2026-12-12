@@ -82,6 +82,7 @@ int main (int argc, char** argv)
 
     juce::ScopedJuceInitialiser_GUI juceInit;
     std::printf ("OpenMix app tests\n");
+    StreamResolver::setOffline (true);   // no downloads or stream lookups: keeps CI runs from depending on the network
 
     // Some tests save through Session/AppSettings, which write the real user files in
     // %APPDATA%\OpenMix. Snapshot them now and put them back on exit, so running the tests
@@ -4808,6 +4809,11 @@ int main (int argc, char** argv)
         CHECK (! StreamResolver::downloadDirectToCache ("https://cdn.test/master.m3u8",
                                                       "https://www.youtube.com/watch?v=prog1234567", m3u8Err).existsAsFile(),
                "downloadDirectToCache must reject HLS .m3u8 playlist URLs");
+
+        const auto offlineRes = StreamResolver::resolve ("https://www.youtube.com/watch?v=prog1234567");
+        CHECK (! offlineRes.ok && offlineRes.error == "Network is switched off.",
+               "Tests run offline, so resolve() must fail without touching the network (error: %s)",
+               offlineRes.error.toRawUTF8());
 
         // Pausing while stream resolve is pending must clear resolving indicator instead of leaving Play/Pause stuck.
         MixerEngine engine;

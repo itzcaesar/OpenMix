@@ -51,6 +51,11 @@ public:
     // Locate an existing yt-dlp executable (next to OpenMix, in %APPDATA%\OpenMix\tools, or PATH).
     static juce::File findYtDlp();
 
+    // Tests switch this on: every network call then fails after a short pretend delay (cut short when the
+    // calling thread is asked to exit), so nothing is downloaded and no stream lookup outlives its player.
+    static void setOffline (bool offline) noexcept;
+    static bool isOffline() noexcept;
+
     // Return existing yt-dlp executable or download the official release binary on first use.
     static juce::File ensureYtDlp (juce::String& outError);
 

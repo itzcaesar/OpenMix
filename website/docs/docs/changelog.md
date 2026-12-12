@@ -5,6 +5,10 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.57 (2026-12-13)
+
+This release brings the 0.2.56 changes below, whose installer never went out. It also fixes a crash that could happen when the media player was closed while a web link was still loading: the helper download and lookup now stop right away instead of being cut off.
+
 ## 0.2.56 (2026-12-12)
 
 The media player's shuffle, previous, next and repeat buttons are now icons with tooltips. The processor editors explain their toolbar buttons on hover, and the tooltips and Simple-mode help are rewritten in plain words. Bus headers show the bus ID (such as B2), the Noise removal editor gives its graph more room, and the loudness box simply says Off.

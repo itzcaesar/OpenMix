@@ -9,6 +9,20 @@ namespace
 {
     juce::CriticalSection ytDlpLock;
 
+    std::atomic<bool> offlineMode { false };
+
+    // True when offline: waits ~300 ms first, like a slow network, so callers see a pending state.
+    bool failOffline (juce::String* outError = nullptr)
+    {
+        if (! offlineMode.load())
+            return false;
+        for (int i = 0; i < 30 && ! juce::Thread::currentThreadShouldExit(); ++i)
+            juce::Thread::sleep (10);
+        if (outError != nullptr)
+            *outError = "Network is switched off.";
+        return true;
+    }
+
     juce::File getToolsFolder()
     {
         return AppSettings::getLogFolder().getChildFile ("tools");
@@ -26,13 +40,22 @@ namespace
         bool finished = false;
         bool timedOut = false;
 
+        // Also kill the child when the calling JUCE thread is asked to exit, so stopThread() never has to force-kill it.
+        auto* caller = juce::Thread::getCurrentThread();
         std::thread watchdog ([&]
         {
             std::unique_lock<std::mutex> lk (killLock);
-            if (! cv.wait_for (lk, std::chrono::milliseconds (timeoutMs), [&] { return finished; }))
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds (timeoutMs);
+            while (! finished)
             {
-                timedOut = true;
-                proc.kill();   // breaks blocking pipe read immediately on stalled child process
+                const bool cancelled = caller != nullptr && caller->threadShouldExit();
+                if (cancelled || std::chrono::steady_clock::now() >= deadline)
+                {
+                    timedOut = true;
+                    proc.kill();   // breaks blocking pipe read immediately on stalled child process
+                    break;
+                }
+                cv.wait_for (lk, std::chrono::milliseconds (50));
             }
         });
 
@@ -51,6 +74,27 @@ namespace
         if (outExitCode != nullptr)
             *outExitCode = code;
         return ! timedOut && code == 0 && (! requireStdOut || stdOut.trim().isNotEmpty());
+    }
+
+    // Like writeFromInputStream, but stops early (cancelled = true) when the calling thread is asked to exit.
+    juce::int64 copyUnlessCancelled (juce::InputStream& in, juce::OutputStream& out, bool& cancelled)
+    {
+        juce::HeapBlock<char> buf (65536);
+        juce::int64 total = 0;
+        cancelled = false;
+        for (;;)
+        {
+            if (juce::Thread::currentThreadShouldExit())
+            {
+                cancelled = true;
+                break;
+            }
+            const int n = in.read (buf, 65536);
+            if (n <= 0 || ! out.write (buf, (size_t) n))
+                break;
+            total += n;
+        }
+        return total;
     }
 
     juce::String summarizeYtDlpError (const juce::String& output)
@@ -378,6 +422,8 @@ juce::File StreamResolver::downloadDirectToCache (const juce::String& directUrl,
         existing.setLastModificationTime (juce::Time::getCurrentTime());
         return existing;
     }
+    if (failOffline (&outError))
+        return {};
 
     const auto dir = getStreamCacheFolder();
     if (! dir.createDirectory())
@@ -402,15 +448,16 @@ juce::File StreamResolver::downloadDirectToCache (const juce::String& directUrl,
 
     const auto expectedBytes = stream->getTotalLength();
     juce::int64 written = 0;
+    bool cancelled = false;
     {
         juce::FileOutputStream out (tmpFile);
         if (out.failedToOpen())
             return {};
-        written = out.writeFromInputStream (*stream, -1);
+        written = copyUnlessCancelled (*stream, out, cancelled);
         out.flush();
     }
     // A dropped connection ends the stream early: never cache a truncated file as complete.
-    const bool truncated = expectedBytes > 0 && written != expectedBytes;
+    const bool truncated = cancelled || (expectedBytes > 0 && written != expectedBytes);
     if (truncated || tmpFile.getSize() <= 4096 || isBrokenDashMp4 (tmpFile) || ! tmpFile.moveFileTo (targetFile))
     {
         tmpFile.deleteFile();
@@ -562,8 +609,13 @@ juce::String StreamResolver::parseSha256ForAsset (const juce::String& shaSumsTex
     return {};
 }
 
+void StreamResolver::setOffline (bool offline) noexcept { offlineMode.store (offline); }
+bool StreamResolver::isOffline() noexcept                 { return offlineMode.load(); }
+
 juce::File StreamResolver::ensureYtDlp (juce::String& outError)
 {
+    if (failOffline (&outError))
+        return {};
     const juce::ScopedLock sl (ytDlpLock);
     if (auto existing = findYtDlp(); existing.existsAsFile())
         return existing;
@@ -606,6 +658,7 @@ juce::File StreamResolver::ensureYtDlp (juce::String& outError)
         return {};
     }
 
+    bool cancelled = false;
     {
         juce::FileOutputStream out (tmpFile);
         if (out.failedToOpen())
@@ -613,8 +666,14 @@ juce::File StreamResolver::ensureYtDlp (juce::String& outError)
             outError = "Failed to write yt-dlp.exe helper.";
             return {};
         }
-        out.writeFromInputStream (*stream, -1);
+        copyUnlessCancelled (*stream, out, cancelled);
         out.flush();
+    }
+    if (cancelled)
+    {
+        tmpFile.deleteFile();
+        outError = "yt-dlp download cancelled.";
+        return {};
     }
 
     // Verify PE signature ('MZ'), sane size, and exact SHA-256 checksum before committing.
@@ -642,6 +701,8 @@ juce::File StreamResolver::ensureYtDlp (juce::String& outError)
 
 bool StreamResolver::updateYtDlp (juce::String& outError)
 {
+    if (failOffline (&outError))
+        return false;
     const juce::ScopedLock sl (ytDlpLock);
     const auto exe = getToolsFolder().getChildFile ("yt-dlp.exe");
     if (! exe.existsAsFile())
@@ -797,7 +858,7 @@ StreamResolver::Result StreamResolver::resolve (const juce::String& url, bool ex
 juce::Image StreamResolver::fetchThumbnail (const juce::String& imageUrl)
 {
     const auto clean = imageUrl.trim();
-    if (! (clean.startsWithIgnoreCase ("http://") || clean.startsWithIgnoreCase ("https://")))
+    if (! (clean.startsWithIgnoreCase ("http://") || clean.startsWithIgnoreCase ("https://")) || failOffline())
         return {};
 
     auto stream = juce::URL (clean).createInputStream (
