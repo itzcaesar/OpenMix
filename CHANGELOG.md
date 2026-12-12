@@ -4,6 +4,12 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.55] - 2026-12-12
+
+### Changed
+- **Factory button**: the toolbar button with the built-in presets in the processor editors now reads "Factory", so it no longer shares a name with the header's **Presets** button for your saved presets (`ProEqVisual`, `ProSuiteVisual`).
+- **Plain-words help in the processor editors**: the help lines under the Gate, EQ, Compressor, De-esser, Ducking, Reverb and Limiter graphs now say what to drag and what the controls do, without jargon, and fit on one line (`ProcessorPanel`).
+
 ## [0.2.54] - 2026-12-12
 
 ### Added

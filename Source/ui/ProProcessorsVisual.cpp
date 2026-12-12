@@ -533,7 +533,7 @@ void ProSuiteVisual::paint (juce::Graphics& g)
         drawBtn (c.bounds, c.textFn ? c.textFn() : c.id, c.activeFn && c.activeFn(), hoveredChip == i);
     }
 
-    drawBtn (presetRect, "Presets", false, hoveredUtil == 0);
+    drawBtn (presetRect, "Factory", false, hoveredUtil == 0);   // built-in; the header's Presets holds saved ones
     drawBtn (abRect,     activeSlotB ? "A / [B]" : "[A] / B", true, hoveredUtil == 1);
     drawBtn (abCopyRect, activeSlotB ? "B>A" : "A>B", false, hoveredUtil == 2);
     drawBtn (undoRect,   "<", false, hoveredUtil == 3, ! undoStack.empty());

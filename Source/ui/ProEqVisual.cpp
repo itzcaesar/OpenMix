@@ -2467,7 +2467,7 @@ void ProEqVisual::drawBottomBar (juce::Graphics& g) const
         g.drawText (omx::eqBandShortName (b), r, juce::Justification::centred);
     }
 
-    drawBtn (barZones.presets, HitZone::BarPresets, "Presets");
+    drawBtn (barZones.presets, HitZone::BarPresets, "Factory");   // built-in; the header's Presets holds saved ones
     drawBtn (barZones.ab,      HitZone::BarAB, activeSlotB ? "A / [B]" : "[A] / B", true);
     drawBtn (barZones.abCopy,  HitZone::BarABCopy, activeSlotB ? "B>A" : "A>B");
     drawBtn (barZones.undo,    HitZone::BarUndo, "<", false, ! undoStack.empty());

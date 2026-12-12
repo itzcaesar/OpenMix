@@ -941,50 +941,49 @@ void ProcessorPanel::rebuildUi (bool simple)
             case Processor::Gate:
                 width = 660;
                 setVisual (std::make_unique<ProGateVisual> (fx, [&fx = fx] { return -juce::Decibels::gainToDecibels (fx.gateGain.exchange (1.0f), -80.0f); }, onVisualEdit), 344);
-                setHelp ("Pro Gate: Drag T for Threshold or F for Range floor. Bottom pills edit Hysteresis, SC HPF, Lookahead, Presets and A/B.");
+                setHelp ("Drag T to set when the gate opens and F for how far it closes. The pills set hysteresis, sidechain filter and lookahead.");
                 height = 434;
                 break;
 
             case Processor::Eq:
                 width = 840;
                 setVisual (std::make_unique<ProEqVisual> (engine, fx, ! onBus, onVisualEdit), 442);
-                setHelp ("EQ: Double-click plot to add band, drag Freq/Gain, wheel for Q, Ctrl+drag vertically for Dynamic Range, Alt+drag to Solo.");
+                setHelp ("Double-click the graph to add a band, then drag it. Scroll over a band to change its width, Ctrl+drag up or down to make it dynamic, Alt+drag to hear it alone.");
                 height = 528;
                 break;
 
             case Processor::Comp:
                 width = 700;
                 setVisual (std::make_unique<ProCompVisual> (fx, [&fx = fx] { return -juce::Decibels::gainToDecibels (fx.compGain.exchange (1.0f), -60.0f); }, onVisualEdit), 344);
-                setHelp (onBus ? "Pro Compressor: Choose Clean/Classic/Vocal/Opto/Punch/TTM style, SC HPF, Lookahead, Auto/Manual Gain, and 0-200% Mix."
-                               : "Pro Compressor: Drag T/R on the curve or pick TTM multiband style. Includes SC HPF, Lookahead, 0-200% Mix, Presets and A/B.");
+                setHelp ("Drag T (threshold) and R (ratio) on the curve, or pick a style. The pills below set the sidechain filter, lookahead and mix.");
                 height = 434;
                 break;
 
             case Processor::DeEss:
                 width = 640;
                 setVisual (std::make_unique<ProDeEssVisual> (engine, fx, [&fx = fx] { return -juce::Decibels::gainToDecibels (fx.deessGain.exchange (1.0f), -60.0f); }, onVisualEdit), 344);
-                setHelp ("Pro De-Esser: Drag node for Detect Hz & Max Cut, toggle Split/Wideband, or Audition Sibilance to isolate harsh frequencies.");
+                setHelp ("Drag the node to pick the harsh frequency and the most it may cut. Audition plays just the sibilance.");
                 height = 434;
                 break;
 
             case Processor::Duck:
                 width = 640;
                 setVisual (std::make_unique<ProDuckVisual> (engine, fx, [&fx = fx] { return -juce::Decibels::gainToDecibels (fx.duckGain.exchange (1.0f), -80.0f); }, onVisualEdit), 324);
-                setHelp ("Pro Ducking: Sidechain trigger envelope with configurable Attack, Hold, and Release.");
+                setHelp ("Turns this strip down while the trigger strip is loud. Attack, Hold and Release set how it dips, waits and recovers.");
                 height = 470;
                 break;
 
             case Processor::Reverb:
                 width = 660;
                 setVisual (std::make_unique<ProReverbVisual> (fx, onVisualEdit), 344);
-                setHelp ("Pro Reverb: Drag R for Room & Mix; shape tail Brightness and wet HPF, or recall Studio/Plate/Hall presets.");
+                setHelp ("Drag R to set room size and mix. Brightness shapes the tail and the low cut keeps it from getting boomy.");
                 height = 434;
                 break;
 
             case Processor::Limiter:
                 width = 660;
                 setVisual (std::make_unique<ProLimiterVisual> (fx, [&fx = fx] { return -juce::Decibels::gainToDecibels (fx.limiterGain.exchange (1.0f), -60.0f); }, onVisualEdit), 344);
-                setHelp ("Pro True-Peak Limiter: 4x-oversampled lookahead brickwall limiting with Style modes, 1:1 Audition, and live ceiling trace.");
+                setHelp ("Keeps peaks under the ceiling. 1:1 Audition plays it at the original loudness, so you hear the change, not the level.");
                 height = 434;
                 break;
         }

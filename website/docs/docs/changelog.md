@@ -5,6 +5,10 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.55 (2026-12-12)
+
+In the processor editors, the toolbar button with the built-in presets is now called Factory, so it's no longer confused with the Presets button in the header, which holds your saved presets. The help line under each graph is rewritten in plain words and fits on one line.
+
 ## 0.2.54 (2026-12-12)
 
 Double-click the icon on a strip or bus name plate to open the icon browser. In the right-click menu, the Icon list is back, and the Colour and Icon rows now show the current colour and icon: click a row to open the colour wheel or the icon browser, or hover it for the list.
