@@ -4,6 +4,16 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.52] - 2026-12-12
+
+### Added
+
+- **Icon Browser (`IconBrowserComponent`, `StripView`, `BusView`):** "Icon: <name>..." in a strip's
+  or bus's menu opens a grid of every name-plate icon beside the name plate, with a search box.
+  Hover names an icon, a click picks it, Enter picks the first match, Esc closes it. On strips the
+  pick also goes to the other selected strips. It replaces the 36-item Icon submenu.
+- **UI Snapshot (`Main`):** the panels sheet includes the icon browser.
+
 ## [0.2.51] - 2026-12-12
 
 ### Changed

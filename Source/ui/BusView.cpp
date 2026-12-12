@@ -784,21 +784,21 @@ void BusView::showBusMenu()
     }
 
     {
-        juce::PopupMenu icons;
-        for (int i = 0; i < StripIcons::count; ++i)
+        juce::PopupMenu::Item item (juce::String ("Icon: ") + StripIcons::name (bus.icon) + "...");
+        item.image = StripIcons::makeDrawable (bus.icon);
+        item.action = [this]
         {
-            juce::PopupMenu::Item item (StripIcons::name (i));
-            item.isTicked = (bus.icon == i);
-            item.image = StripIcons::makeDrawable (i);
-            item.action = [this, i]
+            juce::Component::SafePointer<BusView> safe (this);
+            showIconBrowserPopup (tape, bus.icon, [safe] (int i)
             {
-                bus.icon = i;
-                refreshFromBus();
-                Session::save (engine);
-            };
-            icons.addItem (std::move (item));
-        }
-        menu.addSubMenu ("Icon", icons);
+                if (safe == nullptr)
+                    return;
+                safe->bus.icon = i;
+                safe->refreshFromBus();
+                Session::save (safe->engine);
+            });
+        };
+        menu.addItem (std::move (item));
     }
     {
         // Per-bus parts. A hidden part takes no space; hiding Limiter or Loudness does not switch them off.

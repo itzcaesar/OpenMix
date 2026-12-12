@@ -111,8 +111,11 @@ private:
         for (auto* c : std::initializer_list<juce::Component*> { soundboard.get(), media.get(), comp.get(), denoise.get(), eq.get(), &menu })
             sheet.addAndMakeVisible (c);
         menu.setBounds (eq->getRight() + 16, eq->getY(), 230, 250);
+        iconBrowser = makeIconBrowser (1, nullptr);   // Mic picked
+        iconBrowser->setTopLeftPosition (menu.getX(), menu.getBottom() + 16);
+        sheet.addAndMakeVisible (*iconBrowser);
         sheet.setSize (juce::jmax (denoise->getRight(), menu.getRight()) + 8,
-                       juce::jmax (soundboard->getBottom(), media->getBottom(), menu.getBottom(), eq->getBottom()) + 8);
+                       juce::jmax (soundboard->getBottom(), media->getBottom(), iconBrowser->getBottom(), eq->getBottom()) + 8);
     }
 
     // The bottom status bar (with a lost device, a recording and remote chips) and two Settings tabs.
@@ -259,6 +262,7 @@ private:
     std::unique_ptr<SoundboardPanel> soundboard;
     std::unique_ptr<MediaPlayerPanel> media;
     std::unique_ptr<ProcessorPanel> comp, denoise, eq;
+    std::unique_ptr<juce::Component> iconBrowser;
     MenuSample menu;
 };
 

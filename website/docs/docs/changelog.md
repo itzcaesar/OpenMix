@@ -5,6 +5,11 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.52 (2026-12-12)
+
+Added an **Icon browser**: choose "Icon" in a strip's or bus's menu to pick from a searchable grid
+of every name-plate icon instead of a long submenu.
+
 ## 0.2.51 (2026-12-12)
 
 Clearer wording: the note beside the red **Disconnected** badge now says what to do, and the

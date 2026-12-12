@@ -1076,22 +1076,24 @@ void StripView::showStripMenu()
     }
     menu.addSubMenu ("Colour", colours);
 
-    juce::PopupMenu icons;
-    for (int i = 0; i < StripIcons::count; ++i)
     {
-        juce::PopupMenu::Item item (StripIcons::name (i));
-        item.isTicked = (strip.icon == i);
-        item.image = StripIcons::makeDrawable (i);
-        item.action = [this, i]
+        juce::PopupMenu::Item item (juce::String ("Icon: ") + StripIcons::name (strip.icon) + "...");
+        item.image = StripIcons::makeDrawable (strip.icon);
+        item.action = [this]
         {
-            strip.icon = i;
-            refreshFromStrip();
-            forOtherSelected ([i] (StripView& o) { o.strip.icon = i; o.refreshFromStrip(); });
-            Session::save (engine);
+            juce::Component::SafePointer<StripView> safe (this);
+            showIconBrowserPopup (tape, strip.icon, [safe] (int i)
+            {
+                if (safe == nullptr)
+                    return;
+                safe->strip.icon = i;
+                safe->refreshFromStrip();
+                safe->forOtherSelected ([i] (StripView& o) { o.strip.icon = i; o.refreshFromStrip(); });
+                Session::save (safe->engine);
+            });
         };
-        icons.addItem (std::move (item));
+        menu.addItem (std::move (item));
     }
-    menu.addSubMenu ("Icon", icons);
 
     menu.addSeparator();
     menu.addSectionHeader ("Signal & Monitoring");

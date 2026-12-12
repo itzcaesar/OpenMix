@@ -22,6 +22,10 @@ void showColourPickerPopup (juce::Component& anchor,
                             juce::Colour initialColour,
                             std::function<void (juce::Colour)> onColourChanged);
 
+// Grid of every StripIcons icon with a search box, as a call-out beside anchor.
+void showIconBrowserPopup (juce::Component& anchor, int currentIcon, std::function<void (int)> onIconPicked);
+std::unique_ptr<juce::Component> makeIconBrowser (int currentIcon, std::function<void (int)> onIconPicked);
+
 std::unique_ptr<juce::Drawable> makeColourSwatchDrawable (juce::Colour colour);
 
 //==============================================================================

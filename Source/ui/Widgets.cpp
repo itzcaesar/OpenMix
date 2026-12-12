@@ -306,6 +306,144 @@ namespace
         juce::ColourSelector selector;
         juce::TextButton eyedropper { "Pick from screen" };
     };
+
+    // Every name-plate icon in a grid with a search box. Hover names the icon, a click picks it,
+    // Enter in the search box picks the first match.
+    class IconBrowserComponent final : public juce::Component
+    {
+    public:
+        IconBrowserComponent (int currentIcon, std::function<void (int)> callback)
+            : current (currentIcon), onPick (std::move (callback))
+        {
+            search.setTextToShowWhenEmpty ("Search icons", Theme::p().textFaint);
+            search.setFont (Theme::ui (12.5f));
+            search.setJustification (juce::Justification::centredLeft);
+            search.setIndents (8, 0);
+            search.setTitle ("Search icons");
+            search.onTextChange = [this] { filter(); };
+            search.onReturnKey = [this] { if (! shown.empty()) pick (shown.front()); };
+            addAndMakeVisible (search);
+            filter();
+            setSize (pad * 2 + cols * cell, pad + 28 + pad + rows() * cell + pad + 18 + pad);
+        }
+
+        void visibilityChanged() override
+        {
+            if (isShowing())
+                search.grabKeyboardFocus();
+        }
+
+        void resized() override { search.setBounds (pad, pad, getWidth() - pad * 2, 28); }
+
+        void paint (juce::Graphics& g) override
+        {
+            const auto& t = Theme::p();
+            for (size_t k = 0; k < shown.size(); ++k)
+            {
+                const int icon = shown[k];
+                const auto r = cellBounds ((int) k).toFloat().reduced (3.0f);
+                const bool sel = icon == current, hov = icon == hovered;
+                g.setColour (hov ? t.raised.brighter (t.dark ? 0.12f : 0.0f) : t.raised.withAlpha (0.55f));
+                g.fillRoundedRectangle (r, 5.0f);
+                if (sel)
+                {
+                    g.setColour (t.accent);
+                    g.drawRoundedRectangle (r.reduced (0.75f), 5.0f, 1.6f);
+                }
+                if (icon == 0)   // "None": an empty circle with a slash
+                {
+                    const auto c = r.reduced (10.0f);
+                    g.setColour (t.textFaint);
+                    g.drawEllipse (c, 1.3f);
+                    g.drawLine (c.getX() + 2.0f, c.getBottom() - 2.0f, c.getRight() - 2.0f, c.getY() + 2.0f, 1.3f);
+                }
+                else
+                {
+                    StripIcons::draw (g, icon, r.reduced (8.0f), sel ? t.accent : t.text);
+                }
+            }
+
+            const auto footer = juce::Rectangle<int> (pad, getHeight() - pad - 18, getWidth() - pad * 2, 18);
+            g.setFont (Theme::ui (11.5f));
+            g.setColour (t.textDim);
+            if (shown.empty())
+                g.drawText ("No icon matches \"" + search.getText() + "\"", footer, juce::Justification::centredLeft, true);
+            else
+                g.drawText (StripIcons::name (hovered >= 0 ? hovered : current), footer, juce::Justification::centredLeft, true);
+        }
+
+        void mouseMove (const juce::MouseEvent& e) override
+        {
+            const int next = iconAt (e.getPosition());
+            if (next != hovered)
+            {
+                hovered = next;
+                setMouseCursor (next >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+                repaint();
+            }
+        }
+
+        void mouseExit (const juce::MouseEvent&) override { hovered = -1; repaint(); }
+
+        void mouseUp (const juce::MouseEvent& e) override
+        {
+            if (const int icon = iconAt (e.getPosition()); icon >= 0)
+                pick (icon);
+        }
+
+    private:
+        static constexpr int cols = 6, cell = 42, pad = 8;
+        static int rows() { return (StripIcons::count + cols - 1) / cols; }
+
+        juce::Rectangle<int> cellBounds (int k) const
+        {
+            return { pad + (k % cols) * cell, pad + 28 + pad + (k / cols) * cell, cell, cell };
+        }
+
+        int iconAt (juce::Point<int> p) const
+        {
+            for (size_t k = 0; k < shown.size(); ++k)
+                if (cellBounds ((int) k).contains (p))
+                    return shown[k];
+            return -1;
+        }
+
+        void filter()
+        {
+            const auto q = search.getText().trim();
+            shown.clear();
+            for (int i = 0; i < StripIcons::count; ++i)
+                if (q.isEmpty() || juce::String (StripIcons::name (i)).containsIgnoreCase (q))
+                    shown.push_back (i);
+            hovered = -1;
+            repaint();
+        }
+
+        void pick (int icon)
+        {
+            current = icon;
+            if (onPick)
+                onPick (icon);
+            if (auto* box = findParentComponentOfClass<juce::CallOutBox>())
+                box->dismiss();
+        }
+
+        int current, hovered = -1;
+        std::function<void (int)> onPick;
+        std::vector<int> shown;
+        juce::TextEditor search;
+    };
+}
+
+std::unique_ptr<juce::Component> makeIconBrowser (int currentIcon, std::function<void (int)> onIconPicked)
+{
+    return std::make_unique<IconBrowserComponent> (currentIcon, std::move (onIconPicked));
+}
+
+void showIconBrowserPopup (juce::Component& anchor, int currentIcon, std::function<void (int)> onIconPicked)
+{
+    juce::CallOutBox::launchAsynchronously (makeIconBrowser (currentIcon, std::move (onIconPicked)),
+                                            anchor.getScreenBounds(), nullptr);
 }
 
 void showCustomValuePopup (juce::Component* anchor,
