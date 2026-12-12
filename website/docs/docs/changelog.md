@@ -5,6 +5,11 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.49 (2026-12-12)
+
+Removed the **Command Palette** (`Ctrl+K`), which could crash OpenMix when opened. The amber dot
+before a strip's input name no longer lights for gain, filters, polarity or mono.
+
 ## 0.2.48 (2026-12-12)
 
 Hidden and folded strip parts are now saved in the session, so they survive a restart and travel
