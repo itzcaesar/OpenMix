@@ -867,6 +867,8 @@ static void writeStripSettings (juce::XmlElement& xs, ChannelStrip& strip)
     xs.setAttribute ("note", strip.note);
     xs.setAttribute ("colour", strip.colour);
     xs.setAttribute ("icon", strip.icon);
+    if (strip.viewMask >= 0)
+        xs.setAttribute ("view", strip.viewMask);   // folded / hidden parts and width on the desk
     xs.setAttribute ("gain", strip.gainDb.load());
     xs.setAttribute ("fader", strip.faderDb.load());
     xs.setAttribute ("soloSafe", strip.soloSafe.load());
@@ -908,6 +910,8 @@ static void readStripSettings (const juce::XmlElement& xs, ChannelStrip& strip, 
         strip.colour = Theme::sanitizeStripColour (rawCol, 0);
     }
     strip.icon = juce::jlimit (0, StripIcons::count - 1, xs.getIntAttribute ("icon", 0));
+    if (xs.hasAttribute ("view"))   // older sessions have none: the desk keeps what it had
+        strip.viewMask = juce::jmax (0, xs.getIntAttribute ("view"));
     strip.gainDb.store ((float) xs.getDoubleAttribute ("gain", 0.0));
     strip.faderDb.store ((float) xs.getDoubleAttribute ("fader", 0.0));
     strip.soloSafe.store (xs.getBoolAttribute ("soloSafe", false));
@@ -990,7 +994,7 @@ bool Session::saveStripTemplate (MixerEngine& engine, int s, const juce::String&
     auto xs = copyStrip (engine, s);
     if (xs == nullptr || name.trim().isEmpty())
         return false;
-    for (auto* attr : { "name", "note", "colour", "icon", "locked" })
+    for (auto* attr : { "name", "note", "colour", "icon", "locked", "view" })
         xs->removeAttribute (attr);   // these belong to the strip a template is applied to
     const auto folder = getTemplateFolder();
     folder.createDirectory();
@@ -1470,6 +1474,8 @@ std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine
         xb->setAttribute ("customName", bus.customName);   // "" = default name; group stays slot-based
         xb->setAttribute ("colour", bus.colour);
         xb->setAttribute ("icon", bus.icon);
+        if (bus.viewMask >= 0)
+            xb->setAttribute ("view", bus.viewMask);
         xb->setAttribute ("padEnabled", bus.padEnabled.load());
         xb->setAttribute ("note", bus.note);
         xb->setAttribute ("borrowed", bus.borrowed);        // a B bus in a free hardware slot
@@ -1769,6 +1775,8 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
             bus.colour = Theme::sanitizeBusColour (rawCol, -1);
         }
         bus.icon = juce::jlimit (0, StripIcons::count - 1, xb->getIntAttribute ("icon", 0));
+        if (xb->hasAttribute ("view"))
+            bus.viewMask = juce::jmax (0, xb->getIntAttribute ("view"));
         bus.padEnabled.store (xb->getBoolAttribute ("padEnabled", true));
         bus.note = xb->getStringAttribute ("note");
         bus.borrowed = bus.active.load() && xb->getBoolAttribute ("borrowed", false) && ! omx::isVirtualBusSlot (b);

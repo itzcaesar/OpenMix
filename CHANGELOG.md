@@ -4,6 +4,47 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.48] - 2026-12-12
+
+### Added
+
+- **Disconnected Device Badge (`StatusBar`, `MainComponent`):** when a device a strip or bus
+  uses drops out (unplugged, moved, stalled), or the main audio device is lost, a red
+  "Disconnected: <name>" badge appears in the status bar with a short note. Clicking it restarts
+  the audio engine.
+- **Renamed Device Reconnect (`MixerEngine::maintainSources`, `omx::findRenamedEndpoint`):** a mic
+  moved to another USB port often comes back as "Microphone (2- USB Audio)". OpenMix now
+  reconnects a strip to it when it is the only device that matches apart from that number; with
+  two identical devices it doesn't guess.
+- **Screen Eyedropper (`ColourPickerPopupComponent`):** the custom colour picker has a
+  "Pick from screen" button. A swatch follows the pointer, a click takes the colour, Esc cancels.
+- **More Name-plate Icons (`StripIcons`):** 12 new icons (Bolt, Heart, Flame, Robot, Laptop, Film,
+  Sliders, Moon, Sun, Trophy, Smile, Flag), 36 in all.
+- **Dropout Badge Toggle (`SettingsPanel`, `AppSettings`):** Settings > Audio can hide the
+  dropout (xrun) count in the status bar.
+- **Cream Fader Caps Option (`OpenMixLookAndFeel`, `SettingsPanel`):** Settings > Console & UI can
+  switch the fader caps to cream.
+
+### Changed
+
+- **Fader Caps (`OpenMixLookAndFeel`):** graphite caps are the default again; cream is the option
+  above.
+- **Closed App Sources (`StripView`, `ChipButton`):** an app strip whose app is closed shows an
+  amber WAIT chip and the app name instead of a red "(not running)" alarm. It still connects by
+  itself when the app plays audio. Red stays for real faults.
+- **UI Snapshot (`Main`):** also writes `icons.png` with every name-plate icon, and shows a closed
+  app source.
+
+### Fixed
+
+- **Hidden Strip Parts Reset (`StripView`, `BusView`, `Session`):** hidden and folded parts (CLIP,
+  inserts, sends and the rest) and strip width were kept only in the app settings file and could
+  come back after a restart. They are now saved with each strip and bus in the session, so rig
+  bundles, session history and copy/paste carry them too. Strip presets still carry only the
+  sound.
+- **EQ Range Label Overlap (`ProEqVisual`):** the "+12" axis label no longer sits under the range
+  pill.
+
 ## [0.2.47] - 2026-12-11
 
 ### Changed

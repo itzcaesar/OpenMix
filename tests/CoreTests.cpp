@@ -1757,6 +1757,21 @@ int main()
         }
     });
 
+    run ("Renamed endpoints: a mic on another USB port is found again, two identical mics are not guessed", []
+    {
+        CHECK (omx::withoutEndpointIndex ("Microphone (2- USB Audio)") == "Microphone (USB Audio)", "index not removed");
+        CHECK (omx::withoutEndpointIndex ("Mic (12- Yeti)") == "Mic (Yeti)", "two-digit index not removed");
+        CHECK (omx::withoutEndpointIndex ("Line In (Realtek(R) Audio)") == "Line In (Realtek(R) Audio)", "plain name changed");
+        CHECK (omx::withoutEndpointIndex ("Mic (2-band)") == "Mic (2-band)", "a '-' without a space is not an index");
+
+        const std::vector<std::string> one { "Speakers (Realtek)", "Microphone (3- USB Audio)" };
+        CHECK (omx::findRenamedEndpoint (one, "Microphone (USB Audio)") == 1, "moved mic not found");
+        CHECK (omx::findRenamedEndpoint (one, "Microphone (2- USB Audio)") == 1, "renumbered mic not found");
+        const std::vector<std::string> two { "Microphone (2- USB Audio)", "Microphone (3- USB Audio)" };
+        CHECK (omx::findRenamedEndpoint (two, "Microphone (USB Audio)") == -1, "guessed between two identical mics");
+        CHECK (omx::findRenamedEndpoint (one, "Headset (USB Audio)") == -1, "matched a different device");
+    });
+
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);
     return failures == 0 ? 0 : 1;
 }

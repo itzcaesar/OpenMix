@@ -64,7 +64,7 @@ private:
 
 // The bottom status bar: engine LIVE pill, CPU load bar, recording/scan/lock badges, transient
 // toast notes, and clickable remote-service chips (OSC, Web, MIDI) next to the audio device capsule.
-class StatusBar : public juce::Component
+class StatusBar : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     enum class ServiceState { Running, Standby, Error };
@@ -84,6 +84,7 @@ public:
         int cpuPercent = 0;
         juce::String recBadge;    // e.g. "REC 01:24"
         juce::String scanBadge;   // e.g. "Scan 12/48"
+        juce::String deviceBadge; // e.g. "Mic unplugged", red and clickable (restarts the engine)
         juce::String noteText;    // transient toast message
     };
 
@@ -94,6 +95,7 @@ public:
 
     std::function<void()> onEngineClicked;
     std::function<void()> onLockClicked;
+    std::function<void()> onDeviceClicked;
     std::function<void (const juce::String& id, juce::Rectangle<int> chipBounds)> onServiceClicked;
 
     void paint (juce::Graphics&) override;
@@ -106,9 +108,9 @@ private:
     Telemetry telemetry;
     std::vector<Service> services;
     std::vector<juce::Rectangle<int>> serviceBounds;
-    juce::Rectangle<int> livePillBounds, lockPillBounds;
+    juce::Rectangle<int> livePillBounds, lockPillBounds, devicePillBounds;
     int hoveredService = -1;
-    bool hoverLive = false, hoverLock = false;
+    bool hoverLive = false, hoverLock = false, hoverDevice = false;
     int reservedRight = 0;
 };
 
@@ -331,6 +333,7 @@ private:
     juce::String note;
     juce::uint32 noteUntilMs = 0;
     int lastExternalChanges = 0;
+    juce::StringArray lostDevices;   // strip / bus devices that dropped out, for the status bar badge
     bool talkHeld = false;
     // Scene fade: faders and send levels glide from where they were to the recalled scene.
     struct Glide { std::atomic<float>* value; float from, to; };

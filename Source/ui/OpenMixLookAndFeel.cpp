@@ -1,5 +1,6 @@
 #include "ui/OpenMixLookAndFeel.h"
 #include "ui/Theme.h"
+#include "app/AppSettings.h"
 #include "ui/Widgets.h"
 
 OpenMixLookAndFeel::OpenMixLookAndFeel()
@@ -944,21 +945,40 @@ void OpenMixLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int 
     g.setColour (juce::Colours::black.withAlpha (t.dark ? 0.55f : 0.22f));
     g.fillRoundedRectangle (cap.translated (0.0f, 2.0f), Theme::controlRadius);
 
-    // Cream cap with a dark index line: the same cap as the app icon, in both themes.
-    const auto cream = juce::Colour (0xffe9e3d2);
-    g.setGradientFill (juce::ColourGradient (cream.brighter (0.25f), cap.getX(), cap.getY(),
-                                             cream.darker (0.14f), cap.getX(), cap.getBottom(), false));
-    g.fillRoundedRectangle (cap, Theme::controlRadius);
-    g.setColour (juce::Colours::white.withAlpha (0.7f));
-    g.fillRect (cap.getX() + 3.0f, cap.getY() + 1.0f, cap.getWidth() - 6.0f, 1.0f);
-    g.setColour (juce::Colours::black.withAlpha (t.dark ? 0.55f : 0.35f));
-    g.drawRoundedRectangle (cap.reduced (0.5f), Theme::controlRadius, 1.0f);
+    if (AppSettings::get().creamFaderCaps())
+    {
+        // Cream cap with a dark index line: the same cap as the app icon, in both themes.
+        const auto cream = juce::Colour (0xffe9e3d2);
+        g.setGradientFill (juce::ColourGradient (cream.brighter (0.25f), cap.getX(), cap.getY(),
+                                                 cream.darker (0.14f), cap.getX(), cap.getBottom(), false));
+        g.fillRoundedRectangle (cap, Theme::controlRadius);
+        g.setColour (juce::Colours::white.withAlpha (0.7f));
+        g.fillRect (cap.getX() + 3.0f, cap.getY() + 1.0f, cap.getWidth() - 6.0f, 1.0f);
+        g.setColour (juce::Colours::black.withAlpha (t.dark ? 0.55f : 0.35f));
+        g.drawRoundedRectangle (cap.reduced (0.5f), Theme::controlRadius, 1.0f);
 
-    g.setColour (juce::Colour (0xff1a1a1e).withAlpha (0.14f));
-    g.fillRect (cap.getX() + 5.0f, cap.getY() + 5.0f, cap.getWidth() - 10.0f, 1.0f);
-    g.fillRect (cap.getX() + 5.0f, cap.getBottom() - 6.0f, cap.getWidth() - 10.0f, 1.0f);
-    g.setColour (juce::Colour (0xff1a1a1e));
-    g.fillRect (cap.getX() + 4.0f, cap.getCentreY() - 1.0f, cap.getWidth() - 8.0f, 2.0f);
+        g.setColour (juce::Colour (0xff1a1a1e).withAlpha (0.14f));
+        g.fillRect (cap.getX() + 5.0f, cap.getY() + 5.0f, cap.getWidth() - 10.0f, 1.0f);
+        g.fillRect (cap.getX() + 5.0f, cap.getBottom() - 6.0f, cap.getWidth() - 10.0f, 1.0f);
+        g.setColour (juce::Colour (0xff1a1a1e));
+        g.fillRect (cap.getX() + 4.0f, cap.getCentreY() - 1.0f, cap.getWidth() - 8.0f, 2.0f);
+    }
+    else
+    {
+        // Graphite cap with grip grooves and a bright index line.
+        const auto top = t.dark ? t.raised.brighter (0.18f) : juce::Colours::white;
+        const auto bottom = t.dark ? t.raised.darker (0.08f) : juce::Colour (0xffd9d9de);
+        g.setGradientFill (juce::ColourGradient (top, cap.getX(), cap.getY(), bottom, cap.getX(), cap.getBottom(), false));
+        g.fillRoundedRectangle (cap, Theme::controlRadius);
+        g.setColour (t.controlEdge);
+        g.drawRoundedRectangle (cap.reduced (0.5f), Theme::controlRadius, 1.0f);
+
+        g.setColour (t.controlEdge.withAlpha (0.55f));
+        g.fillRect (cap.getX() + 5.0f, cap.getY() + 5.0f, cap.getWidth() - 10.0f, 1.0f);
+        g.fillRect (cap.getX() + 5.0f, cap.getBottom() - 6.0f, cap.getWidth() - 10.0f, 1.0f);
+        g.setColour (t.text);
+        g.fillRect (cap.getX() + 4.0f, cap.getCentreY() - 1.0f, cap.getWidth() - 8.0f, 2.0f);
+    }
 
     if (slider.hasKeyboardFocus (false))
         Theme::drawFocusRing (g, cap.expanded (3.0f), Theme::controlRadius + 2.0f);

@@ -606,6 +606,7 @@ void StatusBar::setTelemetry (const Telemetry& next)
         && telemetry.cpuPercent == next.cpuPercent
         && telemetry.recBadge == next.recBadge
         && telemetry.scanBadge == next.scanBadge
+        && telemetry.deviceBadge == next.deviceBadge
         && telemetry.noteText == next.noteText)
         return;
 
@@ -637,7 +638,7 @@ void StatusBar::paint (juce::Graphics& g)
     constexpr int pillH = 26;
     constexpr float pillR = 5.0f;
     auto area = getLocalBounds().reduced (consolePad(), 0).withTrimmedRight (reservedRight);
-    livePillBounds = lockPillBounds = {};
+    livePillBounds = lockPillBounds = devicePillBounds = {};
 
     // 1. Engine LIVE / OFFLINE pill (exact padding math so text never clips)
     {
@@ -807,6 +808,8 @@ void StatusBar::paint (juce::Graphics& g)
         g.drawText (text, inner, juce::Justification::centredLeft, w < naturalW);
     };
 
+    if (telemetry.deviceBadge.isNotEmpty())
+        drawBadge (telemetry.deviceBadge, t.mute, false, &devicePillBounds, hoverDevice);
     if (telemetry.locked)
         drawBadge ("LOCKED", t.accent, false, &lockPillBounds, hoverLock);
     if (telemetry.recBadge.isNotEmpty())
@@ -853,26 +856,30 @@ void StatusBar::mouseMove (const juce::MouseEvent& e)
     const int nextSvc = hitTestService (pos);
     const bool nextLive = ! livePillBounds.isEmpty() && livePillBounds.expanded (2, 3).contains (pos);
     const bool nextLock = ! lockPillBounds.isEmpty() && lockPillBounds.expanded (2, 3).contains (pos);
+    const bool nextDevice = ! devicePillBounds.isEmpty() && devicePillBounds.expanded (2, 3).contains (pos);
 
-    if (nextSvc != hoveredService || nextLive != hoverLive || nextLock != hoverLock)
+    if (nextSvc != hoveredService || nextLive != hoverLive || nextLock != hoverLock || nextDevice != hoverDevice)
     {
         hoveredService = nextSvc;
         hoverLive = nextLive;
         hoverLock = nextLock;
+        hoverDevice = nextDevice;
+        setTooltip (hoverDevice ? "A device a strip or bus uses dropped out. OpenMix reconnects it as soon as Windows sees it again; "
+                                  "click to restart the audio engine now." : juce::String());
         repaint();
     }
 
-    setMouseCursor ((hoveredService >= 0 || hoverLive || hoverLock)
+    setMouseCursor ((hoveredService >= 0 || hoverLive || hoverLock || hoverDevice)
                         ? juce::MouseCursor::PointingHandCursor
                         : juce::MouseCursor::NormalCursor);
 }
 
 void StatusBar::mouseExit (const juce::MouseEvent&)
 {
-    if (hoveredService >= 0 || hoverLive || hoverLock)
+    if (hoveredService >= 0 || hoverLive || hoverLock || hoverDevice)
     {
         hoveredService = -1;
-        hoverLive = hoverLock = false;
+        hoverLive = hoverLock = hoverDevice = false;
         repaint();
     }
     setMouseCursor (juce::MouseCursor::NormalCursor);
@@ -889,6 +896,11 @@ void StatusBar::mouseUp (const juce::MouseEvent& e)
     if (! lockPillBounds.isEmpty() && lockPillBounds.expanded (2, 3).contains (pos))
     {
         if (onLockClicked) onLockClicked();
+        return;
+    }
+    if (! devicePillBounds.isEmpty() && devicePillBounds.expanded (2, 3).contains (pos))
+    {
+        if (onDeviceClicked) onDeviceClicked();
         return;
     }
     const int idx = hitTestService (pos);
@@ -975,6 +987,14 @@ MainComponent::MainComponent()
     statusDisplay.onClick = [this] { showAudioSettings(); };
     addAndMakeVisible (statusDisplay);
     statusBar.onEngineClicked = [this] { showAudioSettings(); };
+    statusBar.onDeviceClicked = [this]
+    {
+        restartAudioEngine (true);
+        engine.maintainSources();
+        for (auto& s : console->strips) s->refreshDevice();
+        for (auto& b : console->buses)  b->refreshDevice();
+        updateStatus();
+    };
     statusBar.onLockClicked = [this]
     {
         AppSettings::get().setLockControls (false);
@@ -2164,7 +2184,7 @@ void MainComponent::updateStatus()
         audioState.deviceName  = device->getName();
         audioState.rateAndBuf  = juce::String (sr / 1000.0, std::fmod (sr, 1000.0) == 0.0 ? 0 : 1) + " kHz / " + juce::String (bs);
         audioState.latency     = juce::String (latencyMs, 1) + " ms";
-        audioState.dropouts    = dropouts;
+        audioState.dropouts    = AppSettings::get().showDropoutBadge() ? dropouts : 0;
 
         statusSegments.add (device->getTypeName() + " " + device->getName());
         statusSegments.add (audioState.rateAndBuf);
@@ -2230,6 +2250,42 @@ void MainComponent::updateStatus()
     auto& scanner = engine.getScanner();
     if (scanner.isScanning() && scanner.getNumToScan() > 0)
         tel.scanBadge = "Scan " + juce::String (scanner.getNumDone()) + "/" + juce::String (scanner.getNumToScan());
+
+    {
+        // Strip inputs and bus outputs on a device that dropped out (unplugged, moved to another
+        // port, stalled). maintainSources() reconnects them; until then this stays red.
+        juce::StringArray lost;
+        for (int i = 0; i < kNumStrips; ++i)
+        {
+            auto& s = engine.getStrip (i);
+            if (s.active.load() && (SourceType) s.sourceType.load() == SourceType::Device
+                && s.sourceDeviceName.isNotEmpty() && s.getExternalSource() == nullptr)
+                lost.addIfNotAlreadyThere (s.sourceDeviceName);
+        }
+        for (int i = 0; i < kNumBuses; ++i)
+        {
+            auto& b = engine.getBus (i);
+            if ((BusTarget) b.target.load() == BusTarget::Device && b.deviceName.isNotEmpty() && b.sink == nullptr)
+                lost.addIfNotAlreadyThere (b.deviceName);
+        }
+        const auto setup = engine.getDeviceManager().getAudioDeviceSetup();
+        if (dm.getCurrentAudioDevice() == nullptr && (setup.outputDeviceName.isNotEmpty() || setup.inputDeviceName.isNotEmpty()))
+            lost.insert (0, setup.inputDeviceName.isNotEmpty() ? setup.inputDeviceName : setup.outputDeviceName);
+
+        for (const auto& name : lost)
+            if (! lostDevices.contains (name))
+            {
+                note = name + " disconnected. It reconnects by itself when it's back; click the red badge to restart the engine.";
+                noteUntilMs = juce::Time::getMillisecondCounter() + 8000;
+                break;
+            }
+        lostDevices = lost;
+
+        if (lost.size() == 1)
+            tel.deviceBadge = "Disconnected: " + lost[0];
+        else if (lost.size() > 1)
+            tel.deviceBadge = juce::String (lost.size()) + " devices disconnected";
+    }
 
     if (note.isNotEmpty() && juce::Time::getMillisecondCounter() < noteUntilMs)
         tel.noteText = note;
@@ -2376,6 +2432,7 @@ uint64_t fastMixHash (const MixerEngine& engine) noexcept
         hashString (h, st.name);
         hashCombine (h, (uint64_t) st.colour);
         hashCombine (h, (uint64_t) st.icon);
+        hashCombine (h, (uint64_t) (uint32_t) st.viewMask);
         for (int b = 0; b < kNumBuses; ++b)
         {
             hashCombine (h, (uint64_t) st.busOn[b].load());
@@ -2444,6 +2501,7 @@ uint64_t fastMixHash (const MixerEngine& engine) noexcept
         hashString (h, bus.customName);
         hashCombine (h, (uint64_t) bus.colour);
         hashCombine (h, (uint64_t) bus.icon);
+        hashCombine (h, (uint64_t) (uint32_t) bus.viewMask);
         hashFloat (h, bus.faderDb.load());
         hashCombine (h, (uint64_t) bus.mute.load());
         hashCombine (h, (uint64_t) bus.normOn.load());

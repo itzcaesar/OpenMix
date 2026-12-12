@@ -948,7 +948,7 @@ void ProcessorPanel::rebuildUi (bool simple)
             case Processor::Eq:
                 width = 840;
                 setVisual (std::make_unique<ProEqVisual> (engine, fx, ! onBus, onVisualEdit), 442);
-                setHelp ("Pro-Q 4 EQ: Double-click plot to add band, drag Freq/Gain, wheel for Q, Ctrl+drag vertically for Dynamic Range, Alt+drag to Solo.");
+                setHelp ("EQ: Double-click plot to add band, drag Freq/Gain, wheel for Q, Ctrl+drag vertically for Dynamic Range, Alt+drag to Solo.");
                 height = 528;
                 break;
 

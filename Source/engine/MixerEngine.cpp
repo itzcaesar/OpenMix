@@ -1087,6 +1087,18 @@ void MixerEngine::maintainSources()
                     juce::String error;
                     setStripSourceDevice (i, s.sourceDeviceName, error);
                 }
+                else
+                {
+                    // Same mic, new name (another USB port): take it if it is the only match.
+                    std::vector<std::string> names;
+                    for (const auto& n : *inputNames)
+                        names.push_back (n.toStdString());
+                    if (const int k = omx::findRenamedEndpoint (names, s.sourceDeviceName.toStdString()); k >= 0)
+                    {
+                        juce::String error;
+                        setStripSourceDevice (i, (*inputNames)[k], error);
+                    }
+                }
                 break;
             }
 

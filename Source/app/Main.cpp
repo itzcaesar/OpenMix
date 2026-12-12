@@ -63,6 +63,12 @@ public:
         auto& mic = engine.getStrip (stripIdx.front());
         mic.fx.denoiseOn.store (true); mic.fx.gateOn.store (true); mic.fx.eqOn.store (true);
         mic.fx.compOn.store (true);    mic.fx.hpfOn.store (true);  mic.busOn[0].store (true);
+        if (stripIdx.size() > 1)   // an app source whose app is closed: the "WAIT" chip
+        {
+            auto& music = engine.getStrip (stripIdx[1]);
+            music.sourceAppExe = "Spotify.exe";
+            music.sourceType.store ((int) SourceType::App);
+        }
         for (int b : { 0, 4, 5 })
         {
             if (! engine.getBus (b).active.load())
@@ -140,14 +146,14 @@ private:
             desk.sendLookAndFeelChange();
             buildSheet();
             sheet.sendLookAndFeelChange();
-            for (auto [comp, name] : { std::pair<juce::Component*, const char*> { &desk, "desk" }, { &sheet, "panels" } })
+            for (auto [shot, name] : { std::pair<juce::Component*, const char*> { &desk, "desk" }, { &sheet, "panels" } })
             {
-                juce::Image img (juce::Image::ARGB, comp->getWidth() * 2, comp->getHeight() * 2, true);
+                juce::Image img (juce::Image::ARGB, shot->getWidth() * 2, shot->getHeight() * 2, true);
                 {
                     juce::Graphics g (img);
                     g.addTransform (juce::AffineTransform::scale (2.0f));
                     g.fillAll (Theme::p().window);
-                    comp->paintEntireComponent (g, true);
+                    shot->paintEntireComponent (g, true);
                 }
                 const auto file = dir.getChildFile (juce::String (name) + (dark ? "-dark.png" : "-light.png"));
                 file.deleteFile();
@@ -156,6 +162,22 @@ private:
             }
         }
         Theme::setDark (wasDark);
+
+        {   // every name-plate icon, as drawn in the strip menu
+            juce::Image img (juce::Image::ARGB, StripIcons::count * 40, 40, true);
+            {
+                juce::Graphics g (img);
+                g.fillAll (juce::Colour (0xff1c1c21));
+                for (int i = 1; i < StripIcons::count; ++i)
+                    if (auto d = StripIcons::makeDrawable (i))
+                        d->drawWithin (g, juce::Rectangle<float> ((float) i * 40.0f + 4.0f, 4.0f, 32.0f, 32.0f),
+                                       juce::RectanglePlacement::centred, 1.0f);
+            }
+            const auto file = dir.getChildFile ("icons.png");
+            file.deleteFile();
+            juce::FileOutputStream out (file);
+            ok = ok && out.openedOk() && juce::PNGImageFormat().writeImageToStream (img, out);
+        }
         done (ok ? 0 : 1);
     }
 

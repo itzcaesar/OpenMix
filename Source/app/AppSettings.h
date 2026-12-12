@@ -192,6 +192,14 @@ public:
     void setSidebarShown (bool b)             { props->setValue ("sidebarShown", b); props->saveIfNeeded(); }
 
     // Meter peak-hold ballistics: 0 = Off, 1 = Standard (1.5 s), 2 = Long (4.0 s), 3 = Infinite (click meter to reset).
+    // Fader caps: graphite (default) or cream like the app icon.
+    bool creamFaderCaps() const               { return props->getBoolValue ("creamFaderCaps", false); }
+    void setCreamFaderCaps (bool b)           { props->setValue ("creamFaderCaps", b); props->saveIfNeeded(); }
+
+    // The red "N xruns" badge in the status bar (dropouts are still counted and logged when hidden).
+    bool showDropoutBadge() const             { return props->getBoolValue ("showDropoutBadge", true); }
+    void setShowDropoutBadge (bool b)         { props->setValue ("showDropoutBadge", b); props->saveIfNeeded(); }
+
     int meterPeakHoldMode() const             { return juce::jlimit (0, 3, props->getIntValue ("meterPeakHoldMode", 1)); }
     void setMeterPeakHoldMode (int m)         { props->setValue ("meterPeakHoldMode", juce::jlimit (0, 3, m)); props->saveIfNeeded(); }
 

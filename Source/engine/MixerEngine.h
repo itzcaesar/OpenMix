@@ -86,6 +86,7 @@ struct Bus
     juce::String note;   // free text shown on the name plate's tooltip (message thread)
     int colour = -1;   // -1 = slot default (Theme::busColour), 0..numTapeColours-1 = tapeColours, < -1 = custom ARGB
     int icon   = 0;    // name plate icon (StripIcons), 0 = none
+    int viewMask = -1; // BusView's folded / hidden parts, -1 = not set yet (message thread)
     std::atomic<int>   linkGroup { 0 };     // 0 = none, 1..4 = fader link group (DCA), independent of strips
     std::atomic<float> groupDb { 0.0f };    // active DCA group offset / -200 dB when group muted (audio thread)
 };
