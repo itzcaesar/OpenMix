@@ -73,6 +73,8 @@ public:
 private:
     void showTargetMenu();
     void showBusMenu();
+    void showIconBrowser();
+    void showColourWheel();
     void showCustomNormTargetPopup();
     void showCustomTpCeilingPopup();
     void showCustomDimLevelPopup();

@@ -33,6 +33,7 @@ BusView::BusView (MixerEngine& e, int i)
             onLayoutChanged();
     };
     tape.onContextMenu = [this] { showBusMenu(); };
+    tape.onIconDoubleClick = [this] { showIconBrowser(); };
     addAndMakeVisible (tape);
     tape.addMouseListener (this, true);   // dragging the name plate sideways moves the bus within its group
 
@@ -723,6 +724,32 @@ void BusView::refreshNormGainLabel()
     }
 }
 
+void BusView::showColourWheel()
+{
+    juce::Component::SafePointer<BusView> safe (this);
+    showColourPickerPopup (tape, Theme::busBarColour (index, bus.colour), [safe] (juce::Colour picked)
+    {
+        if (safe == nullptr)
+            return;
+        safe->bus.colour = Theme::packCustomTapeColour (picked);
+        safe->refreshFromBus();
+        Session::save (safe->engine);
+    });
+}
+
+void BusView::showIconBrowser()
+{
+    juce::Component::SafePointer<BusView> safe (this);
+    showIconBrowserPopup (tape, bus.icon, [safe] (int i)
+    {
+        if (safe == nullptr)
+            return;
+        safe->bus.icon = i;
+        safe->refreshFromBus();
+        Session::save (safe->engine);
+    });
+}
+
 void BusView::showBusMenu()
 {
     juce::PopupMenu menu;
@@ -766,39 +793,39 @@ void BusView::showBusMenu()
             customItem.isTicked = isCustom;
             if (isCustom)
                 customItem.image = makeColourSwatchDrawable (Theme::busBarColour (index, bus.colour));
-            customItem.action = [this]
-            {
-                juce::Component::SafePointer<BusView> safe (this);
-                showColourPickerPopup (tape, Theme::busBarColour (index, bus.colour), [safe] (juce::Colour picked)
-                {
-                    if (safe == nullptr)
-                        return;
-                    safe->bus.colour = Theme::packCustomTapeColour (picked);
-                    safe->refreshFromBus();
-                    Session::save (safe->engine);
-                });
-            };
+            customItem.action = [this] { showColourWheel(); };
             colours.addItem (std::move (customItem));
         }
-        menu.addSubMenu ("Colour", colours);
+        // Hover the row for the list; click it for the colour wheel.
+        juce::PopupMenu::Item row ("Colour");
+        row.subMenu = std::make_unique<juce::PopupMenu> (std::move (colours));
+        row.image = makeColourSwatchDrawable (Theme::busBarColour (index, bus.colour));
+        row.action = [this] { showColourWheel(); };
+        menu.addItem (std::move (row));
     }
 
     {
-        juce::PopupMenu::Item item (juce::String ("Icon: ") + StripIcons::name (bus.icon) + "...");
-        item.image = StripIcons::makeDrawable (bus.icon);
-        item.action = [this]
+        juce::PopupMenu icons;
+        icons.addItem ("Browse...", [this] { showIconBrowser(); });
+        icons.addSeparator();
+        for (int i = 0; i < StripIcons::count; ++i)
         {
-            juce::Component::SafePointer<BusView> safe (this);
-            showIconBrowserPopup (tape, bus.icon, [safe] (int i)
+            juce::PopupMenu::Item item (StripIcons::name (i));
+            item.isTicked = (bus.icon == i);
+            item.image = StripIcons::makeDrawable (i);
+            item.action = [this, i]
             {
-                if (safe == nullptr)
-                    return;
-                safe->bus.icon = i;
-                safe->refreshFromBus();
-                Session::save (safe->engine);
-            });
-        };
-        menu.addItem (std::move (item));
+                bus.icon = i;
+                refreshFromBus();
+                Session::save (engine);
+            };
+            icons.addItem (std::move (item));
+        }
+        juce::PopupMenu::Item row ("Icon");
+        row.subMenu = std::make_unique<juce::PopupMenu> (std::move (icons));
+        row.image = StripIcons::makeDrawable (bus.icon);
+        row.action = [this] { showIconBrowser(); };
+        menu.addItem (std::move (row));
     }
     {
         // Per-bus parts. A hidden part takes no space; hiding Limiter or Loudness does not switch them off.

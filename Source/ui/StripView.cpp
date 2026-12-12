@@ -273,6 +273,7 @@ StripView::StripView (MixerEngine& e, int i)
         Session::save (engine);
     };
     tape.onContextMenu = [this] { showStripMenu(); };
+    tape.onIconDoubleClick = [this] { showIconBrowser(); };
     addAndMakeVisible (tape);
     tape.addMouseListener (this, true);   // clicking the name plate selects the strip; dragging it sideways moves the strip
 
@@ -1028,6 +1029,35 @@ void StripView::showLatencyBreakdown()
                                                   .withTargetScreenArea (localAreaToGlobal (latencyArea)));
 }
 
+void StripView::showColourWheel()
+{
+    juce::Component::SafePointer<StripView> safe (this);
+    showColourPickerPopup (tape, Theme::tapeColour (strip.colour), [safe] (juce::Colour picked)
+    {
+        if (safe == nullptr)
+            return;
+        const int packed = Theme::packCustomTapeColour (picked);
+        safe->strip.colour = packed;
+        safe->refreshFromStrip();
+        safe->forOtherSelected ([packed] (StripView& o) { o.strip.colour = packed; o.refreshFromStrip(); });
+        Session::save (safe->engine);
+    });
+}
+
+void StripView::showIconBrowser()
+{
+    juce::Component::SafePointer<StripView> safe (this);
+    showIconBrowserPopup (tape, strip.icon, [safe] (int i)
+    {
+        if (safe == nullptr)
+            return;
+        safe->strip.icon = i;
+        safe->refreshFromStrip();
+        safe->forOtherSelected ([i] (StripView& o) { o.strip.icon = i; o.refreshFromStrip(); });
+        Session::save (safe->engine);
+    });
+}
+
 void StripView::showStripMenu()
 {
     juce::PopupMenu menu;
@@ -1058,41 +1088,41 @@ void StripView::showStripMenu()
         customItem.isTicked = isCustom;
         if (isCustom)
             customItem.image = makeColourSwatchDrawable (Theme::tapeColour (strip.colour));
-        customItem.action = [this]
-        {
-            juce::Component::SafePointer<StripView> safe (this);
-            showColourPickerPopup (tape, Theme::tapeColour (strip.colour), [safe] (juce::Colour picked)
-            {
-                if (safe == nullptr)
-                    return;
-                const int packed = Theme::packCustomTapeColour (picked);
-                safe->strip.colour = packed;
-                safe->refreshFromStrip();
-                safe->forOtherSelected ([packed] (StripView& o) { o.strip.colour = packed; o.refreshFromStrip(); });
-                Session::save (safe->engine);
-            });
-        };
+        customItem.action = [this] { showColourWheel(); };
         colours.addItem (std::move (customItem));
     }
-    menu.addSubMenu ("Colour", colours);
-
     {
-        juce::PopupMenu::Item item (juce::String ("Icon: ") + StripIcons::name (strip.icon) + "...");
-        item.image = StripIcons::makeDrawable (strip.icon);
-        item.action = [this]
+        // Hover the row for the list; click it for the colour wheel.
+        juce::PopupMenu::Item row ("Colour");
+        row.subMenu = std::make_unique<juce::PopupMenu> (std::move (colours));
+        row.image = makeColourSwatchDrawable (Theme::tapeColour (strip.colour));
+        row.action = [this] { showColourWheel(); };
+        menu.addItem (std::move (row));
+    }
+
+    juce::PopupMenu icons;
+    icons.addItem ("Browse...", [this] { showIconBrowser(); });
+    icons.addSeparator();
+    for (int i = 0; i < StripIcons::count; ++i)
+    {
+        juce::PopupMenu::Item item (StripIcons::name (i));
+        item.isTicked = (strip.icon == i);
+        item.image = StripIcons::makeDrawable (i);
+        item.action = [this, i]
         {
-            juce::Component::SafePointer<StripView> safe (this);
-            showIconBrowserPopup (tape, strip.icon, [safe] (int i)
-            {
-                if (safe == nullptr)
-                    return;
-                safe->strip.icon = i;
-                safe->refreshFromStrip();
-                safe->forOtherSelected ([i] (StripView& o) { o.strip.icon = i; o.refreshFromStrip(); });
-                Session::save (safe->engine);
-            });
+            strip.icon = i;
+            refreshFromStrip();
+            forOtherSelected ([i] (StripView& o) { o.strip.icon = i; o.refreshFromStrip(); });
+            Session::save (engine);
         };
-        menu.addItem (std::move (item));
+        icons.addItem (std::move (item));
+    }
+    {
+        juce::PopupMenu::Item row ("Icon");
+        row.subMenu = std::make_unique<juce::PopupMenu> (std::move (icons));
+        row.image = StripIcons::makeDrawable (strip.icon);
+        row.action = [this] { showIconBrowser(); };
+        menu.addItem (std::move (row));
     }
 
     menu.addSeparator();

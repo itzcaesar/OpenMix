@@ -136,6 +136,7 @@ public:
     void showInlineEditor() { if (editable) label.showEditor(); }
     std::function<void (const juce::String&)> onRename;
     std::function<void()> onContextMenu;
+    std::function<void()> onIconDoubleClick;   // double-click on the icon (rename stays on the rest of the plate)
 
     void paint (juce::Graphics&) override;
     void resized() override;

@@ -99,6 +99,8 @@ private:
     void showSourceMenu();
     void updateSourceButton();
     void showStripMenu();
+    void showIconBrowser();
+    void showColourWheel();
     void editNote();
     void showSectionMenu (SectionBit);
     void setPlateCursor();

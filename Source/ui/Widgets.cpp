@@ -457,6 +457,32 @@ namespace
     };
 }
 
+// A call-out that ignores clicks for a moment after it opens, so the second click of the
+// double-click that opened it (from a menu row) doesn't close it straight away.
+static void launchGraceCallOut (std::unique_ptr<juce::Component> content, juce::Rectangle<int> screenArea)
+{
+    struct GraceCallOut final : juce::CallOutBox
+    {
+        GraceCallOut (std::unique_ptr<juce::Component> c, juce::Rectangle<int> area)
+            : juce::CallOutBox (*c, area, nullptr), owned (std::move (c))
+        {
+            foregroundCheck.startTimer (200);
+        }
+        void inputAttemptWhenModal() override
+        {
+            if (juce::Time::getMillisecondCounter() - opened > (juce::uint32) juce::MouseEvent::getDoubleClickTimeout())
+                juce::CallOutBox::inputAttemptWhenModal();
+        }
+        juce::TimedCallback foregroundCheck { [this] { if (! juce::Process::isForegroundProcess()) dismiss(); } };
+        std::unique_ptr<juce::Component> owned;
+        const juce::uint32 opened = juce::Time::getMillisecondCounter();
+    };
+
+    auto* box = new GraceCallOut (std::move (content), screenArea);
+    box->setVisible (true);
+    box->enterModalState (true, nullptr, true);
+}
+
 std::unique_ptr<juce::Component> makeIconBrowser (int currentIcon, std::function<void (int)> onIconPicked)
 {
     return std::make_unique<IconBrowserComponent> (currentIcon, std::move (onIconPicked));
@@ -464,8 +490,7 @@ std::unique_ptr<juce::Component> makeIconBrowser (int currentIcon, std::function
 
 void showIconBrowserPopup (juce::Component& anchor, int currentIcon, std::function<void (int)> onIconPicked)
 {
-    juce::CallOutBox::launchAsynchronously (makeIconBrowser (currentIcon, std::move (onIconPicked)),
-                                            anchor.getScreenBounds(), nullptr);
+    launchGraceCallOut (makeIconBrowser (currentIcon, std::move (onIconPicked)), anchor.getScreenBounds());
 }
 
 void showCustomValuePopup (juce::Component* anchor,
@@ -488,8 +513,8 @@ void showColourPickerPopup (juce::Component& anchor,
                             juce::Colour initialColour,
                             std::function<void (juce::Colour)> onColourChanged)
 {
-    auto popup = std::make_unique<ColourPickerPopupComponent> (initialColour, std::move (onColourChanged));
-    juce::CallOutBox::launchAsynchronously (std::move (popup), anchor.getScreenBounds(), nullptr);
+    launchGraceCallOut (std::make_unique<ColourPickerPopupComponent> (initialColour, std::move (onColourChanged)),
+                        anchor.getScreenBounds());
 }
 
 std::unique_ptr<juce::Drawable> makeColourSwatchDrawable (juce::Colour colour)
@@ -1241,7 +1266,7 @@ TapeLabel::TapeLabel (bool canEdit) : editable (canEdit)
         label.setEditable (false, true, false);
         setWantsKeyboardFocus (true);
         makeClickable (*this);
-        setTooltip ("Channel name. Double-click, or press Enter, to rename.");
+        setTooltip ("Channel name. Double-click, or press Enter, to rename. Double-click the icon to change it.");
     }
     applyColours();
 }
@@ -1330,7 +1355,12 @@ void TapeLabel::mouseDown (const juce::MouseEvent& e)
 
 void TapeLabel::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    if (editable && ! e.mods.isPopupMenu())
+    if (e.mods.isPopupMenu())
+        return;
+    const bool onIcon = icon > 0 && getWidth() >= 90 && e.x < getHeight();
+    if (onIcon && onIconDoubleClick)
+        onIconDoubleClick();
+    else if (editable)
         label.showEditor();
 }
 

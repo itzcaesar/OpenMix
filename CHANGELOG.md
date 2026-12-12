@@ -4,6 +4,16 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.54] - 2026-12-12
+
+### Added
+- **Double-click a name plate's icon** to open the icon browser; double-clicking the rest of the plate still renames (`TapeLabel`).
+- **Clickable Colour and Icon rows**: in the strip and bus right-click menus, the Colour row shows the current colour and the Icon row the current icon. Clicking or double-clicking a row opens the colour wheel or the icon browser; hovering still opens the list (`StripView`, `BusView`).
+
+### Changed
+- **Icon submenu is back** in the right-click menu, listing every icon with the current one ticked, plus **Browse...** at the top.
+- **Colour wheel and icon browser** ignore clicks for a moment after opening, so the second click of a double-click doesn't close them (`Widgets`).
+
 ## [0.2.53] - 2026-12-12
 
 ### Added

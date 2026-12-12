@@ -5,6 +5,10 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.54 (2026-12-12)
+
+Double-click the icon on a strip or bus name plate to open the icon browser. In the right-click menu, the Icon list is back, and the Colour and Icon rows now show the current colour and icon: click a row to open the colour wheel or the icon browser, or hover it for the list.
+
 ## 0.2.53 (2026-12-12)
 
 The icon browser now takes arrow keys: move the outline around the grid while you type and press Enter to pick. In Settings, the Plugins tab says plainly when no plugins have been found yet, each card keeps a single amber button for its main action, and the plugin folder tags are easier to read in the light theme.
