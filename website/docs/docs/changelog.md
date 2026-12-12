@@ -5,6 +5,15 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.48 (2026-12-12)
+
+Hidden and folded strip parts are now saved in the session, so they survive a restart and travel
+with rigs. A red **Disconnected** badge in the status bar shows when a mic or output device drops
+out, and clicking it restarts the audio engine; a mic moved to another USB port is found again by
+itself. Closed apps on app strips now show a calm amber WAIT chip instead of a red alarm. Added a
+screen eyedropper to the custom colour picker, 12 more name-plate icons and a setting to hide the
+dropout count. Graphite fader caps are back as the default, with cream as an option.
+
 ## 0.2.47 (2026-12-11)
 
 A visual polish pass on the desk: softer faceplates, cream fader caps like the app icon, shaded

@@ -386,6 +386,7 @@ public:
     bool processingIsB = false;
     int colour = 0;                     // tape colour index (Theme::tapeColours)
     int icon = 0;                       // name plate icon (StripIcons), 0 = none
+    int viewMask = -1;                  // StripView's folded / hidden parts and width, -1 = not set yet (message thread)
     juce::String sourceDeviceName;      // for SourceType::Device
     juce::String sourceAppExe;          // for SourceType::App, e.g. "Spotify.exe"
     juce::String loopbackId, loopbackName;   // for SourceType::Loopback (endpoint ID, friendly name)

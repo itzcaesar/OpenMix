@@ -16,7 +16,8 @@ BusView::BusView (MixerEngine& e, int i)
       faderSection (bus.peakL, bus.peakR, bus.rmsL, bus.rmsR, "Bus " + engine.getBusName (i))
 {
     allBuses[(size_t) i] = this;
-    collapsedMask = AppSettings::get().busCollapsedMask (i) & maskBits;
+    collapsedMask = (bus.viewMask >= 0 ? bus.viewMask : AppSettings::get().busCollapsedMask (i)) & maskBits;
+    bus.viewMask = collapsedMask;
     setFocusContainerType (FocusContainerType::keyboardFocusContainer);
     setTitle ("Bus " + engine.getBusName (i));
 
@@ -204,6 +205,7 @@ void BusView::setCollapsedMask (int mask, bool notify)
         return;
 
     collapsedMask = mask;
+    bus.viewMask = mask;   // saved with the session (autosave notices the change)
     AppSettings::get().setBusCollapsedMask (index, collapsedMask);
     if (getHeight() > 0)
         resized();
@@ -1038,6 +1040,9 @@ void BusView::renameBus()
 
 void BusView::refreshFromBus()
 {
+    if (bus.viewMask >= 0)
+        setCollapsedMask (bus.viewMask, true);   // a loaded session or rig may carry another view
+
     tape.setMouseCursor (juce::MouseCursor::DraggingHandCursor);   // the plate drags the bus
     for (auto* c : tape.getChildren())
         c->setMouseCursor (juce::MouseCursor::DraggingHandCursor);

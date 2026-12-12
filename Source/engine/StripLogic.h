@@ -21,6 +21,43 @@
 
 namespace omx
 {
+    // Windows numbers a second endpoint of the same model, and often the same mic moved to another
+    // USB port: "Microphone (USB Audio)" comes back as "Microphone (2- USB Audio)". Drops those "N- ".
+    inline std::string withoutEndpointIndex (const std::string& name)
+    {
+        std::string out;
+        out.reserve (name.size());
+        for (size_t i = 0; i < name.size(); ++i)
+        {
+            out += name[i];
+            if (name[i] != '(')
+                continue;
+            size_t j = i + 1;
+            while (j < name.size() && name[j] >= '0' && name[j] <= '9')
+                ++j;
+            if (j > i + 1 && j + 1 < name.size() && name[j] == '-' && name[j + 1] == ' ')
+                i = j + 1;   // skip the digits, '-' and ' '
+        }
+        return out;
+    }
+
+    // The index of the one device in `available` that is `saved` apart from that number, or -1
+    // when there is none or more than one (two identical mics: don't guess).
+    inline int findRenamedEndpoint (const std::vector<std::string>& available, const std::string& saved)
+    {
+        const auto key = withoutEndpointIndex (saved);
+        int found = -1;
+        for (size_t i = 0; i < available.size(); ++i)
+        {
+            if (withoutEndpointIndex (available[i]) != key)
+                continue;
+            if (found >= 0)
+                return -1;
+            found = (int) i;
+        }
+        return found;
+    }
+
     constexpr int kPresetNumBuses = 8;      // must match kNumBuses (ChannelStrip.h)
     constexpr int kPresetNumSlots = 6;      // must match kNumSlots (PluginChain.h)
     constexpr int kPresetNumPadModes = 5;   // must match VoicePadParams::numModes (VoicePad.h)

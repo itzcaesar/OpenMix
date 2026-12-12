@@ -113,7 +113,7 @@ private:
 // Small line icons for the strips' name plates, drawn in code. 0 is "none".
 namespace StripIcons
 {
-    constexpr int count = 24;
+    constexpr int count = 36;
     const char* name (int icon);
     void draw (juce::Graphics&, int icon, juce::Rectangle<float> area, juce::Colour);
     std::unique_ptr<juce::Drawable> makeDrawable (int icon);
@@ -159,12 +159,15 @@ class ChipButton : public juce::Button
 {
 public:
     ChipButton() : juce::Button ({}) { makeClickable (*this); }
-    void setContent (const juce::String& caption, const juce::String& text, bool problem);
+    // problem: red, something is broken. waiting: amber caption, dim text, nothing to fix yet
+    // (e.g. an app source whose app is closed; it connects by itself when the app plays).
+    void setContent (const juce::String& caption, const juce::String& text, bool problem, bool waiting = false,
+                     const juce::String& tooltip = {});
     void paintButton (juce::Graphics&, bool isHighlighted, bool isDown) override;
 
 private:
     juce::String caption, text;
-    bool problem = false;
+    bool problem = false, waiting = false;
 };
 
 //==============================================================================

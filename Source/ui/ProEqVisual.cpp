@@ -162,7 +162,7 @@ ProEqVisual::ProEqVisual (MixerEngine& e, ProcessingParams& p, bool hasFilters, 
     fx.eqRtaActive.fetch_add (1, std::memory_order_relaxed);
     setWantsKeyboardFocus (true);
     makeClickable (*this);
-    setTooltip ("Pro-Q 4 EQ: Double-click plot to add band, drag for Freq/Gain, wheel for Q, "
+    setTooltip ("EQ: Double-click plot to add band, drag for Freq/Gain, wheel for Q, "
                 "Ctrl+drag vertically for Dynamic Range, Alt+drag to Solo, right-click node for Shape/Slope/Stereo.");
 
     // Select first currently used band if one exists (keeps existing sessions immediately editable).
@@ -227,7 +227,7 @@ void ProEqVisual::resized()
     plot = inner;
     rangePillRect = { frame.getX() + 2.0f, plot.getY(), 26.0f, 16.0f };
 
-    // Floating Pro-Q 4 band inspector HUD (anchored cleanly near bottom center of plot)
+    // Floating band inspector HUD (anchored cleanly near bottom center of plot)
     const float hudW = std::min (plot.getWidth() - 16.0f, 650.0f);
     const float hudH = 34.0f;
     hudRect = { plot.getCentreX() - hudW * 0.5f, plot.getBottom() - hudH - 6.0f, hudW, hudH };
@@ -1745,7 +1745,7 @@ void ProEqVisual::openAnalyzerMenu()
     juce::PopupMenu tiltMenu;
     tiltMenu.addItem (20, "0 dB/oct (Flat)",   true, std::abs (rtaTiltDbPerOct) < 0.5f);
     tiltMenu.addItem (21, "3.0 dB/oct (Pink)", true, std::abs (rtaTiltDbPerOct - 3.0f) < 0.5f);
-    tiltMenu.addItem (22, "4.5 dB/oct (Pro-Q)",true, std::abs (rtaTiltDbPerOct - 4.5f) < 0.5f);
+    tiltMenu.addItem (22, "4.5 dB/oct (pink noise)",true, std::abs (rtaTiltDbPerOct - 4.5f) < 0.5f);
     m.addSubMenu ("Analyzer Tilt", tiltMenu);
 
     juce::PopupMenu collMenu;
@@ -1837,7 +1837,7 @@ void ProEqVisual::drawGrid (juce::Graphics& g) const
         g.setColour (zero ? t.controlEdge.withAlpha (0.65f) : t.line.withAlpha (0.28f));
         g.fillRect (plot.getX(), y, plot.getWidth(), 1.0f);
 
-        if (zero || std::abs (db) > 0.5f)
+        if (zero || (std::abs (db) > 0.5f && db < maxD - 0.1f))   // the range pill already says the top value
         {
             g.setColour (t.textFaint);
             const juce::String lbl = zero ? "0" : ((db > 0.0f ? "+" : "") + juce::String (juce::roundToInt (db)));
@@ -2133,7 +2133,7 @@ void ProEqVisual::drawEqCurves (juce::Graphics& g) const
         }
     }
 
-    // Total response fill + Pro-Q master golden/amber curve
+    // Total response fill + amber master curve
     const auto curveCol = (globalOn || hpfOn || lpfOn) ? t.accent : t.textFaint;
     g.setColour (curveCol.withAlpha (globalOn ? 0.14f : 0.06f));
     g.fillPath (totalFill);

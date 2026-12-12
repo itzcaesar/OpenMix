@@ -144,7 +144,9 @@ StripView::StripView (MixerEngine& e, int i)
     };
     addAndMakeVisible (monoButton);
 
-    collapsedMask = AppSettings::get().stripCollapsedMask (index) & maskBits;
+    // The session's copy wins; settings.xml is the fallback for sessions saved before it had one.
+    collapsedMask = (strip.viewMask >= 0 ? strip.viewMask : AppSettings::get().stripCollapsedMask (index)) & maskBits;
+    strip.viewMask = collapsedMask;
 
     inserts.onRowCountChanged = [this]
     {
@@ -394,6 +396,7 @@ void StripView::setCollapsedMask (int mask, bool notify)
         return;
 
     collapsedMask = mask;
+    strip.viewMask = mask;   // saved with the session (autosave notices the change)
     AppSettings::get().setStripCollapsedMask (index, collapsedMask);
     updateKeys();
     if (getHeight() > 0)
@@ -756,6 +759,9 @@ juce::String StripView::displayName() const
 
 void StripView::refreshFromStrip()
 {
+    if (strip.viewMask >= 0)
+        setCollapsedMask (strip.viewMask, true);   // a paste, loaded session or rig may carry another view
+
     setPlateCursor();
     const auto name = displayName();
     tape.setText (name);
@@ -1453,8 +1459,8 @@ void StripView::removeWithUndo()
 
 void StripView::updateSourceButton()
 {
-    juce::String caption, text;
-    bool problem = false;
+    juce::String caption, text, tooltip;
+    bool problem = false, waiting = false;
 
     switch ((SourceType) strip.sourceType.load())
     {
@@ -1486,9 +1492,14 @@ void StripView::updateSourceButton()
         {
             const bool missing = strip.getExternalSource() == nullptr;
             const bool unisolated = ! missing && engine.isStripAppUnisolatedOnHardware (index);
-            caption = unisolated ? "APP 2X" : "APP";
-            problem = missing || unisolated;
-            text = strip.sourceAppExe.upToLastOccurrenceOf (".", false, true) + (missing ? " (not running)" : "");
+            const auto app = strip.sourceAppExe.upToLastOccurrenceOf (".", false, true);
+            // A closed app isn't a fault: maintainSources() connects it as soon as it plays audio again.
+            caption = missing ? "WAIT" : unisolated ? "APP 2X" : "APP";
+            problem = unisolated;
+            waiting = missing;
+            text = app;
+            if (missing)
+                tooltip = app + " isn't running. OpenMix connects it by itself when it starts playing audio. Click to change.";
             break;
         }
 
@@ -1505,7 +1516,7 @@ void StripView::updateSourceButton()
             break;
     }
 
-    sourceButton.setContent (caption, text, problem);
+    sourceButton.setContent (caption, text, problem, waiting, tooltip);
     sourceButton.setTitle (displayName() + " source: " + text);
     if ((SourceType) strip.sourceType.load() == SourceType::Desktop && strip.getExternalSource() != nullptr)
     {

@@ -136,6 +136,7 @@ private:
     juce::TextButton modernFontBtn { "Inter + JB Mono" }, systemFontBtn { "System" };
     juce::TextButton smoothAaBtn { "Smooth AA" }, hintedFontBtn { "Grid-fitted" };
     juce::ToggleButton showSoundboard { "Show Soundboard in the sidebar" };
+    juce::ToggleButton creamFaderCaps { "Cream fader caps (like the app icon) instead of graphite" };
     juce::ComboBox meterHoldBox;
     juce::ToggleButton silenceAlert { "Warn when an unmuted hardware input sends digital silence for 10 s" };
     juce::ComboBox sceneFadeBox;
@@ -158,6 +159,7 @@ private:
     juce::ComboBox replaySecondsBox, replayBusBox;
     juce::ToggleButton replayMultiTrackToggle { "Multi-track replay folder (Mix + active strips & buses)" };
     juce::TextButton resetDropoutsBtn { "Reset dropout counters" };
+    juce::ToggleButton showDropoutsToggle { "Show the dropout (xrun) count in the status bar" };
     juce::Rectangle<int> healthChartBox, healthRowsBox;
     juce::String audioDeviceTitle, audioDeviceSpecs;
     bool audioDeviceActive = false;

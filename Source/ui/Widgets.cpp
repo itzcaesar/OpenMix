@@ -25,6 +25,35 @@ void makeClickable (juce::Component& c)
     c.setMouseClickGrabsKeyboardFocus (false);
 }
 
+#if JUCE_WINDOWS
+// Eyedropper: read one screen pixel. Declared here to keep <windows.h> out of this file.
+ #pragma comment (lib, "gdi32.lib")
+extern "C" __declspec (dllimport) void* __stdcall GetDC (void* hwnd);
+extern "C" __declspec (dllimport) int __stdcall ReleaseDC (void* hwnd, void* hdc);
+extern "C" __declspec (dllimport) unsigned long __stdcall GetPixel (void* hdc, int x, int y);
+extern "C" __declspec (dllimport) int __stdcall GetCursorPos (void* point);
+#endif
+
+// The colour under the mouse pointer anywhere on screen (physical pixels, any monitor).
+static std::optional<juce::Colour> screenColourUnderCursor()
+{
+   #if JUCE_WINDOWS
+    struct { long x, y; } pt {};
+    if (GetCursorPos (&pt) == 0)
+        return std::nullopt;
+    auto* dc = GetDC (nullptr);
+    if (dc == nullptr)
+        return std::nullopt;
+    const auto c = GetPixel (dc, (int) pt.x, (int) pt.y);   // COLORREF 0x00BBGGRR
+    ReleaseDC (nullptr, dc);
+    if (c == 0xffffffffUL)                                   // CLR_INVALID
+        return std::nullopt;
+    return juce::Colour ((juce::uint8) (c & 0xff), (juce::uint8) ((c >> 8) & 0xff), (juce::uint8) ((c >> 16) & 0xff));
+   #else
+    return std::nullopt;
+   #endif
+}
+
 //==============================================================================
 // Custom value pop-over & colour selector pop-over
 
@@ -142,6 +171,87 @@ namespace
         juce::Rectangle<int> titleArea, hintArea;
     };
 
+    // Full-screen, almost invisible layer while the eyedropper is active: the swatch beside the
+    // pointer shows the colour under it, a click takes it, Escape or right-click cancels.
+    class ScreenColourPicker final : public juce::Component, private juce::Timer
+    {
+    public:
+        explicit ScreenColourPicker (std::function<void (juce::Colour)> pickedFn) : onPicked (std::move (pickedFn))
+        {
+            setOpaque (false);
+            setWantsKeyboardFocus (true);
+            setMouseCursor (juce::MouseCursor::CrosshairCursor);
+            setBounds (juce::Desktop::getInstance().getDisplays().getTotalBounds (true));
+            addToDesktop (juce::ComponentPeer::windowIsTemporary);
+            setAlwaysOnTop (true);
+            setVisible (true);
+            enterModalState (true);
+            grabKeyboardFocus();
+            startTimerHz (30);
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (juce::Colour ((juce::uint8) 0, (juce::uint8) 0, (juce::uint8) 0, (juce::uint8) 2));   // alpha 0 would let clicks through
+            if (! current.has_value())
+                return;
+            const auto& t = Theme::p();
+            const auto box = juce::Rectangle<float> (128.0f, 40.0f).withPosition (mouse.toFloat() + juce::Point<float> (18.0f, 18.0f));
+            g.setColour (t.panel);
+            g.fillRoundedRectangle (box, 6.0f);
+            g.setColour (t.controlEdge);
+            g.drawRoundedRectangle (box.reduced (0.5f), 6.0f, 1.0f);
+            const auto sw = box.reduced (6.0f).removeFromLeft (28.0f);
+            g.setColour (*current);
+            g.fillRoundedRectangle (sw, 4.0f);
+            g.setColour (t.text);
+            g.setFont (Theme::mono (12.0f));
+            g.drawText ("#" + current->toDisplayString (false).toUpperCase(), box.reduced (6.0f).withTrimmedLeft (36.0f),
+                        juce::Justification::centredLeft);
+        }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            const auto picked = screenColourUnderCursor();
+            auto fn = onPicked;
+            close();
+            if (! e.mods.isPopupMenu() && picked.has_value() && fn)
+                fn (*picked);
+        }
+
+        bool keyPressed (const juce::KeyPress& k) override
+        {
+            if (k == juce::KeyPress::escapeKey)
+                close();
+            return true;
+        }
+
+        void inputAttemptWhenModal() override { close(); }
+
+    private:
+        void timerCallback() override
+        {
+            mouse = getMouseXYRelative();
+            current = screenColourUnderCursor();
+            repaint();
+        }
+
+        void close()
+        {
+            stopTimer();
+            exitModalState (0);
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<juce::Component> (this)]
+            {
+                delete safe.getComponent();
+            });
+            setVisible (false);
+        }
+
+        std::function<void (juce::Colour)> onPicked;
+        std::optional<juce::Colour> current;
+        juce::Point<int> mouse;
+    };
+
     class ColourPickerPopupComponent final : public juce::Component, private juce::ChangeListener
     {
     public:
@@ -156,7 +266,20 @@ namespace
             selector.setColour (juce::ColourSelector::labelTextColourId, Theme::p().text);
             selector.addChangeListener (this);
             addAndMakeVisible (selector);
-            setSize (256, 272);
+
+            eyedropper.setTooltip ("Pick a colour from anywhere on screen. Click to take it, Esc to cancel.");
+            makeClickable (eyedropper);
+            eyedropper.onClick = [this]
+            {
+                juce::Component::SafePointer<ColourPickerPopupComponent> safe (this);
+                new ScreenColourPicker ([safe] (juce::Colour c)   // deletes itself when done
+                {
+                    if (safe != nullptr)
+                        safe->selector.setCurrentColour (c, juce::sendNotificationSync);
+                });
+            };
+            addAndMakeVisible (eyedropper);
+            setSize (256, 306);
         }
 
         ~ColourPickerPopupComponent() override
@@ -166,7 +289,10 @@ namespace
 
         void resized() override
         {
-            selector.setBounds (getLocalBounds().reduced (4));
+            auto r = getLocalBounds().reduced (4);
+            eyedropper.setBounds (r.removeFromBottom (28));
+            r.removeFromBottom (4);
+            selector.setBounds (r);
         }
 
     private:
@@ -178,6 +304,7 @@ namespace
 
         std::function<void (juce::Colour)> onPick;
         juce::ColourSelector selector;
+        juce::TextButton eyedropper { "Pick from screen" };
     };
 }
 
@@ -607,7 +734,9 @@ const char* StripIcons::name (int icon)
         "Browser", "Media", "Pads", "Guest",
         "Speaker", "Stream", "Record", "Guitar", "Keys", "Drums",
         "Phone", "Desktop", "Cable", "Camera", "Podcast", "Alert",
-        "Radio", "Star"
+        "Radio", "Star",
+        "Bolt", "Heart", "Flame", "Robot", "Laptop", "Film",
+        "Sliders", "Moon", "Sun", "Trophy", "Smile", "Flag"
     };
     return juce::isPositiveAndBelow (icon, count) ? names[icon] : names[0];
 }
@@ -799,6 +928,120 @@ void StripIcons::draw (juce::Graphics& g, int icon, juce::Rectangle<float> area,
             p.addStar ({ cx, cy + 0.02f * s }, 5, 0.20f * s, 0.46f * s, 0.0f);
             g.fillPath (p);
             break;
+        case 24:  // bolt
+            p.startNewSubPath (x + 0.58f * s, y + 0.04f * s);
+            p.lineTo (x + 0.20f * s, y + 0.56f * s);
+            p.lineTo (x + 0.48f * s, y + 0.56f * s);
+            p.lineTo (x + 0.40f * s, y + 0.96f * s);
+            p.lineTo (x + 0.80f * s, y + 0.42f * s);
+            p.lineTo (x + 0.52f * s, y + 0.42f * s);
+            p.closeSubPath();
+            g.fillPath (p);
+            break;
+        case 25:  // heart
+            p.startNewSubPath (cx, y + 0.90f * s);
+            p.cubicTo (x - 0.10f * s, y + 0.45f * s, x + 0.22f * s, y + 0.02f * s, cx, y + 0.28f * s);
+            p.cubicTo (x + 0.78f * s, y + 0.02f * s, x + 1.10f * s, y + 0.45f * s, cx, y + 0.90f * s);
+            p.closeSubPath();
+            g.fillPath (p);
+            break;
+        case 26:  // flame
+            p.startNewSubPath (cx, y + 0.04f * s);
+            p.cubicTo (x + 0.92f * s, y + 0.40f * s, x + 0.86f * s, y + 0.94f * s, cx, y + 0.94f * s);
+            p.cubicTo (x + 0.14f * s, y + 0.94f * s, x + 0.10f * s, y + 0.52f * s, x + 0.34f * s, y + 0.34f * s);
+            p.cubicTo (x + 0.34f * s, y + 0.50f * s, x + 0.42f * s, y + 0.56f * s, x + 0.46f * s, y + 0.56f * s);
+            p.cubicTo (x + 0.40f * s, y + 0.36f * s, x + 0.44f * s, y + 0.18f * s, cx, y + 0.04f * s);
+            p.closeSubPath();
+            g.fillPath (p);
+            break;
+        case 27:  // robot (head, antenna, eyes)
+            p.addRoundedRectangle (x + 0.14f * s, y + 0.30f * s, 0.72f * s, 0.56f * s, 0.12f * s);
+            p.startNewSubPath (cx, y + 0.30f * s);  p.lineTo (cx, y + 0.12f * s);
+            g.strokePath (p, stroke);
+            g.fillEllipse (cx - 0.07f * s, y + 0.04f * s, 0.14f * s, 0.14f * s);
+            g.fillEllipse (x + 0.30f * s, y + 0.48f * s, 0.14f * s, 0.14f * s);
+            g.fillEllipse (x + 0.56f * s, y + 0.48f * s, 0.14f * s, 0.14f * s);
+            break;
+        case 28:  // laptop
+            p.addRoundedRectangle (x + 0.18f * s, y + 0.18f * s, 0.64f * s, 0.46f * s, 0.06f * s);
+            p.startNewSubPath (x + 0.04f * s, y + 0.80f * s);  p.lineTo (x + 0.96f * s, y + 0.80f * s);
+            g.strokePath (p, stroke);
+            break;
+        case 29:  // film (clapper)
+            p.addRoundedRectangle (x + 0.08f * s, y + 0.38f * s, 0.84f * s, 0.50f * s, 0.06f * s);
+            p.startNewSubPath (x + 0.08f * s, y + 0.38f * s);  p.lineTo (x + 0.86f * s, y + 0.14f * s);
+            p.startNewSubPath (x + 0.32f * s, y + 0.31f * s);  p.lineTo (x + 0.26f * s, y + 0.20f * s);
+            p.startNewSubPath (x + 0.58f * s, y + 0.23f * s);  p.lineTo (x + 0.52f * s, y + 0.12f * s);
+            g.strokePath (p, stroke);
+            break;
+        case 30:  // sliders (mixer)
+            for (int i = 0; i < 3; ++i)
+            {
+                const float lx = x + (0.22f + 0.28f * (float) i) * s;
+                p.startNewSubPath (lx, y + 0.08f * s);  p.lineTo (lx, y + 0.92f * s);
+            }
+            g.strokePath (p, stroke);
+            for (int i = 0; i < 3; ++i)
+            {
+                static constexpr float capY[3] { 0.62f, 0.26f, 0.48f };
+                g.fillRoundedRectangle (x + (0.12f + 0.28f * (float) i) * s, y + capY[i] * s, 0.20f * s, 0.14f * s, 0.04f * s);
+            }
+            break;
+        case 31:  // moon
+            p.addEllipse (x + 0.10f * s, y + 0.10f * s, 0.80f * s, 0.80f * s);
+            p.addEllipse (x + 0.34f * s, y + 0.02f * s, 0.66f * s, 0.66f * s);
+            p.setUsingNonZeroWinding (false);   // the disc minus the offset one: a crescent
+            g.saveState();
+            {
+                juce::Path disc;
+                disc.addEllipse (x + 0.10f * s, y + 0.10f * s, 0.80f * s, 0.80f * s);
+                g.reduceClipRegion (disc);
+            }
+            g.fillPath (p);
+            g.restoreState();
+            break;
+        case 32:  // sun
+            g.fillEllipse (cx - 0.20f * s, cy - 0.20f * s, 0.40f * s, 0.40f * s);
+            for (int i = 0; i < 8; ++i)
+            {
+                const float ang = (float) i * juce::MathConstants<float>::twoPi / 8.0f;
+                p.startNewSubPath (cx + std::cos (ang) * 0.32f * s, cy + std::sin (ang) * 0.32f * s);
+                p.lineTo (cx + std::cos (ang) * 0.46f * s, cy + std::sin (ang) * 0.46f * s);
+            }
+            g.strokePath (p, stroke);
+            break;
+        case 33:  // trophy
+            p.startNewSubPath (x + 0.26f * s, y + 0.10f * s);
+            p.lineTo (x + 0.74f * s, y + 0.10f * s);
+            p.lineTo (x + 0.70f * s, y + 0.40f * s);
+            p.quadraticTo (cx, y + 0.62f * s, x + 0.30f * s, y + 0.40f * s);
+            p.closeSubPath();
+            p.startNewSubPath (x + 0.26f * s, y + 0.18f * s);  p.quadraticTo (x + 0.06f * s, y + 0.18f * s, x + 0.28f * s, y + 0.38f * s);
+            p.startNewSubPath (x + 0.74f * s, y + 0.18f * s);  p.quadraticTo (x + 0.94f * s, y + 0.18f * s, x + 0.72f * s, y + 0.38f * s);
+            p.startNewSubPath (cx, y + 0.56f * s);  p.lineTo (cx, y + 0.76f * s);
+            p.startNewSubPath (x + 0.30f * s, y + 0.88f * s);  p.lineTo (x + 0.70f * s, y + 0.88f * s);
+            g.strokePath (p, stroke);
+            break;
+        case 34:  // smile
+            p.addEllipse (x + 0.08f * s, y + 0.08f * s, 0.84f * s, 0.84f * s);
+            p.addCentredArc (cx, cy, 0.24f * s, 0.24f * s, 0.0f, halfPi + 0.5f, halfPi * 3.0f - 0.5f, true);
+            g.strokePath (p, stroke);
+            g.fillEllipse (x + 0.32f * s, y + 0.32f * s, 0.10f * s, 0.12f * s);
+            g.fillEllipse (x + 0.58f * s, y + 0.32f * s, 0.10f * s, 0.12f * s);
+            break;
+        case 35:  // flag
+            p.startNewSubPath (x + 0.20f * s, y + 0.94f * s);  p.lineTo (x + 0.20f * s, y + 0.08f * s);
+            g.strokePath (p, stroke);
+            p.clear();
+            p.startNewSubPath (x + 0.20f * s, y + 0.10f * s);
+            p.quadraticTo (x + 0.50f * s, y + 0.00f * s, x + 0.56f * s, y + 0.14f * s);
+            p.quadraticTo (x + 0.66f * s, y + 0.26f * s, x + 0.88f * s, y + 0.14f * s);
+            p.lineTo (x + 0.88f * s, y + 0.52f * s);
+            p.quadraticTo (x + 0.66f * s, y + 0.64f * s, x + 0.56f * s, y + 0.52f * s);
+            p.quadraticTo (x + 0.50f * s, y + 0.38f * s, x + 0.20f * s, y + 0.48f * s);
+            p.closeSubPath();
+            g.fillPath (p);
+            break;
         default:
             break;
     }
@@ -934,12 +1177,15 @@ void TapeLabel::mouseDoubleClick (const juce::MouseEvent& e)
 //==============================================================================
 // ChipButton
 
-void ChipButton::setContent (const juce::String& newCaption, const juce::String& newText, bool isProblem)
+void ChipButton::setContent (const juce::String& newCaption, const juce::String& newText, bool isProblem, bool isWaiting,
+                             const juce::String& tooltip)
 {
     caption = newCaption;
     text = newText;
     problem = isProblem;
-    setTooltip (caption + ": " + text + (problem ? ". Click to choose another." : ". Click to change."));
+    waiting = isWaiting && ! isProblem;
+    setTooltip (tooltip.isNotEmpty() ? tooltip
+                                     : caption + ": " + text + (problem ? ". Click to choose another." : ". Click to change."));
     setDescription (caption + ": " + text);
     repaint();
 }
@@ -977,15 +1223,17 @@ void ChipButton::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown
         const auto capFont = Theme::ui (10.0f, true).withExtraKerningFactor (0.03f);
         const int cw = juce::GlyphArrangement::getStringWidthInt (capFont, caption) + 8;
         auto badge = content.removeFromLeft (cw).withSizeKeepingCentre (cw, juce::jmin (15, content.getHeight() - 4)).toFloat();
-        g.setColour (problem ? t.mute.withAlpha (0.20f) : (t.dark ? t.raised.withAlpha (0.8f) : t.panel));
+        g.setColour (problem ? t.mute.withAlpha (0.20f)
+                             : waiting ? t.accent.withAlpha (0.16f) : (t.dark ? t.raised.withAlpha (0.8f) : t.panel));
         g.fillRoundedRectangle (badge, 3.0f);
-        g.setColour (problem ? (t.dark ? juce::Colour (0xffff8589) : t.mute) : t.textDim);
+        g.setColour (problem ? (t.dark ? juce::Colour (0xffff8589) : t.mute)
+                             : waiting ? (t.dark ? t.accent : t.accent.darker (0.35f)) : t.textDim);
         g.setFont (capFont);
         g.drawText (caption, badge, juce::Justification::centred);
         content.removeFromLeft (6);
     }
 
-    g.setColour (t.text);
+    g.setColour (waiting ? t.textDim : t.text);
     g.setFont (Theme::ui (12.0f));
     g.drawText (text, content, juce::Justification::centredLeft, true);
 

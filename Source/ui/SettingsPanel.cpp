@@ -477,6 +477,15 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
     makeClickable (showSoundboard);
     content.addChildComponent (showSoundboard);
 
+    creamFaderCaps.setToggleState (s.creamFaderCaps(), juce::dontSendNotification);
+    creamFaderCaps.onClick = [this]
+    {
+        AppSettings::get().setCreamFaderCaps (creamFaderCaps.getToggleState());
+        if (cb.appearanceChanged) cb.appearanceChanged();
+    };
+    makeClickable (creamFaderCaps);
+    content.addChildComponent (creamFaderCaps);
+
     modernFontBtn.setConnectedEdges (juce::Button::ConnectedOnRight);
     systemFontBtn.setConnectedEdges (juce::Button::ConnectedOnLeft);
     for (auto* b : { &modernFontBtn, &systemFontBtn })
@@ -842,6 +851,12 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
         content.repaint();
     };
     content.addChildComponent (resetDropoutsBtn);
+
+    showDropoutsToggle.setToggleState (s.showDropoutBadge(), juce::dontSendNotification);
+    showDropoutsToggle.setTooltip ("Off hides the red xrun badge next to the device. Dropouts are still counted here and in the log.");
+    showDropoutsToggle.onClick = [this] { AppSettings::get().setShowDropoutBadge (showDropoutsToggle.getToggleState()); };
+    makeClickable (showDropoutsToggle);
+    content.addChildComponent (showDropoutsToggle);
 
     updateAudioSummary();
 
@@ -1305,7 +1320,7 @@ void SettingsPanel::updateVisibilityForTab()
         case Tab::Console:
             showAll ({ &darkThemeBtn, &lightThemeBtn,
                        &modernFontBtn, &systemFontBtn, &smoothAaBtn, &hintedFontBtn,
-                       &showSoundboard, &meterHoldBox, &silenceAlert,
+                       &showSoundboard, &creamFaderCaps, &meterHoldBox, &silenceAlert,
                        &sceneFadeBox, &soloAflBtn, &soloPflBtn, &monitorDimBox,
                        &hotkeysButton, &routingButton });
             break;
@@ -1315,7 +1330,7 @@ void SettingsPanel::updateVisibilityForTab()
                        &registerAsioBtn, &unregisterAsioBtn,
                        &recordWhatBox, &recordMixdownToggle, &recordFormatBox, &recordBitDepthBox,
                        &recordingsFolderBox, &browseRecFolderBtn, &resetRecFolderBtn, &openRecFolderBtn,
-                       &replaySecondsBox, &replayBusBox, &replayMultiTrackToggle, &resetDropoutsBtn });
+                       &replaySecondsBox, &replayBusBox, &replayMultiTrackToggle, &resetDropoutsBtn, &showDropoutsToggle });
             break;
 
         case Tab::Plugins:
@@ -2219,8 +2234,12 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                 placeSegmentedPair (c.take (36), "Font smoothing", "Smooth symmetric vector anti-aliasing or pixel-snapped hinting.",
                                     smoothAaBtn, hintedFontBtn, 224);
                 auto sbRow = c.take (26);
+                auto capRow = c.take (26);
                 if (applyBounds)
+                {
                     showSoundboard.setBounds (sbRow);
+                    creamFaderCaps.setBounds (capRow);
+                }
                 c.finish();
             }
             {
@@ -2335,6 +2354,8 @@ int SettingsPanel::measureAndLayout (bool applyBounds)
                     healthChartBox = chartRect;
                     healthRowsBox = rowsRect;
                     resetDropoutsBtn.setBounds (btnRow.removeFromRight (160));
+                    btnRow.removeFromRight (12);
+                    showDropoutsToggle.setBounds (btnRow);
                 }
                 c.finish();
             }

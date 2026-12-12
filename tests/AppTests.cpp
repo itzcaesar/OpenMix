@@ -3597,10 +3597,10 @@ int main (int argc, char** argv)
         CHECK (! AudioSafety::containsNonFinite (out0L.data(), N), "9-strip parallel worker dispatch produced non-finite output");
     });
 
-    run ("Strip & output bus colours, custom ARGB, 24 icons, WCAG contrast, session & remote sync", []
+    run ("Strip & output bus colours, custom ARGB, 36 icons, WCAG contrast, session & remote sync", []
     {
         CHECK (Theme::numTapeColours == 26, "expected 26 preset tape colours, got %d", Theme::numTapeColours);
-        CHECK (StripIcons::count == 24, "expected 24 strip/bus icons, got %d", StripIcons::count);
+        CHECK (StripIcons::count == 36, "expected 36 strip/bus icons, got %d", StripIcons::count);
 
         // Verify textOn() uses black on Tape and White, and white on every other colour
         const juce::Colour darkText (0xff141414);
@@ -3630,7 +3630,7 @@ int main (int argc, char** argv)
         CHECK (packedWhite != -1 && Theme::isCustomTapeColour (packedWhite),
                "pure white must not collide with -1 (Default bus colour)");
 
-        // Verify all 24 icons have unique names, render cleanly, and build menu drawables
+        // Verify all 36 icons have unique names, render cleanly, and build menu drawables
         juce::Image iconCanvas (juce::Image::ARGB, 32, 32, true);
         juce::Graphics g (iconCanvas);
         juce::StringArray seenNames;
