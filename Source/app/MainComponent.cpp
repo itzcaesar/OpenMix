@@ -2275,7 +2275,7 @@ void MainComponent::updateStatus()
         for (const auto& name : lost)
             if (! lostDevices.contains (name))
             {
-                note = name + " disconnected. It reconnects by itself when it's back; click the red badge to restart the engine.";
+                note = "Reconnects when it's back, or click the red badge to restart.";
                 noteUntilMs = juce::Time::getMillisecondCounter() + 8000;
                 break;
             }

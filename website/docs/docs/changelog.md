@@ -5,6 +5,12 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.51 (2026-12-12)
+
+Clearer wording: the note beside the red **Disconnected** badge now says what to do, and the
+low-latency option in Settings > Audio is described in plain words. Configure Hotkeys is a plain
+button like Routing Matrix.
+
 ## 0.2.50 (2026-12-12)
 
 Small desk tidy-up: open sections no longer show an amber lamp (folded ones still do when
