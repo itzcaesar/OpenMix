@@ -384,8 +384,16 @@ public:
         {
             const auto args = juce::StringArray::fromTokens (commandLine, true);
             const int i = args.indexOf (DocShots::flag);
+            const auto folder = i >= 0 && i + 1 < args.size() ? args[i + 1].unquoted().trim() : juce::String();
+            if (folder.isEmpty())   // no folder (or ""): fail rather than write into the current one
+            {
+                setApplicationReturnValue (1);
+                quit();
+                return;
+            }
             juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
-            docShots = std::make_unique<DocShots> (juce::File (i >= 0 && i + 1 < args.size() ? args[i + 1].unquoted() : juce::String()),
+            // getChildFile keeps an absolute path and resolves a relative one from where it was run.
+            docShots = std::make_unique<DocShots> (juce::File::getCurrentWorkingDirectory().getChildFile (folder),
                                                    [this] (int code) { setApplicationReturnValue (code); quit(); });
             return;
         }

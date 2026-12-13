@@ -4,7 +4,10 @@ A free, open-source audio mixer for Windows. Put your mic, other devices, single
 (Spotify, a game, Discord) or everything an output device plays on their own strips, clean
 them up, and send a separate mix to your headphones, the stream and the call.
 
-![The OpenMix desk: three input strips (Mic, Music, Room mic) and three buses (Phones, Stream, Call).](website/docs/assets/openmix-desk.png)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="website/docs/assets/openmix-desk-light.png">
+  <img src="website/docs/assets/openmix-desk.png" alt="The OpenMix desk: four input strips (Mic on an audio interface, Spotify, a game and Discord) and three buses (Phones, Stream, Call), with live meters, loudness readings and analysers.">
+</picture>
 
 **[Download](https://github.com/itzcaesar/OpenMix/releases/latest)** ·
 **[User guide](https://itzcaesar.github.io/OpenMix/docs/)** ·
@@ -44,11 +47,13 @@ them up, and send a separate mix to your headphones, the stream and the call.
 - **Collapsible desk, scenes, rig bundles & global hotkeys:** collapsible strip and bus sections
   that keep all 6 insert slots visible without scrolling, instant scene recall with crossfades and
   per-game/app foreground auto-switching, portable single-file `.openmix` Rig Bundles, one-click
-  `OpenMixASIO.dll` registration in Settings, and global hotkeys that work while a game has focus.
-- **Phone remote 2.0 & updates:** responsive dark-console phone/tablet remote with QR PIN pairing,
+  `OpenMixASIO.dll` registration in Settings, global hotkeys that work while a game has focus, and
+  a `Ctrl+K` **Command Palette** to find any scene, track, pad, strip or action by typing.
+- **Phone remote 2.0, Stream Deck & updates:** responsive dark-console phone/tablet remote with QR PIN pairing,
   dual RMS+peak meters, fine dB nudge, collapsible 10-slot FX drawers, 5-mode XY VoicePad with 7.1
   ring and snapshot glides, Hold-mode soundboard pads, a full **Media** tab (artwork, scrub, playlists,
-  DMCA Safe, and section cue jumps), and in-app release updates.
+  DMCA Safe, and section cue jumps), an Elgato **Stream Deck** plugin (mutes, faders and Stream Deck +
+  dials, scenes, soundboard pads, recording and the replay buffer), and in-app release updates.
 
 ## Install
 
@@ -62,7 +67,8 @@ click **More info**, then **Run anyway**.
 ## Quick start: mic to Discord, music to your headphones
 
 1. **Setup > Audio device:** pick your audio device (ASIO for the lowest latency).
-2. **Input 1:** choose your mic as the source and switch on **NR** to remove background noise.
+2. **Input 1:** choose your mic as the source (on an ASIO interface its inputs are under
+   **Main device**) and switch on **NR** to remove background noise.
 3. **Input 2:** choose **Application audio** and pick Spotify or a game.
 4. **A1** is what you hear: set its output to your headphones.
 5. **B1** is for apps that need a microphone: set its output to a virtual cable such as
@@ -78,11 +84,13 @@ walks through the rest.
 | Page | What's in it |
 |---|---|
 | [Getting started](https://itzcaesar.github.io/OpenMix/docs/getting-started/) | First run, the window, keyboard shortcuts, where files are saved |
+| [Setups & best practices](https://itzcaesar.github.io/OpenMix/docs/setups/) | Virtual cables for Discord and OBS, common setups, latency |
 | [Strips & voice processing](https://itzcaesar.github.io/OpenMix/docs/strips/) | Sources, noise removal, EQ, dynamics, voice pad, copy/paste and multi-select |
 | [Buses & outputs](https://itzcaesar.github.io/OpenMix/docs/buses/) | Hardware and virtual buses, virtual cables, routing, loudness |
 | [Plugins](https://itzcaesar.github.io/OpenMix/docs/plugins/) | Built-in Pitch Correction & Voice Changer, VST3 hosting, presets, crash safety, VST2 |
-| [Phone remote](https://itzcaesar.github.io/OpenMix/docs/remote/) | Phone/browser UI, QR code, strip FX & VoicePad glides, WebSocket JSON API |
+| [Remote control](https://itzcaesar.github.io/OpenMix/docs/remote/) | Phone/browser UI, QR code, strip FX & VoicePad glides, WebSocket JSON API, Stream Deck plugin |
 | [Scenes, hotkeys & creator tools](https://itzcaesar.github.io/OpenMix/docs/creator/) | Scenes, global hotkeys, recorder, replay, soundboard & Myinstants browser |
+| [Interface & themes](https://itzcaesar.github.io/OpenMix/docs/interface/) | The window, menus, command palette, light and dark themes |
 | [Troubleshooting](https://itzcaesar.github.io/OpenMix/docs/troubleshooting/) | Known limits, common problems, reliability |
 
 ## Build from source
@@ -111,11 +119,18 @@ to `OpenMix.exe` and press F5.
 | `Source/ui/` | Embedded fonts, theme, widgets, collapsible strip and bus views, 6-tab settings & panels |
 | `driver/` | Shared-memory virtual audio ABI (`OpenMixDriverABI.h`) and user-mode `OpenMixASIO.dll` COM driver |
 | `tests/` | `CoreTests` (DSP & driver ABI, no JUCE) and `AppTests` (engine, sessions, presets, phone remote), run by `ctest` |
+| `streamdeck/` | Stream Deck plugin (plain Node, no dependencies); `node --test streamdeck/test/plugin.test.js` runs its tests |
 | `installer/` | Inno Setup installer and the signing script |
 | `docs/`, `website/` | Design notes, [code signing](docs/SIGNING.md), the [virtual driver plan](docs/VIRTUAL_DRIVER_PLAN.md), and the user guide source |
 
-**Releases:** push a version tag (`git tag v0.2.58`, `git push origin v0.2.58`). CI builds and
-tests the app and attaches the zip and installer to a GitHub release.
+**Releases:** run `.\tools\set-version.ps1 0.2.59`, write the changelog entries, then push a
+version tag (`git tag v0.2.59`, `git push origin v0.2.59`). CI builds and tests the app and
+attaches the installer, the portable zip, `OpenMix.streamDeckPlugin` and `SHA256SUMS.txt` to a
+GitHub release.
+
+**Docs screenshots:** `.\build\OpenMix_artefacts\Release\OpenMix.exe --doc-shots website\docs\assets`
+renders the website's screenshots from a staged desk with real audio running. It opens no window
+or audio device and leaves your settings alone.
 
 ## License
 
