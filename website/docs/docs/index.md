@@ -5,7 +5,7 @@ single apps (Spotify, a game, Discord) or everything an output device plays
 on their own strips, clean them up, and send a separate mix to your
 headphones, the stream and the call.
 
-![The OpenMix desk: three input strips (Mic, Music, Room mic) and three buses (Phones, Stream, Call), each with a fader, a meter and a coloured name plate.](../assets/openmix-desk.png){ .desk-shot width="1220" height="900" }
+![The OpenMix desk: four input strips (Mic on an audio interface, Spotify, a game and Discord) and three buses (Phones, Stream, Call), with live meters, loudness readings and analysers.](../assets/openmix-desk.png){ .desk-shot width="1044" height="916" }
 
 This wiki covers **OpenMix 0.2.58**. OpenMix is
 written in C++20 with JUCE 9 and licensed under the GNU AGPLv3.

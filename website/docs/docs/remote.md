@@ -4,7 +4,7 @@ OpenMix's **Phone / browser remote & WebSocket API** lets you mix from any phone
 or tablet on your local network (off by default).
 
 !!! warning
-    Enable **Require pairing PIN** in **Settings > Phone Remote** on shared Wi-Fi
+    Enable **Require pairing PIN** in **Settings > Remote & Integrations** on shared Wi-Fi
     networks: OpenMix embeds `?pin=<6-digit PIN>` into the QR code so your phone
     pairs in one scan while unauthorized HTTP/WebSocket clients receive `401
     Unauthorized` (and rotating the PIN disconnects existing WebSocket sessions
@@ -19,7 +19,7 @@ or tablet on your local network (off by default).
 
 ## Phone / browser UI and WebSocket API
 
-Open **Settings > Phone Remote** (`TCP port 8080` unless you change it).
+Open **Settings > Remote & Integrations** (`TCP port 8080` unless you change it).
 Settings displays your PC's live LAN link (`http://<LAN IP>:8080/`, including
 `?pin=...` when PIN auth is enabled) with **Copy link**, **QR / Open...**, and
 **Regenerate PIN** buttons, and clicking **Web** in the bottom status bar opens

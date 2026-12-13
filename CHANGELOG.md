@@ -4,6 +4,11 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- **Docs screenshots (`DocShots`):** `OpenMix.exe --doc-shots <folder>` stages a desk (a mic on an ASIO interface, Spotify, a game and Discord into Phones, Stream and Call buses), runs real audio through the engine for a few seconds, and saves the website's screenshots: the desk in both themes, the command palette, the compressor, EQ and noise removal panels, the soundboard and Settings. It opens no window, audio device, session or remote server and leaves your settings untouched. The wiki and home page now use these.
+
 ## [0.2.58] - 2026-12-13
 
 ### Added

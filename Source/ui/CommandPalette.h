@@ -18,7 +18,7 @@ class CommandPalette : public juce::Component, private juce::KeyListener
 {
 public:
     explicit CommandPalette (std::vector<CommandPaletteItem> items, std::function<void()> onDismiss);
-    ~CommandPalette() override = default;
+    ~CommandPalette() override;   // in the .cpp, where ResultList is complete
 
     void paint (juce::Graphics&) override;
     void resized() override;

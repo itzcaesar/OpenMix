@@ -137,6 +137,8 @@ std::vector<int> CommandPalette::rankItems (const std::vector<CommandPaletteItem
     return out;
 }
 
+CommandPalette::~CommandPalette() = default;
+
 CommandPalette::CommandPalette (std::vector<CommandPaletteItem> items, std::function<void()> onDismiss)
     : allItems (std::move (items)), dismissCb (std::move (onDismiss))
 {

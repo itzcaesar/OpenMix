@@ -299,6 +299,7 @@ target_sources(OpenMix PRIVATE
     Source/app/MainComponentScenes.cpp
     Source/app/ConsoleContent.cpp
     Source/app/WindowWidgets.cpp
+    Source/app/DocShots.cpp
 
     # plugin host (built separately in OpenMixAppTests with sandbox test macros)
     Source/engine/PluginChain.cpp

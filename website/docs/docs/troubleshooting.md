@@ -40,7 +40,7 @@ to work around silently.
   instance in memory. Plugin editors and state calls remain in OpenMix in
   both modes.
 - **The phone / WebSocket remote uses unencrypted LAN HTTP:** enable the
-  optional **6-digit Pairing PIN** in **Settings > Phone Remote** (automatically
+  optional **6-digit Pairing PIN** in **Settings > Remote & Integrations** (automatically
   embedded in the QR code URL) when on shared Wi-Fi, and only enable the remote
   on networks you trust. (Cross-origin browser requests are always refused.)
 - VST3 plugins have to start on the UI thread (a VST3 rule), so a slow

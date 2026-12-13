@@ -12,6 +12,7 @@
 #include "ui/SoundboardPanel.h"
 #include "ui/MediaPlayerPanel.h"
 #include "ui/Panels.h"
+#include "app/DocShots.h"
 
 // Windows 11 rounded window corners (DWM). Declared here to keep <windows.h> out of this file.
 #pragma comment (lib, "dwmapi.lib")
@@ -40,6 +41,11 @@ static constexpr const char* uiSnapshotFlag = "--ui-snapshot";
 static bool isUiSnapshot()
 {
     return juce::JUCEApplicationBase::getCommandLineParameters().contains (uiSnapshotFlag);
+}
+
+static bool isDocShots()
+{
+    return juce::JUCEApplicationBase::getCommandLineParameters().contains (DocShots::flag);
 }
 
 class UiSnapshot : private juce::Timer
@@ -310,7 +316,7 @@ public:
     const juce::String getApplicationVersion() override { return JUCE_APPLICATION_VERSION_STRING; }
 
     // Scanner, probe and audio worker children run next to the main app.
-    bool moreThanOneInstanceAllowed() override          { return isScanChild() || isProbeChild() || isPluginAudioWorker() || isUiSnapshot(); }
+    bool moreThanOneInstanceAllowed() override          { return isScanChild() || isProbeChild() || isPluginAudioWorker() || isUiSnapshot() || isDocShots(); }
 
     void initialise (const juce::String& commandLine) override
     {
@@ -374,6 +380,16 @@ public:
             return;
         }
 
+        if (isDocShots())
+        {
+            const auto args = juce::StringArray::fromTokens (commandLine, true);
+            const int i = args.indexOf (DocShots::flag);
+            juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
+            docShots = std::make_unique<DocShots> (juce::File (i >= 0 && i + 1 < args.size() ? args[i + 1].unquoted() : juce::String()),
+                                                   [this] (int code) { setApplicationReturnValue (code); quit(); });
+            return;
+        }
+
         juce::SystemStats::setApplicationCrashHandler (writeCrashReport);
         logger.reset (juce::FileLogger::createDefaultAppLogger ("OpenMix", "openmix.log",
                                                                 "OpenMix " + getApplicationVersion() + " started"));
@@ -400,6 +416,7 @@ public:
             sandboxWorker.reset();
         }
         uiSnapshot.reset();
+        docShots.reset();
         mainWindow.reset();
         tray.reset();
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
@@ -498,6 +515,7 @@ private:
     std::unique_ptr<MainWindow> mainWindow;
     std::unique_ptr<PluginSandboxWorkerThread> sandboxWorker;
     std::unique_ptr<UiSnapshot> uiSnapshot;
+    std::unique_ptr<DocShots> docShots;
 };
 
 START_JUCE_APPLICATION (OpenMixApplication)

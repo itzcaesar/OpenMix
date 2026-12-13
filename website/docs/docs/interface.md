@@ -42,7 +42,7 @@ bypass and wet/dry. A whole fader drag is one step, and up to 100 steps are
 kept. Pasting a strip is one step too, and undoing it brings back the
 strip's plugins and their settings. Adding or removing strips, buses and
 plugins, and sources and devices, are not undone.
-- **View:** soundboard, soundboard browser, dark theme, and
+- **View:** the **Command palette** (Ctrl+K), soundboard, soundboard browser, dark theme, and
   **Console sections** (collapse or expand `Input`, `Processing`, `Inserts` or
   `Sends` across strips, or `Processing`, `Inserts`, `Analyser`, `Limiter` or
   `Loudness` across buses).
@@ -54,7 +54,7 @@ plugins, and sources and devices, are not undone.
   `session-backup.xml`); **Load settings on startup** starts with a chosen
   file every time; **Reset settings** restarts with a fresh desk (also with
   a backup). Then the 6-tab **Settings** window (`General`, `Console & UI`,
-  `Audio & Recording`, `Plugins`, `Phone Remote`, `Updates & About`),
+  `Audio & Recording`, `Plugins`, `Remote & Integrations`, `Updates & About`),
   hotkeys, recording options, the recordings folder, and checkboxes for close
   to the tray, run on Windows startup, show the window on startup, always on
   top and **Lock controls** (the desk ignores the mouse and keyboard; menus,
@@ -89,6 +89,14 @@ plugins, and sources and devices, are not undone.
 - Every state also shows by shape or text (a lit key, "off" under a knob,
   a red edge plus words on a missing device), never by colour alone.
 
+## Command palette
+
+Press **Ctrl+K** (or **View > Command palette**) and type a few letters to find a
+scene, media track, soundboard pad, strip or bus control, or an app action.
+Arrow keys pick, **Enter** runs it, **Esc** closes.
+
+![The command palette open over the desk, listing scenes to recall, soundboard pads, strip and bus mutes and app actions such as Start Recording, with their shortcuts.](../assets/command-palette.png){ .desk-shot width="1044" height="916" loading=lazy }
+
 ## Themes and density
 
 - **Light and dark themes** (**View > Dark theme**, or **Settings > Console & UI**),
@@ -101,6 +109,8 @@ plugins, and sources and devices, are not undone.
   (`Segoe UI` / `Cascadia Mono`) fallback in **Settings > Console & UI**.
   Nothing is drawn smaller than 10 px, so text stays sharp at 100% display
   scaling.
+
+![The same desk in the light theme.](../assets/openmix-desk-light.png){ .desk-shot width="1044" height="916" loading=lazy }
 
 ## Accessibility
 

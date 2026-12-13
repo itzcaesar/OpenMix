@@ -161,6 +161,8 @@ these settings across your **Playback** and **Recording** devices:
 
 **Setup > Settings** is organized into six sidebar tabs:
 
+![Settings on the Console & UI tab: colour theme, font and smoothing, soundboard in the sidebar, fader caps, meter peak hold, scene crossfade time, solo mode and monitor dim.](../assets/settings.png){ .desk-shot width="900" height="660" loading=lazy }
+
 - **General:** startup with Windows, start minimized, close to system tray,
   destructive action confirmations, quick buttons for **Hotkeys...** and
   **Routing matrix...**, session import/export/reset, and **Portable Rig Bundle
@@ -184,7 +186,7 @@ these settings across your **Playback** and **Recording** devices:
   paste path, or drag-and-drop), background rescan, crash-safe process probing,
   optional out-of-process audio worker isolation, skipped-plugin retry, and
   presets folder.
-- **Phone Remote:** phone / browser remote & WebSocket API over LAN, optional
+- **Remote & Integrations:** phone / browser remote & WebSocket API over LAN, optional
   **6-digit Pairing PIN** protection (auto-embedded in the QR code URL), live
   URL link and QR code.
 - **Updates & About:** automatic startup/periodic GitHub release checks, manual

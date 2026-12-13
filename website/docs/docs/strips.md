@@ -75,6 +75,8 @@ A/B compare, Undo/Redo and clickable/wheelable/type-editable parameter pills),
 or use the **`Simple`** toggle in the panel header to switch live to the classic
 compact rotary-knob view. Space switches a key on or off without opening it.
 
+![The Compressor panel on a mic: the transfer curve with draggable threshold and ratio points, a live level and gain reduction history, and parameter pills for threshold, ratio, knee, attack, release, makeup, sidechain filter, lookahead and mix.](../assets/editor-compressor.png){ .desk-shot width="700" height="434" loading=lazy }
+
 - **NR** noise removal offers two choices. **RNNoise** is lightweight and
   adds about 20 ms at 48 kHz; other sample rates add about 1 ms for
   resampling. **DeepFilterNet 3** is higher quality, uses more CPU and runs
@@ -111,6 +113,8 @@ compact rotary-knob view. Space switches a key on or off without opening it.
   (`0–24 dB`), **Ceiling** (`-24..-0.1 dBTP`), **Release** (`10–500 ms`), and a
   1:1 gain-matched **Audition** switch.
 
+![The Noise removal panel: model choice (RNNoise or DeepFilterNet 3), suppression amount, the neural voice activity graph, and Clean-up switches for breaths, plosives and clicks.](../assets/editor-noise-removal.png){ .desk-shot width="580" height="588" loading=lazy }
+
 ### The EQ
 
 **Pro-Q 4 mode (default)** provides up to **16 bands** on every strip and bus
@@ -121,6 +125,8 @@ with nine shapes (`Bell`, `Low Shelf`, `High Shelf`, `Low Cut`, `High Cut`,
 Subtle / Warm` Character modes, **Auto Gain**, Output trim, Band **Solo**, A/B
 compare, and local Undo/Redo. Click **`Simple`** in the header to switch back
 to the classic 8-band knob view at any time.
+
+![The EQ panel on a mic: a high-pass filter at 90 Hz over the live spectrum of the voice, with buttons to add bands, the HPF and LPF, presets, A/B compare and the analyser.](../assets/editor-eq.png){ .desk-shot width="840" height="528" loading=lazy }
 
 - Double-click the plot to add a band; drag a point to adjust frequency and gain
   (`+/-30 dB`), scroll over a band for Q (`0.025–40`), `Ctrl+drag` vertically

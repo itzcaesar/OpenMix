@@ -85,8 +85,10 @@ app, so pick combinations it doesn't use (for example with Ctrl+Alt).
 
 ## Soundboard
 
-A bar along the bottom of the window (the header's **Soundboard** button
-shows or hides it).
+A tab of the right sidebar (the header's **Sidebar** button or `Ctrl+B` shows
+or hides it).
+
+![The Soundboard: page A with ten named pads showing their length, mode and key (Applause playing), a level meter, the volume slider, the buses it plays on (Phones, Stream, Call), Browse and Stop all.](../assets/soundboard.png){ .desk-shot width="300" height="524" loading=lazy }
 
 - 40 pads for WAV, MP3, FLAC, Ogg, AIFF or Windows Media Foundation audio
   (M4A, AAC, etc.) up to 60 seconds, in four pages (**A**–**D**) of 10. Click a
