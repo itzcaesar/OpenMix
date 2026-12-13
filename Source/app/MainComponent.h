@@ -15,6 +15,7 @@
 #include "ui/SideBar.h"
 #include "ui/SidebarPanels.h"
 #include "ui/MediaPlayerPanel.h"
+#include "ui/CommandPalette.h"
 #include "creator/ObsClient.h"
 #include "creator/WindowsMediaKeys.h"
 
@@ -62,7 +63,7 @@ private:
 };
 
 // The bottom status bar: engine LIVE pill, CPU load bar, recording/scan/lock badges, transient
-// toast notes, and clickable remote-service chips (OSC, Web, MIDI) next to the audio device capsule.
+// toast notes, and clickable remote-service chips (Web, OBS) next to the audio device capsule.
 class StatusBar : public juce::Component, public juce::SettableTooltipClient
 {
 public:
@@ -70,8 +71,8 @@ public:
 
     struct Service
     {
-        juce::String id;       // "OSC", "Phone", "MIDI"
-        juce::String label;    // "OSC", "Web", "MIDI"
+        juce::String id;       // "Phone", "OBS"
+        juce::String label;    // "Web", "OBS"
         juce::String detail;   // ":9000", ":8080", "Standby", device name
         ServiceState state = ServiceState::Standby;
     };
@@ -232,6 +233,8 @@ private:
     void applyObs();
     void applyMediaKeys();
     void handleMediaTransport (WindowsMediaKeys::Command);
+    void showCommandPalette();
+    void hideCommandPalette();
     void showNote (const juce::String&);
     void showShortcuts();
     void showFirstRunHints (int step = 0);
@@ -314,6 +317,7 @@ private:
     RemoteServer remoteServer { engine };
     ObsClient obsClient;
     WindowsMediaKeys mediaKeys;
+    std::unique_ptr<CommandPalette> commandPalette;
     bool dmcaBeforeObsStream = false;
     bool obsStreamOverrodeDmca = false;
     juce::uint32 lastMediaKeyMs = 0;

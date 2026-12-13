@@ -258,7 +258,7 @@ footer button[aria-current=page]{background:var(--panel);border-color:var(--edge
 <div id="pinDlg" class="dialog" hidden>
   <form id="pinForm" role="dialog" aria-modal="true" aria-labelledby="pinTitle">
     <h2 id="pinTitle">Enter the pairing PIN</h2>
-    <p>Find it in OpenMix under Settings, Remote &amp; MIDI. Scanning the QR code there pairs automatically.</p>
+    <p>Find it in OpenMix under Settings, Remote &amp; Integrations. Scanning the QR code there pairs automatically.</p>
     <label for="pinInput" class="lbl">PIN</label>
     <input id="pinInput" type="tel" inputmode="numeric" autocomplete="one-time-code" maxlength="8">
     <button type="submit" class="on">Unlock remote</button>

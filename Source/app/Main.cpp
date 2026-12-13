@@ -151,8 +151,7 @@ private:
         tel.noteText = "Reconnects when it's back, or click the red badge to restart.";
         statusBar->setTelemetry (tel);
         statusBar->setServices ({ { "Phone", "Web", ":8080", StatusBar::ServiceState::Running },
-                                  { "OSC", "OSC", "Standby", StatusBar::ServiceState::Standby },
-                                  { "MIDI", "MIDI", "No device", StatusBar::ServiceState::Error } });
+                                  { "OBS", "OBS", "Ready", StatusBar::ServiceState::Running } });
         StatusDisplay::State audio;
         audio.active = true; audio.driverBadge = "WASAPI"; audio.deviceName = "Speakers (Realtek(R) Audio)";
         audio.rateAndBuf = juce::String::fromUTF8 ("48.0 kHz \xc2\xb7 480"); audio.latency = "20.0 ms"; audio.dropouts = 3;

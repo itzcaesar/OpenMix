@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(OpenMix VERSION 0.2.57 LANGUAGES C CXX)
+project(OpenMix VERSION 0.2.58 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -225,6 +225,7 @@ add_library(OpenMixShared STATIC
     Source/ui/MediaPlayerPanel.cpp
     Source/ui/UpdatePanel.cpp
     Source/ui/Widgets.cpp
+    Source/ui/CommandPalette.cpp
     Source/ui/OpenMixLookAndFeel.cpp)
 target_include_directories(OpenMixShared PRIVATE Source "${OPENMIX_SHARED_HEADER_DIR}")
 target_compile_definitions(OpenMixShared
@@ -292,6 +293,12 @@ target_sources(OpenMix PRIVATE
     # app shell
     Source/app/Main.cpp
     Source/app/MainComponent.cpp
+    Source/app/MainComponentAudioSettings.cpp
+    Source/app/MainComponentCreator.cpp
+    Source/app/MainComponentMenus.cpp
+    Source/app/MainComponentScenes.cpp
+    Source/app/ConsoleContent.cpp
+    Source/app/WindowWidgets.cpp
 
     # plugin host (built separately in OpenMixAppTests with sandbox test macros)
     Source/engine/PluginChain.cpp

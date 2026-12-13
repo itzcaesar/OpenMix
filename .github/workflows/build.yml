@@ -41,6 +41,10 @@ jobs:
       - name: Core tests
         run: ctest --test-dir build -C Release --output-on-failure
 
+      # Includes an end-to-end run against the real remote server (OpenMixAppTests --serve-remote).
+      - name: Stream Deck plugin tests
+        run: node --test streamdeck/test/plugin.test.js
+
       # Signs only when the repository has the SIGN_PFX_BASE64 / SIGN_PFX_PASSWORD secrets
       # (see docs/SIGNING.md); otherwise the script notes it and the build goes on unsigned.
       - name: Sign binaries
@@ -64,6 +68,9 @@ jobs:
           New-Item -ItemType Directory -Force dist/fonts | Out-Null
           Copy-Item resources/fonts/Inter-OFL.txt, resources/fonts/JetBrainsMono-OFL.txt dist/fonts/
           Compress-Archive -Path dist/* -DestinationPath OpenMix-windows-x64.zip -Force
+          # A .streamDeckPlugin is a zip with the .sdPlugin folder at its root; double-clicking it installs it.
+          Compress-Archive -Path streamdeck/io.github.itzcaesar.openmix.sdPlugin -DestinationPath streamdeck-plugin.zip -Force
+          Move-Item streamdeck-plugin.zip OpenMix.streamDeckPlugin -Force
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
@@ -111,5 +118,6 @@ jobs:
           body_path: release-notes.md
           files: |
             OpenMix-windows-x64.zip
+            OpenMix.streamDeckPlugin
             installer-out/*.exe
             SHA256SUMS.txt

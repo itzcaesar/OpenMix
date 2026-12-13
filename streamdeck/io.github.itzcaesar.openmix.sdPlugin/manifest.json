@@ -1,0 +1,85 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "Name": "OpenMix",
+  "UUID": "io.github.itzcaesar.openmix",
+  "Version": "0.1.0.0",
+  "Author": "OpenMix",
+  "Description": "Mute channels, move faders, recall scenes, fire soundboard pads, record and save replays in OpenMix.",
+  "URL": "https://github.com/itzcaesar/OpenMix",
+  "Icon": "imgs/plugin/icon",
+  "Category": "OpenMix",
+  "CategoryIcon": "imgs/plugin/category",
+  "CodePath": "bin/plugin.js",
+  "PropertyInspectorPath": "ui/inspector.html",
+  "SDKVersion": 2,
+  "Software": { "MinimumVersion": "6.5" },
+  "OS": [{ "Platform": "windows", "MinimumVersion": "10" }],
+  "Nodejs": { "Version": "20", "Debug": "disabled" },
+  "Actions": [
+    {
+      "Name": "Mute",
+      "UUID": "io.github.itzcaesar.openmix.mute",
+      "Icon": "imgs/actions/mute",
+      "Tooltip": "Mute or unmute an input or a bus. The key lights while it is muted.",
+      "Controllers": ["Keypad"],
+      "DisableAutomaticStates": true,
+      "States": [{ "Image": "imgs/keys/mute-off" }, { "Image": "imgs/keys/mute-on" }]
+    },
+    {
+      "Name": "Fader",
+      "UUID": "io.github.itzcaesar.openmix.fader",
+      "Icon": "imgs/actions/fader",
+      "Tooltip": "Set or move an input or bus level. On a dial: turn to move it, press to mute.",
+      "Controllers": ["Keypad", "Encoder"],
+      "DisableAutomaticStates": true,
+      "Encoder": {
+        "layout": "$B1",
+        "TriggerDescription": { "Rotate": "Move the fader", "Push": "Mute / unmute", "Touch": "Mute / unmute" }
+      },
+      "States": [{ "Image": "imgs/keys/fader-off" }, { "Image": "imgs/keys/fader-on" }]
+    },
+    {
+      "Name": "Scene",
+      "UUID": "io.github.itzcaesar.openmix.scene",
+      "Icon": "imgs/actions/scene",
+      "Tooltip": "Recall a scene. The key lights while that scene is active.",
+      "Controllers": ["Keypad"],
+      "DisableAutomaticStates": true,
+      "States": [{ "Image": "imgs/keys/scene-off" }, { "Image": "imgs/keys/scene-on" }]
+    },
+    {
+      "Name": "Soundboard pad",
+      "UUID": "io.github.itzcaesar.openmix.pad",
+      "Icon": "imgs/actions/pad",
+      "Tooltip": "Play a soundboard pad. Hold pads play while the key is held.",
+      "Controllers": ["Keypad"],
+      "DisableAutomaticStates": true,
+      "States": [{ "Image": "imgs/keys/pad-off" }, { "Image": "imgs/keys/pad-on" }]
+    },
+    {
+      "Name": "Record",
+      "UUID": "io.github.itzcaesar.openmix.record",
+      "Icon": "imgs/actions/record",
+      "Tooltip": "Start or stop recording.",
+      "Controllers": ["Keypad"],
+      "DisableAutomaticStates": true,
+      "States": [{ "Image": "imgs/keys/record-off" }, { "Image": "imgs/keys/record-on" }]
+    },
+    {
+      "Name": "Save replay",
+      "UUID": "io.github.itzcaesar.openmix.replay",
+      "Icon": "imgs/actions/replay",
+      "Tooltip": "Save the replay buffer.",
+      "Controllers": ["Keypad"],
+      "States": [{ "Image": "imgs/keys/replay" }]
+    },
+    {
+      "Name": "Remote command",
+      "UUID": "io.github.itzcaesar.openmix.command",
+      "Icon": "imgs/actions/command",
+      "Tooltip": "Send any OpenMix remote command, such as media/playpause or monitor/dim.",
+      "Controllers": ["Keypad"],
+      "States": [{ "Image": "imgs/keys/command" }]
+    }
+  ]
+}

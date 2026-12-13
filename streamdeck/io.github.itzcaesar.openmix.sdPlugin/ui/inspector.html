@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OpenMix</title>
+<style>
+  body { margin: 0; padding: 6px 10px 12px; background: #2d2d2d; color: #d8d8d8; font: 12px/1.45 "Segoe UI", system-ui, sans-serif; }
+  .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+  .row label { flex: 0 0 96px; color: #a6a6a6; }
+  .row input, .row select { flex: 1; min-width: 0; box-sizing: border-box; height: 26px; padding: 0 6px; font: inherit;
+                            color: #d8d8d8; background: #3d3d3d; border: 1px solid #4a4a4a; border-radius: 3px; }
+  .row input:focus-visible, .row select:focus-visible, summary:focus-visible { outline: 2px solid #f0a23b; outline-offset: 1px; }
+  .hint { margin: 4px 0 8px 104px; color: #a6a6a6; }
+  details { margin-top: 12px; border-top: 1px solid #444; padding-top: 8px; }
+  summary { cursor: pointer; color: #a6a6a6; }
+  .dot { display: inline-block; width: 8px; height: 8px; margin: 0 4px 0 6px; border-radius: 50%; background: #e0524f; }
+  .dot.on { background: #4cc274; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+  <div class="row" data-for="mute fader">
+    <label for="target">Channel</label>
+    <select id="target"></select>
+  </div>
+  <div class="row" data-for="fader">
+    <label for="mode">Key press</label>
+    <select id="mode">
+      <option value="set">Set the level</option>
+      <option value="nudge">Move by the step</option>
+    </select>
+  </div>
+  <div class="row" data-for="fader">
+    <label for="db">Level (dB)</label>
+    <input id="db" type="number" min="-60" max="12" step="0.5" placeholder="0">
+  </div>
+  <div class="row" data-for="fader">
+    <label for="step">Step (dB)</label>
+    <input id="step" type="number" min="-12" max="12" step="0.5" placeholder="1">
+  </div>
+  <p class="hint" data-for="fader">On a dial, each click moves by the step and a press mutes.</p>
+  <div class="row" data-for="scene">
+    <label for="scene">Scene</label>
+    <select id="scene"></select>
+  </div>
+  <div class="row" data-for="pad">
+    <label for="pad">Pad</label>
+    <select id="pad"></select>
+  </div>
+  <div class="row" data-for="command">
+    <label for="path">Command</label>
+    <input id="path" placeholder="monitor/dim">
+  </div>
+  <div class="row" data-for="command">
+    <label for="value">Value</label>
+    <input id="value" type="number" step="any" placeholder="1">
+  </div>
+  <p class="hint" data-for="command">Any remote path, for example media/playpause, monitor/dim (1 on, 0 off) or strip/1/fx/nr.</p>
+
+  <details id="connection">
+    <summary>OpenMix<span id="dot" class="dot"></span><span id="status">connecting</span></summary>
+    <div class="row">
+      <label for="host">Computer</label>
+      <input id="host" placeholder="127.0.0.1">
+    </div>
+    <div class="row">
+      <label for="port">Port</label>
+      <input id="port" type="number" min="1" max="65535" placeholder="8080">
+    </div>
+    <div class="row">
+      <label for="pin">PIN</label>
+      <input id="pin" type="password" autocomplete="off" placeholder="only if OpenMix asks for one">
+    </div>
+    <p class="hint">In OpenMix, turn on Settings, Remote &amp; Integrations, Phone / Browser Remote. Every OpenMix key shares these.</p>
+  </details>
+
+<script>
+  const ACTION_FIELDS = ['target', 'mode', 'db', 'step', 'scene', 'pad', 'path', 'value'];
+  const GLOBAL_FIELDS = ['host', 'port', 'pin'];
+  const $ = (id) => document.getElementById(id);
+  let socket, uuid, actionUuid, settings = {}, globals = {};
+
+  const send = (msg) => socket && socket.readyState === 1 && socket.send(JSON.stringify(msg));
+
+  // Stream Deck calls this when the inspector opens.
+  function connectElgatoStreamDeckSocket(port, inUuid, registerEvent, info, actionInfo) {
+    const action = JSON.parse(actionInfo);
+    uuid = inUuid;
+    actionUuid = action.action;
+    settings = action.payload.settings || {};
+    const kind = actionUuid.split('.').pop();
+    document.querySelectorAll('[data-for]').forEach((el) => { el.hidden = !el.dataset.for.split(' ').includes(kind); });
+    if (kind === 'record' || kind === 'replay') $('connection').open = true;
+    fillFields(ACTION_FIELDS, settings);
+
+    socket = new WebSocket('ws://127.0.0.1:' + port);
+    socket.onopen = () => {
+      send({ event: registerEvent, uuid });
+      send({ event: 'getGlobalSettings', context: uuid });
+      send({ action: actionUuid, event: 'sendToPlugin', context: uuid, payload: { event: 'getLists' } });
+    };
+    socket.onmessage = (e) => {
+      const msg = JSON.parse(e.data);
+      if (msg.event === 'didReceiveGlobalSettings') {
+        globals = msg.payload.settings || {};
+        fillFields(GLOBAL_FIELDS, globals);
+      } else if (msg.event === 'didReceiveSettings') {
+        settings = msg.payload.settings || {};
+        fillFields(ACTION_FIELDS, settings);
+      } else if (msg.event === 'sendToPropertyInspector') {
+        showLists(msg.payload);
+      }
+    };
+  }
+
+  function fillFields(ids, values) {
+    for (const id of ids) {
+      const el = $(id);
+      if (el.tagName === 'SELECT') ensureOption(el, values[id]);
+      if (values[id] !== undefined) el.value = values[id];
+    }
+  }
+
+  // Keeps a saved choice visible while OpenMix is offline or the channel is gone.
+  function ensureOption(select, value) {
+    if (value === undefined || value === '' || [...select.options].some((o) => o.value === String(value))) return;
+    select.add(new Option(`${value} (not found)`, value));
+  }
+
+  function setOptions(select, items, value) {
+    select.replaceChildren(new Option('Choose…', ''), ...items.map((it) => new Option(it.label, it.value)));
+    ensureOption(select, value);
+    select.value = value === undefined ? '' : String(value);
+  }
+
+  function showLists(p) {
+    setOptions($('target'), p.targets || [], settings.target);
+    setOptions($('scene'), p.scenes || [], settings.scene);
+    setOptions($('pad'), p.pads || [], settings.pad);
+    $('dot').classList.toggle('on', !!p.connected);
+    $('status').textContent = p.connected ? 'connected' : (p.error || 'offline');
+    if (!p.connected) $('connection').open = true;
+  }
+
+  for (const id of ACTION_FIELDS)
+    $(id).addEventListener('change', () => {
+      settings[id] = $(id).value;
+      send({ event: 'setSettings', context: uuid, payload: settings });
+    });
+  for (const id of GLOBAL_FIELDS)
+    $(id).addEventListener('change', () => {
+      globals[id] = $(id).value.trim();
+      send({ event: 'setGlobalSettings', context: uuid, payload: globals });
+    });
+</script>
+</body>
+</html>

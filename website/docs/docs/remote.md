@@ -75,7 +75,7 @@ or query `?pin=<PIN>` when PIN auth is enabled):
 | `/openmix/strip/<n>/sendlevel/<bus>` | dB |
 | `/openmix/strip/<n>/pad/mode`, `/x`, `/y`, `/reset` | mode `0..4`, `-1..1`, or `1` |
 | `/openmix/strip/<n>/pad/save`, `/clear`, `/snapshot`, `/glide` | slot `1..4`, or seconds (`0..10`) |
-| `/openmix/bus/<bus>/fader`, `/mute`, `/eq`, `/comp`, `/norm`, `/truepeak` | dB, or `0`/`1` |
+| `/openmix/bus/<bus>/fader`, `/mute`, `/fx/eq`, `/fx/comp`, `/norm`, `/truepeak` | dB, or `0`/`1` |
 | `/openmix/bus/<bus>/pad/<mode\|x\|y\|reset\|save\|clear\|snapshot\|glide>` | same as strip pad |
 | `/openmix/monitor/dim`, `/mono`, `/alt` | `0` or `1` |
 | `/openmix/talkback` | `1` talks, `0` stops |
@@ -84,3 +84,27 @@ or query `?pin=<PIN>` when PIN auth is enabled):
 | `/openmix/media/seek`, `/volume`, `/mute`, `/dmca`, `/shuffle`, `/repeat` | seconds, dB, `0`/`1`, or `0..2` |
 | `/openmix/media/playlist`, `/track`, `/section` | playlist/track/section index (`0..`) |
 | `/openmix/record`, `/replay/save`, `/scene/<n>` | `1`/`0`, or none |
+
+## Stream Deck
+
+The OpenMix plugin for Elgato Stream Deck (Stream Deck 6.5 or later, Windows) talks to the
+WebSocket above, so it needs **Phone / Browser Remote** switched on in OpenMix.
+
+1. Download `OpenMix.streamDeckPlugin` from the
+   [latest release](https://github.com/itzcaesar/OpenMix/releases/latest) and double-click it.
+2. Drag an OpenMix action onto a key. In its settings, open **OpenMix** at the bottom: the
+   defaults (`127.0.0.1`, port `8080`) work when OpenMix runs on the same PC. Type the PIN if
+   OpenMix asks for one, and use the PC's LAN address to control OpenMix on another computer.
+3. Pick the channel, scene or pad from the lists, which fill in once OpenMix is connected.
+
+| Action | What it does |
+|---|---|
+| **Mute** | Mutes or unmutes an input or a bus; the key lights while muted. |
+| **Fader** | On a key, sets a level or moves it by a step. On a Stream Deck + dial, each click moves it by the step, a press mutes, and the screen shows the level. |
+| **Scene** | Recalls a scene; the key lights while that scene is active. |
+| **Soundboard pad** | Plays a pad; the key lights while it plays, and Hold pads play while the key is held. |
+| **Record** / **Save replay** | Start or stop recording, or save the replay buffer. |
+| **Remote command** | Sends any path from the table above, e.g. `media/playpause` or `monitor/dim` with `1`. |
+
+Keys read **Offline** while the plugin can't reach OpenMix, and a press on them shakes instead
+of sending. The plugin's source is in `streamdeck/` in the repository.

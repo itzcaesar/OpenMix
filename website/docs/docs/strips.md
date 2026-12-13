@@ -20,7 +20,12 @@ rename, colour, mono, invert polarity, solo-safe, strip presets and remove.
 
 Under it, the **source** picker:
 
-- **Main device:** one channel (spread to stereo) or a **stereo pair**.
+- **Main device:** one channel (spread to stereo) or a **stereo pair**. With
+  an ASIO interface as the main device, its inputs are listed here under
+  the driver's name (for example **Main device: Focusrite USB ASIO**). This is
+  OpenMix's version of VoiceMeeter's ASIO patch: pick the mic's input here
+  instead of a Windows input device for the lowest latency. Turn inputs on or
+  off under **Input channels** in **Setup > Audio device**.
 - **Windows input device:** any other mic or capture device, alongside
   the main device (opened with `IAudioClient3` low-latency WASAPI and a tight
   `~3.3–5 ms` `ClockBridge` by default for 2.4 GHz wireless and USB mics).

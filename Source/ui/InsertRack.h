@@ -68,7 +68,7 @@ public:
     int getVisibleRowCount() const;
     static int heightForRows (int rows) { return juce::jmax (rows, 1) * (rowHeight() + rowGap()) - rowGap(); }
 
-    void refresh();     // re-read the chain (after a session load, OSC, etc.)
+    void refresh();     // re-read the chain (after a session load, a remote change, etc.)
     void tick();        // ~30 Hz: notices auto-stopped plugins and latency changes
     void closeAllEditors() { editorWindows.clear(); abStates.clear(); }
 

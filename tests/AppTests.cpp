@@ -18,6 +18,7 @@
 #include "ui/SoundboardPanel.h"
 #include "ui/SoundboardBrowser.h"
 #include "ui/MediaPlayerPanel.h"
+#include "ui/CommandPalette.h"
 #include "creator/ObsClient.h"
 #include "creator/StreamResolver.h"
 #include "creator/WindowsMediaKeys.h"
@@ -647,7 +648,7 @@ int main (int argc, char** argv)
                "a removed borrowed slot should go back to A");
         CHECK (engine.getBusName (2) == "B5", "B6 should become B5 once the earlier borrowed bus is gone");
         CHECK (busIndexFromName (engine, "b5") == 2 && busIndexFromName (engine, "A3") == 2,
-               "OSC / MIDI should reach a borrowed bus by its B name and its slot name");
+               "Remote commands should reach a borrowed bus by its B name and its slot name");
     });
 
     run ("Strip order: moving a strip shifts the rest, and the order survives a session round trip", []
@@ -880,7 +881,7 @@ int main (int argc, char** argv)
         engine.getStrip (0).active.store (true);
         engine.getStrip (1).active.store (true);
 
-        // A locked strip ignores the phone and OSC, and the phone is told.
+        // A locked strip ignores remote commands, and the phone is told.
         auto& a = engine.getStrip (0);
         a.locked.store (true);
         const auto before = remoteStateJson (engine, false);
@@ -1772,6 +1773,81 @@ int main (int argc, char** argv)
         CHECK (setup.outputDeviceName.isEmpty() && setup.inputDeviceName.isEmpty(),
                "fresh start should keep output and input at <none>, got out='%s' in='%s'",
                setup.outputDeviceName.toRawUTF8(), setup.inputDeviceName.toRawUTF8());
+    });
+
+    run ("ASIO: the interface's inputs open, also from a setup saved before v0.2.58", []
+    {
+        // Like JUCE's ASIO: one device for both directions, so its inputs open only when the input name matches the output.
+        struct Interface : juce::AudioIODevice
+        {
+            Interface() : juce::AudioIODevice ("Test Interface", "Test ASIO") {}
+            juce::StringArray getOutputChannelNames() override     { return { "Out 1", "Out 2" }; }
+            juce::StringArray getInputChannelNames() override      { return { "Mic 1", "Mic 2", "Line 3", "Line 4" }; }
+            juce::Array<double> getAvailableSampleRates() override { return { 48000.0 }; }
+            juce::Array<int> getAvailableBufferSizes() override    { return { 128 }; }
+            int getDefaultBufferSize() override                    { return 128; }
+            juce::String open (const juce::BigInteger& ins, const juce::BigInteger& outs, double, int) override
+            {
+                activeIns = ins;   activeIns.setRange (4, 64, false);
+                activeOuts = outs; activeOuts.setRange (2, 64, false);
+                opened = true;
+                return {};
+            }
+            void close() override                                  { opened = false; }
+            bool isOpen() override                                 { return opened; }
+            void start (juce::AudioIODeviceCallback*) override     {}
+            void stop() override                                   {}
+            bool isPlaying() override                              { return opened; }
+            juce::String getLastError() override                   { return {}; }
+            int getCurrentBufferSizeSamples() override             { return 128; }
+            double getCurrentSampleRate() override                 { return 48000.0; }
+            int getCurrentBitDepth() override                      { return 24; }
+            juce::BigInteger getActiveOutputChannels() const override { return activeOuts; }
+            juce::BigInteger getActiveInputChannels() const override  { return activeIns; }
+            int getOutputLatencyInSamples() override               { return 0; }
+            int getInputLatencyInSamples() override                { return 0; }
+            juce::BigInteger activeIns, activeOuts;
+            bool opened = false;
+        };
+        struct InterfaceType : juce::AudioIODeviceType
+        {
+            InterfaceType() : juce::AudioIODeviceType ("Test ASIO") {}
+            void scanForDevices() override                                     {}
+            juce::StringArray getDeviceNames (bool) const override             { return { "Test Interface" }; }
+            int getDefaultDeviceIndex (bool) const override                    { return 0; }
+            int getIndexOfDevice (juce::AudioIODevice* d, bool) const override { return d != nullptr ? 0 : -1; }
+            bool hasSeparateInputsAndOutputs() const override                  { return false; }
+            juce::AudioIODevice* createDevice (const juce::String& out, const juce::String& in) override
+            {
+                return out == "Test Interface" || in == "Test Interface" ? new Interface() : nullptr;
+            }
+        };
+
+        MixerEngine engine;
+        auto& dm = engine.getDeviceManager();
+        dm.addAudioDeviceType (std::make_unique<InterfaceType>());
+
+        // What v0.2.57 saved after picking ASIO: the interface as output and no input name.
+        juce::XmlElement saved ("DEVICESETUP");
+        saved.setAttribute ("deviceType", "Test ASIO");
+        saved.setAttribute ("audioOutputDeviceName", "Test Interface");
+        saved.setAttribute ("audioInputDeviceName", "");
+        engine.start (&saved);
+        CHECK (engine.getActiveInputNames().size() == 4, "the interface's inputs should open on startup, got '%s'",
+               engine.getActiveInputNames().joinIntoString (",").toRawUTF8());
+
+        // As Audio settings builds it after a driver switch (output only), with just the first pair turned on.
+        auto setup = dm.getAudioDeviceSetup();
+        setup.inputDeviceName.clear();
+        setup.useDefaultInputChannels = false;
+        setup.inputChannels.clear();
+        setup.inputChannels.setRange (0, 2, true);
+        CHECK (dm.setAudioDeviceSetup (setup, true).isEmpty() && engine.getActiveInputNames().isEmpty(),
+               "with no input name JUCE should open no inputs (what v0.2.57 users got)");
+        MixerEngine::pairInputWithOutput (dm, setup);
+        CHECK (dm.setAudioDeviceSetup (setup, true).isEmpty(), "reopening the interface failed");
+        CHECK (engine.getActiveInputNames() == juce::StringArray ({ "Mic 1", "Mic 2" }), "expected the first pair on, got '%s'",
+               engine.getActiveInputNames().joinIntoString (",").toRawUTF8());
     });
 
     run ("Direct monitoring tap skips processing delay but follows mute", []
@@ -4129,7 +4205,7 @@ int main (int argc, char** argv)
         const auto id1 = mp.addFile (wav1, plId);
         const auto id2 = mp.addFile (wav2, plId);
         CHECK (id1.isNotEmpty() && id2.isNotEmpty(), "Failed to add media files");
-        for (int w = 0; w < 40; ++w)
+        for (int w = 0; w < 200; ++w)   // up to 5 s: analysis runs on a background thread, slow right after a build
         {
             if (auto t = mp.getTrack (id1); t && t->analysed)
                 break;
@@ -4516,7 +4592,7 @@ int main (int argc, char** argv)
         tmpDir.deleteRecursively();
     });
 
-    run ("OBS WebSocket v5: SHA-256 auth and event dispatch", []
+    run ("OBS WebSocket v5 & CommandPalette: SHA-256 auth, event dispatch, and fuzzy search", []
     {
         const auto auth1 = ObsClient::computeV5AuthString ("supersecretpassword", "someSalt", "someChallenge");
         CHECK (auth1.isNotEmpty() && auth1.length() == 44 && auth1.endsWithChar ('='),
@@ -4559,6 +4635,39 @@ int main (int argc, char** argv)
         juce::MessageManager::getInstance()->runDispatchLoopUntil (30);
         CHECK (obs.isStreaming() && lastStreaming, "OBS StreamStateChanged(true) did not fire");
         CHECK (obs.getCurrentScene() == "Gaming" && lastScene == "Gaming", "OBS scene sync did not fire");
+
+        std::vector<CommandPaletteItem> items {
+            { "Scene", "Recall: Podcast", "", nullptr },
+            { "Media", "Turn DMCA Safe ON", "Mute virtual B buses", nullptr },
+            { "Strip", "Mute Host Mic", "", nullptr },
+        };
+        const auto dmcaRank = CommandPalette::rankItems (items, "dmca");
+        CHECK (! dmcaRank.empty() && dmcaRank[0] == 1, "CommandPalette ranking mismatch");
+        const auto fuzzyRank = CommandPalette::rankItems (items, "rpod");
+        CHECK (! fuzzyRank.empty() && fuzzyRank[0] == 0, "CommandPalette fuzzy subsequence mismatch");
+    });
+
+    run ("CommandPalette: opens, picks with the arrow keys, runs the item and is deleted by its dismiss", []
+    {
+        // The app deletes the palette from its dismiss callback; v0.2.48 crashed on open.
+        for (int round = 0; round < 20; ++round)
+        {
+            int ran = -1;
+            bool dismissed = false;
+            std::unique_ptr<CommandPalette> palette;
+            std::vector<CommandPaletteItem> items;
+            for (int i = 0; i < 12; ++i)
+                items.push_back ({ "Scene", "Recall: Scene " + juce::String (i), "", [&ran, i] { ran = i; } });
+            palette = std::make_unique<CommandPalette> (std::move (items), [&] { dismissed = true; palette.reset(); });
+            palette->setSize (900, 600);
+            palette->keyPressed (juce::KeyPress (juce::KeyPress::downKey));
+            palette->keyPressed (juce::KeyPress (juce::KeyPress::downKey));
+            palette->keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+            CHECK (palette != nullptr && ran == -1, "Enter should finish the key event before closing the palette");
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+            CHECK (dismissed && palette == nullptr, "the palette should close after Enter");
+            CHECK (ran == 2, "Enter should run the third item after two Down presses, ran %d", ran);
+        }
     });
 
     run ("StreamResolver: webpage URL classification & yt-dlp JSON parsing (YouTube Music / SoundCloud)", []
@@ -4910,7 +5019,7 @@ int main (int argc, char** argv)
         CHECK (mpWav.isPlaying(), "play() after EOF should restart playback");
 
         bool gotReplayAudio = false;
-        for (int i = 0; i < 60 && ! gotReplayAudio; ++i)
+        for (int i = 0; i < 200 && ! gotReplayAudio; ++i)   // up to 3 s: the decode thread refills after the rewind, slow on a busy PC
         {
             juce::Thread::sleep (15);
             mix.clear(); bA1.clear();

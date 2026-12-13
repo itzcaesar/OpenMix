@@ -4,6 +4,21 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.58] - 2026-12-13
+
+### Added
+- **Stream Deck plugin** (`streamdeck/`, `OpenMix.streamDeckPlugin` on each release): Mute, Fader (keys and Stream Deck + dials), Scene, Soundboard pad, Record, Save replay and Remote command actions over the WebSocket remote. Keys show channel, scene and pad names and light from OpenMix's state; a settings panel lists the desk's channels, scenes and pads.
+- **Command Palette is back** (`Ctrl+K`, View menu): type to find a scene, track, pad, strip or action, arrows pick and Enter runs it.
+
+### Fixed
+- **ASIO interface inputs never opened** (`MixerEngine::pairInputWithOutput`): Audio settings left the ASIO input name empty, so JUCE opened none of the interface's inputs, and the Input channels buttons there did nothing. Strips had to use a Windows input device instead, with more latency. ASIO setups saved by earlier versions get their inputs back on the next start. The strip source menu now names the main device (for example **Main device: Focusrite USB ASIO**), so the inputs are easy to find.
+- **Command Palette crash on open** (`CommandPalette`): its result list handed JUCE's list box a model that wasn't built yet, so opening the palette could crash. Running an item now also waits for the key or click to finish before the palette closes.
+- **Remote page and docs** no longer mention the removed OSC and MIDI remote: the phone page points to Settings, Remote & Integrations, and the bus EQ and compressor paths in the remote guide read `bus/<bus>/fx/eq` and `/fx/comp`, as the app expects.
+
+### Changed
+- **Code layout**: `MainComponent.cpp` (5,100 lines) is split by area into `MainComponent*.cpp`, `ConsoleContent.cpp` and `WindowWidgets.cpp`, with shared helpers in `MainComponentHelpers.h`. No behaviour change.
+- **Tests**: two Media Player tests wait longer for their background threads (track analysis up to 5 s, replay after the end up to 3 s), so they no longer fail on a busy PC.
+
 ## [0.2.57] - 2026-12-13
 
 Includes everything listed under 0.2.56, whose installer was never published because its release build failed.

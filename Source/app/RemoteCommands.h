@@ -3,9 +3,8 @@
 #include <JuceHeader.h>
 #include "engine/MixerEngine.h"
 
-// One remote-control language, shared by OSC, the WebSocket/HTTP remote and
-// MIDI mapping, so a fader moved from a phone, a Stream Deck or a MIDI
-// controller does exactly what the same OSC address does.
+// One remote-control language for the phone page, the HTTP API and the WebSocket
+// (and so the Stream Deck plugin): a fader moved from any of them does the same thing.
 //
 // Paths (a leading "/" is optional):
 //   strip/<n>/fader <dB -60..12>   strip/<n>/gain <dB -24..24>

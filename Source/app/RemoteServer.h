@@ -16,8 +16,8 @@
 //   ws://<this PC>:<port>/ws          WebSocket: send {"path": ..., "value": ...},
 //                                      receive {"type": "state", "state": {...}}
 //
-// The same paths work over OSC and MIDI mapping (see RemoteCommands.h), so a
-// Stream Deck can use its OSC plugin, or a WebSocket plugin, against this API.
+// Paths are the ones in RemoteCommands.h; the Stream Deck plugin in streamdeck/
+// talks to this WebSocket too.
 // Only enable it on a network you trust: anyone on it can move faders and
 // start recordings while it is on. Browsers are held to the page this server
 // serves: a request carrying an Origin from any other site is refused, so a
@@ -50,7 +50,7 @@ public:
     static FirewallStatus getFirewallStatus();
 
     // Called from the UI timer: sends the state to every WebSocket client when the
-    // mix changed, wherever it changed (desktop UI, OSC, MIDI, hotkeys, another phone).
+    // mix changed, wherever it changed (desktop UI, hotkeys, another phone or WebSocket client).
     void broadcastStateIfChanged();
 
     std::function<void (bool)> onRecord;

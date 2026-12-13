@@ -40,7 +40,7 @@ the channel's colour along the bottom, where your eyes are while mixing.
 | The header is the title bar; window buttons are drawn by one shared function for the main window and every dialog | One row instead of two, and one window-button design everywhere. |
 | Device capsule on the right of the bottom status bar alongside LIVE/OFFLINE and service chips | Status is scannable at a glance; clicking service chips or the audio capsule opens the matching settings directly. |
 | Soundboard as a bar under the desk (`1520x968` default window fits both) | Pads are triggers, not a channel; a bar keeps them in reach without breaking the fader line. |
-| Settings organized into a 6-tab left sidebar (General, Console & UI, Audio & Recording, Plugins, Remote & MIDI, Updates & About) | Groups growing engine, plugin, recording and remote options cleanly without crowding a single sheet. |
+| Settings organized into a 6-tab left sidebar (General, Console & UI, Audio & Recording, Plugins, Remote & Integrations, Updates & About) | Groups growing engine, plugin, recording and remote options cleanly without crowding a single sheet. |
 | Flat panels with a 1 px edge; `4.5 px` radius on controls/inputs and `6 px` on cards | Crisp, consistent geometry across buttons, text editors and cards; nothing competes with the meters. |
 | Embedded Inter for UI text and JetBrains Mono for numeric readouts (with optional System font fallback and Direct2D Smooth AA toggle) | Consistent metrics across Windows machines; fixed-width tabular digits stop live readouts jittering. |
 | No text under 10 px | Smaller text renders ragged on Windows at 100% scaling. |

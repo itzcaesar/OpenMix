@@ -24,7 +24,7 @@ public:
     {
         std::function<void()> applyTheme;             // after Theme::setDark()
         std::function<void()> appearanceChanged;      // soundboard, alwaysOnTop, lockControls
-        std::function<void()> remoteChanged;          // OSC, WebSocket, MIDI
+        std::function<void()> remoteChanged;          // WebSocket remote, OBS
         std::function<void()> recordingChanged;       // record target/format/folder, replay buffer
         std::function<void()> openAudioSettings;
         std::function<void()> restartAudioEngine;

@@ -1639,7 +1639,9 @@ void StripView::showSourceMenu()
         updateSourceButton();
     });
 
-    menu.addSectionHeader ("Main device");
+    // Named, so an ASIO interface's inputs are easy to spot (Voicemeeter calls this "patching ASIO inputs").
+    const auto* mainDevice = engine.getDeviceManager().getCurrentAudioDevice();
+    menu.addSectionHeader (mainDevice != nullptr ? "Main device: " + mainDevice->getName() : juce::String ("Main device"));
     const auto mainInputs = engine.getActiveInputNames();
     if (mainInputs.isEmpty())
         menu.addItem ("No inputs enabled. Turn some on in Audio settings.", false, false, nullptr);

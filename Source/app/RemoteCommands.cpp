@@ -13,7 +13,7 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
     if (p[0] == "openmix")
         p.remove (0);
 
-    if (p.isEmpty() || ! std::isfinite (v))   // an OSC float can carry NaN/Inf, which jlimit lets through
+    if (p.isEmpty() || ! std::isfinite (v))   // a remote client can send NaN/Inf, which jlimit lets through
         return false;
 
     bool changed = true;
@@ -22,7 +22,7 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
     {
         const int s = p[1].getIntValue() - 1;
         if (! juce::isPositiveAndBelow (s, kNumStrips) || ! engine.getStrip (s).active.load()
-            || engine.getStrip (s).locked.load())   // locked on the desk: the phone and OSC can't move it either
+            || engine.getStrip (s).locked.load())   // locked on the desk: remotes can't move it either
             return false;
         auto& strip = engine.getStrip (s);
 

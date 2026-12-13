@@ -5,6 +5,10 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.58 (2026-12-13)
+
+ASIO interfaces now work as they should: their inputs open, so a mic on a Focusrite or similar interface goes straight onto a strip under **Main device** (what VoiceMeeter calls the ASIO patch) instead of through a slower Windows input device. ASIO setups saved by earlier versions get their inputs back on the next start. A new Stream Deck plugin (`OpenMix.streamDeckPlugin` on the release page) handles mutes, faders and dials, scenes, soundboard pads, recording and the replay buffer. The Command Palette (`Ctrl+K`) is back without the crash that removed it, and the phone remote page no longer mentions the removed OSC and MIDI remote.
+
 ## 0.2.57 (2026-12-13)
 
 This release brings the 0.2.56 changes below, whose installer never went out. It also fixes a crash that could happen when the media player was closed while a web link was still loading: the helper download and lookup now stop right away instead of being cut off.

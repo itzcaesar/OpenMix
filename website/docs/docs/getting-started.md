@@ -12,7 +12,7 @@ Download the latest release straight from the
 [GitHub Releases page](https://github.com/itzcaesar/OpenMix/releases/latest)
 (or browse all versions on [Releases](https://github.com/itzcaesar/OpenMix/releases)):
 
-- `OpenMix-0.2.57-setup.exe`: the Windows 64-bit installer (Windows 10 2004 or later, with optional `OpenMixASIO.dll` DAW registration).
+- `OpenMix-0.2.58-setup.exe`: the Windows 64-bit installer (Windows 10 2004 or later, with optional `OpenMixASIO.dll` DAW registration).
 - `OpenMix-windows-x64.zip`: the portable app (`OpenMix.exe`, `df.dll`, `OpenMixASIO.dll`, `README.md`, and licences).
 
 Builds are not code-signed yet, so Windows SmartScreen may say "Windows
@@ -89,7 +89,10 @@ complete setups (calls, streaming with OBS, podcasts), see
 - **Use ASIO** if you own a studio audio interface with native
   manufacturer ASIO drivers (Focusrite, Behringer UMC, Audient, RME, SSL,
   etc.) and want the lowest possible latency (`64–128` samples) for live mic
-  monitoring with one shared hardware clock.
+  monitoring with one shared hardware clock. Pick **ASIO** and your interface
+  as Output in **Setup > Audio device**, then choose the mic on its strip
+  under **Main device** (not **Windows input device**), the same job as
+  VoiceMeeter's ASIO patch.
 - **Separate mic and headphones on Windows Audio:** If your mic (e.g. USB
   mic) and headphones are two different Windows devices, set Output to your
   headphones and Input to **`<none>`** in **Setup > Audio device**, then
@@ -220,6 +223,7 @@ then the buses.
 | Buttons and pickers | Enter or Space |
 | Record, save replay | Ctrl+Shift+R, Ctrl+Shift+S |
 | Undo, redo a mix change | Ctrl+Z, Ctrl+Y (or Ctrl+Shift+Z) |
+| Command palette: type to find a scene, track, pad, strip or action | Ctrl+K (arrows pick, Enter runs, Esc closes) |
 | Soundboard pads | 1–9 and 0 while the Soundboard tab is shown; M opens a focused pad's menu |
 | Media Player sidebar | Space play/pause, Delete remove track/queue item (`Shift+Delete` deletes from library) |
 | Media Trim Editor | Space play/pause, Left/Right step (`Shift` 1 s), I/O set trim In/Out, Delete remove section |

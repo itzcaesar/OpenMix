@@ -75,7 +75,7 @@ struct Bus
     // A virtual (B) bus placed in a free hardware slot once B1-B4 are taken
     // (message thread only). Named B5, B6... and shown after B4. Hardware buses
     // never borrow virtual slots.
-    std::atomic<bool> borrowed { false };   // read by OSC / MIDI threads for bus names
+    std::atomic<bool> borrowed { false };   // read by remote-control threads for bus names
 
     // Custom name (message thread only). Empty means the default name
     // (kBusNames[slot]: A1..A4 / B1..B4, or B5.. for a borrowed slot). The bus's group is its slot, never
@@ -100,6 +100,9 @@ public:
     // Opens the main audio device (restoring saved settings if given).
     void start (const juce::XmlElement* savedDeviceState);
 
+    // ASIO is one device for both directions: JUCE opens its inputs only when the input name matches the output.
+    static void pairInputWithOutput (juce::AudioDeviceManager&, juce::AudioDeviceManager::AudioDeviceSetup&);
+
     juce::AudioDeviceManager& getDeviceManager() noexcept { return deviceManager; }
     juce::AudioPluginFormatManager& getFormatManager() noexcept { return formatManager; }
     PluginScanner& getScanner() noexcept { return *scanner; }
@@ -108,7 +111,7 @@ public:
     Soundboard& getSoundboard() noexcept { return soundboard; }
     MediaPlayer& getMediaPlayer() noexcept { return mediaPlayer; }
 
-    // Bumped when something outside the UI (OSC remote control) changes a setting.
+    // Bumped when something outside the UI (phone / WebSocket remote) changes a setting.
     std::atomic<int> externalChanges { 0 };
 
     // Scenes (message thread only): saved snapshots of the mix, see Session::captureScene.

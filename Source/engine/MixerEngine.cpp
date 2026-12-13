@@ -276,7 +276,22 @@ void MixerEngine::start (const juce::XmlElement* savedDeviceState)
         juce::Logger::writeToLog ("Audio device error: " + error);
     }
 
+    // Up to v0.2.57 OpenMix saved ASIO with no input name, so an interface's inputs never opened.
+    if (auto setup = deviceManager.getAudioDeviceSetup(); setup.inputDeviceName.isEmpty() && setup.outputDeviceName.isNotEmpty())
+    {
+        pairInputWithOutput (deviceManager, setup);
+        if (setup.inputDeviceName.isNotEmpty())
+            if (const auto pairError = deviceManager.setAudioDeviceSetup (setup, true); pairError.isNotEmpty())
+                juce::Logger::writeToLog ("Audio device error opening inputs: " + pairError);
+    }
+
     deviceManager.addAudioCallback (this);
+}
+
+void MixerEngine::pairInputWithOutput (juce::AudioDeviceManager& dm, juce::AudioDeviceManager::AudioDeviceSetup& setup)
+{
+    if (auto* type = dm.getCurrentDeviceTypeObject(); type != nullptr && ! type->hasSeparateInputsAndOutputs())
+        setup.inputDeviceName = setup.outputDeviceName;
 }
 
 //==============================================================================
