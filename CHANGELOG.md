@@ -4,7 +4,11 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.2.59] - 2026-12-13
+
+### Changed
+- **DeepFilterNet low-latency model (`Denoiser`, NR panel):** DeepFilterNet now delays the voice 20 ms less: 33 ms at 48 kHz with 128-sample buffers, 40 ms with larger ones (was 53 and 60 ms). **Download** gets the official low-latency model (`DeepFilterNet3_ll_onnx.tar.gz`), **Install...** takes it or the standard one, and OpenMix uses the low-latency one whenever it's in the Models folder, switching over on the fly when it's installed. The standard model from earlier versions keeps working until then. A smaller delay makes an echo much less noticeable when the voice reaches a call by two routes (for example Discord set to the raw mic while a game uses OpenMix's output); Troubleshooting now explains that case.
+- **Tests**: a new real-time test plays voice through DeepFilterNet at 48 kHz (128 and 480-sample buffers) and 44.1 kHz and checks the cleaned and untouched voice come out at the same delay, so the Amount blend can never sound doubled. It runs where `df.dll` and a model are installed and skips otherwise.
 
 ### Added
 - **Docs screenshots (`DocShots`):** `OpenMix.exe --doc-shots <folder>` stages a desk (a mic on an ASIO interface, Spotify, a game and Discord into Phones, Stream and Call buses), runs real audio through the engine for a few seconds, and saves the website's screenshots: the desk in both themes, the command palette, the compressor, EQ and noise removal panels, the soundboard and Settings. It opens no window, audio device, session or remote server and leaves your settings untouched. The wiki and home page now use these.

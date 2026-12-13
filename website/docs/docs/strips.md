@@ -80,14 +80,16 @@ compact rotary-knob view. Space switches a key on or off without opening it.
 - **NR** noise removal offers two choices. **RNNoise** is lightweight and
   adds about 20 ms at 48 kHz; other sample rates add about 1 ms for
   resampling. **DeepFilterNet 3** is higher quality, uses more CPU and runs
-  on a background thread started on demand. At 48 kHz with 128-sample
-  buffers it adds a fixed 53 ms (about 23 ms constant worker buffering plus
-  30 ms model lookahead), or up to 60 ms on larger audio buffers, with smooth
-  dry/wet transitions so audio never stutters or shifts delay mid-speech. Linked
-  strips are delayed to match. The model is not bundled: pick **DeepFilterNet 3**, then use
-  **Download** in the NR panel for the verified official model, or
-  **Install...** to import a local `DeepFilterNet3_onnx.tar.gz` archive. OpenMix stores it in
-  `%APPDATA%\OpenMix\Models`.
+  on a background thread started on demand. With the low-latency model it
+  adds a fixed 33 ms at 48 kHz with 128-sample buffers (about 23 ms constant
+  worker buffering plus 10 ms model delay), or up to 40 ms on larger audio
+  buffers, with smooth dry/wet transitions so audio never stutters or shifts
+  delay mid-speech. The standard model adds 20 ms more. Linked strips are
+  delayed to match. The model is not bundled: pick **DeepFilterNet 3**, then use
+  **Download** in the NR panel for the verified official low-latency model, or
+  **Install...** to import a local `DeepFilterNet3_ll_onnx.tar.gz` (low latency) or
+  `DeepFilterNet3_onnx.tar.gz` archive. OpenMix stores it in
+  `%APPDATA%\OpenMix\Models` and uses the low-latency one when both are there.
 - **Gate** turns the strip down while it's quiet, with Attack (`0.1–100 ms`),
   Hold (`0–500 ms`), Release (`10–1000 ms`), **Hysteresis** (`0–18 dB`),
   sidechain **HPF** (`20–500 Hz`), and lookahead (`0–10 ms`).

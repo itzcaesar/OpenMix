@@ -66,12 +66,16 @@ std::atomic<bool>& processorOn (ProcessingParams& fx, Processor p)
 
 namespace
 {
-    // Pinned official archive (DeepFilterNet v0.5.6).
+    // Pinned official archives (DeepFilterNet v0.5.6). Download gets the low-latency one (10 ms
+    // instead of 30, which the Denoiser prefers); Install also takes the standard one.
     struct DeepFilterArchive { const char* file; const char* sha256; juce::int64 size; const char* label; omx::Denoiser::Model model; };
-    constexpr DeepFilterArchive deepFilterArchive {
-        "DeepFilterNet3_onnx.tar.gz", "c94d91f70911001c946e0fabb4aa9adc37045f45a03b56008cb0c8244cb63616", 7983136,
-        "DeepFilterNet 3", omx::Denoiser::Model::DeepFilterNet
+    constexpr DeepFilterArchive deepFilterArchives[] {
+        { "DeepFilterNet3_ll_onnx.tar.gz", "5998e58e8ba0e09bb76986ef97b84afa065a571ef282d4a1222f341e3251cf3a", 36359660,
+          "DeepFilterNet 3 (low latency)", omx::Denoiser::Model::DeepFilterNet },
+        { "DeepFilterNet3_onnx.tar.gz", "c94d91f70911001c946e0fabb4aa9adc37045f45a03b56008cb0c8244cb63616", 7983136,
+          "DeepFilterNet 3", omx::Denoiser::Model::DeepFilterNet },
     };
+    constexpr const DeepFilterArchive& deepFilterArchive = deepFilterArchives[0];   // what Download gets
     std::atomic<bool> deepFilterModelDownloadClaimed { false };
 
     juce::String deepFilterModelUrl()
@@ -79,23 +83,25 @@ namespace
         return juce::String ("https://raw.githubusercontent.com/Rikorose/DeepFilterNet/v0.5.6/models/") + deepFilterArchive.file;
     }
 
-    juce::File deepFilterModelInstallPath()
+    juce::File deepFilterModelsFolder()
     {
-        return AppSettings::getLogFolder().getChildFile ("Models").getChildFile (deepFilterArchive.file);
+        return AppSettings::getLogFolder().getChildFile ("Models");
     }
 
-    bool isOfficialDeepFilterArchive (const juce::File& file)
+    const DeepFilterArchive* officialDeepFilterArchive (const juce::File& file)
     {
-        return file.existsAsFile()
-            && file.getSize() == deepFilterArchive.size
-            && juce::SHA256 (file).toHexString().equalsIgnoreCase (deepFilterArchive.sha256);
+        for (const auto& archive : deepFilterArchives)
+            if (file.existsAsFile() && file.getSize() == archive.size
+                && juce::SHA256 (file).toHexString().equalsIgnoreCase (archive.sha256))
+                return &archive;
+        return nullptr;
     }
 
     enum class ModelInstallResult { installed, invalidArchive, fileError };
 
     ModelInstallResult installDeepFilterModelArchive (const juce::File& source)
     {
-        const auto folder = deepFilterModelInstallPath().getParentDirectory();
+        const auto folder = deepFilterModelsFolder();
         if (! folder.createDirectory())
             return ModelInstallResult::fileError;
 
@@ -104,13 +110,14 @@ namespace
         if (! source.copyFileTo (staging))
             return ModelInstallResult::fileError;
 
-        if (! isOfficialDeepFilterArchive (staging))
+        const auto* archive = officialDeepFilterArchive (staging);
+        if (archive == nullptr)
         {
             staging.deleteFile();
             return ModelInstallResult::invalidArchive;
         }
 
-        if (! staging.replaceFileIn (deepFilterModelInstallPath()))
+        if (! staging.replaceFileIn (folder.getChildFile (archive->file)))
         {
             staging.deleteFile();
             return ModelInstallResult::fileError;
@@ -479,7 +486,8 @@ ProcessorPanel::ProcessorPanel (MixerEngine& e, ProcessingParams& params, Proces
         denoiseModel.setSelectedId (juce::jlimit (0, omx::Denoiser::numModels - 1, fx.denoiseModel.load()) + 1, juce::dontSendNotification);
         denoiseModel.setTitle ("Noise removal model");
         denoiseModel.setTooltip ("RNNoise: lightweight, 20 ms. DeepFilterNet 3: highest quality neural noise removal, "
-                                 "about 53 ms at 128-sample buffers (up to 60 ms on larger buffers).");
+                                 "about 33 ms at 128-sample buffers (40 ms on larger ones) with the low-latency model, "
+                                 "20 ms more with the standard one.");
         denoiseModel.onChange = [this]
         {
             fx.denoiseModel.store (denoiseModel.getSelectedId() - 1);
@@ -522,8 +530,8 @@ ProcessorPanel::ProcessorPanel (MixerEngine& e, ProcessingParams& params, Proces
         }
 
         getDeepFilterModelButton.setButtonText ("Download");
-        getDeepFilterModelButton.setTooltip ("Download and install the pinned official DeepFilterNet 3 model.");
-        getDeepFilterModelButton.setTitle ("Download DeepFilterNet 3 model");
+        getDeepFilterModelButton.setTooltip ("Download and install the pinned official DeepFilterNet 3 low-latency model.");
+        getDeepFilterModelButton.setTitle ("Download DeepFilterNet 3 low-latency model");
         getDeepFilterModelButton.onClick = [this]
         {
             if (deepFilterDownloadActive)
@@ -539,7 +547,7 @@ ProcessorPanel::ProcessorPanel (MixerEngine& e, ProcessingParams& params, Proces
         addAndMakeVisible (deepFilterModelProgressBar);
         deepFilterModelProgressBar.setVisible (false);
 
-        installDeepFilterModelButton.setTooltip ("Install a downloaded DeepFilterNet3_onnx.tar.gz model archive.");
+        installDeepFilterModelButton.setTooltip ("Install a downloaded DeepFilterNet3_ll_onnx.tar.gz (low latency) or DeepFilterNet3_onnx.tar.gz model archive.");
         installDeepFilterModelButton.setTitle ("Install DeepFilterNet 3 model archive");
         installDeepFilterModelButton.onClick = [this]
         {
@@ -559,15 +567,14 @@ ProcessorPanel::ProcessorPanel (MixerEngine& e, ProcessingParams& params, Proces
                         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
                             "Model not installed",
                             result == ModelInstallResult::invalidArchive
-                                ? "This file doesn't match the pinned official DeepFilterNet 3 model archive."
+                                ? "This file doesn't match either pinned official DeepFilterNet 3 model archive."
                                 : "OpenMix couldn't copy the model archive into its Models folder.");
                         return;
                     }
 
                     omx::Denoiser::refreshDeepFilterNetAvailability();
                     safe->repaintVisual();
-                    safe->setHelp (juce::String (deepFilterArchive.label)
-                                   + " model installed. Select it above; it loads on a worker thread.");
+                    safe->setHelp ("DeepFilterNet 3 model installed. Select it above; it loads on a worker thread.");
                     if (safe->onChange) safe->onChange();
                 });
         };
@@ -840,8 +847,8 @@ void ProcessorPanel::rebuildUi (bool simple)
                 addKnob ({ "Amount", 0, 100, 1, " %", fx.denoiseAmount, 0.0, 100.0 });
                 addKnob ({ "Breath cut", -24, 0, 0.5, " dB", fx.breathDb, 0.0 });
                 setMeter (&fx.cleanupGain, "Clean-up");
-                setHelp ("RNNoise is lightweight (20 ms). DeepFilterNet 3 gives higher quality with more CPU (about 43 ms); "
-                         "the low latency version cuts that to about 23 ms. Amount blends processed audio with delayed dry audio. "
+                setHelp ("RNNoise is lightweight (20 ms). DeepFilterNet 3 gives higher quality with more CPU (about 33-40 ms "
+                         "with the low-latency model Download gets). Amount blends processed audio with delayed dry audio. "
                          "Clean-up (no latency) turns down breaths, plosive pops and mouth clicks; Breath cut sets how far breaths drop.");
                 height = 532;   // room for three lines of help under the meter
                 break;
@@ -933,7 +940,7 @@ void ProcessorPanel::rebuildUi (bool simple)
                 setVisual (std::make_unique<ProDenoiseVisual> (fx, onVisualEdit), 250);
                 addKnob ({ "Breath cut", -24, 0, 0.5, " dB", fx.breathDb, 0.0 });
                 setMeter (&fx.cleanupGain, "Clean-up");
-                setHelp ("RNNoise is lightweight (20 ms); DeepFilterNet 3 gives higher quality (about 43 ms, low latency version about 23 ms). "
+                setHelp ("RNNoise is lightweight (20 ms); DeepFilterNet 3 gives higher quality (about 33-40 ms with the low-latency model). "
                          "Clean-up (no latency) turns down breaths, plosive pops and mouth clicks.");
                 height = 588;   // room for three lines of help under the meter
                 break;
@@ -1040,7 +1047,7 @@ void ProcessorPanel::startDeepFilterModelDownload()
     }
 
     ownsDeepFilterDownloadSlot = true;
-    const auto folder = deepFilterModelInstallPath().getParentDirectory();
+    const auto folder = deepFilterModelsFolder();
     if (! folder.createDirectory())
     {
         deepFilterModelDownloadClaimed.store (false, std::memory_order_release);
@@ -1082,8 +1089,8 @@ void ProcessorPanel::startDeepFilterModelDownload()
         deepFilterDownloadFile.deleteFile();
         deepFilterModelProgressBar.setVisible (false);
         getDeepFilterModelButton.setButtonText ("Download");
-        getDeepFilterModelButton.setTooltip ("Download and install the pinned official DeepFilterNet 3 model.");
-        getDeepFilterModelButton.setTitle ("Download DeepFilterNet 3 model");
+        getDeepFilterModelButton.setTooltip ("Download and install the pinned official DeepFilterNet 3 low-latency model.");
+        getDeepFilterModelButton.setTitle ("Download DeepFilterNet 3 low-latency model");
         deepFilterModelDownloadClaimed.store (false, std::memory_order_release);
         ownsDeepFilterDownloadSlot = false;
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
@@ -1103,8 +1110,8 @@ void ProcessorPanel::cancelDeepFilterModelDownload()
     deepFilterModelProgressValue = 0.0;
     deepFilterModelProgressBar.setVisible (false);
     getDeepFilterModelButton.setButtonText ("Download");
-    getDeepFilterModelButton.setTooltip ("Download and install the pinned official DeepFilterNet 3 model.");
-    getDeepFilterModelButton.setTitle ("Download DeepFilterNet 3 model");
+    getDeepFilterModelButton.setTooltip ("Download and install the pinned official DeepFilterNet 3 low-latency model.");
+    getDeepFilterModelButton.setTitle ("Download DeepFilterNet 3 low-latency model");
     setHelp ("Model download cancelled. The previous model, if installed, is unchanged.");
 
     if (ownsDeepFilterDownloadSlot)
@@ -1125,8 +1132,8 @@ void ProcessorPanel::finishDeepFilterModelDownload (std::uint64_t generation, bo
     deepFilterModelProgressValue = success && statusCode == 200 ? 1.0 : 0.0;
     deepFilterModelProgressBar.setVisible (false);
     getDeepFilterModelButton.setButtonText ("Download");
-    getDeepFilterModelButton.setTooltip ("Download and install the pinned official DeepFilterNet 3 model.");
-    getDeepFilterModelButton.setTitle ("Download DeepFilterNet 3 model");
+    getDeepFilterModelButton.setTooltip ("Download and install the pinned official DeepFilterNet 3 low-latency model.");
+    getDeepFilterModelButton.setTitle ("Download DeepFilterNet 3 low-latency model");
 
     auto result = success && statusCode == 200 && file.getSize() == deepFilterArchive.size
                 ? installDeepFilterModelArchive (file)

@@ -5,8 +5,15 @@
 Click a strip's **LATENCY** readout to see where its delay comes from, then:
 
 - **Noise removal** is usually the biggest part. RNNoise adds 20 ms.
-  DeepFilterNet 3 adds a constant 53 ms at 48 kHz with 128-sample buffers
-  (up to 60 ms on larger buffers).
+  DeepFilterNet 3 adds a constant 33 ms at 48 kHz with 128-sample buffers
+  (up to 40 ms on larger buffers) with the low-latency model that **Download**
+  gets; the older standard model adds 20 ms more.
+- **Echo or a doubled voice with noise removal on** means your voice reaches
+  the listener twice: for example Discord set to your raw mic while a game's
+  voice chat uses OpenMix's output, or the other way round. Noise removal
+  delays the processed copy, so the two stop lining up and sound like an echo.
+  Set every app's microphone to OpenMix's output (or Windows' default, if
+  that's OpenMix).
 - **Direct monitoring** (three-dot strip menu) lets your headphones hear the
   mic before any processing, so you don't hear yourself late, while the
   stream and call still get the processed sound.
@@ -21,7 +28,7 @@ Click a strip's **LATENCY** readout to see where its delay comes from, then:
 - Use small device buffers (ASIO, or `WASAPI Low-Lat`): the main device
   line in the breakdown shows its input, output and buffer delay.
 
-## Known limits (v0.2.58)
+## Known limits (v0.2.59)
 
 Read these before using OpenMix live. They are honest limits, not bugs
 to work around silently.

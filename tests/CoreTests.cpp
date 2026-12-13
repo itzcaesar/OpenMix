@@ -16,12 +16,14 @@
 #include "dsp/Automix.h"
 #include "../driver/shared/OpenMixDriverABI.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
 #include <functional>
 #include <limits>
 #include <numbers>
+#include <thread>
 #include <vector>
 
 static int failures = 0;
@@ -174,7 +176,9 @@ int main()
         small.prepare (48000.0, 128);
         big.prepare (48000.0, 512);
         resampled.prepare (44100.0, 128);
-        const int model = omx::Denoiser::deepFilterDefaultModelLatency48k;
+        // 10 ms for the low-latency model (or none installed), 30 ms where only the standard one is
+        const int model = small.getLatency (omx::Denoiser::Model::DeepFilterNet) - 960 - 144 == 3 * omx::Denoiser::frameSize
+                              ? 3 * omx::Denoiser::frameSize : omx::Denoiser::deepFilterDefaultModelLatency48k;
         CHECK (omx::Denoiser::numModels == 2, "expected 2 denoise models, got %d", omx::Denoiser::numModels);
         CHECK (small.getDeepFilterLeadFrames() == 3, "expected 3 fixed lead frames, got %d", small.getDeepFilterLeadFrames());
         CHECK (small.getLatency (omx::Denoiser::Model::DeepFilterNet) == 960 + 144 + model,
@@ -183,6 +187,110 @@ int main()
                "large blocks keep the full frame: got %d", big.getLatency (omx::Denoiser::Model::DeepFilterNet));
         CHECK (resampled.getLatency (omx::Denoiser::Model::DeepFilterNet) > resampled.getLatency (omx::Denoiser::Model::RNNoise),
                "resampled DeepFilterNet latency should stay above RNNoise");
+    });
+
+    // Needs df.dll next to this test and the model in %APPDATA%\OpenMix\Models, so it skips on CI.
+    // Runs the real DeepFilterNet worker in real time, as under the audio callback, with spoken
+    // bursts. The untouched voice (amount 0) and the cleaned one (amount 1) must both come out at
+    // the reported delay, so no amount in between can play two copies of a word.
+    run ("Denoiser: DeepFilterNet's cleaned and untouched voice play at the same delay (no echo or double voice)", []
+    {
+        constexpr struct { double rate; int block; } setups[] { { 48000.0, 128 }, { 48000.0, 480 }, { 44100.0, 441 } };
+        for (const auto [rate, block] : setups)
+        {
+            omx::Denoiser dn;
+            dn.prepare (rate, block);
+            if (! dn.isAvailable (omx::Denoiser::Model::DeepFilterNet))
+            {
+                std::printf ("  (skipped: DeepFilterNet model or df.dll not installed)\n");
+                return;
+            }
+
+            const auto t0 = std::chrono::steady_clock::now();
+            int64_t played = 0;
+            float amount = 0.0f;
+            bool record = false;
+            std::vector<float> L (block), R (block), in, out;
+            Lcg noise;
+            auto playBlock = [&] (auto&& signal)   // fills L/R, processes, waits for the wall clock
+            {
+                for (int i = 0; i < block; ++i)
+                    L[(size_t) i] = R[(size_t) i] = signal (played + i) + 0.003f * (float) noise.next();
+                if (record)
+                    in.insert (in.end(), L.begin(), L.end());
+                dn.process (L.data(), R.data(), block, amount, false, omx::Denoiser::Model::DeepFilterNet);
+                if (record)
+                    out.insert (out.end(), L.begin(), L.end());
+                played += block;
+                const auto due = t0 + std::chrono::duration<double> ((double) played / rate);
+                while (std::chrono::steady_clock::now() < due)
+                    std::this_thread::yield();
+            };
+
+            while (! dn.isDeepFilterNetReady() && played < (int64_t) (rate * 20.0))   // model loads off the audio thread
+                playBlock ([] (int64_t) { return 0.0f; });
+            CHECK (dn.isDeepFilterNetReady(), "%.0f Hz / %d: model did not load", rate, block);
+            for (int i = 0; i < (int) (rate * 0.5) / block; ++i)
+                playBlock ([] (int64_t) { return 0.0f; });
+
+            // Bursts of a buzzy voice (gliding pitch, 20 harmonics): 160 ms on, 440 ms off,
+            // the first 100 ms in. Two bursts untouched (amount 0), then three cleaned (amount 1).
+            const int64_t start = played, lead = (int64_t) (rate * 0.1), period = (int64_t) (rate * 0.6), len = (int64_t) (rate * 0.16);
+            constexpr int bursts = 5;
+            double phase = 0.0;
+            auto voice = [&] (int64_t n)
+            {
+                const int64_t t = n - start - lead, inBurst = t % period;
+                phase += 2.0 * std::numbers::pi * (140.0 + 20.0 * std::sin ((double) t / rate * 4.0)) / rate;
+                if (t < 0 || t >= period * bursts || inBurst >= len)
+                    return 0.0f;
+                const double env = std::sin (std::numbers::pi * (double) inBurst / (double) len);
+                double x = 0.0;
+                for (int k = 1; k <= 20; ++k)
+                    x += std::sin (k * phase) / k;
+                return (float) (0.2 * env * x);
+            };
+            record = true;
+            while (played < start + lead + period * 2)
+                playBlock (voice);
+            const int64_t cleanFrom = (int64_t) in.size();   // input index where amount became 1
+            amount = 1.0f;
+            while (played < start + lead + period * bursts + (int64_t) (rate * 0.3))
+                playBlock (voice);
+
+            const int64_t latency = dn.getLatency (omx::Denoiser::Model::DeepFilterNet);
+            const int64_t maxLag = latency + (int64_t) (rate * 0.05);
+            // Delay of `out` behind `in` over input samples [from, to), and how alike they are there.
+            auto delayOf = [&] (int64_t from, int64_t to, int64_t& lag, double& likeness)
+            {
+                double best = -1.0e300, inEnergy = 0.0;
+                for (int64_t i = from; i < to; ++i)
+                    inEnergy += (double) in[(size_t) i] * in[(size_t) i];
+                for (int64_t d = 0; d <= maxLag; ++d)
+                {
+                    double sum = 0.0;
+                    for (int64_t i = from; i < to; ++i)
+                        sum += (double) in[(size_t) i] * out[(size_t) (i + d)];
+                    if (sum > best) { best = sum; lag = d; }
+                }
+                double outEnergy = 0.0;
+                for (int64_t i = from; i < to; ++i)
+                    outEnergy += (double) out[(size_t) (i + lag)] * out[(size_t) (i + lag)];
+                likeness = best / std::sqrt (inEnergy * outEnergy + 1.0e-30);
+            };
+            const int64_t slack = rate == 48000.0 ? 0 : 1;   // resampled: within one sample
+            int64_t lag = -1;
+            double likeness = 0.0;
+            delayOf (lead, cleanFrom - latency - (int64_t) (rate * 0.02), lag, likeness);
+            CHECK (std::abs (lag - latency) <= slack && likeness > 0.99,
+                   "%.0f Hz / %d: untouched voice plays %lld samples late (%.3f alike), reported %lld",
+                   rate, block, (long long) lag, likeness, (long long) latency);
+            delayOf (cleanFrom, (int64_t) in.size() - maxLag, lag, likeness);
+            CHECK (std::abs (lag - latency) <= slack + 1 && likeness > 0.4,
+                   "%.0f Hz / %d: cleaned voice plays %lld samples late (%.3f alike), reported %lld",
+                   rate, block, (long long) lag, likeness, (long long) latency);
+            std::printf ("  %.0f Hz / %d: both at %lld samples (%.1f ms)\n", rate, block, (long long) latency, 1000.0 * (double) latency / rate);
+        }
     });
 
     run ("ClockBridge: shared WASAPI back-to-back double-quantum pulls stay xrun-free", []

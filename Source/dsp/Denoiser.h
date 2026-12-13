@@ -42,7 +42,7 @@ namespace omx
         static constexpr int frameSize = 480;
         static constexpr int latency48k = 2 * frameSize;   // RNNoise frame + its overlap-add frame
         static constexpr int deepFilterLeadFrames = 3;
-        static constexpr int deepFilterDefaultModelLatency48k = 3 * frameSize;   // DeepFilterNet 3 lookahead
+        static constexpr int deepFilterDefaultModelLatency48k = frameSize;   // low-latency model; the standard one reports 3 frames
 
         // Fixed worker lead in frames for DeepFilterNet (any thread).
         int getDeepFilterLeadFrames() const noexcept { return deepFilterLeadFrames; }
@@ -57,7 +57,6 @@ namespace omx
         bool isDeepFilterNetReady() const noexcept { return deepFilterReady.load (std::memory_order_acquire); }
         bool isDeepFilterNetLoading() const noexcept;
         static void refreshDeepFilterNetAvailability() noexcept;
-        static const wchar_t* deepFilterModelFileName (Model = Model::DeepFilterNet) noexcept;   // file name in the Models folder
         bool isResampling() const noexcept { return resampling; }
 
         // Delay this adds at the current sample rate, in samples (exact at 48 kHz, within one
@@ -123,6 +122,7 @@ namespace omx
         float deepWetBlendGain = 0.0f;
         int deepSlack = frameSize;   // 48 kHz: samples between a frame finishing and being played
         uint64_t deepLoadedFrame = ~(uint64_t) 0;   // frame now in blend (48 kHz path)
+        uint32_t deepModelRevision = 0;   // installed model this audio state was built for
         std::thread deepFilterThread;
         std::mutex deepFilterStartMutex;
         void* deepFilterWakeEvent = nullptr;

@@ -5,6 +5,10 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.59 (2026-12-13)
+
+DeepFilterNet noise removal now delays your voice 20 ms less (33 ms at 48 kHz with 128-sample buffers, 40 ms on larger ones). **Download** in the NR panel gets the official low-latency model, and OpenMix switches to it as soon as it's installed; the standard model keeps working until then. If people hear your voice doubled or echoing with noise removal on, your voice is reaching them twice, usually because one app uses your raw mic and another uses OpenMix: see [Troubleshooting](troubleshooting.md).
+
 ## 0.2.58 (2026-12-13)
 
 ASIO interfaces now work as they should: their inputs open, so a mic on a Focusrite or similar interface goes straight onto a strip under **Main device** (what VoiceMeeter calls the ASIO patch) instead of through a slower Windows input device. ASIO setups saved by earlier versions get their inputs back on the next start. A new Stream Deck plugin (`OpenMix.streamDeckPlugin` on the release page) handles mutes, faders and dials, scenes, soundboard pads, recording and the replay buffer. The Command Palette (`Ctrl+K`) is back without the crash that removed it, and the phone remote page no longer mentions the removed OSC and MIDI remote.

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(OpenMix VERSION 0.2.58 LANGUAGES C CXX)
+project(OpenMix VERSION 0.2.59 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -334,6 +334,12 @@ if(OPENMIX_BUILD_TESTS)
     target_include_directories(OpenMixCoreTests PRIVATE Source)
     target_compile_definitions(OpenMixCoreTests PRIVATE OPENMIX_DEEPFILTERNET_ENABLED=$<BOOL:${OPENMIX_ENABLE_DEEPFILTERNET}>)
     target_link_libraries(OpenMixCoreTests PRIVATE rnnoise openmix_build_options juce::juce_recommended_config_flags)
+    if(OPENMIX_ENABLE_DEEPFILTERNET)   # the DeepFilterNet test runs where the model is installed
+        add_dependencies(OpenMixCoreTests OpenMixDeepFilterNetRuntime)
+        add_custom_command(TARGET OpenMixCoreTests POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${OPENMIX_DF_LIBRARY}" "$<TARGET_FILE_DIR:OpenMixCoreTests>/df.dll"
+            VERBATIM)
+    endif()
     add_test(NAME OpenMixCoreTests COMMAND OpenMixCoreTests)
 
     juce_add_console_app(OpenMixAppTests

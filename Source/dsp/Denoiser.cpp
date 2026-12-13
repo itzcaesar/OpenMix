@@ -31,20 +31,31 @@ namespace omx
 
     namespace
     {
+        // The low-latency model (no lookahead: 10 ms instead of 30) is used when installed;
+        // the standard one from earlier versions still works on its own.
+        constexpr wchar_t deepFilterLowLatencyModelName[] = L"DeepFilterNet3_ll_onnx.tar.gz";
         constexpr wchar_t deepFilterModelName[] = L"DeepFilterNet3_onnx.tar.gz";
         constexpr wchar_t deepFilterLibraryName[] = L"df.dll";
         std::atomic<bool> deepFilterLibraryAvailable { false };
         std::atomic<bool> deepFilterModelAvailable { false };
+        std::atomic<int> deepFilterModelInstalled { -1 };   // 0 none, 1 standard, 2 low latency
+        std::atomic<uint32_t> deepFilterModelRevision { 0 };   // bumps when the model to use changes
 
-        std::filesystem::path getDeepFilterModelPath()
+        std::filesystem::path getDeepFilterModelPath (bool lowLatency)
         {
            #if defined(_WIN32) && OPENMIX_DEEPFILTERNET_ENABLED
             wchar_t appData[MAX_PATH] {};
             const DWORD length = GetEnvironmentVariableW (L"APPDATA", appData, MAX_PATH);
             if (length > 0 && length < MAX_PATH)
-                return std::filesystem::path (appData) / L"OpenMix" / L"Models" / deepFilterModelName;
+                return std::filesystem::path (appData) / L"OpenMix" / L"Models"
+                     / (lowLatency ? deepFilterLowLatencyModelName : deepFilterModelName);
            #endif
             return {};
+        }
+
+        std::filesystem::path getDeepFilterModelPath()
+        {
+            return getDeepFilterModelPath (deepFilterModelInstalled.load (std::memory_order_acquire) == 2);
         }
 
         std::filesystem::path getDeepFilterLibraryPath()
@@ -186,10 +197,6 @@ namespace omx
             && ! deepFilterFailed.load (std::memory_order_acquire);
     }
 
-    const wchar_t* Denoiser::deepFilterModelFileName (Model) noexcept
-    {
-        return deepFilterModelName;
-    }
 
     bool Denoiser::isDeepFilterNetLoading() const noexcept
     {
@@ -200,8 +207,14 @@ namespace omx
     {
        #if defined(_WIN32) && OPENMIX_DEEPFILTERNET_ENABLED
         std::error_code ec;
-        deepFilterModelAvailable.store (std::filesystem::is_regular_file (getDeepFilterModelPath(), ec), std::memory_order_release);
+        const bool lowLatency = std::filesystem::is_regular_file (getDeepFilterModelPath (true), ec);
         ec.clear();
+        const bool standard = std::filesystem::is_regular_file (getDeepFilterModelPath (false), ec);
+        ec.clear();
+        const int installed = lowLatency ? 2 : standard ? 1 : 0;
+        if (deepFilterModelInstalled.exchange (installed, std::memory_order_acq_rel) != installed)
+            deepFilterModelRevision.fetch_add (1, std::memory_order_acq_rel);   // workers load the new one
+        deepFilterModelAvailable.store (installed != 0, std::memory_order_release);
         deepFilterLibraryAvailable.store (std::filesystem::is_regular_file (getDeepFilterLibraryPath(), ec), std::memory_order_release);
        #else
         deepFilterLibraryAvailable.store (false, std::memory_order_release);
@@ -273,6 +286,12 @@ namespace omx
         deepWetValidFrom = 0;
         deepWetBlendGain = 0.0f;
         deepLoadedFrame = ~(uint64_t) 0;
+        deepModelRevision = deepFilterModelRevision.load (std::memory_order_acquire);
+        // Until the worker reports the loaded model's delay, assume the installed one's, so the
+        // untouched voice doesn't change delay (and repeat or skip) when loading finishes.
+        deepFilterModelLatency48k.store (deepFilterModelInstalled.load (std::memory_order_acquire) == 1
+                                             ? 3 * frameSize : deepFilterDefaultModelLatency48k,
+                                         std::memory_order_relaxed);
         deepAudioGeneration = deepGeneration.fetch_add (1, std::memory_order_acq_rel) + 1;
         deepFilterVoice.store (0.0f, std::memory_order_relaxed);
 
@@ -458,6 +477,7 @@ namespace omx
         void* state = nullptr;
         int modelChannels = 0;
         uint64_t modelGeneration = std::numeric_limits<uint64_t>::max();
+        uint32_t modelRevision = 0;
         uint64_t expectedSequence = 0;
         bool hasExpectedSequence = false;
 
@@ -502,6 +522,7 @@ namespace omx
                 return false;
             }
             modelChannels = channels;
+            modelRevision = deepFilterModelRevision.load (std::memory_order_acquire);
             modelGeneration = deepGeneration.load (std::memory_order_acquire);
             hasExpectedSequence = false;
             deepFilterModelLatency48k.store ((int) api.latency (state), std::memory_order_release);
@@ -511,6 +532,9 @@ namespace omx
 
         while (! deepFilterStop.load (std::memory_order_acquire))
         {
+            if (state != nullptr && modelRevision != deepFilterModelRevision.load (std::memory_order_acquire))
+                destroyState();   // another model was installed: load it below
+
             const int wantedChannels = deepDesiredChannels.load (std::memory_order_acquire);
             const auto read = deepInputRead.load (std::memory_order_relaxed);
             const auto write = deepInputWrite.load (std::memory_order_acquire);
@@ -657,6 +681,13 @@ namespace omx
 
         amount = std::clamp (amount, 0.0f, 1.0f);
         float* data[2] { left, right };
+
+        if (isDeepFilter (model))
+            if (const auto revision = deepFilterModelRevision.load (std::memory_order_acquire); revision != deepModelRevision)
+            {
+                deepModelRevision = revision;   // another model: its delay differs, so start clean
+                reset();
+            }
         const int numCh = mono ? 1 : 2;
 
         if (! resampling && isDeepFilter (model))

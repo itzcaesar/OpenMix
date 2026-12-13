@@ -1938,7 +1938,7 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
     const bool talking = talkbackOn.load() && juce::isPositiveAndBelow (talkStrip, kNumStrips);
 
     // Plugin delay compensation: independent strips (Mic, Game, Browser, Music) keep zero extra
-    // delay so enabling a lookahead processor (e.g. 20 ms RNNoise / 40 ms DeepFilterNet) on one
+    // delay so enabling a lookahead processor (e.g. 20 ms RNNoise / 33-60 ms DeepFilterNet) on one
     // strip never delays or glitches other strips. Strips explicitly paired in the same Link Group
     // (linkGroup > 0) that reach a common active bus stay sample-aligned.
     bool anySolo = false;
