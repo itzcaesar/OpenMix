@@ -105,7 +105,9 @@ private:
 class DeviceOutputSink : private juce::AudioIODeviceCallback
 {
 public:
-    static std::unique_ptr<DeviceOutputSink> open (juce::AudioIODeviceType* lowLatType,
+    // exclusiveType (may be null) is tried first; then low-latency or standard shared mode.
+    static std::unique_ptr<DeviceOutputSink> open (juce::AudioIODeviceType* exclusiveType,
+                                                   juce::AudioIODeviceType* lowLatType,
                                                    juce::AudioIODeviceType& sharedType,
                                                    const juce::String& deviceName,
                                                    double preferredRate, bool lowLatency,
@@ -113,6 +115,7 @@ public:
     ~DeviceOutputSink() override;
 
     bool isHealthy() const;
+    bool isExclusive() const noexcept { return exclusive; }
     ClockBridge bridge;
 
 private:
@@ -128,4 +131,5 @@ private:
     std::atomic<bool> errored { false };
     juce::AudioBuffer<float> temp;
     double rate = 48000.0;
+    bool exclusive = false;
 };

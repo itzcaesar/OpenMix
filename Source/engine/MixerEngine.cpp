@@ -345,6 +345,13 @@ juce::AudioIODeviceType* MixerEngine::getWindowsLowLatencyAudioType()
     return windowsLowLatType.get();
 }
 
+juce::AudioIODeviceType* MixerEngine::getWindowsExclusiveAudioType()
+{
+    if (windowsExclusiveType == nullptr)
+        windowsExclusiveType.reset (juce::AudioIODeviceType::createAudioIODeviceType_WASAPI (juce::WASAPIDeviceMode::exclusive));
+    return windowsExclusiveType.get();
+}
+
 juce::StringArray MixerEngine::getWindowsInputNames()
 {
     if (auto* type = getWindowsAudioType())
@@ -1337,7 +1344,11 @@ bool MixerEngine::setBusDevice (int b, const juce::String& name, juce::String& e
     auto* llType = lowLat ? getWindowsLowLatencyAudioType() : nullptr;
     if (llType != nullptr)
         llType->scanForDevices();
-    auto sink = DeviceOutputSink::open (llType, *type, name, getSampleRate(), lowLat, error, seedRatio);
+    // Never on a virtual cable: VB-Cable drops most of an exclusive stream's audio.
+    auto* exType = bus.exclusive && ! isVirtualCableDeviceName (name) ? getWindowsExclusiveAudioType() : nullptr;
+    if (exType != nullptr)
+        exType->scanForDevices();
+    auto sink = DeviceOutputSink::open (exType, llType, *type, name, getSampleRate(), lowLat, error, seedRatio);
     if (sink == nullptr)
         return false;
 
@@ -1346,6 +1357,25 @@ bool MixerEngine::setBusDevice (int b, const juce::String& name, juce::String& e
         bus.sink = std::move (sink);
     }
     return true;
+}
+
+bool MixerEngine::setBusExclusive (int b, bool exclusive)
+{
+    auto& bus = getBus (b);
+    bus.exclusive = exclusive;
+    if ((BusTarget) bus.target.load() != BusTarget::Device)
+        return true;
+
+    juce::String error;
+    const auto name = bus.deviceName;
+    setBusDevice (b, name, error);
+    return ! exclusive || isBusSinkExclusive (b);
+}
+
+bool MixerEngine::isBusSinkExclusive (int b) const
+{
+    const auto& bus = buses[(size_t) b];
+    return bus.sink != nullptr && bus.sink->isExclusive();
 }
 
 int MixerEngine::getLinkDropouts() const

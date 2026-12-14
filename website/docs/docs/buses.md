@@ -22,6 +22,18 @@ the drift, which adds a few ms on those devices only (about 4–5 ms in the defa
 low-latency mode, 10–25 ms with it off). How many cables you need and complete
 setups for calls and streaming: [Setups & best practices](setups.md).
 
+**Exclusive mode** (in the output menu once a bus is on a Windows device) opens
+that device the way VoiceMeeter's WDM driver does: OpenMix gets it to itself,
+past Windows' mixer and the device's sound effects, at its smallest buffer.
+Use it when a second device plays alongside a low-latency main device, for
+example laptop speakers on A2 for extra low end next to headphones on an ASIO
+interface on A1: in shared mode the speakers can lag the headphones by 40 ms or
+more. Other apps can't play to that device while OpenMix holds it, and the
+button shows **EXCLUSIVE** while it's on. If Windows refuses (another app holds
+it exclusively, or it doesn't support the main sample rate), the bus stays in
+shared mode and tries again when it reconnects. It isn't offered for virtual
+cables, which drop most of an exclusive stream.
+
 !!! note "Adding buses vs. drivers"
     Output buses are software mixing buses inside OpenMix: adding or
     activating a bus does **not** require a separate audio driver per bus.

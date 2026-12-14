@@ -1134,7 +1134,7 @@ void BusView::refreshDevice()
         }
 
         case BusTarget::Device:
-            caption = "DEVICE";
+            caption = engine.isBusSinkExclusive (index) ? "EXCLUSIVE" : "DEVICE";
             problem = bus.sink == nullptr;
             text = bus.deviceName + (problem ? " (unplugged)" : "");
             break;
@@ -1261,6 +1261,21 @@ void BusView::showTargetMenu()
             for (const auto& name : cables)
                 addDevice (menu, name);
         }
+    }
+
+    if (current == BusTarget::Device && ! isVirtualCable (bus.deviceName))
+    {
+        menu.addSeparator();
+        menu.addItem ("Exclusive mode (lowest latency, like VoiceMeeter WDM)", true, bus.exclusive, [this]
+        {
+            const bool on = ! bus.exclusive;
+            if (! engine.setBusExclusive (index, on))
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Exclusive mode not available",
+                    "Windows didn't give OpenMix exclusive use of " + bus.deviceName + ", so it stays in shared mode. "
+                    "Another app may be holding it in exclusive mode, or it doesn't support "
+                    + juce::String (engine.getSampleRate() / 1000.0, 1) + " kHz. OpenMix tries again when it reconnects.");
+            refreshDevice();
+        });
     }
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (targetButton).withMinimumWidth (260));

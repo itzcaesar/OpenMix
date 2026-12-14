@@ -1492,6 +1492,8 @@ std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine
         xb->setAttribute ("output", bus.outputPair.load());
         xb->setAttribute ("target", bus.target.load());
         xb->setAttribute ("device", bus.deviceName);
+        if (bus.exclusive)
+            xb->setAttribute ("exclusive", true);
         writePadXml (*xb, bus.pad);
         writeFeedsXml (*xb, bus);
         saveProcessing (*xb, bus.fx);
@@ -1796,6 +1798,7 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
             loadChain (*xb, bus.inserts, engine);
 
         juce::String error;
+        bus.exclusive = xb->getBoolAttribute ("exclusive", false);
         switch ((BusTarget) xb->getIntAttribute ("target", (int) BusTarget::MainPair))
         {
             case BusTarget::Off:      engine.setBusOff (b); break;

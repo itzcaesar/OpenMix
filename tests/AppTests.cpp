@@ -540,15 +540,29 @@ int main (int argc, char** argv)
         CHECK (fresh.talkbackStrip.load() == -1, "removing the talkback mic left it set");
     });
 
-    run ("Session: a bus keeps its output device when it can't be opened", []
+    run ("Session: a bus keeps its output device and exclusive mode when it can't be opened", []
     {
         const auto xml = juce::parseXML (R"(<OpenMixSession version="2">
-            <Bus name="B1" active="1" target="2" device="OpenMix test device that does not exist"/></OpenMixSession>)");
+            <Bus name="B1" active="1" target="2" device="OpenMix test device that does not exist" exclusive="1"/></OpenMixSession>)");
         MixerEngine engine;
         Session::apply (*xml, engine, false);
         auto& bus = engine.getBus (3);
         CHECK ((BusTarget) bus.target.load() == BusTarget::Device, "bus fell back to %d", bus.target.load());
         CHECK (bus.deviceName == "OpenMix test device that does not exist" && bus.sink == nullptr, "device choice lost");
+        CHECK (bus.exclusive && ! engine.isBusSinkExclusive (3), "exclusive choice lost, or a missing device reported as exclusive");
+
+        Session::save (engine);
+        Session::flush();
+        const auto saved = juce::parseXML (Session::getFile());
+        int exclusiveBuses = 0;
+        if (saved != nullptr)
+            for (auto* xb : saved->getChildWithTagNameIterator ("Bus"))
+                exclusiveBuses += xb->getBoolAttribute ("exclusive") ? 1 : 0;
+        CHECK (exclusiveBuses == 1, "saved session has %d exclusive buses, expected 1", exclusiveBuses);
+
+        Session::apply (*juce::parseXML (R"(<OpenMixSession version="2"><Bus name="B1" active="1" target="0"/></OpenMixSession>)"),
+                        engine, false);
+        CHECK (! bus.exclusive, "a session without the choice kept exclusive mode on");
     });
 
     run ("GlobalHotkeys: the hook thread starts and stops without hanging", []

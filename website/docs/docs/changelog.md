@@ -5,6 +5,10 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.60 (2026-12-14)
+
+A bus on a second Windows output device can now use **Exclusive mode** (in its output menu), the same idea as VoiceMeeter's WDM driver: OpenMix gets the device to itself, past Windows' mixer and the device's sound effects, at its smallest buffer. Laptop speakers on A2 no longer lag headphones on an ASIO interface by 40 ms or more. The bus button shows **EXCLUSIVE** while it's on, sessions keep the choice, and if Windows refuses, the bus stays in shared mode and says so. It isn't offered for virtual cables. See [Buses](buses.md#output).
+
 ## 0.2.59 (2026-12-13)
 
 DeepFilterNet noise removal now delays your voice 20 ms less (33 ms at 48 kHz with 128-sample buffers, 40 ms on larger ones). **Download** in the NR panel gets the official low-latency model, and OpenMix switches to it as soon as it's installed; the standard model keeps working until then. If people hear your voice doubled or echoing with noise removal on, your voice is reaching them twice, usually because one app uses your raw mic and another uses OpenMix: see [Troubleshooting](troubleshooting.md).

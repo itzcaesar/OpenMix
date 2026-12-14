@@ -155,16 +155,25 @@ std::unique_ptr<DeviceLoopbackSource> DeviceLoopbackSource::open (const juce::St
 }
 
 //==============================================================================
-std::unique_ptr<DeviceOutputSink> DeviceOutputSink::open (juce::AudioIODeviceType* lowLatType,
+std::unique_ptr<DeviceOutputSink> DeviceOutputSink::open (juce::AudioIODeviceType* exclusiveType,
+                                                          juce::AudioIODeviceType* lowLatType,
                                                           juce::AudioIODeviceType& sharedType,
                                                           const juce::String& name,
                                                           double preferredRate, bool lowLatency,
                                                           juce::String& error, double seedRatio)
 {
     std::unique_ptr<DeviceOutputSink> sink (new DeviceOutputSink());
-    sink->bridge.setLowLatency (lowLatency);
     sink->bridge.seedRateRatio (seedRatio);
-    sink->device = openWindowsDevice (lowLatType, sharedType, name, {}, preferredRate, lowLatency, error);
+    if (exclusiveType != nullptr)   // in use or format refused: shared mode below
+    {
+        juce::String exErr;
+        sink->device = openSingleWindowsDevice (*exclusiveType, name, {}, preferredRate, true, exErr);
+        sink->exclusive = sink->device != nullptr;
+    }
+    // A steady hardware callback with a small buffer: the bridge can keep tight headroom too.
+    sink->bridge.setLowLatency (lowLatency || sink->exclusive);
+    if (sink->device == nullptr)
+        sink->device = openWindowsDevice (lowLatType, sharedType, name, {}, preferredRate, lowLatency, error);
     if (sink->device == nullptr)
         return {};
 

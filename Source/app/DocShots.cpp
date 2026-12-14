@@ -340,7 +340,7 @@ struct DocShots::Staging
             else
             {
                 juce::String error;
-                auto sink = DeviceOutputSink::open (nullptr, *deviceType, *it.cable, kRate, false, error);
+                auto sink = DeviceOutputSink::open (nullptr, nullptr, *deviceType, *it.cable, kRate, false, error);
                 const juce::ScopedLock sl (bus.sinkLock);
                 bus.deviceName = *it.cable;
                 bus.sink = std::move (sink);

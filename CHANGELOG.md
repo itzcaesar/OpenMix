@@ -4,6 +4,11 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.60] - 2026-12-14
+
+### Added
+- **Exclusive mode for device buses (`DeviceOutputSink`, bus output menu):** a bus on a second Windows output can open it in WASAPI exclusive mode, like VoiceMeeter's WDM driver: past Windows' mixer and the device's sound effects, at its smallest buffer, with tighter sync headroom. Laptop speakers on A2 no longer lag headphones on an ASIO interface by 40 ms or more. On this test PC the sync buffer to an HDMI output dropped from 40 ms (shared) and 25 ms (low latency) to 18 ms, before Windows' own shared-mode buffering is counted. The choice is saved per bus in the session, the bus shows **EXCLUSIVE** while it holds the device, and it falls back to shared mode (and says so) if Windows refuses. Never used on virtual cables: VB-Cable dropped most of an exclusive stream's audio in testing.
+
 ## [0.2.59] - 2026-12-13
 
 ### Changed

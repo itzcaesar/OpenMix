@@ -71,6 +71,10 @@ struct Bus
     // on the same device starts from it instead of dropping out while it relearns.
     double learnedRatio = 1.0;
     juce::String learnedRatioDevice;
+    // BusTarget::Device: open it in WASAPI exclusive mode, past Windows' mixer and the device's
+    // sound effects (like VoiceMeeter's WDM). Falls back to shared mode if Windows refuses;
+    // ignored on virtual cables.
+    bool exclusive = false;   // message thread only
 
     // A virtual (B) bus placed in a free hardware slot once B1-B4 are taken
     // (message thread only). Named B5, B6... and shown after B4. Hardware buses
@@ -287,6 +291,9 @@ public:
     // The bus stays set to this device even when it can't be opened now (shown as
     // unplugged); maintainSources() connects it when the device appears.
     bool setBusDevice (int bus, const juce::String& deviceName, juce::String& error);
+    // Message thread. Reopens a device bus; false if exclusive was asked for but Windows refused it.
+    bool setBusExclusive (int bus, bool exclusive);
+    bool isBusSinkExclusive (int bus) const;
     void setBusVirtualDriver (int bus);
     DriverBridge& getDriverBridge() noexcept { return driverBridge; }
 
@@ -362,12 +369,14 @@ private:
 
     juce::AudioIODeviceType* getWindowsAudioType();
     juce::AudioIODeviceType* getWindowsLowLatencyAudioType();
+    juce::AudioIODeviceType* getWindowsExclusiveAudioType();
 
     juce::AudioDeviceManager deviceManager;
     juce::AudioPluginFormatManager formatManager;
     std::unique_ptr<PluginScanner> scanner;   // after formatManager: stops before it goes away
     std::unique_ptr<juce::AudioIODeviceType> windowsType;         // shared WASAPI fallback for extra devices
     std::unique_ptr<juce::AudioIODeviceType> windowsLowLatType;   // IAudioClient3 low-latency WASAPI for extra devices
+    std::unique_ptr<juce::AudioIODeviceType> windowsExclusiveType;   // for device buses set to exclusive mode
     std::atomic<bool> lowLatencyExternal { true };
 
     std::array<std::unique_ptr<ChannelStrip>, kNumStrips> strips;

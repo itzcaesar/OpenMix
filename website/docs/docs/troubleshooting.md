@@ -27,8 +27,12 @@ Click a strip's **LATENCY** readout to see where its delay comes from, then:
   settles at the smallest size your device handles without dropouts.
 - Use small device buffers (ASIO, or `WASAPI Low-Lat`): the main device
   line in the breakdown shows its input, output and buffer delay.
+- **A second output device plays late** (laptop speakers on A2 behind
+  headphones on an ASIO interface): open that bus's output menu and turn on
+  **Exclusive mode**, the equivalent of VoiceMeeter's WDM driver. Shared mode
+  adds Windows' mixer, the device's sound effects and a bigger sync buffer.
 
-## Known limits (v0.2.59)
+## Known limits (v0.2.60)
 
 Read these before using OpenMix live. They are honest limits, not bugs
 to work around silently.
