@@ -1125,6 +1125,7 @@ void MainComponent::timerCallback()
             }
         }
         checkAutoSceneSwitch();
+        offerExclusiveOutput();
     }
 
     // Changes made remotely (phone, WebSocket, hotkeys): refresh what's on screen.
@@ -1646,6 +1647,57 @@ void MainComponent::loadSessionFile (const juce::File& file, const juce::String&
             else
                 safe->showNote ("Couldn't prepare the settings file");
         });
+}
+
+void MainComponent::offerExclusiveOutput()
+{
+    auto* main = engine.getDeviceManager().getCurrentAudioDevice();
+    // ASIO or exclusive WASAPI: the main device plays within a few ms, so a shared output can't keep up.
+    if (main == nullptr || ! (main->getTypeName().containsIgnoreCase ("ASIO") || main->getTypeName().containsIgnoreCase ("Exclusive"))
+        || juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0)
+        return;
+
+    const auto declined = AppSettings::get().exclusiveOfferDeclined();
+    for (int b = 0; b < kNumBuses; ++b)
+    {
+        auto& bus = engine.getBus (b);
+        const auto device = bus.deviceName;
+        if (! bus.active.load() || (BusTarget) bus.target.load() != BusTarget::Device || bus.exclusive
+            || bus.sink == nullptr || isVirtualCableDeviceName (device)
+            || declined.contains (device) || exclusiveOffered.contains (device))
+            continue;
+
+        exclusiveOffered.add (device);
+        const auto busName = engine.getBusName (b);
+        const auto mainName = main->getName();
+        juce::Component::SafePointer<MainComponent> safe (this);
+        juce::AlertWindow::showAsync (
+            juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon)
+                .withTitle ("Play " + busName + " in step with " + mainName + "?")
+                .withMessage (busName + " plays on " + device + " through Windows' shared mixer, so it lags "
+                              + mainName + " by 40 ms or more. Exclusive mode opens it the way VoiceMeeter's WDM driver does, "
+                              "so both play together. Other apps can't play to " + device + " directly while OpenMix "
+                              "uses it.\n\nYou can change this later in " + busName + "'s output menu.")
+                .withButton ("Use exclusive mode", 1).withButton ("Not now", 0).withAssociatedComponent (this),
+            [safe, b, device, busName] (int result)
+            {
+                if (safe == nullptr)
+                    return;
+                if (result != 1)
+                {
+                    AppSettings::get().addExclusiveOfferDeclined (device);
+                    return;
+                }
+                if (! safe->engine.setBusExclusive (b, true))
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Exclusive mode not available",
+                        "Windows didn't give OpenMix exclusive use of " + device + ", so " + busName + " stays in shared mode. "
+                        "Another app may be holding it in exclusive mode, or it doesn't support the main sample rate.");
+                for (auto& view : safe->console->buses)
+                    view->refreshDevice();
+                Session::save (safe->engine);
+            });
+        return;   // one question at a time
+    }
 }
 
 void MainComponent::saveSettings()

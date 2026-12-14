@@ -204,6 +204,17 @@ public:
     void setMeterPeakHoldMode (int m)         { props->setValue ("meterPeakHoldMode", juce::jlimit (0, 3, m)); props->saveIfNeeded(); }
 
     // Warn when an unmuted hardware input sends digital silence for 10 seconds (off by default).
+    // Output devices whose "use exclusive mode?" offer was answered Not now: never offered again.
+    juce::StringArray exclusiveOfferDeclined() const { return juce::StringArray::fromLines (props->getValue ("exclusiveOfferDeclined")); }
+    void addExclusiveOfferDeclined (const juce::String& device)
+    {
+        auto list = exclusiveOfferDeclined();
+        list.addIfNotAlreadyThere (device);
+        list.removeEmptyStrings();
+        props->setValue ("exclusiveOfferDeclined", list.joinIntoString ("\n"));
+        props->saveIfNeeded();
+    }
+
     bool silenceAlertEnabled() const          { return props->getBoolValue ("silenceAlertEnabled", false); }
     void setSilenceAlertEnabled (bool b)      { props->setValue ("silenceAlertEnabled", b); props->saveIfNeeded(); }
 

@@ -4,6 +4,11 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.61] - 2026-12-14
+
+### Added
+- **OpenMix offers exclusive mode itself (`MainComponent::offerExclusiveOutput`):** when the main device is ASIO (or exclusive WASAPI) and a bus plays on a real Windows output in shared mode, OpenMix asks once whether to play that bus in step using exclusive mode, so nobody has to know the option is in the output menu. **Use exclusive mode** turns it on; **Not now** isn't asked again for that device. Virtual cables are never offered.
+
 ## [0.2.60] - 2026-12-14
 
 ### Added

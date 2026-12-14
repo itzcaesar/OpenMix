@@ -236,6 +236,10 @@ private:
     void showCommandPalette();
     void hideCommandPalette();
     void showNote (const juce::String&);
+    // Next to an ASIO (or exclusive) main device, a bus on a Windows output in shared mode plays tens of ms
+    // late: offer exclusive mode once per device instead of leaving it to the menu.
+    void offerExclusiveOutput();
+    juce::StringArray exclusiveOffered;   // devices asked about this run
     void showShortcuts();
     void showFirstRunHints (int step = 0);
     DeskToast toast;

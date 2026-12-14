@@ -32,7 +32,9 @@ more. Other apps can't play to that device while OpenMix holds it, and the
 button shows **EXCLUSIVE** while it's on. If Windows refuses (another app holds
 it exclusively, or it doesn't support the main sample rate), the bus stays in
 shared mode and tries again when it reconnects. It isn't offered for virtual
-cables, which drop most of an exclusive stream.
+cables, which drop most of an exclusive stream. When the main device is ASIO
+(or exclusive WASAPI), OpenMix asks once per device whether to turn it on;
+**Not now** isn't asked again, and the output menu still has the option.
 
 !!! note "Adding buses vs. drivers"
     Output buses are software mixing buses inside OpenMix: adding or

@@ -5,6 +5,10 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.61 (2026-12-14)
+
+OpenMix now offers exclusive mode itself. When the main device is ASIO (or exclusive WASAPI) and a bus plays on a real Windows output in shared mode, such as laptop speakers on A2 next to headphones on an audio interface, it asks once whether to play that bus in step. **Use exclusive mode** turns it on; **Not now** isn't asked again for that device, and the bus's output menu still has the option.
+
 ## 0.2.60 (2026-12-14)
 
 A bus on a second Windows output device can now use **Exclusive mode** (in its output menu), the same idea as VoiceMeeter's WDM driver: OpenMix gets the device to itself, past Windows' mixer and the device's sound effects, at its smallest buffer. Laptop speakers on A2 no longer lag headphones on an ASIO interface by 40 ms or more. The bus button shows **EXCLUSIVE** while it's on, sessions keep the choice, and if Windows refuses, the bus stays in shared mode and says so. It isn't offered for virtual cables. See [Buses](buses.md#output).
