@@ -54,7 +54,8 @@ public:
     void broadcastStateIfChanged();
 
     std::function<void (bool)> onRecord;
-    std::function<void()> onSaveReplay;
+    using ReplayResult = std::function<void (bool, juce::String)>;
+    std::function<void (ReplayResult)> onSaveReplay;
     std::function<void (int scene)> onRecallScene;
 
 private:
@@ -62,7 +63,13 @@ private:
     {
         std::unique_ptr<juce::StreamingSocket> socket;
         std::mutex sendLock;
-        bool isWebSocket = false;
+        // Only the connection thread writes to its socket. Newer snapshots
+        // replace stale ones, while command responses remain ordered.
+        std::mutex queueLock;
+        juce::String pendingState;
+        juce::StringArray replies;
+        bool isWebSocket = false, compact = false, revoked = false;
+        juce::uint64 sentRevision = UINT64_MAX, pendingRevision = UINT64_MAX;
         juce::String authPin;
     };
 
@@ -81,9 +88,9 @@ private:
     void removeClient (const std::shared_ptr<Client>&);
     void refreshCachedState();
     juce::String getCachedState() const;
-    RemoteCallbacks makeSafeCallbacks() const;
+    RemoteCallbacks makeSafeCallbacks (std::weak_ptr<Client> recipient = {}, int requestId = 0) const;
     bool sendText (Client&, const juce::String& text);
-    void broadcast (const juce::String& text);
+    void broadcast (const juce::String& full, const juce::String& compact);
     juce::String httpResponse (int code, const juce::String& contentType, const juce::String& body) const;
     static juce::String phonePage();
 
@@ -102,6 +109,7 @@ private:
     std::shared_ptr<ThreadCount> threads = std::make_shared<ThreadCount>();
     mutable std::mutex stateLock;
     juce::String cachedStateJson;
+    RemoteMediaCache mediaCache;
     juce::String lastBroadcastMix;   // state without meters, as last sent (message thread)
     juce::String lastBroadcastFull;  // full state incl. meters, for live meter updates
     int meterTickCounter = 0;

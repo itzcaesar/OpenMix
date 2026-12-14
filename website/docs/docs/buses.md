@@ -22,19 +22,20 @@ the drift, which adds a few ms on those devices only (about 4–5 ms in the defa
 low-latency mode, 10–25 ms with it off). How many cables you need and complete
 setups for calls and streaming: [Setups & best practices](setups.md).
 
-**Exclusive mode** (in the output menu once a bus is on a Windows device) opens
-that device the way VoiceMeeter's WDM driver does: OpenMix gets it to itself,
-past Windows' mixer and the device's sound effects, at its smallest buffer.
-Use it when a second device plays alongside a low-latency main device, for
-example laptop speakers on A2 for extra low end next to headphones on an ASIO
-interface on A1: in shared mode the speakers can lag the headphones by 40 ms or
-more. Other apps can't play to that device while OpenMix holds it, and the
-button shows **EXCLUSIVE** while it's on. If Windows refuses (another app holds
-it exclusively, or it doesn't support the main sample rate), the bus stays in
-shared mode and tries again when it reconnects. It isn't offered for virtual
-cables, which drop most of an exclusive stream. When the main device is ASIO
-(or exclusive WASAPI), OpenMix asks once per device whether to turn it on;
-**Not now** isn't asked again, and the output menu still has the option.
+**Exclusive mode** lets OpenMix use a Windows output directly and can reduce
+the delay between headphones and a second device. Other apps lose direct
+playback to that output while OpenMix holds it. Check the output menu to
+switch back to shared audio. If Windows refuses exclusive access, check the
+message for the actual device state. The device may be shared or disconnected.
+
+When the main device uses ASIO or exclusive WASAPI, OpenMix can offer to try
+exclusive mode on an additional physical output. **Not now** dismisses the
+offer for this run. **Don't ask again** remembers that choice for this device.
+The manual option remains available on supported outputs.
+
+**Latency** includes the delay from active bus inserts, compressor lookahead
+and true-peak processing. This is an estimate. To measure the delay through
+the whole system, record a physical loopback at the same rate and buffer size.
 
 !!! note "Adding buses vs. drivers"
     Output buses are software mixing buses inside OpenMix: adding or

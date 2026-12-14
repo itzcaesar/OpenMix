@@ -75,13 +75,31 @@ app, so pick combinations it doesn't use (for example with Ctrl+Alt).
 - The dots next to Record (and **Settings > Audio & Recording**) choose what to
   record, pick **WAV** or **FLAC** and the bit depth, set the **replay buffer**,
   and choose or open the recordings folder.
-- **Replay buffer:** keeps the last 30, 60 or 120 seconds of one bus in a
-  wait-free ring buffer in memory. **Replay** (Ctrl+Shift+S) saves them as a
-  WAV or FLAC file without blocking audio; saving twice never overwrites the first.
+- **Replay buffer** keeps recent audio from the selected bus. For separate files,
+  turn on **Multi-track replay stems** in the Record menu. This adds the local
+  Mix, active strips and active buses. Multi-track history is limited to 120
+  seconds. Restarting audio keeps the selection and begins a fresh history.
+- Press **Replay** (Ctrl+Shift+S) to save in the background. Bus and strip
+  numbers keep filenames distinct even when two names match. An incomplete
+  export reports the failed files and leaves the successful files in place.
+  A recording warning about dropped frames means the affected files may
+  contain gaps. Check the take before using it.
 - **Best practices:** Record **both** strips and buses in **24-bit** or
   **32-bit float** WAV when you want isolated stems (processed mic, game,
   music) alongside the live bus mixes, and lock all Windows/OpenMix devices to
   `48000 Hz` beforehand so you never have to change sample rates mid-session.
+
+!!! warning "What DMCA Safe covers"
+    Enable **DMCA Safe** before starting protected media. Selected hardware
+    outputs still play that media. It skips bus EQ, compression and inserts
+    and follows the local output level, mute and safety limiter. OpenMix keeps
+    it out of virtual buses, chained bus feeds, bus recordings and bus replays.
+    Soundboard browser previews also stay on the local monitor.
+
+    The separate **Mix** stem includes media even with DMCA Safe enabled.
+    For a stream or VOD, use the intended bus file. Avoid capturing the
+    headphone output through desktop capture, a virtual cable or an external
+    loopback. Check your destination before going live.
 
 ## Soundboard
 
@@ -152,9 +170,8 @@ deck and playlist manager routed straight into OpenMix's buses (while a compact
   row over the **Soundboard** tab header and dropping onto a pad automatically
   slices and loads it onto that pad.
 - **Mixing & Broadcast Tools:** Equal-power DJ **Xfade** (`Off / 2s / 3s / 5s`),
-  **Auto-LUFS** (`-14 LUFS` loudness normalization), **DMCA Safe** (`Safe ON`
-  mutes Virtual `B1–B4` stream buses while keeping Hardware `A1–A4` headphones
-  alive), per-bus **Play on** sends, and **Duck under** strip sidechain ducking
+  **Auto-LUFS** (`-14 LUFS` loudness normalization), **DMCA Safe** (see
+  [Recording and replay](#recording-and-replay) for the Mix stem exception), per-bus **Play on** sends, and **Duck under** strip sidechain ducking
   with selectable depth (`-6 / -12 / -18 / -24 dB`).
 - **Media Editor (`Trim`):** Non-destructive zoomable waveform editor with
   video scrubbing, zero-crossing **Snap 0**, draggable `IN` / `OUT` handles

@@ -1,4 +1,5 @@
 #include "creator/MediaPlayer.h"
+#include <unordered_map>
 #include "creator/Soundboard.h"
 #include "creator/StreamResolver.h"
 #include "app/AppSettings.h"
@@ -2666,17 +2667,17 @@ std::vector<MediaPlayer::Track> MediaPlayer::getTracksForPlaylist (const juce::S
 {
     const juce::ScopedLock sl (lock);
     std::vector<Track> out;
+    const auto q = filter.trim();
     auto matches = [&] (const Track& t)
     {
-        if (filter.trim().isEmpty())
-            return true;
-        const auto q = filter.trim();
+        if (q.isEmpty()) return true;
         return t.title.containsIgnoreCase (q) || t.artist.containsIgnoreCase (q)
             || t.album.containsIgnoreCase (q) || t.file.getFileName().containsIgnoreCase (q);
     };
 
     if (playlistId == kAllPlaylistId || playlistId.isEmpty())
     {
+        out.reserve (library.size());
         for (const auto& t : library)
             if (matches (t)) out.push_back (listCopy (t));
     }
@@ -2696,9 +2697,15 @@ std::vector<MediaPlayer::Track> MediaPlayer::getTracksForPlaylist (const juce::S
         {
             if (pl.id == playlistId)
             {
+                // Preserve playlist order and repeated entries. The lock keeps
+                // the ID index and the referenced library in the same revision.
+                std::unordered_map<juce::String, const Track*> byId;
+                byId.reserve (library.size());
+                for (const auto& t : library) byId.emplace (t.id, &t);
+                out.reserve (pl.trackIds.size());
                 for (const auto& id : pl.trackIds)
-                    for (const auto& t : library)
-                        if (t.id == id && matches (t)) { out.push_back (listCopy (t)); break; }
+                    if (auto it = byId.find (id); it != byId.end() && matches (*it->second))
+                        out.push_back (listCopy (*it->second));
                 break;
             }
         }

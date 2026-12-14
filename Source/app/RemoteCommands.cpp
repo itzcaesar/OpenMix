@@ -262,7 +262,25 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
     return changed;
 }
 
-juce::String remoteStateJson (MixerEngine& engine, bool includeMeters)
+namespace
+{
+    // JSON::toString already escaped each item. Reuse the encoded array verbatim
+    // instead of formatting every title again for each meter update.
+    class EncodedArray final : public juce::DynamicObject
+    {
+    public:
+        explicit EncodedArray (const juce::Array<juce::var>& values)
+            : json (juce::JSON::toString (juce::var (values), true)) {}
+        void writeAsJSON (juce::OutputStream& out, const juce::JSON::FormatOptions&) override
+        {
+            out.write (json.toRawUTF8(), json.getNumBytesAsUTF8());
+        }
+    private:
+        juce::String json;
+    };
+}
+
+juce::String remoteStateJson (MixerEngine& engine, bool includeMeters, RemoteMediaCache* cache, bool includeCatalog)
 {
     juce::DynamicObject::Ptr root = new juce::DynamicObject();
 
@@ -437,6 +455,7 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters)
             mo->setProperty ("artist", active->artist);
             mo->setProperty ("durationSec", MediaPlayer::effectiveDuration (*active));
             mo->setProperty ("trimStartSec", MediaPlayer::effectiveTrimStart (*active));
+            mo->setProperty ("speed", (double) juce::jlimit (0.25f, 2.0f, active->speed));
             mo->setProperty ("hasVideo", active->hasVideo);
             mo->setProperty ("hasArt", active->artwork.isValid());
             juce::Array<juce::var> secs;
@@ -468,21 +487,34 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters)
         mo->setProperty ("playlists", plNames);
         mo->setProperty ("activePlaylistIndex", activePlIdx);
 
-        juce::Array<juce::var> trackTitles;
-        juce::Array<juce::var> trackDurations;
-        const auto curId = mp.getActiveTrackId();
-        int activeTrackIdx = -1;
-        const auto list = mp.getTracksForPlaylist (curPl);
-        for (int i = 0; i < (int) list.size(); ++i)
+        RemoteMediaCache local;
+        auto& rows = cache != nullptr ? *cache : local;
+        const auto revision = mp.getChangeCounter();
+        const auto id = mp.getActiveTrackId();
+        if (rows.revision != revision || rows.playlist != curPl || rows.track != id)
         {
-            const auto& t = list[(size_t) i];
-            trackTitles.add (t.artist.isNotEmpty() ? (t.artist + " - " + t.title) : t.title);
-            trackDurations.add (MediaPlayer::effectiveDuration (t));
-            if (t.id == curId) activeTrackIdx = i;
+            rows.revision = revision;
+            rows.playlist = curPl;
+            rows.track = id;
+            rows.activeIndex = -1;
+            juce::Array<juce::var> titles, durations;
+            const auto list = mp.getTracksForPlaylist (curPl);
+            for (const auto& t : list)
+            {
+                if (t.id == id) rows.activeIndex = titles.size();
+                titles.add (t.artist.isNotEmpty() ? (t.artist + " - " + t.title) : t.title);
+                durations.add (MediaPlayer::effectiveDuration (t));
+            }
+            rows.titles = juce::var (new EncodedArray (titles));
+            rows.durations = juce::var (new EncodedArray (durations));
         }
-        mo->setProperty ("activeTrackIndex", activeTrackIdx);
-        mo->setProperty ("tracks", trackTitles);
-        mo->setProperty ("trackDurations", trackDurations);
+        mo->setProperty ("activeTrackIndex", rows.activeIndex);
+        mo->setProperty ("catalogRevision", (juce::int64) revision);
+        if (includeCatalog)
+        {
+            mo->setProperty ("tracks", rows.titles);
+            mo->setProperty ("trackDurations", rows.durations);
+        }
         root->setProperty ("media", juce::var (mo.get()));
     }
 

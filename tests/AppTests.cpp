@@ -81,51 +81,14 @@ int main (int argc, char** argv)
         return 0;
     }
 
+    // The disposable plugin worker above owns no settings and may be terminated
+    // deliberately. Only the parent test process needs a profile to clean up.
+    if (! AppSettings::useTemporaryProfile()) return 2;
     juce::ScopedJuceInitialiser_GUI juceInit;
     std::printf ("OpenMix app tests\n");
     StreamResolver::setOffline (true);   // no downloads or stream lookups: keeps CI runs from depending on the network
 
-    // Some tests save through Session/AppSettings, which write the real user files in
-    // %APPDATA%\OpenMix. Snapshot them now and put them back on exit, so running the tests
-    // never replaces the user's mixer setup. A snapshot left by a killed run is kept aside as
-    // *.testbak-old, never restored: the user may have saved newer settings since.
-    struct UserDataGuard
-    {
-        juce::File dir = AppSettings::getLogFolder();
-        juce::StringArray names { "session.xml", "session-pending.xml", "session-backup.xml", "settings.xml" };
-
-        void restore()
-        {
-            for (auto& n : names)
-            {
-                const auto f = dir.getChildFile (n), bak = dir.getChildFile (n + ".testbak"),
-                           absent = dir.getChildFile (n + ".testabsent");
-                if (bak.existsAsFile())       { bak.copyFileTo (f); bak.deleteFile(); }
-                else if (absent.existsAsFile()) { f.deleteFile(); absent.deleteFile(); }
-            }
-        }
-        UserDataGuard()
-        {
-            dir.createDirectory();
-            for (auto& n : names)
-            {
-                const auto bak = dir.getChildFile (n + ".testbak");
-                if (bak.existsAsFile())
-                    bak.moveFileTo (dir.getChildFile (n + ".testbak-old"));
-                dir.getChildFile (n + ".testabsent").deleteFile();
-            }
-            for (auto& n : names)
-            {
-                const auto f = dir.getChildFile (n);
-                if (f.existsAsFile()) f.copyFileTo (dir.getChildFile (n + ".testbak"));
-                else                  dir.getChildFile (n + ".testabsent").create();
-            }
-        }
-        ~UserDataGuard() { restore(); }
-    } userDataGuard;
-
-    // Manual check of the phone page against a real server: AppTests --serve-remote <seconds> [pin].
-    // Serves a default mixer on 127.0.0.1:18970 for a while and exits cleanly (settings restored).
+    // AppTests --serve-remote <seconds> [pin] uses an ephemeral loopback port.
     if (argc >= 3 && juce::String (argv[1]) == "--serve-remote")
     {
         auto& settings = AppSettings::get();
@@ -133,24 +96,378 @@ int main (int argc, char** argv)
         settings.setWsRequirePin (pin.isNotEmpty());
         settings.setWsPin (pin);
         auto engine = std::make_unique<MixerEngine>();   // too big for main's stack frame
+        const bool loadTest = argc >= 5 && juce::String (argv[4]) == "--large-library";
+        if (loadTest)
+        {
+            std::vector<MediaPlayer::Track> tracks;
+            for (int i = 0; i < 3000; ++i)
+            {
+                auto& track = tracks.emplace_back();
+                track.id = "test-" + juce::String (i);
+                track.title = "Remote test track " + juce::String (i);
+                track.durationSec = 120;
+                track.file = AppSettings::getLogFolder().getChildFile (track.id + ".wav");
+            }
+            engine->getMediaPlayer().restoreState (std::move (tracks), {}, {}, MediaPlayer::kAllPlaylistId, {});
+        }
+        if (argc >= 6 && juce::String (argv[5]) == "--seed-replay")
+        {
+            settings.setRecordingsFolder (AppSettings::getLogFolder().getChildFile ("Replay"));
+            auto& replay = engine->getReplay();
+            replay.configure (48000, 1.0, {{ "Phones", ReplayBuffer::StemTarget::Bus, 0 }});
+            float tone[128];
+            for (int i = 0; i < 128; ++i)
+                tone[i] = 0.1f * std::sin (juce::MathConstants<float>::twoPi * i / 128.0f);
+            for (int block = 0; block < 375; ++block)
+                replay.pushBus (0, tone, tone, 128);
+        }
         RemoteServer server (*engine);
+        server.onSaveReplay = [&engine] (RemoteServer::ReplayResult done)
+        {
+            engine->getReplay().save ([done = std::move (done)] (juce::File, juce::String error)
+            {
+                done (error.isEmpty(), error);
+            });
+        };
         juce::String err;
-        if (! server.start (18970, err))
+        if (! server.start (0, err))
         {
             std::printf ("serve-remote: %s\n", err.toRawUTF8());
             return 1;
         }
-        std::printf ("serve-remote: http://127.0.0.1:18970/ for %s s\n", argv[2]);
+        std::printf ("serve-remote: http://127.0.0.1:%d/ for %s s\n", server.getPort(), argv[2]);
         std::fflush (stdout);
         const auto until = juce::Time::getMillisecondCounter() + (juce::uint32) juce::String (argv[2]).getIntValue() * 1000;
+        int ticks = 0;
         while (juce::Time::getMillisecondCounter() < until)
         {
-            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (33);
+            if (loadTest && ++ticks % 10 == 0)
+                Session::save (*engine, true);
             server.broadcastStateIfChanged();
         }
         server.stop();
+        if (loadTest)
+        {
+            Session::flush();
+            if (Session::takeError().isNotEmpty()) return 1;
+        }
         return 0;
     }
+
+    run ("Test profile: settings, session and media use private directories", []
+    {
+        auto root = AppSettings::getLogFolder();
+        CHECK (AppSettings::hasTemporaryProfile() && root.isDirectory(), "missing temporary profile");
+        CHECK (Session::getFile().isAChildOf (root) && Recorder::getRecordingsFolder().isAChildOf (root)
+            && MyinstantsClient::getDefaultCacheFolder().isAChildOf (root), "shared data path");
+        std::printf ("Test profile %s\n", root.getFileName().toRawUTF8());
+    });
+
+    run ("Bus output: a failed selection preserves the previous pair", []
+    {
+        auto e = std::make_unique<MixerEngine>();
+        e->setBusMainPair (0, 2);
+        juce::String error;
+        CHECK (! e->setBusDevice (0, {}, error, MixerEngine::DeviceChange::Select) && error.isNotEmpty(), "empty device");
+        const auto& bus = e->getBus (0);
+        CHECK ((BusTarget) bus.target.load() == BusTarget::MainPair && bus.outputPair.load() == 2, "lost main output");
+    });
+
+    run ("Routing: monitor-only media and previews cannot escape through bus feeds", []
+    {
+        const auto file = AppSettings::getLogFolder().getChildFile ("route-tone.wav");
+        {
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (
+                new juce::FileOutputStream (file), 48000.0, 1, 16, {}, 0));
+            juce::AudioBuffer<float> tone (1, 96000);
+            for (int i = 0; i < tone.getNumSamples(); ++i)
+                tone.setSample (0, i, 0.25f * std::sin (i * juce::MathConstants<float>::twoPi / 16.0f));
+            CHECK (writer && writer->writeFromAudioSampleBuffer (tone, 0, tone.getNumSamples()), "tone fixture");
+        }
+        for (bool preview : { false, true })
+        {
+            auto engine = std::make_unique<MixerEngine>();
+            auto& e = *engine;
+            e.setBusMainPair (0, 0);
+            e.setBusMainPair (1, 2);
+            e.setBusMainPair (3, 1);
+            auto& mp = e.getMediaPlayer();
+            for (int b = 0; b < kNumBuses; ++b) mp.busOn[b].store (b == 0 || b == 3);
+            mp.dmcaSafe.store (true);
+            mp.volumeDb.store (0.0f);
+            e.setStripSourceMain (0, 0);
+            for (int b = 0; b < kNumBuses; ++b) e.getStrip (0).busOn[b].store (b == 0);
+            e.prepareOffline (48000, 128);
+            if (preview)
+            {
+                juce::String error;
+                CHECK (e.getSoundboard().previewFile (file, error), "start preview");
+            }
+            else
+            {
+                auto id = mp.addFile (file);
+                for (int i = 0; i < 250; ++i)
+                {
+                    if (auto t = mp.getTrack (id); t && t->analysed) break;
+                    juce::Thread::sleep (10);
+                }
+                mp.playTrack (id);
+            }
+            juce::AudioBuffer<float> in (1, 128), out (6, 128);
+            in.clear();
+            auto block = [&] {
+                e.processOfflineBlock (in.getArrayOfReadPointers(), 1, out.getArrayOfWritePointers(), 6, 128);
+            };
+            for (int i = 0; i < 250; ++i)
+            {
+                block();
+                if (out.getMagnitude (0, 0, 128) > 0.05f) break;
+                juce::Thread::sleep (5);
+            }
+            for (int hops = 0; hops <= 2; ++hops)
+            {
+                CHECK (e.setBusFeed (0, 3, hops == 1) && e.setBusFeed (0, 1, hops == 2)
+                    && e.setBusFeed (1, 3, hops == 2), "feed rejected");
+                // A 750 Hz mic contribution must still get through either feed.
+                const float mic = hops == 0 ? 0.0f : 0.02f;
+                for (int i = 0; i < 128; ++i)
+                    in.setSample (0, i, mic * std::sin (i * juce::MathConstants<float>::twoPi / 64.0f));
+                for (int i = 0; i < 40; ++i) { block(); juce::Thread::sleep (1); }
+                CHECK (out.getMagnitude (0, 0, 128) > 0.05f, "missing monitor, preview=%d", (int) preview);
+                // Compare peaks after settling. The mic passes through the strip's DC blocker.
+                const float peak = out.getMagnitude (2, 0, 128);
+                CHECK (std::abs (peak - mic) < 0.001f, "B1 changed, preview=%d hops=%d peak=%.6f", (int) preview, hops, peak);
+            }
+            if (! preview)
+            {
+                mp.dmcaSafe.store (false);
+                for (int i = 0; i < 40; ++i) { block(); juce::Thread::sleep (1); }
+                CHECK (out.getMagnitude (2, 0, 128) > 0.05f, "normal send missing");
+            }
+        }
+    });
+
+    run ("Replay: same-named buses keep their own audio across exports and restarts", []
+    {
+        auto e = std::make_unique<MixerEngine>();
+        e->prepareOffline (48000, 128);
+        auto& replay = e->getReplay();
+        using Stem = ReplayBuffer::StemTarget;
+        replay.configure (48000, 1.0, {{ "Phones", Stem::Bus, 0 }, { "Phones", Stem::Bus, 3 }});
+        AppSettings::get().setRecordFormat (0);
+        float a[128], b[128];
+        std::fill_n (a, 128, 0.1f);
+        std::fill_n (b, 128, 0.2f);
+        replay.pushBus (0, a, a, 128);
+        replay.pushBus (3, b, b, 128);
+        struct Result { bool done = false; juce::File dir; juce::String error; };
+        auto saved = std::make_shared<Result>();
+        replay.save ([saved] (juce::File dir, juce::String err) { *saved = { true, dir, err }; });
+        for (int i = 0; i < 500 && ! saved->done; ++i)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+        CHECK (saved->done && saved->dir.isDirectory() && saved->error.isEmpty(), "replay save failed");
+        if (saved->dir.isDirectory())
+        {
+            const auto files = saved->dir.findChildFiles (juce::File::findFiles, false, "*.wav");
+            CHECK (files.size() == 2, "expected two stems, found %d", files.size());
+            juce::AudioFormatManager formats;
+            formats.registerBasicFormats();
+            int seen = 0;
+            for (const auto& f : files)
+            {
+                std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (f));
+                juce::AudioBuffer<float> data (2, 128);
+                if (reader && reader->lengthInSamples == 128 && reader->read (&data, 0, 128, 0, true, true))
+                    seen |= std::abs (data.getSample (0, 32) - 0.1f) < 0.001f ? 1 :
+                            std::abs (data.getSample (0, 32) - 0.2f) < 0.001f ? 2 : 0;
+            }
+            CHECK (seen == 3, "expected both original tones");
+        }
+        e->prepareOffline (44100, 128);
+        CHECK (replay.isEnabled() && replay.isMultiTrack(), "audio restart discarded the stem selection");
+    });
+
+    run ("Replay: wraparound, partial success and bank reuse during export", []
+    {
+        ReplayBuffer rb;
+        using Target = ReplayBuffer::StemTarget;
+        rb.configure (48000, 1, {{ "Good", Target::Bus, 3 }, { "Empty", Target::Bus, 7 }});
+        std::vector<float> samples (72000);
+        for (int i = 0; i < (int) samples.size(); ++i) samples[(size_t) i] = (float) i / 100000.0f;
+        rb.pushBus (3, samples.data(), nullptr, (int) samples.size());
+        struct Result { bool done = false; juce::File dir; juce::String error; };
+        auto r = std::make_shared<Result>();
+        rb.save ([r] (juce::File dir, juce::String err) { *r = { true, dir, err }; });
+        rb.configure (44100, 1);
+        rb.configure (48000, 1);
+        for (int i = 0; i < 500 && ! r->done; ++i)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+        CHECK (r->done && r->dir.isDirectory() && r->error.contains ("Empty"), "partial export not reported");
+        if (! r->dir.isDirectory()) return;
+        auto files = r->dir.findChildFiles (juce::File::findFiles, false, "*.wav");
+        CHECK (files.size() == 1, "expected exactly one valid file");
+        if (files.size() != 1) return;
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (files[0]));
+        juce::AudioBuffer<float> out (2, 48000);
+        CHECK (reader && reader->lengthInSamples == 48000 && reader->read (&out, 0, 48000, 0, true, true)
+               && std::abs (out.getSample (0, 0) - 0.24f) < 0.001f
+               && std::abs (out.getSample (1, 47999) - 0.71999f) < 0.001f, "wrong frame range after wrap");
+    });
+
+    run ("ASIO: two strips can share the same DAW output and restore it from session", []
+    {
+        auto e = std::make_unique<MixerEngine>();
+        e->setBusMainPair (0, 0);
+        e->setBusMainPair (1, 1);
+        for (int s = 0; s < 2; ++s)
+        {
+            e->setStripSourceAsioReturn (s, 1);
+            for (int b = 0; b < kNumBuses; ++b) e->getStrip (s).busOn[b].store (b == s);
+        }
+        e->prepareOffline (48000, 128);
+        auto xml = Session::createSessionXml (*e, true);
+        auto other = std::make_unique<MixerEngine>();
+        Session::apply (*xml, *other, false);
+        CHECK ((SourceType) other->getStrip (1).sourceType.load() == SourceType::AsioReturn
+            && other->getStrip (1).inputChannel.load() == 1, "ASIO return roundtrip");
+        const juce::String name = "Local\\" + AppSettings::getLogFolder().getFileName();
+        auto handle = OpenFileMappingW (FILE_MAP_ALL_ACCESS, FALSE, name.toWideCharPointer());
+        CHECK (handle != nullptr, "private mapping missing");
+        if (! handle) return;
+        auto* section = static_cast<omx::drv::OpenMixVirtualSection*> (
+            MapViewOfFile (handle, FILE_MAP_ALL_ACCESS, 0, 0, sizeof (omx::drv::OpenMixVirtualSection)));
+        CHECK (section != nullptr, "cannot open mapping");
+        if (section)
+        {
+            auto& stream = section->renderInputs[1];
+            stream.activeClients.store (1);
+            juce::AudioBuffer<float> out (4, 128);
+            float audio[128];
+            for (int i = 0; i < 128; ++i) audio[i] = 0.1f * std::sin (i * juce::MathConstants<float>::twoPi / 32.0f);
+            for (int block = 0; block < 20; ++block)
+            {
+                omx::drv::writeRenderFrames (stream, audio, audio, 128);
+                e->processOfflineBlock (nullptr, 0, out.getArrayOfWritePointers(), 4, 128);
+            }
+            CHECK (out.getMagnitude (0, 0, 128) > 0.09f && out.getMagnitude (2, 0, 128) > 0.09f, "return fan-out");
+            stream.activeClients.store (0);
+            UnmapViewOfFile (section);
+        }
+        CloseHandle (handle);
+    });
+
+    run ("Media: compact remote updates, ordered duplicate tracks and asynchronous save", []
+    {
+        auto engine = std::make_unique<MixerEngine>();
+        auto& mp = engine->getMediaPlayer();
+        MediaPlayer::Track a, b;
+        a.id = "a"; a.file = AppSettings::getLogFolder().getChildFile ("a.wav");
+        a.title = "Track A"; a.durationSec = 40; a.trimStartSec = 10; a.trimEndSec = 30; a.speed = 2.0f;
+        b.id = "b"; b.file = AppSettings::getLogFolder().getChildFile ("b.wav");
+        b.title = "B \"quoted\"";
+        MediaPlayer::Playlist pl;
+        pl.id = "custom"; pl.name = "Test"; pl.trackIds = { b.id, a.id, b.id };
+        mp.restoreState ({ a, b }, { pl }, {}, pl.id, {});
+        auto list = mp.getTracksForPlaylist (pl.id);
+        CHECK (list.size() == 3 && list[0].id == "b" && list[1].id == "a" && list[2].id == "b", "order");
+        CHECK (MediaPlayer::elapsedSeconds (a, 25) == 7.5 && MediaPlayer::effectiveDuration (a) == 10.0, "speed/trim");
+        RemoteMediaCache cache;
+        auto state = [&] (bool full) {
+            return juce::JSON::parse (remoteStateJson (*engine, true, &cache, full)).getProperty ("media", {});
+        };
+        auto media = state (true);
+        const auto titles = media.getProperty ("tracks", {});
+        CHECK (titles.isArray() && titles.size() == 3 && titles[0].toString() == b.title, "catalog encoding");
+        CHECK (! state (false).hasProperty ("tracks"), "compact update includes unchanged list");
+        mp.removeTrackFromPlaylist (1, pl.id);
+        CHECK (state (true).getProperty ("tracks", {}).size() == 2, "stale catalog after change");
+        Session::save (*engine, true);
+        mp.removeTrackFromPlaylist (0, pl.id);
+        engine->getStrip (0).fx.eqDb[5].store (3.25f);
+        engine->getBus (0).fx.compThresholdDb.store (-17.5f);
+        auto direct = Session::createSessionXml (*engine, true);
+        Session::save (*engine, true);
+        engine->getStrip (0).fx.eqDb[5].store (0.0f);
+        engine->getBus (0).fx.compThresholdDb.store (-6.0f);
+        Session::flush();
+        auto xml = juce::parseXML (Session::getFile());
+        auto* rows = xml ? xml->getChildByName ("MediaPlayer") : nullptr;
+        auto* playlist = rows ? rows->getChildByName ("Playlist") : nullptr;
+        CHECK (rows && rows->getChildByName ("Track") && playlist, "missing queued media");
+        CHECK (playlist && playlist->getStringAttribute ("tracks") == "b", "pending edit lost during save");
+        for (const auto* tag : { "Strip", "Bus" })
+        {
+            const auto* saved = xml ? xml->getChildByName (tag) : nullptr;
+            const auto* before = direct->getChildByName (tag);
+            const auto* fx = saved ? saved->getChildByName ("Processing") : nullptr;
+            CHECK (fx && before && fx->isEquivalentTo (before->getChildByName ("Processing"), true),
+                   "%s processing changed after capture", tag);
+        }
+    });
+
+    run ("Bus: impulse delay includes compressor and true peak", []
+    {
+        auto e = std::make_unique<MixerEngine>();
+        e->setBusMainPair (0, 0);
+        e->setStripSourceMain (0, 0);
+        e->getStrip (0).busOn[0].store (true);
+        auto& bus = e->getBus (0);
+        bus.fx.compOn.store (true);
+        bus.fx.compLookaheadMs.store (5.0f);
+        bus.tpLimitOn.store (true);
+        e->prepareOffline (48000, 128);
+        juce::AudioBuffer<float> in (1, 128), out (2, 128);
+        int first = -1;
+        for (int block = -90; block < 4; ++block)
+        {
+            in.clear();
+            if (block == 0) in.setSample (0, 0, 0.05f);
+            e->processOfflineBlock (in.getArrayOfReadPointers(), 1, out.getArrayOfWritePointers(), 2, 128);
+            for (int i = 0; block >= 0 && first < 0 && i < 128; ++i)
+                if (std::abs (out.getSample (0, i)) > 1.0e-6f) first = block * 128 + i;
+        }
+        CHECK (first == bus.processingDelaySamples (48000), "bus delay readout differs from signal");
+        CHECK (first == 247, "measured %d samples", first);
+    });
+
+    run ("Restore: invalid or blocked pending sessions retain the current session and allow retry", []
+    {
+        const auto file = Session::getFile();
+        const auto pending = file.getSiblingFile ("session-pending.xml");
+        file.replaceWithText ("<OpenMixSession name='old'/>");
+        pending.replaceWithText ("<invalid/>");
+        auto xml = Session::load();
+        CHECK (xml && xml->getStringAttribute ("name") == "old" && pending.existsAsFile()
+               && Session::takeError().isNotEmpty(), "malformed session was not preserved");
+        pending.replaceWithText ("<OpenMixSession name='new'/>");
+        const auto backup = file.getSiblingFile ("session-backup.xml");
+        backup.createDirectory();
+        xml = Session::load();
+        CHECK (xml && xml->getStringAttribute ("name") == "old" && pending.existsAsFile()
+               && Session::takeError().isNotEmpty(), "failed backup must block replacement");
+        backup.deleteFile();
+        xml = Session::load();
+        CHECK (xml && xml->getStringAttribute ("name") == "new" && ! pending.exists()
+               && backup.loadFileAsString().contains ("old"), "retry did not preserve last session");
+        CHECK (Session::queueForNextStart (nullptr) && Session::load() == nullptr && ! file.exists(), "reset");
+    });
+
+    run ("Recorder: rejected frames are reported per track", []
+    {
+        Recorder recorder;
+        juce::String err;
+        AppSettings::get().setRecordFormat (0);
+        CHECK (recorder.start ({{ "Mic", false, 0 }}, 48000, err), "open failed");
+        std::vector<float> data (160000);
+        recorder.writeStrip (0, data.data(), data.data(), (int) data.size());
+        recorder.stop();
+        CHECK (recorder.lostAudioReport().contains ("Mic") && recorder.lostAudioReport().contains ("160000"),
+               "oversized write was silently dropped");
+    });
 
     run ("VoicePadParams: each mode saves and restores its own circle position", []
     {
@@ -428,7 +745,7 @@ int main (int argc, char** argv)
 
     run ("Soundboard: very short clip (< 8 samples) resamples safely without crash", []
     {
-        const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("openmix-short-test.wav");
+        const auto tmp = AppSettings::getLogFolder().getChildFile ("openmix-short-test.wav");
         tmp.deleteFile();
         {
             std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (tmp);
@@ -565,7 +882,7 @@ int main (int argc, char** argv)
         CHECK (! bus.exclusive, "a session without the choice kept exclusive mode on");
     });
 
-    run ("GlobalHotkeys: the hook thread starts and stops without hanging", []
+    run ("GlobalHotkeys: bindings can start and stop in the isolated profile", []
     {
         GlobalHotkeys hotkeys;
         GlobalHotkeys::Binding b;
@@ -848,7 +1165,7 @@ int main (int argc, char** argv)
     run ("Session history, loudness history and the floating meters", []
     {
         // History: at most one copy every 5 minutes, unchanged sessions skipped, newest 20 kept.
-        const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("OpenMixHistoryTest");
+        const auto folder = AppSettings::getLogFolder().getChildFile ("OpenMixHistoryTest");
         folder.deleteRecursively();
         const juce::Time t0 (2026, 11, 5, 10, 0, 0, 0, true);
         CHECK (Session::writeHistorySnapshot (folder, "<OpenMixSession a=\"1\"/>", t0), "the first copy should be written");
@@ -1224,6 +1541,80 @@ int main (int argc, char** argv)
             void setStateInformation (const void*, int) override {}
         };
 
+        struct DelayedIdentity : GainOrNanPlugin
+        {
+            DelayLine delay;
+            int samples;
+            explicit DelayedIdentity (int n) : GainOrNanPlugin (1.0f), samples (n) {}
+            void prepareToPlay (double, int) override { delay.prepare (samples); setLatencySamples (samples); }
+            void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override
+            {
+                delay.process (buffer.getWritePointer (0), buffer.getWritePointer (1), buffer.getNumSamples(), samples);
+            }
+        };
+        for (int n : { 0, 64, 191, 256 })
+        {
+            PluginChain identity;
+            identity.prepare (48000, 128);
+            identity.installPlugin (0, std::make_unique<DelayedIdentity> (n));
+            float left[128], right[128];
+            for (int block = 0; block < 25; ++block)
+            {
+                // Changing samples expose stale wet history when a bypassed insert resumes.
+                const auto signal = [] (int frame) { return (float) (frame % 719) * 0.0002f; };
+                for (int i = 0; i < 128; ++i)
+                {
+                    left[i] = signal (block * 128 + i);
+                    right[i] = -left[i];
+                }
+                identity.slotMix[0].store (block >= 6 && block < 10 ? 0.5f : 1.0f);
+                identity.slotBypass[0].store ((block >= 13 && block < 18) || block == 19);
+                int reported = 0;
+                identity.process (left, right, 128, reported);
+                if (block < 4) continue;
+                float err = 0;
+                for (int i = 0; i < 128; ++i)
+                {
+                    const float expected = signal (block * 128 + i - n);
+                    err = std::max ({ err, std::abs (left[i] - expected), std::abs (right[i] + expected) });
+                }
+                CHECK (reported == n && err < 1.0e-5f, "mix/bypass glitch at latency %d block %d", n, block);
+            }
+        }
+
+        {
+            PluginChain editing;
+            editing.prepare (48000, 128);
+            editing.installPlugin (0, std::make_unique<GainOrNanPlugin> (1.0f));
+            std::atomic<bool> done { false }, invalid { false };
+            std::atomic<int> blocks { 0 };
+            std::thread audio ([&]
+            {
+                float left[128], right[128];
+                while (! done.load())
+                {
+                    std::fill_n (left, 128, 0.25f);
+                    std::fill_n (right, 128, -0.25f);
+                    int latency = 0;
+                    editing.process (left, right, 128, latency);
+                    const int count = editing.getNumPlugins();
+                    if (count < 1 || count > 2 || latency != 0 || left[96] != 0.25f || right[96] != -0.25f)
+                        invalid.store (true);
+                    blocks.fetch_add (1);
+                }
+            });
+            while (blocks.load() == 0) std::this_thread::yield();
+            for (int i = 0; i < 100; ++i)
+            {
+                editing.installPlugin (1, std::make_unique<GainOrNanPlugin> (1.0f));
+                editing.movePlugin (1, 0);
+                editing.removePlugin (1);
+            }
+            done.store (true);
+            audio.join();
+            CHECK (! invalid.load() && editing.getNumPlugins() == 1, "concurrent insert edit changed dry audio or count");
+        }
+
         PluginChain chain;
         chain.prepare (48000.0, 128);
         chain.installPlugin (0, std::make_unique<GainOrNanPlugin> (2.0f));
@@ -1292,7 +1683,7 @@ int main (int argc, char** argv)
 
     run ("Soundboard: stopping a pad fades out instead of cutting", []
     {
-        const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("openmix-fade-test.wav");
+        const auto tmp = AppSettings::getLogFolder().getChildFile ("openmix-fade-test.wav");
         tmp.deleteFile();
         {
             std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (tmp);
@@ -1322,7 +1713,7 @@ int main (int argc, char** argv)
     run ("Media Foundation reader: rate, length, and the right samples after seeking either way", []
     {
         // A ramp, so every sample says where it is: left = i / n, right = -left.
-        const auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("openmix-mf-ramp.wav");
+        const auto f = AppSettings::getLogFolder().getChildFile ("openmix-mf-ramp.wav");
         f.deleteFile();
         constexpr int n = 88200;
         {
@@ -1382,7 +1773,7 @@ int main (int argc, char** argv)
             }
             CHECK (img.isValid() && img.getWidth() > 0 && img.getWidth() <= 960, "a frame decodes (%d x %d)", img.getWidth(), img.getHeight());
             // Saved so you can look at it: right way up, not stretched.
-            const auto png = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("openmix-video-frame.png");
+            const auto png = AppSettings::getLogFolder().getChildFile ("openmix-video-frame.png");
             png.deleteFile();
             if (juce::FileOutputStream out (png); out.openedOk())
                 juce::PNGImageFormat().writeImageToStream (img, out);
@@ -1392,7 +1783,7 @@ int main (int argc, char** argv)
     run ("Soundboard: pad volume, loop, restart and hold modes, pages up to pad 32", []
     {
         // A 100-sample DC clip so a loop wraps inside one block.
-        const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("openmix-mode-test.wav");
+        const auto tmp = AppSettings::getLogFolder().getChildFile ("openmix-mode-test.wav");
         tmp.deleteFile();
         {
             std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (tmp);
@@ -1462,7 +1853,7 @@ int main (int argc, char** argv)
 
     run ("Soundboard: previewFile auditions independently and fades out on stopPreview", []
     {
-        const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("openmix-preview-test.wav");
+        const auto tmp = AppSettings::getLogFolder().getChildFile ("openmix-preview-test.wav");
         tmp.deleteFile();
         {
             std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (tmp);
@@ -1582,7 +1973,7 @@ int main (int argc, char** argv)
                == "https://www.myinstants.com/en/search/?name=vine&page=2",
                "query-relative redirect resolution failed");
 
-        const auto tmpCache = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("openmix-cache-test");
+        const auto tmpCache = AppSettings::getLogFolder().getChildFile ("openmix-cache-test");
         tmpCache.deleteRecursively();
         tmpCache.createDirectory();
         const auto cachedTarget = MyinstantsClient::cacheFileFor (cards[0], tmpCache);
@@ -1659,7 +2050,7 @@ int main (int argc, char** argv)
     {
         // Regression: the installer was launched while still open for writing, so Windows
         // refused to start it ("Could not start the installer").
-        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("OpenMixUpdateTest");
+        const auto dir = AppSettings::getLogFolder().getChildFile ("OpenMixUpdateTest");
         dir.createDirectory();
         const auto target = dir.getChildFile ("probe.exe");
         juce::MemoryBlock data (200 * 1024, true);
@@ -2229,7 +2620,7 @@ int main (int argc, char** argv)
         const bool origConfirm = s.confirmDestructiveActions();
 
         // 1. Verify bit depth clamping, custom recordings folder, and 32-bit float WAV writing
-        const auto tmpRecDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+        const auto tmpRecDir = AppSettings::getLogFolder()
                                    .getNonexistentChildFile ("openmix-rec-settings-test", {}, false);
         s.setRecordingsFolder (tmpRecDir);
         CHECK (Recorder::getRecordingsFolder() == tmpRecDir, "custom recordings folder did not override default");
@@ -2659,7 +3050,7 @@ int main (int argc, char** argv)
 
     run ("Soundboard: wait-free clip ring, trim, fades, pitch, waveform peaks, and Hold release", []
     {
-        auto tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+        auto tempDir = AppSettings::getLogFolder()
                            .getChildFile ("OpenMixTest_Soundboard_" + juce::String (juce::Random::getSystemRandom().nextInt()));
         tempDir.createDirectory();
         const auto wavFile = tempDir.getChildFile ("tone_1s.wav");
@@ -2776,7 +3167,7 @@ int main (int argc, char** argv)
         const int prevFormat  = settings.recordFormat();
         const int prevBits    = settings.recordBitDepth();
 
-        auto tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+        auto tempDir = AppSettings::getLogFolder()
                            .getChildFile ("OpenMixTest_Recorder_" + juce::String (juce::Random::getSystemRandom().nextInt()));
         tempDir.createDirectory();
         settings.setRecordingsFolder (tempDir);
@@ -2787,6 +3178,32 @@ int main (int argc, char** argv)
             L[(size_t) i] = 0.35f * std::sin (2.0f * juce::MathConstants<float>::pi * 330.0f * (float) i / 48000.0f);
             R[(size_t) i] = -L[(size_t) i];
         }
+
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        auto verifyStem = [&] (const juce::File& file, int blocks)
+        {
+            const auto name = file.getFileName();
+            std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+            CHECK (reader && reader->numChannels == 2 && reader->sampleRate == 48000.0
+                   && reader->lengthInSamples == 512 * blocks, "wrong stem format or duration: %s", name.toRawUTF8());
+            if (! reader || reader->numChannels != 2)
+                return;
+
+            juce::AudioBuffer<float> block (2, 512);
+            for (int b = 0; b < blocks; ++b)
+            {
+                CHECK (reader->read (&block, 0, 512, b * 512, true, true), "failed to read %s", name.toRawUTF8());
+                for (int i = 0; i < 512; ++i)
+                {
+                    if (std::abs (block.getSample (0, i) - L[(size_t) i]) < 0.00004f
+                        && std::abs (block.getSample (1, i) - R[(size_t) i]) < 0.00004f)
+                        continue;
+                    CHECK (false, "wrong sample in %s at %d", name.toRawUTF8(), 512 * b + i);
+                    return;
+                }
+            }
+        };
 
         // 1. Lossless 24-bit FLAC multitrack recording
         {
@@ -2801,6 +3218,7 @@ int main (int argc, char** argv)
             rec.stop();
 
             const auto flacFile = rec.getLastFolder().getChildFile ("Main.flac");
+            verifyStem (flacFile, 40);
             CHECK (flacFile.existsAsFile() && flacFile.getSize() > 128,
                    "expected non-empty Main.flac, size=%lld", (long long) flacFile.getSize());
         }
@@ -2830,6 +3248,8 @@ int main (int argc, char** argv)
 
             const auto p1 = rec.getLastFolder().getChildFile ("Stream.wav");
             const auto p2 = rec.getLastFolder().getChildFile ("Stream_part2.wav");
+            verifyStem (p1, 20);
+            verifyStem (p2, 10);
             CHECK (p1.existsAsFile() && p1.getSize() > 44 && p2.existsAsFile() && p2.getSize() > 44,
                    "expected both Stream.wav and Stream_part2.wav to exist with audio data");
         }
@@ -2854,10 +3274,34 @@ int main (int argc, char** argv)
             const auto busFile = rec.getLastFolder().getChildFile ("Bus A1.wav");
             const auto stripFile = rec.getLastFolder().getChildFile ("1 Mic.wav");
             const auto mixFile = rec.getLastFolder().getChildFile ("Mix.wav");
+            verifyStem (busFile, 4);
+            verifyStem (stripFile, 4);
+            verifyStem (mixFile, 4);
             CHECK (busFile.existsAsFile() && busFile.getSize() > 44
                    && stripFile.existsAsFile() && stripFile.getSize() > 44
                    && mixFile.existsAsFile() && mixFile.getSize() > 44,
                    "expected Bus A1.wav, 1 Mic.wav, and Mix.wav to all exist with audio data");
+        }
+
+        // Exercise the exact warning and stop boundaries without consuming the host volume.
+        {
+            Recorder rec;
+            juce::String message;
+            bool stopped = false;
+            rec.setFreeBytesForTesting (0);
+            CHECK (! rec.start ({ { "Full", true, 0 } }, 48000.0, message), "started with zero disk space");
+            rec.setFreeBytesForTesting (Recorder::kWarnFreeBytes);
+            CHECK (rec.start ({ { "Low", true, 0 } }, 48000.0, message), "low-space setup failed");
+            rec.writeBus (0, L.data(), R.data(), 512);
+            CHECK (! rec.checkMaintenance (message, stopped), "early warning");
+            rec.setFreeBytesForTesting (Recorder::kWarnFreeBytes - 1);
+            CHECK (rec.checkMaintenance (message, stopped) && ! stopped, "missing low-space warning");
+            rec.setFreeBytesForTesting (Recorder::kStopFreeBytes);
+            CHECK (! rec.checkMaintenance (message, stopped) && rec.isRecording(), "repeated warning or early stop");
+            rec.setFreeBytesForTesting (0);
+            CHECK (rec.checkMaintenance (message, stopped) && stopped && ! rec.isRecording(), "full drive did not stop");
+            CHECK (rec.lostAudioReport().isEmpty(), "lost frames while stopping");
+            verifyStem (rec.getLastFolder().getChildFile ("Low.wav"), 1);
         }
 
         // 3. Wait-free 2-slot ReplayBuffer push & async FLAC save
@@ -2898,7 +3342,7 @@ int main (int argc, char** argv)
     run ("Session: Rig Bundle (.openmix) exports and imports session, autoAppExe, presets, hotkeys, and pad audio", []
     {
         const auto prevHotkeysXml = AppSettings::get().hotkeysXml();
-        auto tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+        auto tempDir = AppSettings::getLogFolder()
                            .getChildFile ("OpenMixTest_RigBundle_" + juce::String (juce::Random::getSystemRandom().nextInt()));
         tempDir.createDirectory();
         const auto srcWav = tempDir.getChildFile ("airhorn_test_bundle.wav");
@@ -3008,15 +3452,7 @@ int main (int argc, char** argv)
         MixerEngine engine;
         RemoteServer server (engine);
         juce::String startErr;
-        int boundPort = 0;
-        for (int p = 18941; p <= 18960; ++p)
-        {
-            if (server.start (p, startErr))
-            {
-                boundPort = p;
-                break;
-            }
-        }
+        const int boundPort = server.start (0, startErr) ? server.getPort() : 0;
         CHECK (boundPort != 0, "RemoteServer failed to bind test port: %s", startErr.toRawUTF8());
 
         auto httpGet = [boundPort] (const juce::String& pathAndQuery, const juce::String& extraHeaders) -> juce::String
@@ -3079,9 +3515,7 @@ int main (int argc, char** argv)
         auto engine = std::make_unique<MixerEngine>();
         RemoteServer server (*engine);
         juce::String err;
-        int port = 0;
-        for (int p = 18961; p <= 18969 && port == 0; ++p)
-            if (server.start (p, err)) port = p;
+        const int port = server.start (0, err) ? server.getPort() : 0;
         CHECK (port != 0, "bind: %s", err.toRawUTF8());
 
         juce::StreamingSocket ws;
@@ -3131,9 +3565,9 @@ int main (int argc, char** argv)
 
         settings.clearCustomPluginScanPaths();
 
-        auto tempDir1 = juce::File::getSpecialLocation (juce::File::tempDirectory)
+        auto tempDir1 = AppSettings::getLogFolder()
                             .getChildFile ("OpenMixTest_ScanDirA_" + juce::String (juce::Random::getSystemRandom().nextInt()));
-        auto tempDir2 = juce::File::getSpecialLocation (juce::File::tempDirectory)
+        auto tempDir2 = AppSettings::getLogFolder()
                             .getChildFile ("OpenMixTest_ScanDirB_" + juce::String (juce::Random::getSystemRandom().nextInt()));
         tempDir1.createDirectory();
         tempDir2.createDirectory();
@@ -3368,6 +3802,25 @@ int main (int argc, char** argv)
 
         {
             ProCompVisual compUi (st.fx, [] { return 3.2f; }, [] {});
+            compUi.setSize (740, 420);
+            int sliders = 0, buttons = 0;
+            for (auto* child : compUi.getChildren())
+            {
+                if (auto* slider = dynamic_cast<juce::Slider*> (child))
+                {
+                    ++sliders;
+                    CHECK (slider->getWantsKeyboardFocus() && slider->getTitle().isNotEmpty(), "unnamed processor control");
+                    if (sliders == 1)
+                    {
+                        const auto value = slider->getValue();
+                        slider->keyPressed (juce::KeyPress (juce::KeyPress::rightKey));
+                        CHECK (value != slider->getValue(), "parameter did not respond to keyboard");
+                        slider->setValue (value, juce::sendNotificationSync);
+                    }
+                }
+                if (dynamic_cast<juce::Button*> (child)) ++buttons;
+            }
+            CHECK (sliders > 0 && buttons >= 6, "missing processor controls");
             ProGateVisual gateUi (st.fx, [] { return 12.0f; }, [] {});
             ProDeEssVisual deessUi (engine, st.fx, [] { return 4.5f; }, [] {});
             ProDuckVisual duckUi (engine, st.fx, [] { return 6.0f; }, [] {});
@@ -3687,6 +4140,61 @@ int main (int argc, char** argv)
         CHECK (! AudioSafety::containsNonFinite (out0L.data(), N), "9-strip parallel worker dispatch produced non-finite output");
     });
 
+    run ("Short native DSP blocks avoid worker handoffs and preserve every output sample", []
+    {
+        auto render = [] (bool reference)
+        {
+            auto e = std::make_unique<MixerEngine>();
+            for (int b = 0; b < kNumBuses; ++b)
+            {
+                auto& bus = e->getBus (b);
+                bus.active.store (true);
+                e->setBusMainPair (b, b);
+                bus.fx.eqOn.store (true);
+                bus.fx.compOn.store (true);
+            }
+            for (int s = 0; s < kNumStrips; ++s)
+            {
+                auto& strip = e->getStrip (s);
+                strip.active.store (true);
+                e->setStripSourceMain (s, 0);
+                strip.fx.eqOn.store (true);
+                strip.fx.compOn.store (true);
+                strip.fx.gateOn.store (true);
+                for (int b = 0; b < kNumBuses; ++b)
+                    strip.busOn[b].store (true);
+            }
+            e->prepareOffline (48000, 128);
+            juce::AudioBuffer<float> in (1, 128), out (2 * kNumBuses, 128);
+            std::vector<float> audio;
+            bool dispatched = false;
+            for (int j = 0; j < 96; ++j)
+            {
+                const int n = j >= 80 ? 128 : 64;
+                if (j == 64 || j == 80)
+                    for (int s = 0; s < kNumStrips; ++s)
+                        e->getStrip (s).fx.reverbOn.store (j == 64);
+                for (int i = 0; i < n; ++i)
+                    in.setSample (0, i, 0.045f * std::sin (0.03f * (float) (i + j * 64)));
+                MixerEngine::OfflineTiming stats;
+                e->processOfflineBlock (in.getArrayOfReadPointers(), 1, out.getArrayOfWritePointers(),
+                                        out.getNumChannels(), n, &stats, reference);
+                if (j < 64 && ! reference)
+                    CHECK (stats.workers == 0, "unexpected short-block worker dispatch");
+                if (j == 64)
+                    dispatched = stats.workers > 0;
+                if (j == 80 && stats.workers > 0)
+                    CHECK (dispatched, "costly reverb did not use the available workers at 64 frames");
+                for (int ch = 0; ch < out.getNumChannels(); ++ch)
+                    audio.insert (audio.end(), out.getReadPointer (ch), out.getReadPointer (ch) + n);
+            }
+            CHECK (out.getMagnitude (0, 128) > 0.01f, "silent scheduling fixture");
+            return audio;
+        };
+        const auto reference = render (true);
+        CHECK (reference == render (false), "scheduling changed rendered samples");
+    });
+
     run ("Strip & output bus colours, custom ARGB, 36 icons, WCAG contrast, session & remote sync", []
     {
         CHECK (Theme::numTapeColours == 26, "expected 26 preset tape colours, got %d", Theme::numTapeColours);
@@ -3911,7 +4419,7 @@ int main (int argc, char** argv)
 
     run ("Soundboard polish: loop crossfade, custom per-pad bus routing, ducking, Session & Remote sync", []
     {
-        auto tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+        auto tempDir = AppSettings::getLogFolder()
                            .getChildFile ("OpenMixTest_SBPolish_" + juce::String (juce::Random::getSystemRandom().nextInt()));
         tempDir.createDirectory();
         const auto wavFile = tempDir.getChildFile ("step.wav");
@@ -4101,7 +4609,7 @@ int main (int argc, char** argv)
         // End-to-end Win32 detached PowerShell helper execution check (verifies creation flags
         // don't combine DETACHED_PROCESS + CREATE_NO_WINDOW and actually execute the .ps1).
         {
-            const auto tmpDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+            const auto tmpDir = AppSettings::getLogFolder()
                                     .getChildFile ("OpenMixTest_Updater_" + juce::String (juce::Random::getSystemRandom().nextInt()));
             tmpDir.createDirectory();
             const auto scr = tmpDir.getChildFile ("probe.ps1");
@@ -4184,7 +4692,7 @@ int main (int argc, char** argv)
 
     run ("MediaPlayer: streaming playback, trim, sections, DMCA safe, Session round-trip & UI", []
     {
-        const auto tmpDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+        const auto tmpDir = AppSettings::getLogFolder()
                                 .getChildFile ("OpenMixTest_Media_" + juce::String (juce::Random::getSystemRandom().nextInt()));
         tmpDir.createDirectory();
 
@@ -4475,7 +4983,7 @@ int main (int argc, char** argv)
 
     run ("Multi-track ReplayBuffer & Health Timeline: saves Mix + Strip/Bus stems and samples history", []
     {
-        const auto tmpDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+        const auto tmpDir = AppSettings::getLogFolder()
                                 .getChildFile ("openmix_mt_replay_" + juce::Uuid().toString().substring (0, 6));
         tmpDir.createDirectory();
 
@@ -4529,7 +5037,7 @@ int main (int argc, char** argv)
 
     run ("MediaPlayer upgrades: HTTP URLs, Hot Cues, Auto-BPM (~120 BPM), Edit Export WAV/FLAC", []
     {
-        const auto tmpDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+        const auto tmpDir = AppSettings::getLogFolder()
                                 .getChildFile ("openmix_mp_up_" + juce::Uuid().toString().substring (0, 6));
         tmpDir.createDirectory();
 
@@ -4730,7 +5238,7 @@ int main (int argc, char** argv)
 
     run ("MediaPlayer: crossfade preload keeps the Up Next item until the crossfade commits", []
     {
-        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+        const auto dir = AppSettings::getLogFolder()
                              .getChildFile ("OpenMixTest_Xfq_" + juce::String (juce::Random::getSystemRandom().nextInt()));
         dir.createDirectory();
         auto writeTone = [] (const juce::File& dst, double seconds)
@@ -4986,7 +5494,7 @@ int main (int argc, char** argv)
         }
 
         // Real WAV playback + EOF replay + seek rendering produces non-zero audio.
-        const auto tmpWav = juce::File::getSpecialLocation (juce::File::tempDirectory)
+        const auto tmpWav = AppSettings::getLogFolder()
                                 .getChildFile ("openmix_replay_test_" + juce::Uuid().toString().substring (0, 8) + ".wav");
         {
             std::unique_ptr<juce::OutputStream> st = std::make_unique<juce::FileOutputStream> (tmpWav);
@@ -5063,7 +5571,7 @@ int main (int argc, char** argv)
 
         MixerEngine engine;
         auto& mp = engine.getMediaPlayer();
-        const auto tmpWav = juce::File::getSpecialLocation (juce::File::tempDirectory)
+        const auto tmpWav = AppSettings::getLogFolder()
                                 .getChildFile ("openmix_cue_test_" + juce::Uuid().toString().substring (0, 8) + ".wav");
         {
             std::unique_ptr<juce::OutputStream> st = std::make_unique<juce::FileOutputStream> (tmpWav);

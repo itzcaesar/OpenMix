@@ -4,6 +4,22 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.62] - 2026-12-14
+
+### Fixed
+- **OpenMix ASIO timing** (`OpenMixAsioDriver`). Some DAWs received the same timestamp for several 64-frame buffers. At 128 and 256 frames, Windows could stretch a short wait to 15.6 ms and deliver buffers in bursts. The driver now uses a high-resolution clock and discards excess queued audio when a DAW reconnects. Two strips can share a DAW return, and OpenMix reports when the DAW and mixer sample rates differ.
+- **Monitoring and recording** (`MixerEngine`, `Recorder`). DMCA Safe music and browser previews stay out of downstream bus feeds, ASIO sends, bus recordings and bus replays. The separate local **Mix** file still includes music. Recording now reports dropped frames per track and stops when the drive is full.
+- **Replay and session recovery** (`ReplayBuffer`, `Session`). Same-named stems keep their own audio across exports. OpenMix reports partial saves, validates pending session data before restoring it and keeps recoverable files.
+- **Plugin bypass** (`PluginChain`, `PluginSandbox`). Changing the wet/dry mix or bypassing a plugin with latency keeps the dry signal aligned in both plugin hosts.
+- **Phone and Stream Deck**. Reconnecting after entering a PIN no longer leaves an extra retry running. Soundboard holds release on the correct page, rapid dial turns build on each other and the phone confirms whether a replay actually saved.
+
+### Changed
+- **Small buffers** (`MixerEngine`). At 64 frames or fewer, EQ, gate and compressor jobs can run on the audio thread without waking extra workers. Occasional deadline misses are still possible at 64 frames. Try 128 frames if you hear crackles.
+- **Desk and large libraries**. The desk shows clearer mute, solo and output states. Narrow folded buses keep both EQ and Comp readable. Playlist lookup and autosave do less work on the UI thread, and the remote reuses unchanged track lists.
+
+### Added
+- **Release checks**. Automated checks cover the ASIO clock at 44.1 and 48 kHz, recording and replay recovery, both desk themes and remote controls. `SHA256SUMS.txt` now includes the Stream Deck plugin alongside the installer and portable ZIP.
+
 ## [0.2.61] - 2026-12-14
 
 ### Added

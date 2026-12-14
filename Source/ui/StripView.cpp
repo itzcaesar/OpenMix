@@ -1010,8 +1010,19 @@ void StripView::showLatencyBreakdown()
         menu.addItem (-1, "Limiter: " + ms (omx::TruePeakLimiter::latency), false);
     menu.addItem (-1, "Strip total: " + ms (strip.latencySamples.load()), false);
 
-    if (const auto src = (SourceType) strip.sourceType.load(); src != SourceType::Main && src != SourceType::None)
-        menu.addItem (-1, "Source sync buffer: " + ms (strip.sourceDelaySamples.load()), false);
+    if (auto* src = strip.getExternalSource())
+        menu.addItem (-1, "Source buffer target " + ms (strip.sourceDelaySamples.load()) + ", fill "
+                          + juce::String (src->bridge.getFillMs(), 1) + " ms", false);
+    for (int b : kBusOrder)
+    {
+        const auto& bus = engine.getBus (b);
+        if (! bus.active.load() || ! strip.busOn[b].load()) continue;
+        const bool direct = strip.directMonitor.load() && bus.monitor.load();
+        const int stripDelay = direct ? 0 : strip.latencySamples.load() + strip.alignDelay.load();
+        const int busDelay = bus.processingDelaySamples (sr);
+        menu.addItem (-1, engine.getBusName (b) + (direct ? " direct" : "") + " processing "
+                          + ms (stripDelay + busDelay) + " (bus " + ms (busDelay) + ")", false);
+    }
 
     if (const int align = strip.alignDelay.load(); align > 0)
         menu.addItem (-1, "Alignment and sync delay: " + ms (align), false);
@@ -1501,6 +1512,12 @@ void StripView::updateSourceButton()
             text = isReservedVirtualStrip (index) ? "Pick virtual cable" : "No input";
             break;
 
+        case SourceType::AsioReturn:
+            caption = "ASIO";
+            text = "DAW " + juce::String (strip.inputChannel.load() + 1);
+            tooltip = "OpenMix In " + juce::String (strip.inputChannel.load() + 1) + " stereo return from your DAW";
+            break;
+
         case SourceType::Main:
         {
             caption = "MAIN";
@@ -1638,6 +1655,16 @@ void StripView::showSourceMenu()
         engine.setStripSourceNone (index);
         updateSourceButton();
     });
+
+    juce::PopupMenu returns;
+    for (int pair = 0; pair < omx::drv::kNumVirtualRenderInputs; ++pair)
+        returns.addItem ("OpenMix In " + juce::String (pair + 1) + " (stereo)", true,
+                         current == SourceType::AsioReturn && strip.inputChannel.load() == pair, [this, pair]
+        {
+            engine.setStripSourceAsioReturn (index, pair);
+            updateSourceButton();
+        });
+    menu.addSubMenu ("ASIO returns from DAW", returns);
 
     // Named, so an ASIO interface's inputs are easy to spot (Voicemeeter calls this "patching ASIO inputs").
     const auto* mainDevice = engine.getDeviceManager().getCurrentAudioDevice();
@@ -1856,7 +1883,7 @@ void StripView::paint (juce::Graphics& g)
         sendsActive = engine.getBus (b).active.load() && strip.busOn[b].load();
 
     Theme::drawCollapsibleLegend (g, isReservedVirtualStrip (index) ? juce::String ("Virtual Cable")
-                                                                    : "Input " + juce::String (engine.getStripNumber (index)),
+                                                                    : (inputLegend.getWidth() < 105 ? "IN " : "Input ") + juce::String (engine.getStripNumber (index)),
                                   inputLegend, isSectionCollapsed (SecTrim), hoveredSection == SecTrim, false, getWidth() / 2);   // gain, filters, polarity and mono never light it
     if (! processLegend.isEmpty())
         Theme::drawCollapsibleLegend (g, "Processing", processLegend, isSectionCollapsed (SecProcessing), hoveredSection == SecProcessing, procActive,

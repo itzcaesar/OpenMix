@@ -213,6 +213,111 @@ void ProSuiteVisual::resized()
             c.bounds = {};
         }
     }
+    layoutKeyboardControls();
+}
+
+namespace
+{
+    // Keep the drawn editor and its drag gestures. Native child controls supply
+    // keyboard traversal, screen-reader roles, values and activation actions.
+    struct EditorValue final : juce::Slider
+    {
+        std::function<void()> edit;
+        void paint (juce::Graphics& g) override
+        {
+            if (hasKeyboardFocus (false)) Theme::drawFocusRing (g, getLocalBounds().toFloat(), 4.0f);
+        }
+        bool keyPressed (const juce::KeyPress& key) override
+        {
+            if (key == juce::KeyPress::returnKey) { edit(); return true; }
+            return juce::Slider::keyPressed (key);
+        }
+    };
+
+    struct EditorButton final : juce::TextButton
+    {
+        void paintButton (juce::Graphics& g, bool, bool) override
+        {
+            if (hasKeyboardFocus (false)) Theme::drawFocusRing (g, getLocalBounds().toFloat(), 4.0f);
+        }
+    };
+}
+
+void ProSuiteVisual::layoutKeyboardControls()
+{
+    for (size_t i = 0; i < pills.size(); ++i)
+    {
+        const auto& p = pills[i];
+        if (i >= keyboardValues.size())
+        {
+            auto value = std::make_unique<EditorValue>();
+            value->setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
+            value->setRange (p.minVal, p.maxVal, p.step);
+            value->setTitle (p.label);
+            value->setDescription ("Use arrow keys to adjust or Enter to type a value.");
+            value->setWantsKeyboardFocus (true);
+            value->setInterceptsMouseClicks (false, false);
+            value->setExplicitFocusOrder ((int) i + 1);
+            value->edit = [this, i] { beginInlineEdit ((int) i); };
+            value->textFromValueFunction = [this, i] (double v)
+            {
+                const auto& param = pills[i];
+                return param.formatFn ? param.formatFn ((float) v) : juce::String (v * param.scale, 2);
+            };
+            value->onValueChange = [this, i]
+            {
+                auto& param = pills[i];
+                if (! param.target || (param.enabledFn && ! param.enabledFn())) return;
+                pushHistory();
+                param.target->store ((float) keyboardValues[i]->getValue());
+                notifyChanged();
+            };
+            addAndMakeVisible (*value);
+            keyboardValues.push_back (std::move (value));
+        }
+        keyboardValues[i]->setBounds (p.bounds.toNearestInt());
+    }
+    const juce::Rectangle<float> tools[] { presetRect, abRect, abCopyRect, undoRect, redoRect, resetRect };
+    const char* names[] { "Factory presets", "Compare A and B", "Copy to other slot", "Undo", "Redo", "Reset" };
+    for (size_t i = 0; i < chips.size() + 6; ++i)
+    {
+        const bool isChip = i < chips.size();
+        const int tool = (int) i - (int) chips.size();
+        if (i >= keyboardButtons.size())
+        {
+            auto button = std::make_unique<EditorButton>();
+            button->setTitle (isChip ? chips[i].id : juce::String (names[tool]));
+            button->setWantsKeyboardFocus (true);
+            button->setExplicitFocusOrder ((int) (pills.size() + i + 1));
+            button->setInterceptsMouseClicks (false, false);
+            button->onClick = [this, i, tool]
+            {
+                if (tool >= 0) activateUtility (tool);
+                else if (chips[i].onClick) chips[i].onClick (localAreaToGlobal (chips[i].bounds.toNearestInt()));
+            };
+            addAndMakeVisible (*button);
+            keyboardButtons.push_back (std::move (button));
+        }
+        const auto bounds = (isChip ? chips[i].bounds : tools[tool]).toNearestInt();
+        keyboardButtons[i]->setBounds (bounds);
+        keyboardButtons[i]->setVisible (! bounds.isEmpty());
+    }
+    syncKeyboardControls();
+}
+
+void ProSuiteVisual::syncKeyboardControls()
+{
+    for (size_t i = 0; i < keyboardValues.size(); ++i)
+    {
+        const auto& p = pills[i];
+        if (p.target) keyboardValues[i]->setValue (p.target->load(), juce::dontSendNotification);
+        keyboardValues[i]->setEnabled (p.target && (! p.enabledFn || p.enabledFn()));
+    }
+    if (keyboardButtons.empty()) return;
+    for (size_t i = 0; i < chips.size(); ++i)
+        if (chips[i].textFn) keyboardButtons[i]->setTitle (chips[i].textFn());
+    keyboardButtons[chips.size() + 3]->setEnabled (! undoStack.empty());
+    keyboardButtons[chips.size() + 4]->setEnabled (! redoStack.empty());
 }
 
 void ProSuiteVisual::timerCallback()
@@ -223,6 +328,7 @@ void ProSuiteVisual::timerCallback()
         snapInitialized = true;
     }
     tickTelemetry();
+    syncKeyboardControls();
     repaint();
 }
 
@@ -305,7 +411,20 @@ void ProSuiteVisual::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
-    if (presetRect.contains (e.position))
+    const juce::Rectangle<float> tools[] { presetRect, abRect, abCopyRect, undoRect, redoRect, resetRect };
+    for (int i = 0; i < 6; ++i)
+        if (tools[i].contains (e.position)) { activateUtility (i); return; }
+
+    if (! e.mods.isPopupMenu() && plotRect.contains (e.position) && handlePlotMouseDown (e))
+    {
+        draggingPlot = true;
+        repaint();
+    }
+}
+
+void ProSuiteVisual::activateUtility (int index)
+{
+    if (index == 0)
     {
         juce::PopupMenu m;
         buildPresetsMenu (m);
@@ -321,22 +440,16 @@ void ProSuiteVisual::mouseDown (const juce::MouseEvent& e)
             });
         return;
     }
-    if (abRect.contains (e.position))     { toggleAB(); return; }
-    if (abCopyRect.contains (e.position)) { copyAB(); return; }
-    if (undoRect.contains (e.position))   { performUndo(); return; }
-    if (redoRect.contains (e.position))   { performRedo(); return; }
-    if (resetRect.contains (e.position))
+    if (index == 1)     { toggleAB(); return; }
+    if (index == 2) { copyAB(); return; }
+    if (index == 3)   { performUndo(); return; }
+    if (index == 4)   { performRedo(); return; }
+    if (index == 5)
     {
         pushHistory();
         resetToDefaults();
         notifyChanged();
         return;
-    }
-
-    if (! e.mods.isPopupMenu() && plotRect.contains (e.position) && handlePlotMouseDown (e))
-    {
-        draggingPlot = true;
-        repaint();
     }
 }
 

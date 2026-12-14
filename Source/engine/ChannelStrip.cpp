@@ -136,6 +136,54 @@ void ChannelStrip::resetToDefaults()
 //==============================================================================
 // Strip presets (message thread)
 
+void ProcessingParams::copyToPreset (omx::StripPreset& p) const
+{
+    p.denoiseOn = denoiseOn.load();       p.denoiseAmount = denoiseAmount.load();
+    p.denoiseModel = denoiseModel.load();
+    p.gateOn = gateOn.load();             p.gateThresholdDb = gateThresholdDb.load(); p.gateRangeDb = gateRangeDb.load();
+    p.gateAttackMs = gateAttackMs.load(); p.gateHoldMs = gateHoldMs.load(); p.gateReleaseMs = gateReleaseMs.load();
+    p.gateHysteresisDb = gateHysteresisDb.load(); p.gateScHpfHz = gateScHpfHz.load(); p.gateLookaheadMs = gateLookaheadMs.load();
+    p.hpfOn = hpfOn.load();               p.hpfHz = hpfHz.load();
+    p.lpfOn = lpfOn.load();               p.lpfHz = lpfHz.load();
+    p.eqOn = eqOn.load();
+    for (size_t b = 0; b < (size_t) omx::kEqBands; ++b)
+    {
+        p.eqDb[b]             = eqDb[b].load();
+        p.eqHz[b]             = eqHz[b].load();
+        p.eqQ[b]              = eqQ[b].load();
+        p.eqUsed[b]           = eqUsed[b].load();
+        p.eqBandOn[b]         = eqBandOn[b].load();
+        p.eqShape[b]          = eqShape[b].load();
+        p.eqSlope[b]          = eqSlope[b].load();
+        p.eqPlacement[b]      = eqPlacement[b].load();
+        p.eqDynRangeDb[b]     = eqDynRangeDb[b].load();
+        p.eqDynThresholdDb[b] = eqDynThresholdDb[b].load();
+        p.eqDynAuto[b]        = eqDynAuto[b].load();
+    }
+    p.eqCharacter    = eqCharacter.load();
+    p.eqOutputGainDb = eqOutputGainDb.load();
+    p.eqAutoGain     = eqAutoGain.load();
+    p.compOn = compOn.load();             p.compThresholdDb = compThresholdDb.load(); p.compRatio = compRatio.load();
+    p.compKneeDb = compKneeDb.load();
+    p.compAttackMs = compAttackMs.load(); p.compReleaseMs = compReleaseMs.load();
+    p.compStyle = compStyle.load(); p.compAutoMakeup = compAutoMakeup.load();
+    p.compMakeupDb = compMakeupDb.load(); p.compMix = compMix.load();
+    p.compScHpfHz = compScHpfHz.load(); p.compLookaheadMs = compLookaheadMs.load();
+    p.deessOn = deessOn.load();           p.deessThresholdDb = deessThresholdDb.load(); p.deessMaxDb = deessMaxDb.load();
+    p.deessFreqHz = deessFreqHz.load();   p.deessWideband = deessWideband.load();
+    p.breathOn = breathOn.load(); p.breathDb = breathDb.load(); p.plosiveOn = plosiveOn.load(); p.clickOn = clickOn.load();
+    p.duckOn = duckOn.load();             p.duckSource = duckSource.load();
+    p.duckDepthDb = duckDepthDb.load();   p.duckThresholdDb = duckThresholdDb.load();
+    p.duckAttackMs = duckAttackMs.load(); p.duckHoldMs = duckHoldMs.load(); p.duckReleaseMs = duckReleaseMs.load();
+    p.reverbOn = reverbOn.load();         p.reverbRoom = reverbRoom.load();
+    p.reverbDamp = reverbDamp.load();     p.reverbPreDelayMs = reverbPreDelayMs.load();
+    p.reverbWidth = reverbWidth.load();   p.reverbMix = reverbMix.load();
+    p.reverbBrightness = reverbBrightness.load(); p.reverbHpfHz = reverbHpfHz.load();
+    p.limiterOn = limiterOn.load();       p.limiterDriveDb = limiterDriveDb.load();
+    p.limiterCeilingDb = limiterCeilingDb.load(); p.limiterReleaseMs = limiterReleaseMs.load();
+    p.limiterStyle = limiterStyle.load();
+}
+
 omx::StripPreset ChannelStrip::savePreset() const
 {
     static_assert (omx::kPresetNumBuses == kNumBuses, "preset bus count must match the engine");
@@ -146,50 +194,7 @@ omx::StripPreset ChannelStrip::savePreset() const
     p.mono = mono.load();       p.invertPolarity = invertPolarity.load();
     p.soloSafe = soloSafe.load();
 
-    p.denoiseOn = fx.denoiseOn.load();       p.denoiseAmount = fx.denoiseAmount.load();
-    p.denoiseModel = fx.denoiseModel.load();
-    p.gateOn = fx.gateOn.load();             p.gateThresholdDb = fx.gateThresholdDb.load(); p.gateRangeDb = fx.gateRangeDb.load();
-    p.gateAttackMs = fx.gateAttackMs.load(); p.gateHoldMs = fx.gateHoldMs.load(); p.gateReleaseMs = fx.gateReleaseMs.load();
-    p.gateHysteresisDb = fx.gateHysteresisDb.load(); p.gateScHpfHz = fx.gateScHpfHz.load(); p.gateLookaheadMs = fx.gateLookaheadMs.load();
-    p.hpfOn = fx.hpfOn.load();               p.hpfHz = fx.hpfHz.load();
-    p.lpfOn = fx.lpfOn.load();               p.lpfHz = fx.lpfHz.load();
-    p.eqOn = fx.eqOn.load();
-    for (size_t b = 0; b < (size_t) omx::kEqBands; ++b)
-    {
-        p.eqDb[b]             = fx.eqDb[b].load();
-        p.eqHz[b]             = fx.eqHz[b].load();
-        p.eqQ[b]              = fx.eqQ[b].load();
-        p.eqUsed[b]           = fx.eqUsed[b].load();
-        p.eqBandOn[b]         = fx.eqBandOn[b].load();
-        p.eqShape[b]          = fx.eqShape[b].load();
-        p.eqSlope[b]          = fx.eqSlope[b].load();
-        p.eqPlacement[b]      = fx.eqPlacement[b].load();
-        p.eqDynRangeDb[b]     = fx.eqDynRangeDb[b].load();
-        p.eqDynThresholdDb[b] = fx.eqDynThresholdDb[b].load();
-        p.eqDynAuto[b]        = fx.eqDynAuto[b].load();
-    }
-    p.eqCharacter    = fx.eqCharacter.load();
-    p.eqOutputGainDb = fx.eqOutputGainDb.load();
-    p.eqAutoGain     = fx.eqAutoGain.load();
-    p.compOn = fx.compOn.load();             p.compThresholdDb = fx.compThresholdDb.load(); p.compRatio = fx.compRatio.load();
-    p.compKneeDb = fx.compKneeDb.load();
-    p.compAttackMs = fx.compAttackMs.load(); p.compReleaseMs = fx.compReleaseMs.load();
-    p.compStyle = fx.compStyle.load(); p.compAutoMakeup = fx.compAutoMakeup.load();
-    p.compMakeupDb = fx.compMakeupDb.load(); p.compMix = fx.compMix.load();
-    p.compScHpfHz = fx.compScHpfHz.load(); p.compLookaheadMs = fx.compLookaheadMs.load();
-    p.deessOn = fx.deessOn.load();           p.deessThresholdDb = fx.deessThresholdDb.load(); p.deessMaxDb = fx.deessMaxDb.load();
-    p.deessFreqHz = fx.deessFreqHz.load();   p.deessWideband = fx.deessWideband.load();
-    p.breathOn = fx.breathOn.load(); p.breathDb = fx.breathDb.load(); p.plosiveOn = fx.plosiveOn.load(); p.clickOn = fx.clickOn.load();
-    p.duckOn = fx.duckOn.load();             p.duckSource = fx.duckSource.load();
-    p.duckDepthDb = fx.duckDepthDb.load();   p.duckThresholdDb = fx.duckThresholdDb.load();
-    p.duckAttackMs = fx.duckAttackMs.load(); p.duckHoldMs = fx.duckHoldMs.load(); p.duckReleaseMs = fx.duckReleaseMs.load();
-    p.reverbOn = fx.reverbOn.load();         p.reverbRoom = fx.reverbRoom.load();
-    p.reverbDamp = fx.reverbDamp.load();     p.reverbPreDelayMs = fx.reverbPreDelayMs.load();
-    p.reverbWidth = fx.reverbWidth.load();   p.reverbMix = fx.reverbMix.load();
-    p.reverbBrightness = fx.reverbBrightness.load(); p.reverbHpfHz = fx.reverbHpfHz.load();
-    p.limiterOn = fx.limiterOn.load();       p.limiterDriveDb = fx.limiterDriveDb.load();
-    p.limiterCeilingDb = fx.limiterCeilingDb.load(); p.limiterReleaseMs = fx.limiterReleaseMs.load();
-    p.limiterStyle = fx.limiterStyle.load();
+    fx.copyToPreset (p);
 
     for (int b = 0; b < kNumBuses; ++b)
     {

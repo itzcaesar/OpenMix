@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(OpenMix VERSION 0.2.61 LANGUAGES C CXX)
+project(OpenMix VERSION 0.2.62 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -372,6 +372,24 @@ if(OPENMIX_BUILD_TESTS)
         juce::juce_recommended_config_flags
         $<$<BOOL:${OPENMIX_ENABLE_LTO}>:juce::juce_recommended_lto_flags>)
     add_test(NAME OpenMixAppTests COMMAND OpenMixAppTests)
+
+    if(WIN32)
+        add_executable(OpenMixAsioTests tests/AsioTests.cpp)
+        target_link_libraries(OpenMixAsioTests PRIVATE advapi32 avrt openmix_build_options)
+        add_test(NAME OpenMixAsioTests COMMAND OpenMixAsioTests)
+    endif()
+
+    # Manual performance probe uses production host flags. Timings are machine-dependent.
+    juce_add_console_app(OpenMixPerformance PRODUCT_NAME "OpenMixPerformance"
+        COMPANY_NAME "OpenMix" NEEDS_WEB_BROWSER FALSE NEEDS_CURL FALSE)
+    set_target_properties(OpenMixPerformance PROPERTIES EXCLUDE_FROM_ALL TRUE)
+    juce_generate_juce_header(OpenMixPerformance)
+    target_sources(OpenMixPerformance PRIVATE tests/Performance.cpp
+        Source/engine/PluginChain.cpp Source/engine/PluginSandbox.cpp)
+    target_include_directories(OpenMixPerformance PRIVATE Source)
+    target_compile_definitions(OpenMixPerformance PRIVATE ${OPENMIX_COMMON_COMPILE_DEFS})
+    target_link_libraries(OpenMixPerformance PRIVATE OpenMixShared openmix_build_options
+        mmdevapi avrt runtimeobject iphlpapi ws2_32 juce::juce_recommended_config_flags)
 endif()
 
 target_link_libraries(OpenMix

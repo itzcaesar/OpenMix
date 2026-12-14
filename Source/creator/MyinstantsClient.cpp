@@ -1,3 +1,4 @@
+#include "app/AppSettings.h"
 #include "creator/MyinstantsClient.h"
 
 #include <algorithm>
@@ -861,8 +862,7 @@ std::vector<MyinstantsSound> MyinstantsClient::parseOpenverseJson (const juce::S
 
 juce::File MyinstantsClient::getDefaultCacheFolder()
 {
-    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-        .getChildFile ("OpenMix")
+    return AppSettings::getLogFolder()
         .getChildFile ("SoundboardCache");
 }
 

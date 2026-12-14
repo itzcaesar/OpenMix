@@ -204,7 +204,7 @@ public:
     void setMeterPeakHoldMode (int m)         { props->setValue ("meterPeakHoldMode", juce::jlimit (0, 3, m)); props->saveIfNeeded(); }
 
     // Warn when an unmuted hardware input sends digital silence for 10 seconds (off by default).
-    // Output devices whose "use exclusive mode?" offer was answered Not now: never offered again.
+    // Output devices whose "use exclusive mode?" offer was answered "Don’t ask again": never offered again.
     juce::StringArray exclusiveOfferDeclined() const { return juce::StringArray::fromLines (props->getValue ("exclusiveOfferDeclined")); }
     void addExclusiveOfferDeclined (const juce::String& device)
     {
@@ -251,10 +251,10 @@ public:
     juce::String floatingValue (const juce::String& key) const { return props->getValue ("floating_" + key); }
     void setFloatingValue (const juce::String& key, const juce::String& v) { props->setValue ("floating_" + key, v); props->saveIfNeeded(); }
 
-    static juce::File getLogFolder()
-    {
-        return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("OpenMix");
-    }
+    static juce::File getLogFolder();
+    // Select once at startup, before creating settings, engines or background threads.
+    static bool useTemporaryProfile();
+    static bool hasTemporaryProfile() noexcept;
 
     static constexpr const char* minimizedFlag = "--minimized";
 

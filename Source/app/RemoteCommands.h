@@ -44,4 +44,13 @@ bool applyRemoteCommand (MixerEngine&, const juce::String& path, float value,
 // includeMeters = false leaves out the peak levels, which change on every block:
 // that version is what the server compares to decide whether the mix changed.
 // Message thread only (it reads strip and scene names).
-juce::String remoteStateJson (MixerEngine&, bool includeMeters = true);
+struct RemoteMediaCache
+{
+    juce::uint64 revision = UINT64_MAX;
+    juce::String playlist, track;
+    int activeIndex = -1;
+    juce::var titles, durations;
+};
+
+juce::String remoteStateJson (MixerEngine&, bool includeMeters = true,
+                              RemoteMediaCache* cache = nullptr, bool includeCatalog = true);

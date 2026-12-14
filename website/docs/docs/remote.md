@@ -64,6 +64,14 @@ or query `?pin=<PIN>` when PIN auth is enabled):
   `{"type": "state", "state": {...}}` whenever the mix changes, plus
   `{"type": "ok"}` or `{"type": "error", ...}` for each command.
 
+For WebSocket clients, add a positive integer `id` to a command to match
+the response to the request. For `replay/save`, `ok` acknowledges the
+request. Wait for `replayResult` with the same ID and check `ok` and `error`
+to learn whether the files were saved.
+
+Clients using `/ws?compact=1` receive a full initial state. Preserve the
+previous track names and durations when a later message omits them. Use the new full state on reconnect. The default WebSocket and HTTP state include them.
+
 ## Command paths
 
 | Path | Value |

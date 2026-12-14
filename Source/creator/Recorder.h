@@ -35,6 +35,7 @@ public:
     void stop();
     bool isRecording() const noexcept { return recording.load (std::memory_order_relaxed); }
     double getElapsedSeconds() const;
+    juce::String lostAudioReport() const;
     double getSampleRate() const noexcept { return startedAtRate; }
     juce::File getLastFolder() const { return lastFolder; }
     int getCurrentSegment() const noexcept { return currentPart; }
@@ -47,6 +48,8 @@ public:
 
     // For automated tests: override the WAV rollover threshold (0 resets to kDefaultMaxWavBytes).
     void setMaxWavBytesForTesting (uint64_t maxBytes) noexcept { maxWavBytesOverride = maxBytes; }
+
+    void setFreeBytesForTesting (int64_t bytes) noexcept { freeBytesOverride = bytes; }
 
     // Audio thread (real-time safe: lock-free FIFO writes, skipped while start/stop/rollover swaps).
     void writeBus (int bus, const float* left, const float* right, int numSamples) noexcept;
@@ -90,6 +93,12 @@ private:
     juce::CriticalSection lock;
     std::vector<Target> activeTargets;
     std::vector<Slot> slots;
+    // Mix, strips, buses. A failed try-lock must still be countable without touching slots.
+    static constexpr int keyFor (bool bus, int index, bool mix) noexcept
+    {
+        return mix ? 0 : (bus ? maxTargets + 1 : 1) + index;
+    }
+    std::array<std::atomic<uint64_t>, 2 * maxTargets + 1> rejected {};
     std::atomic<bool> recording { false };
     juce::uint32 startedAtMs = 0;
     double startedAtRate = 0.0;
@@ -97,6 +106,8 @@ private:
     int activeBits = 24;
     int currentPart = 1;
     bool warnedLowDisk = false;
+    int64_t availableBytes (const juce::File& folder) const;
+    int64_t freeBytesOverride = -1;
     uint64_t maxWavBytesOverride = 0;
     juce::File lastFolder;
 };
@@ -114,6 +125,8 @@ public:
         int index = 0;
     };
 
+    void prepareAfterRestart (double sampleRate);
+    bool takeRestartNotice() { return restarted.exchange (false); }
     void configure (double sampleRate, double seconds, std::vector<StemTarget> multiStems = {});
     bool isEnabled() const noexcept { return enabled.load (std::memory_order_relaxed); }
     bool isMultiTrack() const noexcept { return multiTrack.load (std::memory_order_acquire); }
@@ -125,7 +138,7 @@ public:
     void pushBus (int bus, const float* left, const float* right, int numSamples) noexcept;
     void pushMix (const float* left, const float* right, int numSamples) noexcept;
 
-    // Message thread: snapshots active ring(s) and writes single file or multi-stem folder cleanly.
+    // Capture the end frame on the message thread. Stream bounded chunks on a worker.
     void save (std::function<void (juce::File, juce::String)> onDone);
 
     std::atomic<int> sourceBus { 0 };
@@ -139,15 +152,19 @@ private:
         juce::String fileStemName;
         int kind = StemTarget::Mix;
         int index = 0;
-        juce::AudioBuffer<float> ring;
-        std::atomic<uint64_t> totalWritten { 0 };
+        explicit StemRing (int capacity) : frames (std::make_unique<std::atomic<uint64_t>[]> ((size_t) capacity)), size (capacity) {}
+        // Each stereo pair is published together. A slow export can detect an
+        // overtake without locking the callback or reading concurrently modified floats.
+        std::unique_ptr<std::atomic<uint64_t>[]> frames;
+        int size;
+        std::atomic<uint64_t> writingThrough { 0 }, totalWritten { 0 };
+        void push (const float*, const float*, int) noexcept;
+        bool read (uint64_t start, int count, juce::AudioBuffer<float>&) const noexcept;
     };
 
     struct RingSlot
     {
-        juce::AudioBuffer<float> ring;
-        std::atomic<uint64_t> totalWritten { 0 };
-        std::vector<std::unique_ptr<StemRing>> stems;
+        std::vector<std::shared_ptr<StemRing>> stems;
         bool isMulti = false;
         int keepSamples = 0;
         double rate = 48000.0;
@@ -155,14 +172,15 @@ private:
     };
 
     struct SlotUse;
-    void pushToBuffer (juce::AudioBuffer<float>& buf, std::atomic<uint64_t>& totalWr,
-                       const float* left, const float* right, int numSamples) noexcept;
+    std::shared_ptr<std::atomic<bool>> saving = std::make_shared<std::atomic<bool>> (false);
     void pushStem (int kind, int index, const float* left, const float* right, int numSamples) noexcept;
 
     juce::CriticalSection configLock;             // serializes configure() vs save() on message thread only
     std::array<RingSlot, 2> slots;
     std::atomic<int> activeSlot { -1 };
-    double configuredSeconds = 0.0;
+    std::vector<StemTarget> configuredStems;
+    std::atomic<bool> restarted { false };
+    std::atomic<double> configuredSeconds { 0.0 };
     std::atomic<bool> enabled { false };
     std::atomic<bool> multiTrack { false };
 };

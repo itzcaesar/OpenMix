@@ -38,12 +38,28 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
 
-      - name: Core tests
+      - name: Native tests
         run: ctest --test-dir build -C Release --output-on-failure
 
       # Includes an end-to-end run against the real remote server (OpenMixAppTests --serve-remote).
       - name: Stream Deck plugin tests
         run: node --test streamdeck/test/plugin.test.js
+
+      - name: Check both desk themes and run quick performance diagnostics
+        shell: pwsh
+        run: |
+          $renders = Join-Path $env:RUNNER_TEMP "openmix-snapshots"
+          New-Item -ItemType Directory -Force $renders | Out-Null
+          $shot = Start-Process -FilePath build/OpenMix_artefacts/Release/OpenMix.exe -ArgumentList "--ui-snapshot", "`"$renders`"" -WindowStyle Hidden -PassThru
+          if (!$shot.WaitForExit(60000) -or $shot.ExitCode) { throw "UI snapshot failed" }
+          foreach ($view in "desk", "chrome", "editors", "panels") {
+            foreach ($theme in "dark", "light") {
+              if (!(Get-Item "$renders/$view-$theme.png").Length) { throw "Missing $view-$theme" }
+            }
+          }
+          cmake --build build --config Release --target OpenMixPerformance --parallel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./build/OpenMixPerformance_artefacts/Release/OpenMixPerformance.exe --quick
 
       # Signs only when the repository has the SIGN_PFX_BASE64 / SIGN_PFX_PASSWORD secrets
       # (see docs/SIGNING.md); otherwise the script notes it and the build goes on unsigned.
@@ -53,7 +69,7 @@ jobs:
         env:
           SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
           SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
-        run: ./installer/sign.ps1 build/OpenMix_artefacts/Release/OpenMix.exe build/OpenMix_artefacts/Release/df.dll
+        run: ./installer/sign.ps1 build/OpenMix_artefacts/Release/OpenMix.exe build/OpenMix_artefacts/Release/df.dll build/OpenMix_artefacts/Release/OpenMixASIO.dll
 
       - name: Package
         shell: pwsh
@@ -99,7 +115,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
-          $files = @(Get-Item OpenMix-windows-x64.zip) + @(Get-ChildItem installer-out/*.exe)
+          $files = @(Get-Item OpenMix-windows-x64.zip, OpenMix.streamDeckPlugin) + @(Get-ChildItem installer-out/*.exe)
           $lines = foreach ($f in $files) { "{0}  {1}" -f (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower(), $f.Name }
           Set-Content -Path SHA256SUMS.txt -Value $lines -Encoding ascii
           Get-Content SHA256SUMS.txt

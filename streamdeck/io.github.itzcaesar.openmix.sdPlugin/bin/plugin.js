@@ -21,6 +21,34 @@ let mixError = 'connecting';
 let retryTimer = null;
 let visiblePi = null;         // the key whose settings are open in Stream Deck
 let lastListsJson = '';
+let nextRequestId = 0;
+const pending = new Map();
+const confirmations = new Map();
+
+function resetPending() {
+  for (const p of pending.values()) clearTimeout(p.timer);
+  for (const c of confirmations.values()) clearTimeout(c.timer);
+  pending.clear();
+  confirmations.clear();
+}
+
+// A preceding mute update may arrive after a dial turn. Preserve just the
+// edited field until the server reflects the edit, or its deadline expires.
+function reconcile(state) {
+  for (const [path, p] of pending) {
+    const [kind, id, field] = path.split('/');
+    const list = kind === 'strip' ? state.strips : state.buses;
+    const item = list?.find(x => String(kind === 'strip' ? x.index : x.name).toLowerCase() === id.toLowerCase());
+    const current = field === 'fader' ? item?.faderDb : Number(item?.mute);
+    if (!item || Math.abs(current - p.cmd.value) < 0.001) {
+      clearTimeout(p.timer);
+      pending.delete(path);
+    } else {
+      p.latest = current;
+      applyCommand(state, p.cmd);
+    }
+  }
+}
 
 const sd = new WebSocketClient(`ws://127.0.0.1:${args.port}`, { timeoutMs: 10000 });
 const toSd = (msg) => sd.send(JSON.stringify(msg));
@@ -98,10 +126,29 @@ function press(context, c, input, quiet = false) {
     if (!quiet) toSd({ event: 'showAlert', context });
     return;
   }
-  mix.send(JSON.stringify(cmd));
+  const id = ++nextRequestId;
+  mix.send(JSON.stringify({ ...cmd, id }));
+  if (/^(strip|bus)\/[^/]+\/(fader|mute)$/.test(cmd.path)) {
+    clearTimeout(pending.get(cmd.path)?.timer);
+    const edit = { cmd, timer: setTimeout(() => {
+      pending.delete(cmd.path);
+      if (mixState && Number.isFinite(edit.latest)) {
+        applyCommand(mixState, { path: cmd.path, value: edit.latest });
+        renderAll();
+      }
+    }, 1200) };
+    pending.set(cmd.path, edit);
+  }
+  if (c.action === 'replay' || c.action === 'command') {
+    const replay = cmd.path.endsWith('replay/save');
+    const timer = setTimeout(() => {
+      confirmations.delete(id);
+      toSd({ event: 'showAlert', context });
+    }, replay ? 60000 : 4000);
+    confirmations.set(id, { context, timer, replay });
+  }
   applyCommand(mixState, cmd);
   renderAll();
-  if (c.action === 'replay' || c.action === 'command') toSd({ event: 'showOk', context });
 }
 
 function render(context, c) {
@@ -129,19 +176,28 @@ function sendLists(context, c, always) {
 
 function connectMix() {
   clearTimeout(retryTimer);
+  resetPending();
   if (mix) {
     mix.removeAllListeners();
     mix.close();
   }
   const { host, port, pin } = globals;
-  const ws = new WebSocketClient(`ws://${host}:${port}/ws${pin ? `?pin=${encodeURIComponent(pin)}` : ''}`);
+  const ws = new WebSocketClient(`ws://${host}:${port}/ws?compact=1${pin ? `&pin=${encodeURIComponent(pin)}` : ''}`);
   mix = ws;
   ws.on('message', (text) => {
     let msg;
     try { msg = JSON.parse(text); } catch { return; }
     if (msg.type === 'state' && msg.state) {
       mixState = msg.state;
+      reconcile(mixState);
       renderAll();
+    } else if (confirmations.has(msg.id)) {
+      const c = confirmations.get(msg.id);
+      if (c.replay && msg.type === 'ok') return;
+      clearTimeout(c.timer);
+      confirmations.delete(msg.id);
+      const success = c.replay ? msg.type === 'replayResult' && msg.ok : msg.type === 'ok';
+      toSd({ event: success ? 'showOk' : 'showAlert', context: c.context });
     } else if (msg.type === 'auth_error') {
       ws.close('pin rejected');
     }
@@ -149,6 +205,7 @@ function connectMix() {
   ws.on('close', (reason) => {
     if (mix !== ws) return;
     if (mixState || reason !== mixError) log(`disconnected from ${host}:${port} (${reason})`);
+    resetPending();
     mixState = null;
     mixError = reason;
     renderAll();

@@ -12,6 +12,7 @@ struct VoicePadParams;
 namespace Session
 {
     juce::File getFile();
+    juce::String takeError();
 
     // The session to start with: a file queued by Load / Reset settings (applied once, with the
     // previous session kept as session-backup.xml), else the "load on startup" file, else the last session.

@@ -110,18 +110,38 @@ void MainComponent::showFirstRunHints (int step)
     juce::String text;
     if (step == 0 && first != nullptr)
     {
+        target = getLocalArea (first, first->getLocalBounds().removeFromTop (54));
+        text = "Select your audio device in Setup, choose your microphone here and speak. Look for movement on the input meter.";
+    }
+    else if (step <= 1 && console->buses[0]->isShowing())
+    {
+        step = 1;
+        auto* monitor = console->buses[0].get();
+        target = getLocalArea (monitor, monitor->getLocalBounds().removeFromTop (54));
+        text = "Choose your headphones on A1. Turn on the mic's A1 send and raise its fader slowly.";
+    }
+    else if (step <= 2 && console->buses[3]->isShowing())
+    {
+        step = 2;
+        auto* stream = console->buses[3].get();
+        target = getLocalArea (stream, stream->getLocalBounds().removeFromTop (54));
+        text = "B1 is your stream mix. Send the mic to B1 and listen to a test recording in your streaming app before going live.";
+    }
+    else if (step <= 3 && first != nullptr)
+    {
+        step = 3;
         target = getLocalArea (first, first->getLocalBounds().removeFromBottom (30));
         text = "Drag a name plate to move a strip, or drop it on a bus to send it there. Hover it to see where it goes.";
     }
-    else if (step <= 1 && first != nullptr && ! Theme::isDeskFolded())
+    else if (step <= 4 && first != nullptr && ! Theme::isDeskFolded())
     {
-        step = 1;
+        step = 4;
         target = getLocalArea (first, first->getLocalBounds().withHeight (first->getHeight() / 3).withTrimmedTop (first->getHeight() / 6));
         text = "Click a section header to collapse it. Right-click it to hide it, here or on every strip.";
     }
-    else if (step <= 2)
+    else if (step <= 5)
     {
-        step = 2;
+        step = 5;
         target = getLocalArea (&foldButton, foldButton.getLocalBounds());
         text = "Fold squeezes the desk down to faders and meters. Press ? any time for every shortcut.";
     }
@@ -163,7 +183,8 @@ void MainComponent::updateRecordButton()
         const int secs = (int) rec.getElapsedSeconds();
         recordButton.setButtonText ("Rec " + juce::String (secs / 60).paddedLeft ('0', 2) + ":" + juce::String (secs % 60).paddedLeft ('0', 2));
         recordButton.setTitle ("Stop recording");
-        recordButton.setTooltip ("Recording. Click (or Ctrl+Shift+R) to stop.");
+        recordButton.setTooltip (lastRecordingLoss.isNotEmpty() ? lastRecordingLoss
+                                                               : juce::String ("Recording. Click (or Ctrl+Shift+R) to stop."));
     }
     else
     {
@@ -182,7 +203,9 @@ void MainComponent::updateRecordButton()
     replayButton.setButtonText (replay.isEnabled() ? "Replay " + juce::String ((int) replay.getSeconds()) + " s" : "Replay off");
     replayButton.setTitle (replay.isEnabled() ? "Save the last " + juce::String ((int) replay.getSeconds()) + " seconds" : "Replay buffer is off");
     replayButton.setTooltip (replay.isEnabled()
-        ? "Save the last " + juce::String ((int) replay.getSeconds()) + " seconds of " + engine.getBusName (replay.sourceBus.load()) + " (Ctrl+Shift+S)."
+        ? "Save the last " + juce::String ((int) replay.getSeconds()) + " seconds of "
+              + (replay.isMultiTrack() ? juce::String ("Mix, strips and buses") : engine.getBusName (replay.sourceBus.load()))
+              + " (Ctrl+Shift+S)."
         : juce::String ("Turn on the replay buffer in the recording options (the dots next to Record)."));
 }
 
@@ -192,8 +215,14 @@ void MainComponent::toggleRecording()
     if (rec.isRecording())
     {
         rec.stop();
-        showNote ("Recording saved to " + rec.getLastFolder().getFullPathName());
-        juce::Logger::writeToLog ("Recording saved to " + rec.getLastFolder().getFullPathName());
+        const auto loss = rec.lostAudioReport();
+        const auto folder = rec.getLastFolder().getFullPathName();
+        if (loss.isEmpty())
+            showNote ("Recording saved to " + folder);
+        else
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                    "Recording contains gaps", loss + "\n" + folder);
+        juce::Logger::writeToLog ((loss.isEmpty() ? juce::String ("Recording saved") : loss) + " in " + folder);
     }
     else
     {
@@ -204,6 +233,7 @@ void MainComponent::toggleRecording()
 
 void MainComponent::startRecording()
 {
+    lastRecordingLoss.clear();
     const int what = AppSettings::get().recordWhat();
     std::vector<Recorder::Target> targets;
 
@@ -370,21 +400,25 @@ void MainComponent::applyReplaySettings()
     updateRecordButton();
 }
 
-void MainComponent::saveReplay()
+void MainComponent::saveReplay (RemoteServer::ReplayResult done)
 {
     if (! engine.getReplay().isEnabled())
     {
+        if (done) done (false, "Replay is off.");
         showNote ("The replay buffer is off. Turn it on in the recording options.");
         return;
     }
 
     juce::Component::SafePointer<MainComponent> safe (this);
-    engine.getReplay().save ([safe] (juce::File file, juce::String error)
+    engine.getReplay().save ([safe, done] (juce::File file, juce::String error)
     {
+        if (done) done (file != juce::File() && error.isEmpty(), error);
         if (safe == nullptr)
             return;
         if (file == juce::File())
             safe->showNote ("Replay not saved: " + error);
+        else if (error.isNotEmpty())
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Incomplete replay", error + "\n" + file.getFullPathName());
         else if (file.isDirectory())
             safe->showNote ("Replay stems saved: " + file.getFileName());
         else

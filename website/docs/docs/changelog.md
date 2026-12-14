@@ -5,6 +5,12 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.62 (2026-12-14)
+
+OpenMix ASIO now sends high-resolution timestamps and clears excess queued audio when a DAW reconnects. Short buffers need fewer worker handoffs. If you still hear crackles at 64 frames, try 128.
+
+DMCA Safe music and previews stay out of bus feeds and bus recordings. The local **Mix** file still includes music. OpenMix also reports incomplete recordings and replay exports, keeps plugin bypass aligned and handles large playlists, phone reconnects and fast Stream Deck dial turns more smoothly.
+
 ## 0.2.61 (2026-12-14)
 
 OpenMix now offers exclusive mode itself. When the main device is ASIO (or exclusive WASAPI) and a bus plays on a real Windows output in shared mode, such as laptop speakers on A2 next to headphones on an audio interface, it asks once whether to play that bus in step. **Use exclusive mode** turns it on; **Not now** isn't asked again for that device, and the bus's output menu still has the option.

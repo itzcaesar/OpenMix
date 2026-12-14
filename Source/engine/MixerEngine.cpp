@@ -17,12 +17,15 @@
 struct MixerEngine::AudioWorkerPool
 {
     static constexpr int maxWorkers = 7;
+    OfflineTiming* timing = nullptr;
+    bool referenceDispatch = false;
 
     using TaskFn = void (*) (void* ctx, int item) noexcept;
 
     std::vector<std::thread> threads;
     std::array<HANDLE, maxWorkers> wakeEvents {};
-    std::array<std::atomic<uint64_t>, maxWorkers> workerEpochs {};
+    std::array<std::atomic<uint64_t>, maxWorkers> workerEpochs {}, pendingEpochs {};
+    uint64_t dispatchEpoch = 0;
     std::array<std::atomic<bool>, maxWorkers> workerAsleep {};
     HANDLE doneEvent = nullptr;
 
@@ -92,6 +95,10 @@ struct MixerEngine::AudioWorkerPool
                     if (stopFlag.load (std::memory_order_acquire))
                         break;
 
+                    // A worker waking late must claim its own dispatch before
+                    // touching the callback's context. The caller can revoke unused work.
+                    if (! pendingEpochs[(size_t) w].compare_exchange_strong (cur, 0, std::memory_order_acq_rel))
+                        continue;
                     const int total = itemCount.load (std::memory_order_acquire);
                     const TaskFn fn = taskFn;
                     void* const ctx = taskCtx;
@@ -136,19 +143,21 @@ struct MixerEngine::AudioWorkerPool
             CloseHandle (doneEvent);
     }
 
-    void run (const int* taskList, int count, TaskFn fn, void* ctx, bool allowParallel) noexcept
+    void run (const int* taskList, int count, TaskFn fn, void* ctx, int heavyTasks) noexcept
     {
         if (count <= 0)
             return;
 
-        if (! allowParallel || count <= 1 || count > (int) items.size() || threads.empty() || doneEvent == nullptr)
+        if (heavyTasks < 2 || count <= 1 || count > (int) items.size() || threads.empty() || doneEvent == nullptr)
         {
             for (int i = 0; i < count; ++i)
                 fn (ctx, taskList[i]);
             return;
         }
 
-        const int numWoken = std::min (count - 1, (int) threads.size());
+        const int numWoken = std::min (heavyTasks - 1, (int) threads.size());
+        if (timing != nullptr)
+            timing->workers += numWoken;
         for (int i = 0; i < count; ++i)
             items[(size_t) i] = taskList[i];
 
@@ -158,9 +167,11 @@ struct MixerEngine::AudioWorkerPool
         nextItem.store (0, std::memory_order_release);
         remainingWorkers.store (numWoken, std::memory_order_release);
 
+        const auto epoch = ++dispatchEpoch;
         for (int w = 0; w < numWoken; ++w)
         {
-            workerEpochs[(size_t) w].fetch_add (1, std::memory_order_seq_cst);
+            pendingEpochs[(size_t) w].store (epoch, std::memory_order_release);
+            workerEpochs[(size_t) w].store (epoch, std::memory_order_seq_cst);
             if (workerAsleep[(size_t) w].load (std::memory_order_seq_cst))
                 SetEvent (wakeEvents[(size_t) w]);
         }
@@ -175,15 +186,26 @@ struct MixerEngine::AudioWorkerPool
 
         if (remainingWorkers.load (std::memory_order_acquire) > 0)
         {
+            using Clock = std::chrono::steady_clock;
+            const auto start = timing != nullptr ? Clock::now() : Clock::time_point {};
+            // Every item is taken. Do not wait for sleepers that have not
+            // acquired the context. Already running jobs must still finish.
+            for (int w = 0; w < numWoken; ++w)
+                if (pendingEpochs[(size_t) w].exchange (0, std::memory_order_acq_rel) != 0)
+                    remainingWorkers.fetch_sub (1, std::memory_order_seq_cst);
             for (int spin = 0; spin < 2048 && remainingWorkers.load (std::memory_order_acquire) > 0; ++spin)
                 _mm_pause();
             if (remainingWorkers.load (std::memory_order_acquire) > 0)
             {
+                if (timing != nullptr)
+                    ++timing->parks;
                 mainWaiting.store (true, std::memory_order_seq_cst);
                 while (remainingWorkers.load (std::memory_order_seq_cst) > 0)
                     WaitForSingleObject (doneEvent, INFINITE);
                 mainWaiting.store (false, std::memory_order_relaxed);
             }
+            if (timing != nullptr)
+                timing->waitUs += std::chrono::duration<double, std::micro> (Clock::now() - start).count();
         }
     }
 };
@@ -381,6 +403,17 @@ void MixerEngine::setStripSourceNone (int s)
     undoAppRedirect (s);
     strip.sourceType.store ((int) SourceType::None);
     strip.setExternalSource (nullptr);
+}
+
+void MixerEngine::setStripSourceAsioReturn (int s, int pair)
+{
+    setStripSourceNone (s);
+    if (! juce::isPositiveAndBelow (pair, omx::drv::kNumVirtualRenderInputs)) return;
+    auto& strip = getStrip (s);
+    strip.inputChannel.store (pair);
+    strip.inputChannelRight.store (-1);
+    strip.sourceDelaySamples.store (0);
+    strip.sourceType.store ((int) SourceType::AsioReturn);
 }
 
 void MixerEngine::setStripSourceMain (int s, int channel, int rightChannel)
@@ -1231,6 +1264,7 @@ void MixerEngine::maintainSources()
             }
 
             case SourceType::None:
+            case SourceType::AsioReturn:
             case SourceType::Main:
                 break;
         }
@@ -1320,18 +1354,26 @@ void MixerEngine::setBusVirtualDriver (int b)
     getBus (b).target.store ((int) BusTarget::VirtualDriver);
 }
 
-bool MixerEngine::setBusDevice (int b, const juce::String& name, juce::String& error)
+bool MixerEngine::setBusDevice (int b, const juce::String& name, juce::String& error, DeviceChange change)
 {
-    setBusOff (b);
     auto& bus = getBus (b);
-    // Reopening the same device (it reset, e.g. an app started listening to a cable): start
-    // from the clock ratio it learned, so the new sink doesn't drop out relearning it.
-    const double seedRatio = bus.learnedRatioDevice == name ? bus.learnedRatio : 1.0;
-    bus.deviceName = name;
-    // Stays a device bus even if opening fails (unplugged): maintainSources() reconnects it,
-    // and the session keeps the choice. The audio thread skips a missing sink.
-    bus.target.store ((int) BusTarget::Device);
+    const auto selectDevice = [&]
+    {
+        setBusOff (b);
+        bus.deviceName = name;
+        bus.target.store ((int) BusTarget::Device);
+    };
+    if (change == DeviceChange::Restore)
+        selectDevice();
+    else if (bus.sink && bus.deviceName == name && bus.sink->isHealthy())
+        return true;
 
+    if (name.isEmpty())
+    {
+        error = "No output device was selected.";
+        return false;
+    }
+    const double seedRatio = bus.learnedRatioDevice == name ? bus.learnedRatio : 1.0;
     auto* type = getWindowsAudioType();
     if (type == nullptr)
     {
@@ -1352,6 +1394,8 @@ bool MixerEngine::setBusDevice (int b, const juce::String& name, juce::String& e
     if (sink == nullptr)
         return false;
 
+    if (change == DeviceChange::Select)
+        selectDevice();
     {
         const juce::ScopedLock sl (bus.sinkLock);
         bus.sink = std::move (sink);
@@ -1362,20 +1406,44 @@ bool MixerEngine::setBusDevice (int b, const juce::String& name, juce::String& e
 bool MixerEngine::setBusExclusive (int b, bool exclusive)
 {
     auto& bus = getBus (b);
+    const bool wasExclusive = isBusSinkExclusive (b);
     bus.exclusive = exclusive;
     if ((BusTarget) bus.target.load() != BusTarget::Device)
         return true;
 
     juce::String error;
     const auto name = bus.deviceName;
-    setBusDevice (b, name, error);
-    return ! exclusive || isBusSinkExclusive (b);
+    if (setBusDevice (b, name, error))
+    {
+        // Opening exclusive can fall back to shared in DeviceOutputSink.
+        bus.exclusive = isBusSinkExclusive (b);
+        return bus.exclusive == exclusive;
+    }
+
+    bus.exclusive = wasExclusive;
+    if (setBusDevice (b, name, error))
+        bus.exclusive = isBusSinkExclusive (b);
+    return false;
 }
 
 bool MixerEngine::isBusSinkExclusive (int b) const
 {
     const auto& bus = buses[(size_t) b];
     return bus.sink != nullptr && bus.sink->isExclusive();
+}
+
+int MixerEngine::callbackP999Us() const noexcept
+{
+    // One writer, UI reads a coarse histogram without synchronizing with audio.
+    uint64_t total = 0, count = 0;
+    for (auto& bucket : callbackTimes) total += bucket.load (std::memory_order_relaxed);
+    if (total == 0) return 0;
+    for (size_t i = 0; i + 1 < callbackTimes.size(); ++i)
+    {
+        count += callbackTimes[i].load (std::memory_order_relaxed);
+        if (count * 1000 >= total * 999) return (int) (i + 1) * 25;
+    }
+    return longestCallbackUs();
 }
 
 int MixerEngine::getLinkDropouts() const
@@ -1528,8 +1596,13 @@ void MixerEngine::prepareOffline (double sr, int maxBlockSize)
 }
 
 void MixerEngine::processOfflineBlock (const float* const* inputs, int numInputs,
-                                       float* const* outputs, int numOutputs, int numSamples)
+                                       float* const* outputs, int numOutputs, int numSamples,
+                                       OfflineTiming* timing, bool referenceDispatch)
 {
+    if (timing != nullptr)
+        *timing = {};
+    const juce::ScopedValueSetter<OfflineTiming*> collect (workerPool->timing, timing);
+    const juce::ScopedValueSetter<bool> policy (workerPool->referenceDispatch, referenceDispatch);
     const juce::AudioIODeviceCallbackContext ctx {};
     audioDeviceIOCallbackWithContext (inputs, numInputs, outputs, numOutputs, numSamples, ctx);
 }
@@ -1541,10 +1614,15 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     maxBlock = juce::jmax (32, device != nullptr ? device->getCurrentBufferSizeSamples() : maxBlock);
     maxBlockSizeAtomic.store (maxBlock, std::memory_order_relaxed);
     driverBridge.open (sr, maxBlock);
+    cpuMeter.reset();
+    worstMicros.store (0);
+    overBudget.store (0);
+    for (auto& bucket : callbackTimes) bucket.store (0);
 
     for (auto& buf : stripBuffers)  buf.setSize (2, maxBlock);
     for (auto& buf : preBuffers)    buf.setSize (2, maxBlock);
     for (auto& buf : directBuffers) buf.setSize (2, maxBlock);
+    for (auto& buf : asioReturns) buf.setSize (2, maxBlock);
     for (auto& buf : sourceBuffers) buf.setSize (2, maxBlock);
     soundBuffer.setSize (2, maxBlock);
     soundScratchBuffer.setSize (2, maxBlock);
@@ -1553,8 +1631,7 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     mediaPlayer.prepare (sr);
     mediaDuckEnv = 1.0f;
     mediaDuckHoldSec = 0.0f;
-    if (replay.isEnabled())
-        replay.configure (sr, replay.getSeconds());
+    replay.prepareAfterRestart (sr);
     for (auto& dg : soundboardDuckGain)
     {
         dg.reset (sr, 0.03);
@@ -1577,6 +1654,8 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     talkBuffer.setSize (2, maxBlock);
     automixer.reset();
     busBuffer.setSize (kNumBuses * 2, maxBlock);
+    monitorMix.setSize (kNumBuses * 2, maxBlock);
+    hadMonitorAudio.fill (false);
     for (auto& buf : busDryBuffers) buf.setSize (2, maxBlock);
 
     for (int b = 0; b < kNumBuses; ++b)
@@ -1636,14 +1715,13 @@ void MixerEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
                                                     float* const* outputs, int numOutputs,
                                                     int numSamples, const juce::AudioIODeviceCallbackContext&)
 {
+    const auto cpuStart = std::chrono::steady_clock::now();
     juce::ScopedNoDenormals noDenormals;
 
     for (int ch = 0; ch < numOutputs; ++ch)
         if (outputs[ch] != nullptr)
             juce::FloatVectorOperations::clear (outputs[ch], numSamples);
 
-    // CPU meter: one clock read per block, around the whole callback.
-    const auto cpuStart = std::chrono::steady_clock::now();
     driverBridge.beginAudioBlock (currentSampleRate.load (std::memory_order_relaxed), numSamples);
 
     // Some drivers deliver more samples than announced; process in chunks.
@@ -1652,7 +1730,13 @@ void MixerEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
 
     const double cpuSeconds = std::chrono::duration<double> (
         std::chrono::steady_clock::now() - cpuStart).count();
-    cpuMeter.addSample (cpuSeconds, numSamples / currentSampleRate.load());
+    const double budget = numSamples / currentSampleRate.load();
+    cpuMeter.addSample (cpuSeconds, budget);
+    const auto us = (int) (cpuSeconds * 1.0e6);
+    if (cpuSeconds > budget) overBudget.fetch_add (1, std::memory_order_relaxed);
+    if (us > worstMicros.load (std::memory_order_relaxed)) worstMicros.store (us, std::memory_order_relaxed);
+    auto& bucket = callbackTimes[(size_t) std::min (127, us / 25)];
+    bucket.store (bucket.load (std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     cpuUsagePercent.store (cpuMeter.getPercent(), std::memory_order_relaxed);
 }
 
@@ -1664,6 +1748,17 @@ void MixerEngine::processStripTask (int s, const float* const* inputs, int numIn
 
     switch ((SourceType) strip.sourceType.load())
     {
+        case SourceType::AsioReturn:
+        {
+            const int pair = strip.inputChannel.load();
+            if (juce::isPositiveAndBelow (pair, (int) asioReturns.size()))
+            {
+                auto& audio = asioReturns[(size_t) pair];
+                inL = audio.getReadPointer (0);
+                inR = audio.getReadPointer (1);
+            }
+            break;
+        }
         case SourceType::Main:
         {
             const int in = strip.inputChannel.load();
@@ -1721,7 +1816,7 @@ void MixerEngine::processBusTask (int b, int n) noexcept
     else
         busSilentSamples[(size_t) b] = 0;
 
-    if (busSilentSamples[(size_t) b] > silentHold
+    if (! hasMonitorAudio[(size_t) b] && busSilentSamples[(size_t) b] > silentHold
         && bus.inserts.getNumPlugins() == 0
         && ! bus.pad.gliding.load (std::memory_order_relaxed))
     {
@@ -1851,88 +1946,126 @@ void MixerEngine::processBusTask (int b, int n) noexcept
         }
     }
 
-    auto& g = busGain[(size_t) b];
-    const int busGrp = bus.linkGroup.load (std::memory_order_relaxed);
-    const bool busGrpMute = busGrp > 0 && busGrp <= ChannelStrip::numLinkGroups
-                            && busGroupMute[(size_t) busGrp].load (std::memory_order_relaxed);
-    g.setTargetValue ((bus.mute.load (std::memory_order_relaxed) || busGrpMute) ? 0.0f
-                      : dbToGain (bus.faderDb.load (std::memory_order_relaxed)
-                                  + bus.groupDb.load (std::memory_order_relaxed)));
-    if (g.isSmoothing())
+    auto finish = [&] (juce::AudioBuffer<float>& buffer, auto& g, auto& dim, auto& mono,
+                       auto& tpMix, auto& tp, auto& limiter) noexcept
     {
-        const float start = g.getCurrentValue();
-        g.skip (n);
-        const float end = g.getCurrentValue();
-        busBuffer.applyGainRamp (b * 2,     0, n, start, end);
-        busBuffer.applyGainRamp (b * 2 + 1, 0, n, start, end);
-    }
-    else if (const float fg = g.getCurrentValue(); fg == 0.0f)
-    {
-        busBuffer.clear (b * 2, 0, n);
-        busBuffer.clear (b * 2 + 1, 0, n);
-    }
-    else if (fg != 1.0f)
-    {
-        juce::FloatVectorOperations::multiply (L, fg, n);
-        juce::FloatVectorOperations::multiply (R, fg, n);
-    }
-
-    // Monitor section: dim and mono check, on the monitor bus only.
-    {
-        const bool isMonitor = bus.monitor.load();
-        auto& dim = monitorDimGain[(size_t) b];
-        dim.setTargetValue (isMonitor && monitorDim.load() ? dbToGain (monitorDimDb.load()) : 1.0f);
-        if (dim.isSmoothing() || dim.getTargetValue() != 1.0f)
+        auto* left = buffer.getWritePointer (b * 2);
+        auto* right = buffer.getWritePointer (b * 2 + 1);
+        const int busGrp = bus.linkGroup.load (std::memory_order_relaxed);
+        const bool busGrpMute = busGrp > 0 && busGrp <= ChannelStrip::numLinkGroups
+                                && busGroupMute[(size_t) busGrp].load (std::memory_order_relaxed);
+        g.setTargetValue ((bus.mute.load (std::memory_order_relaxed) || busGrpMute) ? 0.0f
+                          : dbToGain (bus.faderDb.load (std::memory_order_relaxed)
+                                      + bus.groupDb.load (std::memory_order_relaxed)));
+        if (g.isSmoothing())
         {
-            const float d0 = dim.getCurrentValue();
-            dim.skip (n);
-            busBuffer.applyGainRamp (b * 2,     0, n, d0, dim.getCurrentValue());
-            busBuffer.applyGainRamp (b * 2 + 1, 0, n, d0, dim.getCurrentValue());
+            const float start = g.getCurrentValue();
+            g.skip (n);
+            const float end = g.getCurrentValue();
+            buffer.applyGainRamp (b * 2,     0, n, start, end);
+            buffer.applyGainRamp (b * 2 + 1, 0, n, start, end);
         }
-        auto& mono = monitorMonoMix[(size_t) b];
-        mono.setTargetValue (isMonitor && monitorMono.load() ? 1.0f : 0.0f);
-        if (mono.isSmoothing() || mono.getTargetValue() != 0.0f)
-            for (int i = 0; i < n; ++i)
-            {
-                const float m = mono.getNextValue(), mid = 0.5f * (L[i] + R[i]);
-                L[i] += m * (mid - L[i]);
-                R[i] += m * (mid - R[i]);
-            }
-    }
+        else if (const float fg = g.getCurrentValue(); fg == 0.0f)
+        {
+            buffer.clear (b * 2, 0, n);
+            buffer.clear (b * 2 + 1, 0, n);
+        }
+        else if (fg != 1.0f)
+        {
+            juce::FloatVectorOperations::multiply (left, fg, n);
+            juce::FloatVectorOperations::multiply (right, fg, n);
+        }
 
-    // True-peak limiter (a short lookahead, so switching it crossfades like the EQ).
-    auto& tp = busTp[(size_t) b];
-    if (bus.tpLimitOn.load() && busTpMix[(size_t) b].getCurrentValue() == 0.0f)
-        tp.reset();
-    runFaded (busTpMix[(size_t) b], bus.tpLimitOn.load(), [&]
+        // Monitor section: dim and mono check, on the monitor bus only.
+        {
+            const bool isMonitor = bus.monitor.load();
+            dim.setTargetValue (isMonitor && monitorDim.load() ? dbToGain (monitorDimDb.load()) : 1.0f);
+            if (dim.isSmoothing() || dim.getTargetValue() != 1.0f)
+            {
+                const float d0 = dim.getCurrentValue();
+                dim.skip (n);
+                buffer.applyGainRamp (b * 2,     0, n, d0, dim.getCurrentValue());
+                buffer.applyGainRamp (b * 2 + 1, 0, n, d0, dim.getCurrentValue());
+            }
+            mono.setTargetValue (isMonitor && monitorMono.load() ? 1.0f : 0.0f);
+            if (mono.isSmoothing() || mono.getTargetValue() != 0.0f)
+                for (int i = 0; i < n; ++i)
+                {
+                    const float m = mono.getNextValue(), mid = 0.5f * (left[i] + right[i]);
+                    left[i] += m * (mid - left[i]);
+                    right[i] += m * (mid - right[i]);
+                }
+        }
+
+        // True-peak limiter (a short lookahead, so switching it crossfades like the EQ).
+        const bool tpOn = bus.tpLimitOn.load();
+        tpMix.setTargetValue (tpOn ? 1.0f : 0.0f);
+        if (tpOn || tpMix.isSmoothing())
+        {
+            const bool fading = tpMix.isSmoothing();
+            const auto start = tpMix.getCurrentValue();
+            if (tpOn && start == 0.0f) tp.reset();
+            if (fading)
+            {
+                dry.copyFrom (0, 0, left, n);
+                dry.copyFrom (1, 0, right, n);
+            }
+            const float gr = tp.process (left, right, n, juce::Decibels::decibelsToGain (juce::jlimit (-24.0f, 0.0f, bus.tpCeilingDb.load())));
+            if (gr < bus.limiterGain.load()) bus.limiterGain.store (gr);
+            if (fading)
+            {
+                const auto end = tpMix.skip (n);
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    buffer.applyGainRamp (b * 2 + ch, 0, n, start, end);
+                    buffer.addFromWithRamp (b * 2 + ch, 0, dry.getReadPointer (ch), n, 1.0f - start, 1.0f - end);
+                }
+            }
+        }
+
+        // Guard against any non-finite samples from bus EQ / comp / inserts / norm before the limiter.
+        if (AudioSafety::containsNonFinite (left, n) || AudioSafety::containsNonFinite (right, n))
+        {
+            buffer.clear (b * 2, 0, n);
+            buffer.clear (b * 2 + 1, 0, n);
+            busEq[(size_t) b].reset();
+            busComp[(size_t) b].reset();
+            busPad[(size_t) b].reset();
+            busNorm[(size_t) b].reset();
+        }
+
+        // Safety limiter: nothing leaves a bus above -0.3 dBFS.
+        const float lim = limiter.process (left, right, n);
+        if (lim < bus.limiterGain.load())
+            bus.limiterGain.store (lim);
+    };
+
+    const auto idx = (size_t) b;
+    if (hasMonitorAudio[idx])
     {
-        const float gr = tp.process (L, R, n, juce::Decibels::decibelsToGain (juce::jlimit (-24.0f, 0.0f, bus.tpCeilingDb.load())));
-        if (gr < bus.limiterGain.load())
-            bus.limiterGain.store (gr);
-    });
+        // Keep lookahead and limiter history separate even when feeds change mid-block.
+        if (! hadMonitorAudio[idx])
+        {
+            monitorTp[idx] = busTp[idx];
+            monitorLimiter[idx] = busLimiter[idx];
+        }
+        monitorMix.addFrom (b * 2, 0, L, n);
+        monitorMix.addFrom (b * 2 + 1, 0, R, n);
+        auto gain = busGain[idx], dim = monitorDimGain[idx], mono = monitorMonoMix[idx], fade = busTpMix[idx];
+        finish (monitorMix, gain, dim, mono, fade, monitorTp[idx], monitorLimiter[idx]);
+    }
+    hadMonitorAudio[idx] = hasMonitorAudio[idx];
+    finish (busBuffer, busGain[idx], monitorDimGain[idx], monitorMonoMix[idx], busTpMix[idx], busTp[idx], busLimiter[idx]);
+    auto& audible = hasMonitorAudio[idx] ? monitorMix : busBuffer;
+    L = audible.getWritePointer (b * 2);
+    R = audible.getWritePointer (b * 2 + 1);
 
     // RMS meters (sustained level, post-fader).
     bus.rmsL.store (busRmsL[(size_t) b].push (L, n));
     bus.rmsR.store (busRmsR[(size_t) b].push (R, n));
 
-    // Guard against any non-finite samples from bus EQ / comp / inserts / norm before the limiter.
-    if (AudioSafety::containsNonFinite (L, n) || AudioSafety::containsNonFinite (R, n))
-    {
-        busBuffer.clear (b * 2, 0, n);
-        busBuffer.clear (b * 2 + 1, 0, n);
-        busEq[(size_t) b].reset();
-        busComp[(size_t) b].reset();
-        busPad[(size_t) b].reset();
-        busNorm[(size_t) b].reset();
-    }
-
-    // Safety limiter: nothing leaves a bus above -0.3 dBFS.
-    const float lim = busLimiter[(size_t) b].process (L, R, n);
-    if (lim < bus.limiterGain.load())
-        bus.limiterGain.store (lim);
-
-    const float pl = busBuffer.getMagnitude (b * 2, 0, n);
-    const float pr = busBuffer.getMagnitude (b * 2 + 1, 0, n);
+    const float pl = audible.getMagnitude (b * 2, 0, n);
+    const float pr = audible.getMagnitude (b * 2 + 1, 0, n);
     if (pl > bus.peakL.load (std::memory_order_relaxed)) bus.peakL.store (pl, std::memory_order_relaxed);
     if (pr > bus.peakR.load (std::memory_order_relaxed)) bus.peakR.store (pr, std::memory_order_relaxed);
     busOutSilent[(size_t) b] = (pl == 0.0f && pr == 0.0f);
@@ -1956,6 +2089,17 @@ void MixerEngine::processBusTask (int b, int n) noexcept
 void MixerEngine::processChunk (const float* const* inputs, int numInputs,
                                 float* const* outputs, int numOutputs, int offset, int n) noexcept
 {
+    hasMonitorAudio.fill (false);
+    auto privateMix = [this, n] (int b) -> juce::AudioBuffer<float>&
+    {
+        if (! hasMonitorAudio[(size_t) b])
+        {
+            monitorMix.clear (2 * b, 0, n);
+            monitorMix.clear (2 * b + 1, 0, n);
+            hasMonitorAudio[(size_t) b] = true;
+        }
+        return monitorMix;
+    };
     const double sr = currentSampleRate.load (std::memory_order_relaxed);
     for (int b = 0; b < kNumBuses; ++b)
         if (buses[(size_t) b].active.load (std::memory_order_relaxed))
@@ -2070,6 +2214,9 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
 
     std::array<int, kNumStrips> activeStrips {};
     int numActiveStrips = 0;
+    // At 64 frames, dispatch and cache handoffs can cost more than running
+    // EQ, gate and compression inline. Still parallelise expensive effects.
+    const bool countBasicFx = n > 64 || workerPool->referenceDispatch;
     int heavyStrips = 0;
     for (int s = 0; s < kNumStrips; ++s)
     {
@@ -2085,12 +2232,22 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
             if (! st.isQuiescent()
                 && (st.inserts.getNumPlugins() > 0 || st.fx.denoiseOn.load (std::memory_order_relaxed)
                     || st.fx.reverbOn.load (std::memory_order_relaxed) || st.fx.limiterOn.load (std::memory_order_relaxed)
-                    || st.fx.eqOn.load (std::memory_order_relaxed) || st.fx.compOn.load (std::memory_order_relaxed)
-                    || st.fx.gateOn.load (std::memory_order_relaxed) || st.fx.deessOn.load (std::memory_order_relaxed)
+                    || (countBasicFx && (st.fx.eqOn.load (std::memory_order_relaxed)
+                                         || st.fx.compOn.load (std::memory_order_relaxed)
+                                         || st.fx.gateOn.load (std::memory_order_relaxed)))
+                    || st.fx.deessOn.load (std::memory_order_relaxed)
                     || st.fx.anyCleanup()
                     || st.pad.isModeActive (VoicePadParams::Binaural)))
                 ++heavyStrips;
         }
+    }
+
+    // Consume each single-reader ring once, even if multiple strips use it.
+    for (size_t i = 0; i < asioReturns.size(); ++i)
+    {
+        auto& audio = asioReturns[i];
+        if (! driverBridge.readVirtualRenderInput ((int) i, audio.getWritePointer (0), audio.getWritePointer (1), n))
+            audio.clear (0, n);
     }
 
     struct StripCtx
@@ -2107,7 +2264,7 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
                          auto* c = static_cast<StripCtx*> (raw);
                          c->engine->processStripTask (s, c->inputs, c->numInputs, c->offset, c->n, c->talkStrip, c->sr);
                      },
-                     &stripCtx, heavyStrips >= 2);
+                     &stripCtx, heavyStrips);
 
     // Soundboard pad ducking: smooth attenuation on targeted strip(s) while ducking pads play.
     std::array<float, kNumStrips> sbDuckTargets {};
@@ -2318,8 +2475,17 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
             mpEndGain[(size_t) b] = g.getCurrentValue();
             if (busActive)
             {
-                mpBusL[(size_t) b] = busBuffer.getWritePointer (b * 2);
-                mpBusR[(size_t) b] = busBuffer.getWritePointer (b * 2 + 1);
+                // Protection takes effect immediately, including during a previous send fade.
+                if (dmca && isVirtualBus (b))
+                {
+                    g.setCurrentAndTargetValue (0.0f);
+                    continue;
+                }
+                if (! mpActive || (mpStartGain[(size_t) b] <= 0.0f && mpEndGain[(size_t) b] <= 0.0f))
+                    continue;
+                auto& dest = dmca ? privateMix (b) : busBuffer;
+                mpBusL[(size_t) b] = dest.getWritePointer (b * 2);
+                mpBusR[(size_t) b] = dest.getWritePointer (b * 2 + 1);
             }
         }
 
@@ -2386,8 +2552,9 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
 
             if (mon >= 0)
             {
-                busBuffer.addFrom (mon * 2,     0, soundBuffer.getReadPointer (0), n);
-                busBuffer.addFrom (mon * 2 + 1, 0, soundBuffer.getReadPointer (1), n);
+                auto& dest = privateMix (mon);
+                dest.addFrom (mon * 2,     0, soundBuffer.getReadPointer (0), n);
+                dest.addFrom (mon * 2 + 1, 0, soundBuffer.getReadPointer (1), n);
             }
         }
     }
@@ -2432,8 +2599,8 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
                     const auto& busObj = buses[(size_t) b];
                     if (busSilentSamples[(size_t) b] <= juce::jmax (4096, (int) (sr * 2.5))
                         && (busObj.inserts.getNumPlugins() > 0
-                            || busObj.fx.eqOn.load (std::memory_order_relaxed)
-                            || busObj.fx.compOn.load (std::memory_order_relaxed)
+                            || (countBasicFx && (busObj.fx.eqOn.load (std::memory_order_relaxed)
+                                                 || busObj.fx.compOn.load (std::memory_order_relaxed)))
                             || busObj.tpLimitOn.load (std::memory_order_relaxed)
                             || busObj.normOn.load (std::memory_order_relaxed)
                             || busObj.pad.isModeActive (VoicePadParams::Binaural)))
@@ -2476,7 +2643,7 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
                              auto* c = static_cast<BusCtx*> (raw);
                              c->engine->processBusTask (b, c->n);
                          },
-                         &busCtx, heavyBuses >= 2);
+                         &busCtx, heavyBuses);
 
         for (int idx = 0; idx < waveCount; ++idx)
         {
@@ -2495,6 +2662,8 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
             if (const int vIdx = DriverBridge::virtualBusIndexForEngineSlot (b); vIdx >= 0)
                 driverBridge.writeVirtualBus (vIdx, busL, busR, n);
 
+            const auto* localL = hasMonitorAudio[(size_t) b] ? monitorMix.getReadPointer (b * 2) : busL;
+            const auto* localR = hasMonitorAudio[(size_t) b] ? monitorMix.getReadPointer (b * 2 + 1) : busR;
             switch ((BusTarget) bus.target.load (std::memory_order_relaxed))
             {
                 case BusTarget::MainPair:
@@ -2509,13 +2678,13 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
 
                     if (outR < numOutputs && outputs[outR] != nullptr)
                     {
-                        juce::FloatVectorOperations::add (outputs[outL] + offset, busL, n);
-                        juce::FloatVectorOperations::add (outputs[outR] + offset, busR, n);
+                        juce::FloatVectorOperations::add (outputs[outL] + offset, localL, n);
+                        juce::FloatVectorOperations::add (outputs[outR] + offset, localR, n);
                     }
                     else // mono output: fold down
                     {
-                        juce::FloatVectorOperations::addWithMultiply (outputs[outL] + offset, busL, 0.5f, n);
-                        juce::FloatVectorOperations::addWithMultiply (outputs[outL] + offset, busR, 0.5f, n);
+                        juce::FloatVectorOperations::addWithMultiply (outputs[outL] + offset, localL, 0.5f, n);
+                        juce::FloatVectorOperations::addWithMultiply (outputs[outL] + offset, localR, 0.5f, n);
                     }
                     break;
                 }
@@ -2525,7 +2694,7 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
                     const juce::ScopedTryLock sl (bus.sinkLock);
                     if (sl.isLocked() && bus.sink != nullptr)
                     {
-                        const float* chans[2] { busL, busR };
+                        const float* chans[2] { localL, localR };
                         bus.sink->bridge.write (chans, 2, n, sr);
                     }
                     break;
@@ -2554,13 +2723,13 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
                     const float startGain = fg.getCurrentValue();
                     fg.skip (n);
                     const float endGain = fg.getCurrentValue();
-                    if (! busOutSilent[(size_t) b])
+                    if (hasMonitorAudio[(size_t) b] || ! busOutSilent[(size_t) b])
                     {
                         busBuffer.addFromWithRamp (d * 2,     0, busL, n, startGain, endGain);
                         busBuffer.addFromWithRamp (d * 2 + 1, 0, busR, n, startGain, endGain);
                     }
                 }
-                else if (! busOutSilent[(size_t) b])
+                else if (hasMonitorAudio[(size_t) b] || ! busOutSilent[(size_t) b])
                 {
                     const float gainVal = fg.getCurrentValue();
                     busBuffer.addFrom (d * 2,     0, busL, n, gainVal);

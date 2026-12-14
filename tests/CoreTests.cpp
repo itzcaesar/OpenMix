@@ -137,6 +137,21 @@ int main()
 {
     std::printf ("OpenMix core tests\n");
 
+    run ("ClockBridge: idle silence and isolated large packets do not permanently increase delay", []
+    {
+        ClockBridge bridge (32768, true);
+        float l[1152] {}, r[1152] {}, input[1152] {};
+        const float* data[] { input, input };
+        for (int i = 0; i < 8000; ++i)
+        {
+            int n = i == 3000 || i == 6800 ? 1152 : 128;
+            bridge.write (data, 2, n, 48000, i == 6800);
+            for (int j = 0; j < n; j += 128) bridge.read (l, r, 128, 48000);
+            if (i == 3000) CHECK (bridge.getWriterBlock() == 1152, "missed real peak");
+        }
+        CHECK (bridge.getWriterBlock() == 128 && bridge.getDelayMs() < 10.0, "delay stuck after burst");
+    });
+
     run ("ClockBridge: +200 ppm drift, jitter, 10 min, no dropouts", []
     {
         const auto r = simulateBridge (48000.0, 48000.0 * (1.0 + 200e-6), 480, 48000.0, 512, 600.0, 1.0, 1000.0);
@@ -1138,6 +1153,23 @@ int main()
             CHECK (finite && energy > 0.1, "VoiceChanger mode %d failed (finite=%d, energy=%.4f)",
                    m, finite ? 1 : 0, energy);
         }
+    });
+
+    run ("ASIO bridge: a live engine requires matching sample rates in both directions", []
+    {
+        using namespace omx::drv;
+        auto sec = std::make_unique<OpenMixVirtualSection>();
+        initSection (*sec, 48000u, 128u);
+        CHECK (engineRate (nullptr, 44100, 50) == EngineRate::Offline, "missing section");
+        CHECK (engineRate (sec.get(), 44100, 50) == EngineRate::Offline, "mixer has not started");
+        sec->engineOnline.store (1u);
+        sec->heartbeatMs.store (50u);
+        CHECK (engineRate (sec.get(), 48000, 60) == EngineRate::Matched, "matched start");
+        CHECK (engineRate (sec.get(), 44100, 60) == EngineRate::Mismatch, "wrong DAW rate accepted");
+        sec->sampleRate.store (44100u);
+        CHECK (engineRate (sec.get(), 48000, 70) == EngineRate::Mismatch, "rate change ignored");
+        CHECK (engineRate (sec.get(), 44100, 70) == EngineRate::Matched, "rate recovery");
+        CHECK (engineRate (sec.get(), 44100, 51u + kStallTimeoutMs) == EngineRate::Offline, "stalled engine");
     });
 
     run ("OpenMixDriverABI: ring wrap, untrusted cursor clamping, and stall silence", []

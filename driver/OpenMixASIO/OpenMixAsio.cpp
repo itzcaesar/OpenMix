@@ -12,6 +12,10 @@
 #include <windows.h>
 #include <unknwn.h>
 #include <avrt.h>
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+ #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+#include <chrono>
 #include <atomic>
 #include <array>
 #include <algorithm>
@@ -145,10 +149,22 @@ namespace
         virtual ASIOError outputReady() = 0;
     };
 
+    // A DAW can attach long after the mixer starts. Don't replay up to a
+    // ring's worth of old captures just because the write cursor hasn't wrapped.
+    void primeCapture (omx::drv::StereoRingStream& stream, uint64_t mixerFrames, uint64_t hostFrames)
+    {
+        const auto lead = std::min (omx::drv::kRingFrames / 2, hostFrames + std::max (mixerFrames, hostFrames));
+        const auto written = stream.writeFrame.load (std::memory_order_acquire);
+        const auto read = stream.readFrame.load (std::memory_order_relaxed);
+        if (written > lead && read < written - lead)
+            stream.readFrame.store (written - lead, std::memory_order_release);
+    }
+
     class OpenMixAsioDriver final : public IASIO
     {
     public:
-        OpenMixAsioDriver()  { gModuleLocks.fetch_add (1, std::memory_order_relaxed); }
+        explicit OpenMixAsioDriver (const wchar_t* sharedName = omx::drv::kSharedMemoryNameLocal)
+            : mappingName (sharedName) { gModuleLocks.fetch_add (1, std::memory_order_relaxed); }
         ~OpenMixAsioDriver()
         {
             stop();
@@ -204,8 +220,16 @@ namespace
 
         void getErrorMessage (char* string) override
         {
-            if (string != nullptr)
-                std::strncpy (string, lastError, 123);
+            if (string == nullptr) return;
+            const double requested = rejectedRate.load (std::memory_order_relaxed);
+            const double dawRate = requested > 0 ? requested : sampleRate;
+            if (omx::drv::engineRate (section, dawRate, GetTickCount64()) == omx::drv::EngineRate::Mismatch)
+                std::snprintf (string, 124, "DAW %.0f Hz, OpenMix %u Hz. Set both to the same sample rate.",
+                               dawRate, (unsigned) section->sampleRate.load (std::memory_order_acquire));
+            else if (requested > 0)
+                std::snprintf (string, 124, "Cannot set %.0f Hz. Stop playback and choose a supported sample rate.", requested);
+            else
+                string[0] = '\0';
         }
 
         ASIOError getChannels (long* numInputChannels, long* numOutputChannels) override
@@ -233,6 +257,8 @@ namespace
 
         ASIOError canSampleRate (ASIOSampleRate sr) override
         {
+            if (omx::drv::engineRate (section, sr, GetTickCount64()) == omx::drv::EngineRate::Mismatch)
+                return ASE_InvalidMode;
             return (sr == 44100.0 || sr == 48000.0 || sr == 88200.0 || sr == 96000.0 || sr == 192000.0)
                 ? ASE_OK : ASE_NotPresent;
         }
@@ -246,8 +272,12 @@ namespace
 
         ASIOError setSampleRate (ASIOSampleRate sr) override
         {
-            if (canSampleRate (sr) != ASE_OK)
+            if (running.load() || canSampleRate (sr) != ASE_OK)
+            {
+                rejectedRate.store (sr, std::memory_order_relaxed);
                 return ASE_InvalidMode;
+            }
+            rejectedRate.store (0, std::memory_order_relaxed);
             sampleRate = sr;
             return ASE_OK;
         }
@@ -277,7 +307,10 @@ namespace
             }
             if (tStamp)
             {
-                const uint64_t ns = (uint64_t) GetTickCount64() * 1000000ull;
+                // On Windows steady_clock uses the same performance counter as audioLoop.
+                // A millisecond tick can report identical times for many 64-frame buffers.
+                const auto ns = (uint64_t) std::chrono::duration_cast<std::chrono::nanoseconds> (
+                    std::chrono::steady_clock::now().time_since_epoch()).count();
                 tStamp->hi = (unsigned long) (ns >> 32);
                 tStamp->lo = (unsigned long) (ns & 0xffffffffu);
             }
@@ -342,6 +375,8 @@ namespace
             if (running.load())
                 return ASE_OK;
             openMapping();
+            rejectedRate.store (0, std::memory_order_relaxed);
+            if (canSampleRate (sampleRate) != ASE_OK) return ASE_InvalidMode;
             if (section != nullptr && omx::drv::isSectionValid (*section))
             {
                 section->asioConnected.fetch_add (1u, std::memory_order_acq_rel);
@@ -390,14 +425,15 @@ namespace
         {
             if (section != nullptr)
                 return;
-            mapping = OpenFileMappingW (FILE_MAP_ALL_ACCESS, FALSE, omx::drv::kSharedMemoryNameLocal);
-            if (mapping == nullptr)
+            mapping = OpenFileMappingW (FILE_MAP_ALL_ACCESS, FALSE, mappingName);
+            const bool opened = mapping != nullptr;
+            if (! opened)
                 mapping = CreateFileMappingW (INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
                                               (DWORD) sizeof (omx::drv::OpenMixVirtualSection),
-                                              omx::drv::kSharedMemoryNameLocal);
+                                              mappingName);
             if (mapping != nullptr)
             {
-                const bool existed = (GetLastError() == ERROR_ALREADY_EXISTS);
+                const bool existed = opened || GetLastError() == ERROR_ALREADY_EXISTS;
                 void* ptr = MapViewOfFile (mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof (omx::drv::OpenMixVirtualSection));
                 if (ptr != nullptr)
                 {
@@ -424,6 +460,11 @@ namespace
             std::array<std::vector<float>, omx::drv::kNumVirtualRenderInputs * 2> outTemp;
             for (auto& v : outTemp) v.assign ((size_t) bufferFrames, 0.0f);
 
+            // Sleep() may round even a 2 ms delay up to a whole 15.6 ms clock tick.
+            // Use a private one-shot timer for the coarse wait. Keep the existing
+            // short-buffer yield loop if high-resolution timers are unavailable.
+            HANDLE timer = CreateWaitableTimerExW (nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                                   TIMER_MODIFY_STATE | SYNCHRONIZE);
             LARGE_INTEGER freq {}, nextTick {}, now {};
             QueryPerformanceFrequency (&freq);
             QueryPerformanceCounter (&nextTick);
@@ -431,10 +472,19 @@ namespace
             double tickAcc = (double) nextTick.QuadPart;
 
             long bufIndex = 0;
+            bool wasMatched = false;
             while (running.load (std::memory_order_acquire))
             {
                 const uint64_t nowMs = GetTickCount64();
-                if (section != nullptr && omx::drv::isSectionValid (*section))
+                const bool matched = omx::drv::engineRate (section, sampleRate, nowMs) == omx::drv::EngineRate::Matched;
+                if (matched && ! wasMatched)
+                {
+                    const auto mixerFrames = section->blockFrames.load (std::memory_order_relaxed);
+                    for (auto& bus : section->captureBuses)
+                        primeCapture (bus, mixerFrames, (uint64_t) bufferFrames);
+                }
+                wasMatched = matched;
+                if (matched)
                 {
                     for (int b = 0; b < omx::drv::kNumVirtualCaptureBuses; ++b)
                         omx::drv::readCaptureFrames (*section, section->captureBuses[(size_t) b],
@@ -442,6 +492,8 @@ namespace
                                                      inTemp[(size_t) (b * 2 + 1)].data(),
                                                      (uint64_t) bufferFrames, nowMs);
                 }
+                else
+                    for (auto& buf : inTemp) std::fill (buf.begin(), buf.end(), 0.0f);
 
                 // Populate ASIO input buffers (32-bit signed integer LSB)
                 constexpr double scaleIn = (double) 0x7fffffff;
@@ -485,7 +537,7 @@ namespace
                     for (long s = 0; s < bufferFrames; ++s)
                         dst[s] = (float) src[s] * scaleOut;
                 }
-                if (section != nullptr && omx::drv::isSectionValid (*section))
+                if (matched)
                 {
                     for (int r = 0; r < omx::drv::kNumVirtualRenderInputs; ++r)
                         omx::drv::writeRenderFrames (section->renderInputs[(size_t) r],
@@ -500,8 +552,14 @@ namespace
                 tickAcc += periodTicks;
                 QueryPerformanceCounter (&now);
                 const double remMs = ((tickAcc - (double) now.QuadPart) * 1000.0) / (double) freq.QuadPart;
-                if (remMs > 1.5)
-                    Sleep ((DWORD) (remMs - 0.5));
+                if (timer != nullptr && remMs > 1.5)
+                {
+                    // Leave room for timer wake-up jitter before the absolute QPC deadline.
+                    LARGE_INTEGER due {};
+                    due.QuadPart = -(LONGLONG) ((remMs - 1.25) * 10000.0);
+                    if (SetWaitableTimer (timer, &due, 0, nullptr, nullptr, FALSE))
+                        WaitForSingleObject (timer, (DWORD) std::ceil (remMs));
+                }
                 while (running.load (std::memory_order_relaxed))
                 {
                     QueryPerformanceCounter (&now);
@@ -513,11 +571,14 @@ namespace
                     tickAcc = (double) now.QuadPart;
             }
 
+            if (timer != nullptr)
+                CloseHandle (timer);
             if (mmcss != nullptr)
                 AvRevertMmThreadCharacteristics (mmcss);
         }
 
         std::atomic<long> refCount { 1 };
+        const wchar_t* const mappingName;
         HANDLE mapping = nullptr;
         omx::drv::OpenMixVirtualSection* section = nullptr;
         double sampleRate = 48000.0;
@@ -528,7 +589,7 @@ namespace
         std::atomic<bool> running { false };
         std::atomic<uint64_t> totalSamples { 0 };
         std::thread worker;
-        char lastError[128] {};
+        std::atomic<double> rejectedRate { 0 };
     };
 
     class OpenMixAsioFactory final : public IClassFactory
@@ -604,11 +665,12 @@ extern "C" HRESULT STDAPICALLTYPE DllCanUnloadNow()
 extern "C" HRESULT STDAPICALLTYPE DllRegisterServer()
 {
     wchar_t dllPath[MAX_PATH] {};
-    if (GetModuleFileNameW (gModuleHandle, dllPath, MAX_PATH) == 0)
+    const auto length = GetModuleFileNameW (gModuleHandle, dllPath, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH)
         return E_FAIL;
 
     wchar_t clsidSub[128] {};
-    std::swprintf (clsidSub, 128, L"CLSID\\%s\\InprocServer32", kClsidStr);
+    std::swprintf (clsidSub, 128, L"CLSID\\%ls\\InprocServer32", kClsidStr);
     if (! writeRegStr (HKEY_CLASSES_ROOT, clsidSub, nullptr, dllPath))
         return E_ACCESSDENIED;
     writeRegStr (HKEY_CLASSES_ROOT, clsidSub, L"ThreadingModel", L"Both");
@@ -621,9 +683,35 @@ extern "C" HRESULT STDAPICALLTYPE DllRegisterServer()
 
 extern "C" HRESULT STDAPICALLTYPE DllUnregisterServer()
 {
-    wchar_t clsidKey[96] {};
-    std::swprintf (clsidKey, 96, L"CLSID\\%s", kClsidStr);
-    RegDeleteTreeW (HKEY_CLASSES_ROOT, clsidKey);
-    RegDeleteTreeW (HKEY_LOCAL_MACHINE, kAsioRegKey);
+    // A DAW can have a newer installation registered at a different path.
+    wchar_t dllPath[MAX_PATH] {}, registeredPath[MAX_PATH] {}, clsidKey[96] {}, serverKey[128] {};
+    const auto length = GetModuleFileNameW (gModuleHandle, dllPath, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH)
+        return E_FAIL;
+
+    std::swprintf (clsidKey, 96, L"CLSID\\%ls", kClsidStr);
+    std::swprintf (serverKey, 128, L"%ls\\InprocServer32", clsidKey);
+    DWORD bytes = sizeof (registeredPath);
+    const auto status = RegGetValueW (HKEY_CLASSES_ROOT, serverKey, nullptr, RRF_RT_REG_SZ, nullptr,
+                                      registeredPath, &bytes);
+    if (status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND)
+        return S_OK;
+    if (status != ERROR_SUCCESS)
+        return HRESULT_FROM_WIN32 (status);
+    if (_wcsicmp (registeredPath, dllPath) != 0)
+        return S_FALSE;
+
+    wchar_t asioClsid[64] {};
+    bytes = sizeof (asioClsid);
+    if (RegGetValueW (HKEY_LOCAL_MACHINE, kAsioRegKey, L"CLSID", RRF_RT_REG_SZ, nullptr, asioClsid, &bytes) == ERROR_SUCCESS
+        && _wcsicmp (asioClsid, kClsidStr) == 0)
+    {
+        const auto removed = RegDeleteTreeW (HKEY_LOCAL_MACHINE, kAsioRegKey);
+        if (removed != ERROR_SUCCESS)
+            return HRESULT_FROM_WIN32 (removed);
+    }
+    const auto removed = RegDeleteTreeW (HKEY_CLASSES_ROOT, clsidKey);
+    if (removed != ERROR_SUCCESS)
+        return HRESULT_FROM_WIN32 (removed);
     return S_OK;
 }

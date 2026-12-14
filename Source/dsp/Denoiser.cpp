@@ -171,7 +171,12 @@ namespace omx
         std::lock_guard<std::mutex> lock (deepFilterStartMutex);
         if (! deepFilterThreadStarted.load (std::memory_order_relaxed) && ! deepFilterStop.load (std::memory_order_acquire))
         {
-            deepFilterThread = std::thread ([this] { deepFilterWorkerLoop(); });
+            try { deepFilterThread = std::thread ([this] { deepFilterWorkerLoop(); }); }
+            catch (const std::system_error&)
+            {
+                deepFilterFailed.store (true, std::memory_order_release);
+                return;
+            }
             deepFilterThreadStarted.store (true, std::memory_order_release);
         }
     }
@@ -235,6 +240,10 @@ namespace omx
 
     void Denoiser::prepare (double sampleRate, int maxBlockSize)
     {
+       #if defined(_WIN32) && OPENMIX_DEEPFILTERNET_ENABLED
+        // Construct the waiting thread here. Model loading remains demand-driven.
+        ensureDeepFilterThreadStarted();
+       #endif
         // The worker only gets real time between audio callbacks, so the slack is at least one
         // block; 3 ms covers its usual 1 ms per frame plus waking up.
         deepSlack = std::clamp (std::max (maxBlockSize, 144), 1, frameSize);
@@ -335,7 +344,6 @@ namespace omx
 
     void Denoiser::enqueueDeepFilterFrame (int numCh) noexcept
     {
-        ensureDeepFilterThreadStarted();
         const uint64_t sequence = deepAudioSequence++;
         DeepFrame frame;
         frame.sequence = sequence;
@@ -544,7 +552,7 @@ namespace omx
             {
                 if (deepFilterWakeEvent != nullptr)
                 {
-                    WaitForSingleObject (static_cast<HANDLE> (deepFilterWakeEvent), 50);
+                    WaitForSingleObject (static_cast<HANDLE> (deepFilterWakeEvent), wantedChannels == 0 ? INFINITE : 50);
                 }
                 else
                 {

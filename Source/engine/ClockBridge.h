@@ -40,7 +40,7 @@ public:
     }
 
     // Writer thread. numChannels 1 (duplicated to both sides) or 2+ (first two used).
-    void write (const float* const* data, int numChannels, int numFrames, double rate) noexcept
+    void write (const float* const* data, int numChannels, int numFrames, double rate, bool synthetic = false) noexcept
     {
         if (numChannels <= 0 || numFrames <= 0)
             return;
@@ -48,8 +48,19 @@ public:
         writerRate.store (rate, std::memory_order_relaxed);
         if (writerT0.load (std::memory_order_relaxed) == 0.0)
             writerT0.store (nowMs(), std::memory_order_relaxed);
-        if (numFrames > writerBlock.load (std::memory_order_relaxed))
-            writerBlock.store (numFrames, std::memory_order_relaxed);   // largest block seen
+        // Use the peak of two four-second windows. A transient large packet
+        // expires after stable traffic. Underrun-based safety margins are independent.
+        if (! synthetic)
+        {
+            windowPeak = std::max (windowPeak, numFrames);
+            windowFrames += numFrames;
+            writerBlock.store (std::max (windowPeak, previousPeak), std::memory_order_relaxed);
+            if (windowFrames >= 4.0 * rate)
+            {
+                previousPeak = windowPeak;
+                windowPeak = windowFrames = 0;
+            }
+        }
 
         const uint64_t w = written.load (std::memory_order_relaxed);
         const uint64_t used = w - readFloor.load (std::memory_order_acquire);
@@ -115,6 +126,7 @@ public:
         delayMs.store ((float) (1000.0 * target / wr), std::memory_order_relaxed);
         readerBlockSeen.store (readerBlock, std::memory_order_relaxed);
         double fill = (double) w - readPos;
+        fillMs.store ((float) (1000.0 * std::max (0.0, fill) / wr), std::memory_order_relaxed);
 
         if (! primed)
         {
@@ -190,6 +202,7 @@ public:
     // Diagnostics
     std::atomic<int> underruns { 0 }, overruns { 0 };
     float getDelayMs() const noexcept { return delayMs.load (std::memory_order_relaxed); }
+    float getFillMs() const noexcept { return fillMs.load (std::memory_order_relaxed); }
     int getWriterBlock() const noexcept { return writerBlock.load (std::memory_order_relaxed); }
     float getMeasuredRatio() const noexcept { return ratioSeen.load (std::memory_order_relaxed); }
     float getAppliedRatio() const noexcept { return appliedRatio.load (std::memory_order_relaxed); }
@@ -220,7 +233,9 @@ private:
     std::atomic<uint64_t> written { 0 };
     std::atomic<uint64_t> readFloor { 0 };
     std::atomic<double> writerRate { 0.0 };
+    int windowFrames = 0, windowPeak = 0, previousPeak = 0;  // writer only
     std::atomic<int> writerBlock { 0 };
+    std::atomic<float> fillMs { 0 };
     std::atomic<bool> lowLatencyRequested { false };
     std::atomic<bool> monoWriter { false };
     std::atomic<float> delayFrames { 0.0f }, delayMs { 0.0f };

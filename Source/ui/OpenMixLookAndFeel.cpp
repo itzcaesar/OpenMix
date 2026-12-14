@@ -247,7 +247,7 @@ namespace
 
     juce::Colour subtleBorder (const Theme::Palette& t, bool highlighted)
     {
-        return t.line.interpolatedWith (t.controlEdge, highlighted ? 0.78f : (t.dark ? 0.36f : 0.45f));
+        return highlighted ? t.controlEdge.interpolatedWith (t.text, 0.24f) : t.controlEdge;
     }
 }
 
@@ -592,6 +592,13 @@ void OpenMixLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& bu
         const float size = juce::jmin (16.0f, button.getHeight() * 0.52f);
         drawButtonGlyph (g, glyph, button.getLocalBounds().toFloat().withSizeKeepingCentre (size, size));
         return;
+    }
+    if (isLitKey && (lamp == "mutekey" || lamp == "solokey"))
+    {
+        // A second state cue when the red and amber fills are hard to distinguish.
+        const float x = (float) button.getWidth() * 0.5f;
+        g.fillRoundedRectangle (x - 5.0f, (float) button.getHeight() - 5.0f, 10.0f, 2.0f, 1.0f);
+        area.removeFromBottom (3);
     }
     g.drawFittedText (button.getButtonText(), area, juce::Justification::centred, 1);
 }

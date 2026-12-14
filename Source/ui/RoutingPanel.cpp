@@ -1,4 +1,5 @@
 #include "ui/RoutingPanel.h"
+#include "ui/DeskEvents.h"
 #include "ui/Theme.h"
 
 static juce::String levelText (double v)
@@ -85,7 +86,11 @@ void RoutingPanel::rebuild()
                 if (isStripRow (c->row))
                     engine.getStrip (c->row).busOn[c->bus].store (on);
                 else if (! engine.setBusFeed (c->row - kNumStrips, c->bus, on))
-                    c->key->setToggleState (false, juce::dontSendNotification);   // would loop
+                {
+                    c->key->setToggleState (false, juce::dontSendNotification);
+                    DeskEvents::showToast ("Cannot route " + engine.getBusName (c->row - kNumStrips) + " to "
+                                           + engine.getBusName (c->bus) + ". This would create a loop.");
+                }
                 engine.externalChanges.fetch_add (1);   // strips and buses redraw their keys
                 sync();
             };
@@ -142,7 +147,9 @@ void RoutingPanel::syncValues()
         c->key->setToggleState (on, juce::dontSendNotification);
 
         const bool loops = ! isStripRow (c->row) && ! on && engine.busFeedWouldLoop (c->row - kNumStrips, c->bus);
-        c->key->setEnabled (! loops);
+        // Leave the button focusable so keyboard users hear the reason.
+        c->key->setDescription (loops ? "Unavailable. This connection would create a feedback loop." : "");
+        c->key->setAlpha (loops ? 0.55f : 1.0f);
         c->key->setTooltip (loops ? "Not available: " + engine.getBusName (c->bus) + " already feeds "
                                         + engine.getBusName (c->row - kNumStrips) + ", so this would make a loop."
                                   : juce::String ("Send on or off"));

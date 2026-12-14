@@ -15,7 +15,8 @@ const { FrameParser, encodeFrame, GUID, WebSocketClient } = require(path.join(PL
 const { commandFor, viewFor, listsFor, applyCommand } = require(path.join(PLUGIN_DIR, 'bin', 'actions.js'));
 
 const APP_TESTS = path.join(__dirname, '..', '..', 'build', 'OpenMixAppTests_artefacts', 'Release', 'OpenMixAppTests.exe');
-const OPENMIX_PORT = 18970;   // fixed in AppTests --serve-remote
+if (process.env.CI === 'true' && !fs.existsSync(APP_TESTS))
+  throw new Error('Build OpenMixAppTests in Release before running the integration suite');
 
 // A one-connection WebSocket server, enough to stand in for Stream Deck.
 function startServer(onClient) {
@@ -154,17 +155,24 @@ test('keys show names and light up from the state', () => {
   assert.deepEqual(lists.scenes[1], { value: 2, label: '2 · Game' });
 });
 
-test('end to end: Stream Deck key presses reach a real OpenMix and keys follow its state', { skip: !fs.existsSync(APP_TESTS) && 'OpenMixAppTests.exe not built' }, async (t) => {
-  // Never kill it: AppTests puts the user's %APPDATA%\OpenMix settings back only on a clean exit,
-  // so it serves for a few seconds and the test waits for it to stop on its own.
-  const openmix = spawn(APP_TESTS, ['--serve-remote', '6'], { stdio: ['ignore', 'pipe', 'inherit'] });
+const needsServer = { skip: !fs.existsSync(APP_TESTS) && 'OpenMixAppTests.exe not built' };
+async function startOpenMix(t, ...options) {
+  const openmix = spawn(APP_TESTS, ['--serve-remote', '6', '', ...options], { stdio: ['ignore', 'pipe', 'inherit'] });
   const exited = new Promise((resolve) => openmix.on('exit', resolve));
-  t.after(() => exited);
-  await new Promise((resolve, reject) => {
-    openmix.stdout.on('data', (d) => /serve-remote: http/.test(d) && resolve());
+  t.after(async () => assert.equal(await exited, 0, 'clean server shutdown'));
+  return new Promise((resolve, reject) => {
+    let output = '';
+    openmix.stdout.on('data', (d) => {
+      output += d;
+      const match = output.match(/serve-remote: http:\/\/127\.0\.0\.1:(\d+)\//);
+      if (match) resolve(Number(match[1]));
+    });
     exited.then((code) => reject(new Error(`serve-remote exited (${code})`)));
   });
+}
 
+test('end to end: Stream Deck key presses reach a real OpenMix and keys follow its state', needsServer, async (t) => {
+  const openmixPort = await startOpenMix(t);
   let sd;
   const connected = new Promise((resolve) => { sd = resolve; });
   const server = await startServer((client) => sd(client));
@@ -178,7 +186,7 @@ test('end to end: Stream Deck key presses reach a real OpenMix and keys follow i
   const box = inbox(client);
   await box.next((m) => m.event === 'registerPlugin' && m.uuid === 'PLUGIN', 'registration');
   await box.next((m) => m.event === 'getGlobalSettings', 'getGlobalSettings');
-  client.send({ event: 'didReceiveGlobalSettings', payload: { settings: { port: OPENMIX_PORT } } });
+  client.send({ event: 'didReceiveGlobalSettings', payload: { settings: { port: openmixPort } } });
 
   // The settings panel learns the desk's channels once OpenMix is connected.
   const A = 'io.github.itzcaesar.openmix';
@@ -203,11 +211,150 @@ test('end to end: Stream Deck key presses reach a real OpenMix and keys follow i
   const before = await box.next((m) => m.event === 'setFeedback' && m.context === 'D1', 'dial feedback');
   from = box.seen.length;
   client.send({ event: 'dialRotate', action: `${A}.fader`, context: 'D1', payload: { settings: { target: strip.value, step: 1 }, ticks: -3 } });
-  const after = await box.next((m) => m.event === 'setFeedback' && m.context === 'D1', 'feedback after turning', 4000, from);
-  assert.notEqual(after.payload.value, before.payload.value);
+  const after = await box.next((m) => m.event === 'setFeedback' && m.context === 'D1' &&
+    m.payload.value === '-3.0 dB', 'feedback after turning', 4000, from);
+  await new Promise(resolve => setTimeout(resolve, 400));
+  const state = await (await fetch('http://127.0.0.1:' + openmixPort + '/api/state')).json();
+  assert.equal(state.strips[0].faderDb, -3, 'the server applied the dial turn');
+  const updates = box.seen.slice(from).filter(m => m.event === 'setFeedback' && m.context === 'D1');
+  const turned = updates.findIndex(m => m.payload.value === '-3.0 dB');
+  assert.ok(turned >= 0 && updates.slice(turned).every(m => m.payload.value === '-3.0 dB'),
+    'no rollback to an earlier value');
   assert.ok(after.payload.indicator.value < before.payload.indicator.value, 'turning left lowers the fader');
+
+  // The command is accepted, but the actual save fails because replay is off.
+  client.send({ event: 'keyDown', action: A + '.replay', context: 'K3', payload: { settings: {} } });
+  await box.next((m) => m.event === 'showAlert' && m.context === 'K3', 'a failed replay save');
+  assert.ok(!box.seen.some(m => m.event === 'showOk' && m.context === 'K3'), 'no premature save confirmation');
 
   // A key with nothing chosen yet shakes instead of sending.
   client.send({ event: 'keyDown', action: `${A}.scene`, context: 'K2', payload: { settings: {} } });
   await box.next((m) => m.event === 'showAlert' && m.context === 'K2', 'an alert for an unset key');
+});
+
+
+test('faders stay live during 3,000-track autosaves with a stalled phone', needsServer, async (t) => {
+  const port = await startOpenMix(t, '--large-library');
+  const url = 'ws://127.0.0.1:' + port + '/ws';
+  const phone = new WebSocketClient(url + '?compact=1');
+  const stalled = new WebSocketClient(url);
+  const observer = new WebSocketClient(url + '?compact=1');
+  const observed = [];
+  observer.on('message', text => {
+    const msg = JSON.parse(text);
+    if (msg.type === 'state') observed.push(msg.state.strips[0].faderDb);
+  });
+  t.after(() => { phone.close(); stalled.close(); observer.close(); });
+  const stream = { handlers: [] };
+  const box = inbox(stream);
+  phone.on('message', text => stream.handlers[0](JSON.parse(text)));
+  stalled.once('message', () => stalled.socket.pause());
+  const first = await box.next(m => m.type === 'state', 'initial state');
+  assert.equal(first.state.media.tracks.length, 3000);
+  const timings = [];
+  for (let i = 1; i <= 32; ++i) {
+    const start = performance.now();
+    phone.send(JSON.stringify({ path: 'strip/1/fader', value: -i, id: i }));
+    await box.next(m => m.type === 'state' && m.state.strips[0].faderDb === -i, 'updated fader');
+    timings.push(performance.now() - start);
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.equal(stalled.socket.isPaused(), true);
+  assert.ok(box.seen.some(m => m.type === 'state' && !m.state.media.tracks), 'unchanged catalog omitted');
+  phone.send(JSON.stringify({ path: 'media/playlist', value: 1 }));
+  const next = await box.next(m => m.type === 'state' && m.state.media.activePlaylistIndex === 1, 'Favorites');
+  assert.deepEqual(next.state.media.tracks, [], 'a playlist change replaces the cached catalog');
+  assert.ok(observed.includes(-32), 'the second active controller followed the fader');
+  timings.sort((a, b) => a - b);
+  t.diagnostic('Loopback state delivery (ms) median ' + timings[16].toFixed(1) + ', max ' + timings[31].toFixed(1));
+  stalled.close();
+  phone.close();
+  observer.close();
+});
+
+test('phone PIN retry cancels stale reconnects and ignores late poll replies', async () => {
+  const page = fs.readFileSync(path.resolve(__dirname, '../../Source/app/RemotePage.h'), 'utf8').replaceAll('\r', '');
+  const code = page.slice(page.indexOf('function startPolling()'), page.indexOf('\nconnectWs();poll();'));
+  const sockets = [], retries = new Set();
+  let resolvePoll, prompts = 0;
+  const connection = new Function('WebSocket', 'setTimeout', 'clearTimeout', 'fetch', 'showPin',
+    "let ws=null,pollTimer=null,reconnectTimer=null,state=null,pin='',failures=0;" +
+    "const location={host:'localhost'},setConn=()=>{},hidePin=()=>{},authHeaders=()=>({});" +
+    code + ';return {connectWs,poll};')(
+    class { constructor() { sockets.push(this); } close() { this.onclose?.(); } },
+    fn => { retries.add(fn); return fn; }, fn => retries.delete(fn),
+    () => new Promise(resolve => { resolvePoll = resolve; }), () => ++prompts);
+  connection.connectWs();
+  connection.poll();
+  sockets[0].onclose();
+  assert.equal(retries.size, 1);
+  connection.connectWs();
+  sockets[1].readyState = 1;
+  sockets[1].onopen();
+  assert.equal(retries.size, 0);
+  assert.equal(sockets[0].onmessage, null);
+  resolvePoll({ status: 401 });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(prompts, 0);
+});
+
+test('phone pads release the original page and pointer exactly once', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../../Source/app/RemotePage.h'), 'utf8').replaceAll('\r', '');
+  const script = source.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(script, 'embedded script is present');
+  assert.doesNotThrow(() => new Function(script[1]), 'complete phone script parses');
+  const section = source.slice(source.indexOf('// Soundboard\nfunction setPage'), source.indexOf('function renderScenes'));
+  const sent = [], elements = {}, windowEvents = {};
+  function element() {
+    return {
+      setPointerCapture() {}, classList: { toggle() {} }, setAttribute() {}, style: {}, children: [],
+      appendChild(el) { this.children.push(el); }, querySelector: element,
+      addEventListener(name, fn) { this[name] = fn; },
+    };
+  }
+  const $ = id => elements[id] ??= element();
+  const window = { addEventListener(name, fn) { (windowEvents[name] ??= []).push(fn); } };
+  const noop = () => {};
+  const start = new Function('document', 'window', '$', 'cmd', 'press', 'bindSlider', 'setSlider', 'fmtDb',
+    'let sbPage=0,state={},activeDrag=null;\n' + section + '\nrenderSoundboard();');
+  start({createElement: element}, window, $, path => sent.push(path), noop, noop, noop, noop);
+  const pad = $('pads').children[0];
+  pad.pointerdown({ pointerId: 1 });
+  $('pg1').onclick();
+  pad.pointerdown({ pointerId: 2 });
+  pad.pointercancel({ pointerId: 1 });
+  pad.lostpointercapture({ pointerId: 1 });
+  pad.pointerup({ pointerId: 2 });
+  assert.deepEqual(sent, ['1/play','11/play','1/release','11/release'].map(path => '/openmix/soundboard/' + path));
+  pad.pointerdown({ pointerId: 3 });
+  for (const fn of windowEvents.pagehide) fn();
+  assert.equal(sent.at(-1), '/openmix/soundboard/11/release');
+  const key = { key: 'Enter', preventDefault() {} };
+  const from = sent.length;
+  pad.keydown(key);
+  pad.keydown({ ...key, repeat: true });
+  pad.blur();
+  pad.keyup(key);
+  assert.deepEqual(sent.slice(from), ['/openmix/soundboard/11/play', '/openmix/soundboard/11/release']);
+});
+
+test('phone scrubber maps elapsed time back to the trimmed source at each playback speed', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../../Source/app/RemotePage.h'), 'utf8');
+  const bind = source.slice(source.indexOf("bindSlider($('mdScrub')"), source.indexOf("$('mdPl').onchange"));
+  const render = source.slice(source.indexOf('const dur=m.durationSec'), source.indexOf("press($('mdPlay')"));
+  const state = { media: { trimStartSec: 10, positionSec: 20 } };
+  const sent = [], elements = {};
+  const $ = id => elements[id] ??= {};
+  const init = new Function('state', '$', 'cmd', 'bindSlider', 'setSlider', 'fmtTime',
+    bind + '\nreturn () => {const m=state.media,activeDrag=null;\n' + render + '\n};');
+  const draw = init(state, $, (path, value) => sent.push([path, value]),
+    (el, key, input) => { el.input = input; }, (el, key, v) => { el.value = v; }, v => v);
+  for (const speed of [0.5, 1, 2]) {
+    Object.assign(state.media, { speed, durationSec: 20 / speed });
+    draw();
+    assert.equal($('mdScrub').value, 10 / speed);
+    assert.equal($('mdPos').textContent, 10 / speed);
+    $('mdScrub').input($('mdScrub').max);
+    assert.deepEqual(sent.pop(), ['/openmix/media/seek', 30]);
+  }
 });

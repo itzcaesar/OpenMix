@@ -54,7 +54,7 @@ public:
     UiSnapshot (juce::File folder, std::function<void (int)> onDone)
         : dir (std::move (folder)), done (std::move (onDone))
     {
-        const char* stripNames[] { "Mic", "Music", "Game" };
+        const char* stripNames[] { "Mic", scaleMatrix ? "Background music and stream requests" : "Music", "Game" };
         const int stripColours[] { 1, 2, 3 };
         for (int i = 0; i < 3; ++i)
         {
@@ -75,10 +75,15 @@ public:
             music.sourceAppExe = "Spotify.exe";
             music.sourceType.store ((int) SourceType::App);
         }
-        for (int b : { 0, 4, 5 })
+        if (stripIdx.size() >= 3)
+        {
+            engine.getStrip (stripIdx[1]).mute.store (true);
+            engine.getStrip (stripIdx[2]).solo.store (true);
+        }
+        for (int b : { 0, 3, 4 })
         {
             if (! engine.getBus (b).active.load())
-                engine.addBus (b, b >= 4);
+                engine.addBus (b, omx::isVirtualBusSlot (b));
             busIdx.push_back (b);
         }
 
@@ -86,11 +91,7 @@ public:
             desk.addAndMakeVisible (strips.add (new StripView (engine, s)));
         for (int b : busIdx)
             desk.addAndMakeVisible (buses.add (new BusView (engine, b)));
-        int x = 8;
-        for (auto* v : strips) { v->setBounds (x, 8, 124, 900); x += 130; }
-        x += 12;
-        for (auto* v : buses)  { v->setBounds (x, 8, 128, 900); x += 134; }
-        desk.setSize (x + 2, 916);
+        layoutDesk (false);
 
         startTimer (30);   // let the meters pick up some level first
     }
@@ -221,17 +222,16 @@ private:
             for (auto [shot, name] : { std::pair<juce::Component*, const char*> { &desk, "desk" }, { &sheet, "panels" }, { &chrome, "chrome" },
                                        { &editors, "editors" } })
             {
-                juce::Image img (juce::Image::ARGB, shot->getWidth() * 2, shot->getHeight() * 2, true);
-                {
-                    juce::Graphics g (img);
-                    g.addTransform (juce::AffineTransform::scale (2.0f));
-                    g.fillAll (Theme::p().window);
-                    shot->paintEntireComponent (g, true);
-                }
-                const auto file = dir.getChildFile (juce::String (name) + (dark ? "-dark.png" : "-light.png"));
-                file.deleteFile();
-                juce::FileOutputStream out (file);
-                ok = ok && out.openedOk() && juce::PNGImageFormat().writeImageToStream (img, out);
+                ok = saveShot (*shot, name, dark, 200) && ok;
+            }
+            if (scaleMatrix)
+            {
+                for (int percent : { 100, 125, 150 })
+                    ok = saveShot (desk, "desk", dark, percent) && ok;
+                layoutDesk (true);
+                for (int percent : { 100, 125, 150, 200 })
+                    ok = saveShot (desk, "folded", dark, percent) && ok;
+                layoutDesk (false);
             }
         }
         Theme::setDark (wasDark);
@@ -257,6 +257,38 @@ private:
     juce::File dir;
     std::function<void (int)> done;
     MixerEngine engine;
+    const bool scaleMatrix = juce::JUCEApplicationBase::getCommandLineParameterArray().contains ("--scale-matrix");
+
+    void layoutDesk (bool folded)
+    {
+        Theme::setDeskFolded (folded);
+        const int sw = folded ? StripView::foldedWidth (engine) : 124;
+        const int bw = folded ? BusView::foldedWidth (engine) : 128;
+        int x = 8;
+        for (auto* v : strips) { v->setBounds (x, 8, sw, 900); x += sw + 6; }
+        x += 12;
+        for (auto* v : buses)  { v->setBounds (x, 8, bw, 900); x += bw + 6; }
+        desk.setSize (x + 2, 916);
+    }
+
+    bool saveShot (juce::Component& shot, const juce::String& name, bool dark, int percent)
+    {
+        const auto scale = (float) percent / 100.0f;
+        juce::Image img (juce::Image::ARGB, (int) std::ceil (shot.getWidth() * scale),
+                         (int) std::ceil (shot.getHeight() * scale), true);
+        {
+            juce::Graphics g (img);
+            g.addTransform (juce::AffineTransform::scale (scale));
+            g.fillAll (Theme::p().window);
+            shot.paintEntireComponent (g, true);
+        }
+        const auto suffix = percent == 200 ? juce::String() : "-" + juce::String (percent);
+        const auto file = dir.getChildFile (name + suffix + (dark ? "-dark.png" : "-light.png"));
+        file.deleteFile();
+        juce::FileOutputStream out (file);
+        return out.openedOk() && juce::PNGImageFormat().writeImageToStream (img, out);
+    }
+
     juce::Component desk;
     juce::OwnedArray<StripView> strips;
     juce::OwnedArray<BusView> buses;
@@ -320,6 +352,12 @@ public:
 
     void initialise (const juce::String& commandLine) override
     {
+        if ((isUiSnapshot() || isDocShots()) && ! AppSettings::useTemporaryProfile())
+        {
+            setApplicationReturnValue (1);
+            quit();
+            return;
+        }
         if (isPluginAudioWorker())
         {
             const auto args = juce::StringArray::fromTokens (commandLine, true);

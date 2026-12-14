@@ -50,6 +50,7 @@ namespace
     {
         GlobalHotkeys::Keys k;
         k.vk = vk;
+        if (AppSettings::hasTemporaryProfile()) return k;
         k.ctrl = isDown (VK_CONTROL);
         k.shift = isDown (VK_SHIFT);
         k.alt = isDown (VK_MENU);
@@ -73,6 +74,7 @@ GlobalHotkeys::~GlobalHotkeys()
 
 void GlobalHotkeys::updateHook()
 {
+    if (AppSettings::hasTemporaryProfile()) return;
     bool wanted;
     {
         const std::lock_guard<std::mutex> l (lock);

@@ -21,24 +21,51 @@ static constexpr int sessionVersion = 2;
 
 juce::File Session::getFile()
 {
-    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-               .getChildFile ("OpenMix").getChildFile ("session.xml");
+    return AppSettings::getLogFolder().getChildFile ("session.xml");
 }
 
 static juce::File pendingFile() { return Session::getFile().getSiblingFile ("session-pending.xml"); }
+
+namespace
+{
+    std::mutex sessionErrorLock;
+    juce::String sessionError;
+
+    bool backupSession (const juce::File& source, const juce::File& target)
+    {
+        juce::TemporaryFile staged (target);
+        return source.copyFileTo (staged.getFile()) && staged.overwriteTargetFileWithTemporary();
+    }
+
+    void reportSessionError (juce::String message)
+    {
+        const std::lock_guard<std::mutex> guard (sessionErrorLock);
+        sessionError = std::move (message);
+    }
+}
+
+juce::String Session::takeError()
+{
+    const std::lock_guard<std::mutex> guard (sessionErrorLock);
+    return std::exchange (sessionError, juce::String());
+}
 
 std::unique_ptr<juce::XmlElement> Session::load()
 {
     const auto file = getFile();
     if (const auto pending = pendingFile(); pending.existsAsFile())
     {
-        if (file.existsAsFile())
-            file.copyFileTo (file.getSiblingFile ("session-backup.xml"));
-        if (pending.getSize() > 0)
-            pending.copyFileTo (file);
-        else
-            file.deleteFile();   // Reset settings: start as on a first run
-        pending.deleteFile();
+        const bool reset = pending.getSize() == 0;
+        const auto staged = reset ? nullptr : juce::parseXML (pending);
+        const auto backup = file.getSiblingFile ("session-backup.xml");
+        if (! reset && (staged == nullptr || ! staged->hasTagName ("OpenMixSession")))
+            reportSessionError ("Invalid pending session. Your current session is unchanged.");
+        else if (file.existsAsFile() && ! backupSession (file, backup))
+            reportSessionError ("Could not back up the current session. Restore is still pending.");
+        else if (reset ? (file.existsAsFile() && ! file.deleteFile()) : ! staged->writeTo (file))
+            reportSessionError ("Could not apply the pending session. It will be retried on restart.");
+        else if (! pending.deleteFile())
+            reportSessionError ("Session applied, but the pending file could not be cleared.");
     }
     else if (const auto startup = AppSettings::get().startupSessionFile(); isSessionFile (startup))
     {
@@ -149,91 +176,90 @@ static void writeEqXml (juce::XmlElement& e, const omx::StripPreset& p)
     }
 }
 
-static void writeEqXml (juce::XmlElement& e, const ProcessingParams& fx)
+static void writeProcessing (juce::XmlElement& element, const omx::StripPreset& p)
 {
-    e.setAttribute ("eqOn", fx.eqOn.load());
-    e.setAttribute ("eqCharacter", fx.eqCharacter.load());
-    e.setAttribute ("eqOutDb", fx.eqOutputGainDb.load());
-    e.setAttribute ("eqAutoGain", fx.eqAutoGain.load());
-    for (int b = 0; b < omx::kEqBands; ++b)
-    {
-        const size_t sb = (size_t) b;
-        const juce::String n (b + 1);
-        e.setAttribute ("eq" + n + "Db", fx.eqDb[sb].load());
-        e.setAttribute ("eq" + n + "Hz", fx.eqHz[sb].load());
-        e.setAttribute ("eq" + n + "Q", fx.eqQ[sb].load());
-        e.setAttribute ("eq" + n + "Used", fx.eqUsed[sb].load());
-        e.setAttribute ("eq" + n + "BandOn", fx.eqBandOn[sb].load());
-        e.setAttribute ("eq" + n + "Shape", fx.eqShape[sb].load());
-        e.setAttribute ("eq" + n + "Slope", fx.eqSlope[sb].load());
-        e.setAttribute ("eq" + n + "Stereo", fx.eqPlacement[sb].load());
-        e.setAttribute ("eq" + n + "Dyn", fx.eqDynRangeDb[sb].load());
-        e.setAttribute ("eq" + n + "DynThr", fx.eqDynThresholdDb[sb].load());
-        e.setAttribute ("eq" + n + "DynAuto", fx.eqDynAuto[sb].load());
-    }
+    element.setAttribute ("denoiseOn", p.denoiseOn);
+    element.setAttribute ("denoiseAmount", p.denoiseAmount);
+    element.setAttribute ("denoiseModel", p.denoiseModel);
+    element.setAttribute ("gateOn", p.gateOn);
+    element.setAttribute ("gateThreshold", p.gateThresholdDb);
+    element.setAttribute ("gateRange", p.gateRangeDb);
+    element.setAttribute ("gateAttack", p.gateAttackMs);
+    element.setAttribute ("gateHold", p.gateHoldMs);
+    element.setAttribute ("gateRelease", p.gateReleaseMs);
+    element.setAttribute ("gateHysteresis", p.gateHysteresisDb);
+    element.setAttribute ("gateScHpf", p.gateScHpfHz);
+    element.setAttribute ("gateLookahead", p.gateLookaheadMs);
+    element.setAttribute ("hpfOn", p.hpfOn);
+    element.setAttribute ("hpfHz", p.hpfHz);
+    element.setAttribute ("lpfOn", p.lpfOn);
+    element.setAttribute ("lpfHz", p.lpfHz);
+    writeEqXml (element, p);
+    element.setAttribute ("compOn", p.compOn);
+    element.setAttribute ("compThreshold", p.compThresholdDb);
+    element.setAttribute ("compRatio", p.compRatio);
+    element.setAttribute ("compKnee", p.compKneeDb);
+    element.setAttribute ("compAttack", p.compAttackMs);
+    element.setAttribute ("compRelease", p.compReleaseMs);
+    element.setAttribute ("compStyle", p.compStyle);
+    element.setAttribute ("compAutoMakeup", p.compAutoMakeup);
+    element.setAttribute ("compMakeup", p.compMakeupDb);
+    element.setAttribute ("compMix", p.compMix);
+    element.setAttribute ("compScHpf", p.compScHpfHz);
+    element.setAttribute ("compLookahead", p.compLookaheadMs);
+    element.setAttribute ("deessOn", p.deessOn);
+    element.setAttribute ("deessThreshold", p.deessThresholdDb);
+    element.setAttribute ("deessMax", p.deessMaxDb);
+    element.setAttribute ("deessFreq", p.deessFreqHz);
+    element.setAttribute ("deessWideband", p.deessWideband);
+    element.setAttribute ("breathOn", p.breathOn);
+    element.setAttribute ("breathDb", p.breathDb);
+    element.setAttribute ("plosiveOn", p.plosiveOn);
+    element.setAttribute ("clickOn", p.clickOn);
+    element.setAttribute ("duckOn", p.duckOn);
+    element.setAttribute ("duckSource", p.duckSource);
+    element.setAttribute ("duckDepth", p.duckDepthDb);
+    element.setAttribute ("duckThreshold", p.duckThresholdDb);
+    element.setAttribute ("duckAttack", p.duckAttackMs);
+    element.setAttribute ("duckHold", p.duckHoldMs);
+    element.setAttribute ("duckRelease", p.duckReleaseMs);
+    element.setAttribute ("reverbOn", p.reverbOn);
+    element.setAttribute ("reverbRoom", p.reverbRoom);
+    element.setAttribute ("reverbDamp", p.reverbDamp);
+    element.setAttribute ("reverbPreDelay", p.reverbPreDelayMs);
+    element.setAttribute ("reverbWidth", p.reverbWidth);
+    element.setAttribute ("reverbMix", p.reverbMix);
+    element.setAttribute ("reverbBrightness", p.reverbBrightness);
+    element.setAttribute ("reverbHpf", p.reverbHpfHz);
+    element.setAttribute ("limiterOn", p.limiterOn);
+    element.setAttribute ("limiterDrive", p.limiterDriveDb);
+    element.setAttribute ("limiterCeiling", p.limiterCeilingDb);
+    element.setAttribute ("limiterRelease", p.limiterReleaseMs);
+    element.setAttribute ("limiterStyle", p.limiterStyle);
 }
 
-static void saveProcessing (juce::XmlElement& x, const ProcessingParams& fx)
+// Each element belongs to the XML tree transferred to the writer. The worker
+// sees only copied values, never a live strip, bus, plugin or parameter.
+struct PendingProcessing
 {
-    auto* e = x.createNewChildElement ("Processing");
-    e->setAttribute ("denoiseOn", fx.denoiseOn.load());
-    e->setAttribute ("denoiseAmount", fx.denoiseAmount.load());
-    e->setAttribute ("denoiseModel", fx.denoiseModel.load());
-    e->setAttribute ("gateOn", fx.gateOn.load());
-    e->setAttribute ("gateThreshold", fx.gateThresholdDb.load());
-    e->setAttribute ("gateRange", fx.gateRangeDb.load());
-    e->setAttribute ("gateAttack", fx.gateAttackMs.load());
-    e->setAttribute ("gateHold", fx.gateHoldMs.load());
-    e->setAttribute ("gateRelease", fx.gateReleaseMs.load());
-    e->setAttribute ("gateHysteresis", fx.gateHysteresisDb.load());
-    e->setAttribute ("gateScHpf", fx.gateScHpfHz.load());
-    e->setAttribute ("gateLookahead", fx.gateLookaheadMs.load());
-    e->setAttribute ("hpfOn", fx.hpfOn.load());
-    e->setAttribute ("hpfHz", fx.hpfHz.load());
-    e->setAttribute ("lpfOn", fx.lpfOn.load());
-    e->setAttribute ("lpfHz", fx.lpfHz.load());
-    writeEqXml (*e, fx);
-    e->setAttribute ("compOn", fx.compOn.load());
-    e->setAttribute ("compThreshold", fx.compThresholdDb.load());
-    e->setAttribute ("compRatio", fx.compRatio.load());
-    e->setAttribute ("compKnee", fx.compKneeDb.load());
-    e->setAttribute ("compAttack", fx.compAttackMs.load());
-    e->setAttribute ("compRelease", fx.compReleaseMs.load());
-    e->setAttribute ("compStyle", fx.compStyle.load());
-    e->setAttribute ("compAutoMakeup", fx.compAutoMakeup.load());
-    e->setAttribute ("compMakeup", fx.compMakeupDb.load());
-    e->setAttribute ("compMix", fx.compMix.load());
-    e->setAttribute ("compScHpf", fx.compScHpfHz.load());
-    e->setAttribute ("compLookahead", fx.compLookaheadMs.load());
-    e->setAttribute ("deessOn", fx.deessOn.load());
-    e->setAttribute ("deessThreshold", fx.deessThresholdDb.load());
-    e->setAttribute ("deessMax", fx.deessMaxDb.load());
-    e->setAttribute ("deessFreq", fx.deessFreqHz.load());
-    e->setAttribute ("deessWideband", fx.deessWideband.load());
-    e->setAttribute ("breathOn", fx.breathOn.load());
-    e->setAttribute ("breathDb", fx.breathDb.load());
-    e->setAttribute ("plosiveOn", fx.plosiveOn.load());
-    e->setAttribute ("clickOn", fx.clickOn.load());
-    e->setAttribute ("duckOn", fx.duckOn.load());
-    e->setAttribute ("duckSource", fx.duckSource.load());
-    e->setAttribute ("duckDepth", fx.duckDepthDb.load());
-    e->setAttribute ("duckThreshold", fx.duckThresholdDb.load());
-    e->setAttribute ("duckAttack", fx.duckAttackMs.load());
-    e->setAttribute ("duckHold", fx.duckHoldMs.load());
-    e->setAttribute ("duckRelease", fx.duckReleaseMs.load());
-    e->setAttribute ("reverbOn", fx.reverbOn.load());
-    e->setAttribute ("reverbRoom", fx.reverbRoom.load());
-    e->setAttribute ("reverbDamp", fx.reverbDamp.load());
-    e->setAttribute ("reverbPreDelay", fx.reverbPreDelayMs.load());
-    e->setAttribute ("reverbWidth", fx.reverbWidth.load());
-    e->setAttribute ("reverbMix", fx.reverbMix.load());
-    e->setAttribute ("reverbBrightness", fx.reverbBrightness.load());
-    e->setAttribute ("reverbHpf", fx.reverbHpfHz.load());
-    e->setAttribute ("limiterOn", fx.limiterOn.load());
-    e->setAttribute ("limiterDrive", fx.limiterDriveDb.load());
-    e->setAttribute ("limiterCeiling", fx.limiterCeilingDb.load());
-    e->setAttribute ("limiterRelease", fx.limiterReleaseMs.load());
-    e->setAttribute ("limiterStyle", fx.limiterStyle.load());
+    juce::XmlElement* element;
+    omx::StripPreset values;
+};
+using ProcessingQueue = std::vector<PendingProcessing>;
+
+static void saveProcessing (juce::XmlElement& parent, const ProcessingParams& fx, ProcessingQueue* queue = nullptr)
+{
+    auto* element = parent.createNewChildElement ("Processing");
+    if (queue != nullptr)
+    {
+        auto& item = queue->emplace_back();
+        item.element = element;
+        fx.copyToPreset (item.values);
+        return;
+    }
+    omx::StripPreset values;
+    fx.copyToPreset (values);
+    writeProcessing (*element, values);
 }
 
 // EQ bands from a <Processing> element, clamped to each band's range. Files from the
@@ -575,65 +601,7 @@ static void saveStripPresetXml (juce::XmlElement& parent, const juce::String& na
         e->setAttribute ("pre" + bus, p.sendPre[(size_t) b]);
     }
 
-    auto* fx = e->createNewChildElement ("Processing");
-    fx->setAttribute ("denoiseOn", p.denoiseOn);
-    fx->setAttribute ("denoiseAmount", p.denoiseAmount);
-    fx->setAttribute ("denoiseModel", p.denoiseModel);
-    fx->setAttribute ("gateOn", p.gateOn);
-    fx->setAttribute ("gateThreshold", p.gateThresholdDb);
-    fx->setAttribute ("gateRange", p.gateRangeDb);
-    fx->setAttribute ("gateAttack", p.gateAttackMs);
-    fx->setAttribute ("gateHold", p.gateHoldMs);
-    fx->setAttribute ("gateRelease", p.gateReleaseMs);
-    fx->setAttribute ("gateHysteresis", p.gateHysteresisDb);
-    fx->setAttribute ("gateScHpf", p.gateScHpfHz);
-    fx->setAttribute ("gateLookahead", p.gateLookaheadMs);
-    fx->setAttribute ("hpfOn", p.hpfOn);
-    fx->setAttribute ("hpfHz", p.hpfHz);
-    fx->setAttribute ("lpfOn", p.lpfOn);
-    fx->setAttribute ("lpfHz", p.lpfHz);
-    writeEqXml (*fx, p);
-    fx->setAttribute ("compOn", p.compOn);
-    fx->setAttribute ("compThreshold", p.compThresholdDb);
-    fx->setAttribute ("compRatio", p.compRatio);
-    fx->setAttribute ("compKnee", p.compKneeDb);
-    fx->setAttribute ("compAttack", p.compAttackMs);
-    fx->setAttribute ("compRelease", p.compReleaseMs);
-    fx->setAttribute ("compStyle", p.compStyle);
-    fx->setAttribute ("compAutoMakeup", p.compAutoMakeup);
-    fx->setAttribute ("compMakeup", p.compMakeupDb);
-    fx->setAttribute ("compMix", p.compMix);
-    fx->setAttribute ("compScHpf", p.compScHpfHz);
-    fx->setAttribute ("compLookahead", p.compLookaheadMs);
-    fx->setAttribute ("deessOn", p.deessOn);
-    fx->setAttribute ("deessThreshold", p.deessThresholdDb);
-    fx->setAttribute ("deessMax", p.deessMaxDb);
-    fx->setAttribute ("deessFreq", p.deessFreqHz);
-    fx->setAttribute ("deessWideband", p.deessWideband);
-    fx->setAttribute ("breathOn", p.breathOn);
-    fx->setAttribute ("breathDb", p.breathDb);
-    fx->setAttribute ("plosiveOn", p.plosiveOn);
-    fx->setAttribute ("clickOn", p.clickOn);
-    fx->setAttribute ("duckOn", p.duckOn);
-    fx->setAttribute ("duckSource", p.duckSource);
-    fx->setAttribute ("duckDepth", p.duckDepthDb);
-    fx->setAttribute ("duckThreshold", p.duckThresholdDb);
-    fx->setAttribute ("duckAttack", p.duckAttackMs);
-    fx->setAttribute ("duckHold", p.duckHoldMs);
-    fx->setAttribute ("duckRelease", p.duckReleaseMs);
-    fx->setAttribute ("reverbOn", p.reverbOn);
-    fx->setAttribute ("reverbRoom", p.reverbRoom);
-    fx->setAttribute ("reverbDamp", p.reverbDamp);
-    fx->setAttribute ("reverbPreDelay", p.reverbPreDelayMs);
-    fx->setAttribute ("reverbWidth", p.reverbWidth);
-    fx->setAttribute ("reverbMix", p.reverbMix);
-    fx->setAttribute ("reverbBrightness", p.reverbBrightness);
-    fx->setAttribute ("reverbHpf", p.reverbHpfHz);
-    fx->setAttribute ("limiterOn", p.limiterOn);
-    fx->setAttribute ("limiterDrive", p.limiterDriveDb);
-    fx->setAttribute ("limiterCeiling", p.limiterCeilingDb);
-    fx->setAttribute ("limiterRelease", p.limiterReleaseMs);
-    fx->setAttribute ("limiterStyle", p.limiterStyle);
+    writeProcessing (*e->createNewChildElement ("Processing"), p);
 
     for (int s = 0; s < p.numSlots; ++s)
     {
@@ -861,7 +829,7 @@ static void readFeedsXml (const std::vector<std::pair<const juce::XmlElement*, i
 
 // A strip's own settings: name, colour, levels, voice pad, sends, processing and plugins with
 // their state. Not its source or mute (the session saves those itself; copy/paste leaves them).
-static void writeStripSettings (juce::XmlElement& xs, ChannelStrip& strip)
+static void writeStripSettings (juce::XmlElement& xs, ChannelStrip& strip, ProcessingQueue* queue = nullptr)
 {
     xs.setAttribute ("name", strip.name);
     xs.setAttribute ("note", strip.note);
@@ -891,7 +859,7 @@ static void writeStripSettings (juce::XmlElement& xs, ChannelStrip& strip)
         xs.setAttribute ("pre" + bus, strip.sendPre[b].load());
     }
 
-    saveProcessing (xs, strip.fx);
+    saveProcessing (xs, strip.fx, queue);
     saveChain (xs, strip.inserts);
     if (strip.processingOther != nullptr)
     {
@@ -1177,6 +1145,92 @@ void Session::applyScene (const juce::XmlElement& root, MixerEngine& engine, int
 
 namespace
 {
+struct DeferredSessionData
+{
+    ProcessingQueue processing;
+    std::vector<MediaPlayer::Track> tracks;
+    std::vector<MediaPlayer::Playlist> playlists;
+    std::vector<juce::String> queue;
+};
+
+void appendMediaRows (juce::XmlElement* xmp, const DeferredSessionData& rows)
+{
+    if (xmp == nullptr) return;
+    for (const auto& t : rows.tracks)
+    {
+        auto* xt = xmp->createNewChildElement ("Track");
+        xt->setAttribute ("id", t.id);
+        if (t.isStreamUrl)
+        {
+            xt->setAttribute ("isUrl", true);
+            xt->setAttribute ("url", t.streamUrl);
+            if (t.thumbnailUrl.isNotEmpty())
+                xt->setAttribute ("thumbUrl", t.thumbnailUrl);
+        }
+        else
+        {
+            xt->setAttribute ("file", t.file.getFullPathName());
+        }
+        if (t.title.isNotEmpty())        xt->setAttribute ("title", t.title);
+        if (t.artist.isNotEmpty())       xt->setAttribute ("artist", t.artist);
+        if (t.album.isNotEmpty())        xt->setAttribute ("album", t.album);
+        if (t.durationSec > 0.0)         xt->setAttribute ("dur", t.durationSec);
+        if (t.bpm > 0.0)                 xt->setAttribute ("bpm", t.bpm);
+        for (int c = 0; c < 4; ++c)
+            if (t.hotCues[(size_t) c] >= 0.0)
+                xt->setAttribute ("cue" + juce::String (c), t.hotCues[(size_t) c]);
+        if (t.hasVideo)                  xt->setAttribute ("vid", true);
+        if (t.videoWidth > 0)            xt->setAttribute ("vw", t.videoWidth);
+        if (t.videoHeight > 0)           xt->setAttribute ("vh", t.videoHeight);
+        if (t.liked)                     xt->setAttribute ("liked", true);
+        if (std::abs (t.gainDb) > 1e-3f) xt->setAttribute ("gain", t.gainDb);
+        if (std::abs (t.lufsGainDb) > 1e-3f) xt->setAttribute ("lufsGain", t.lufsGainDb);
+        if (t.trimStartSec > 0.0)        xt->setAttribute ("trimStart", t.trimStartSec);
+        if (t.trimEndSec > 0.0)          xt->setAttribute ("trimEnd", t.trimEndSec);
+        if (t.fadeInMs > 0.0f)           xt->setAttribute ("fadeInMs", t.fadeInMs);
+        if (t.fadeOutMs > 0.0f)          xt->setAttribute ("fadeOutMs", t.fadeOutMs);
+        if (t.fadeCurve != MediaPlayer::FadeSCurve) xt->setAttribute ("fadeCurve", t.fadeCurve);
+        if (std::abs (t.speed - 1.0f) > 1e-3f)     xt->setAttribute ("speed", t.speed);
+        if (std::abs (t.pitchSemitones) > 1e-3f)   xt->setAttribute ("pitchSt", t.pitchSemitones);
+        if (t.linkPitchToSpeed)                    xt->setAttribute ("linkPitch", true);
+        if (t.abLoopA >= 0.0 && t.abLoopB > t.abLoopA)
+        {
+            xt->setAttribute ("abLoopA", t.abLoopA);
+            xt->setAttribute ("abLoopB", t.abLoopB);
+        }
+        for (const auto& s : t.sections)
+        {
+            auto* xsec = xt->createNewChildElement ("Section");
+            xsec->setAttribute ("name", s.name);
+            xsec->setAttribute ("start", s.startSec);
+            xsec->setAttribute ("end", s.endSec);
+            xsec->setAttribute ("action", s.action);
+            if (std::abs (s.speed - 1.0f) > 1e-3f)   xsec->setAttribute ("speed", s.speed);
+            if (std::abs (s.pitchSemitones) > 1e-3f) xsec->setAttribute ("pitchSt", s.pitchSemitones);
+            if (std::abs (s.gainDb) > 1e-3f)         xsec->setAttribute ("gain", s.gainDb);
+            xsec->setAttribute ("colour", (int) s.colourArgb);
+        }
+    }
+    for (const auto& pl : rows.playlists)
+    {
+        auto* xpl = xmp->createNewChildElement ("Playlist");
+        xpl->setAttribute ("id", pl.id);
+        xpl->setAttribute ("name", pl.name);
+        xpl->setAttribute ("colour", (int) pl.colourArgb);
+        juce::StringArray ids;
+        for (const auto& tid : pl.trackIds)
+            ids.add (tid);
+        xpl->setAttribute ("tracks", ids.joinIntoString ("\n"));
+    }
+    const auto& q = rows.queue;
+    if (! q.empty())
+    {
+        auto* xq = xmp->createNewChildElement ("Queue");
+        for (const auto& id : q)
+            xq->createNewChildElement ("Item")->setAttribute ("id", id);
+    }
+}
+
 class SessionWriter
 {
 public:
@@ -1186,12 +1240,13 @@ public:
         return w;
     }
 
-    void enqueue (const juce::File& file, std::unique_ptr<juce::XmlElement> xml)
+    void enqueue (const juce::File& file, std::unique_ptr<juce::XmlElement> xml, DeferredSessionData rows)
     {
         std::lock_guard<std::mutex> lk (mu);
         ensureStartedLocked();
         pendingFile = file;
         pendingXml = std::move (xml);
+        pendingRows = std::move (rows);
         hasPending = true;
         cv.notify_one();
     }
@@ -1228,6 +1283,7 @@ private:
         for (;;)
         {
             juce::File file;
+            DeferredSessionData rows;
             std::unique_ptr<juce::XmlElement> xml;
             {
                 std::unique_lock<std::mutex> lk (mu);
@@ -1236,12 +1292,16 @@ private:
                     return;
                 file = pendingFile;
                 xml = std::move (pendingXml);
+                rows = std::move (pendingRows);
                 hasPending = false;
                 writing = true;
             }
 
             if (xml != nullptr)
             {
+                for (const auto& item : rows.processing)
+                    writeProcessing (*item.element, item.values);
+                appendMediaRows (xml->getChildByName ("MediaPlayer"), rows);
                 const auto text = xml->toString();
                 if (text != lastWritten || ! file.existsAsFile())
                 {
@@ -1252,6 +1312,8 @@ private:
                         if (file == Session::getFile())
                             Session::writeHistorySnapshot (Session::getHistoryFolder(), text, juce::Time::getCurrentTime());
                     }
+                    else
+                        reportSessionError ("Session save failed. Check disk space and write access to " + file.getFullPathName());
                 }
             }
 
@@ -1271,6 +1333,7 @@ private:
     bool hasPending = false;
     bool writing = false;
     juce::File pendingFile;
+    DeferredSessionData pendingRows;
     std::unique_ptr<juce::XmlElement> pendingXml;
 };
 } // namespace
@@ -1416,8 +1479,11 @@ bool Session::applyLayout (const juce::XmlElement& root, MixerEngine& engine, ju
     return true;
 }
 
-std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine, bool reusePluginState)
+static std::unique_ptr<juce::XmlElement> captureSession (MixerEngine& engine, bool reusePluginState, DeferredSessionData* deferredRows)
 {
+    using namespace Session;
+    auto* queue = deferredRows != nullptr ? &deferredRows->processing : nullptr;
+    if (queue != nullptr) queue->reserve (kNumStrips + kNumBuses);
     reuseStateThisSave = reusePluginState;
     stateSeen.clear();
 
@@ -1463,7 +1529,7 @@ std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine
         xs->setAttribute ("appOutputId", strip.appOutputDeviceId);
         xs->setAttribute ("appOutputName", strip.appOutputDeviceName);
         xs->setAttribute ("mute", strip.mute.load());
-        writeStripSettings (*xs, strip);
+        writeStripSettings (*xs, strip, queue);
     }
 
     for (int b = 0; b < kNumBuses; ++b)
@@ -1496,7 +1562,7 @@ std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine
             xb->setAttribute ("exclusive", true);
         writePadXml (*xb, bus.pad);
         writeFeedsXml (*xb, bus);
-        saveProcessing (*xb, bus.fx);
+        saveProcessing (*xb, bus.fx, queue);
         saveChain (*xb, bus.inserts);
     }
 
@@ -1560,79 +1626,13 @@ std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine
         for (int b = 0; b < kNumBuses; ++b)
             xmp->setAttribute (juce::String ("bus") + kBusNames[b], mp.busOn[b].load());
 
-        for (const auto& t : mp.getAllTracks())
-        {
-            auto* xt = xmp->createNewChildElement ("Track");
-            xt->setAttribute ("id", t.id);
-            if (t.isStreamUrl)
-            {
-                xt->setAttribute ("isUrl", true);
-                xt->setAttribute ("url", t.streamUrl);
-                if (t.thumbnailUrl.isNotEmpty())
-                    xt->setAttribute ("thumbUrl", t.thumbnailUrl);
-            }
-            else
-            {
-                xt->setAttribute ("file", t.file.getFullPathName());
-            }
-            if (t.title.isNotEmpty())        xt->setAttribute ("title", t.title);
-            if (t.artist.isNotEmpty())       xt->setAttribute ("artist", t.artist);
-            if (t.album.isNotEmpty())        xt->setAttribute ("album", t.album);
-            if (t.durationSec > 0.0)         xt->setAttribute ("dur", t.durationSec);
-            if (t.bpm > 0.0)                 xt->setAttribute ("bpm", t.bpm);
-            for (int c = 0; c < 4; ++c)
-                if (t.hotCues[(size_t) c] >= 0.0)
-                    xt->setAttribute ("cue" + juce::String (c), t.hotCues[(size_t) c]);
-            if (t.hasVideo)                  xt->setAttribute ("vid", true);
-            if (t.videoWidth > 0)            xt->setAttribute ("vw", t.videoWidth);
-            if (t.videoHeight > 0)           xt->setAttribute ("vh", t.videoHeight);
-            if (t.liked)                     xt->setAttribute ("liked", true);
-            if (std::abs (t.gainDb) > 1e-3f) xt->setAttribute ("gain", t.gainDb);
-            if (std::abs (t.lufsGainDb) > 1e-3f) xt->setAttribute ("lufsGain", t.lufsGainDb);
-            if (t.trimStartSec > 0.0)        xt->setAttribute ("trimStart", t.trimStartSec);
-            if (t.trimEndSec > 0.0)          xt->setAttribute ("trimEnd", t.trimEndSec);
-            if (t.fadeInMs > 0.0f)           xt->setAttribute ("fadeInMs", t.fadeInMs);
-            if (t.fadeOutMs > 0.0f)          xt->setAttribute ("fadeOutMs", t.fadeOutMs);
-            if (t.fadeCurve != MediaPlayer::FadeSCurve) xt->setAttribute ("fadeCurve", t.fadeCurve);
-            if (std::abs (t.speed - 1.0f) > 1e-3f)     xt->setAttribute ("speed", t.speed);
-            if (std::abs (t.pitchSemitones) > 1e-3f)   xt->setAttribute ("pitchSt", t.pitchSemitones);
-            if (t.linkPitchToSpeed)                    xt->setAttribute ("linkPitch", true);
-            if (t.abLoopA >= 0.0 && t.abLoopB > t.abLoopA)
-            {
-                xt->setAttribute ("abLoopA", t.abLoopA);
-                xt->setAttribute ("abLoopB", t.abLoopB);
-            }
-            for (const auto& s : t.sections)
-            {
-                auto* xsec = xt->createNewChildElement ("Section");
-                xsec->setAttribute ("name", s.name);
-                xsec->setAttribute ("start", s.startSec);
-                xsec->setAttribute ("end", s.endSec);
-                xsec->setAttribute ("action", s.action);
-                if (std::abs (s.speed - 1.0f) > 1e-3f)   xsec->setAttribute ("speed", s.speed);
-                if (std::abs (s.pitchSemitones) > 1e-3f) xsec->setAttribute ("pitchSt", s.pitchSemitones);
-                if (std::abs (s.gainDb) > 1e-3f)         xsec->setAttribute ("gain", s.gainDb);
-                xsec->setAttribute ("colour", (int) s.colourArgb);
-            }
-        }
-        for (const auto& pl : mp.getPlaylists())
-        {
-            auto* xpl = xmp->createNewChildElement ("Playlist");
-            xpl->setAttribute ("id", pl.id);
-            xpl->setAttribute ("name", pl.name);
-            xpl->setAttribute ("colour", (int) pl.colourArgb);
-            juce::StringArray ids;
-            for (const auto& tid : pl.trackIds)
-                ids.add (tid);
-            xpl->setAttribute ("tracks", ids.joinIntoString ("\n"));
-        }
-        const auto q = mp.getManualQueue();
-        if (! q.empty())
-        {
-            auto* xq = xmp->createNewChildElement ("Queue");
-            for (const auto& id : q)
-                xq->createNewChildElement ("Item")->setAttribute ("id", id);
-        }
+        DeferredSessionData local;
+        auto& rows = deferredRows != nullptr ? *deferredRows : local;
+        rows.tracks = mp.getTracksForPlaylist (MediaPlayer::kAllPlaylistId);
+        rows.playlists = mp.getPlaylists();
+        rows.queue = mp.getManualQueue();
+        if (deferredRows == nullptr)
+            appendMediaRows (xmp, rows);
     }
 
     if (engine.sessionNotes.isNotEmpty())
@@ -1682,9 +1682,16 @@ std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine
     return root;
 }
 
+std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine, bool reusePluginState)
+{
+    return captureSession (engine, reusePluginState, nullptr);
+}
+
 void Session::save (MixerEngine& engine, bool reusePluginState)
 {
-    SessionWriter::instance().enqueue (getFile(), createSessionXml (engine, reusePluginState));
+    DeferredSessionData rows;
+    auto xml = captureSession (engine, reusePluginState, &rows);
+    SessionWriter::instance().enqueue (getFile(), std::move (xml), std::move (rows));
 }
 
 static int busIndexFor (const juce::XmlElement& xb, int version)
@@ -1745,6 +1752,7 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
         switch ((SourceType) xs->getIntAttribute ("sourceType", (int) SourceType::Main))
         {
             case SourceType::None:    engine.setStripSourceNone (s); break;
+            case SourceType::AsioReturn: engine.setStripSourceAsioReturn (s, xs->getIntAttribute ("input", -1)); break;
             case SourceType::Main:    engine.setStripSourceMain (s, xs->getIntAttribute ("input", -1), xs->getIntAttribute ("inputRight", -1)); break;
             case SourceType::Device:  engine.setStripSourceDevice (s, xs->getStringAttribute ("sourceDevice"), error); break;
             case SourceType::App:     engine.setStripSourceApp (s, xs->getStringAttribute ("sourceApp"), error); break;

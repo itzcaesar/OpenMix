@@ -1,7 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
-#include "dsp/DelayLine.h"
+#include "engine/InsertTransition.h"
 #include "engine/PluginSandbox.h"
 
 constexpr int kNumSlots = kPluginSandboxSlotCount;   // insert slots per strip or bus
@@ -62,14 +62,17 @@ private:
     std::array<std::atomic<bool>, kNumSlots> slotParamsDirty {};
     std::array<std::array<std::atomic<uint64_t>, 16>, kNumSlots> dirtyParamWords {};
     juce::CriticalSection slotLock;
+    std::atomic<int> occupied { 0 };
+    DelayLine editFallback;
+    juce::AudioBuffer<float> fallbackDry;
 
     // In-process buffers (zero IPC latency, default mode)
     static constexpr int inProcessMaxChannels = 16;
     juce::AudioBuffer<float> inProcessScratch { inProcessMaxChannels, 512 };
-    juce::AudioBuffer<float> inProcessDry { 2, 512 }, inProcessMixDry { 2, 512 };
+    juce::AudioBuffer<float> inProcessDry { 2, 512 };
     juce::MidiBuffer inProcessMidi;
-    std::array<DelayLine, kNumSlots> inProcessBypassDelay, inProcessMixDelay;
-    std::array<bool, kNumSlots> inProcessWasActive {};
+    std::array<DelayLine, kNumSlots> inProcessMixDelay;
+    std::array<omx::InsertTransition, kNumSlots> transitions {};
 
     // Sandbox buffers (used only when sandboxEnabled is true)
     juce::AudioBuffer<float> dryBuffer; // dry source for the latency-matched fallback

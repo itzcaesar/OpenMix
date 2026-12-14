@@ -207,7 +207,7 @@ private:
     void toggleRecording();
     void startRecording();
     void showRecordMenu();
-    void saveReplay();
+    void saveReplay (RemoteServer::ReplayResult done = {});
     void applyReplaySettings();
     void setSoundboardShown (bool);
     void setSidebarShown (bool shown, bool animate = true);
@@ -228,6 +228,7 @@ private:
     std::unique_ptr<MiniNowPlayingBar> miniMediaBar;
     bool sidebarPinned = false;   // shown by hand on a window too narrow for it (the desk scrolls)
     juce::String computeReplayStemSignature() const;
+    juce::String lastRecordingLoss;
     juce::String lastReplayStemSignature;
     void applyRemote();   // Phone / WebSocket remote, from AppSettings
     void applyObs();

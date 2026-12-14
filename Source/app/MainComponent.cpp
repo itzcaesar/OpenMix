@@ -422,7 +422,7 @@ MainComponent::MainComponent()
         updater.checkInBackground (false);
 
     remoteServer.onRecord = [this] (bool on) { if (on != engine.getRecorder().isRecording()) toggleRecording(); };
-    remoteServer.onSaveReplay = [this] { saveReplay(); };
+    remoteServer.onSaveReplay = [this] (RemoteServer::ReplayResult done) { saveReplay (std::move (done)); };
     remoteServer.onRecallScene = [this] (int index) { recallScene (index); };
     applyRemote();
 
@@ -742,12 +742,15 @@ void MainComponent::updateStatus()
         audioState.driverBadge = compactDriverName (device->getTypeName());
         audioState.deviceName  = device->getName();
         audioState.rateAndBuf  = juce::String (sr / 1000.0, std::fmod (sr, 1000.0) == 0.0 ? 0 : 1) + " kHz / " + juce::String (bs);
-        audioState.latency     = juce::String (latencyMs, 1) + " ms";
+        audioState.latency     = (reportedLatSamples > 0 ? "" : "~") + juce::String (latencyMs, 1) + " ms";
         audioState.dropouts    = AppSettings::get().showDropoutBadge() ? dropouts : 0;
 
         statusSegments.add (device->getTypeName() + " " + device->getName());
         statusSegments.add (audioState.rateAndBuf);
         statusSegments.add (audioState.latency);
+        statusSegments.add ("Callback p99.9 ~" + juce::String (engine.callbackP999Us()) + " us, max "
+                            + juce::String (engine.longestCallbackUs()) + " us, over budget "
+                            + juce::String ((juce::int64) engine.callbackOverruns()));
         if (dropouts > 0)
         {
             const auto bridgeInfo = engine.getDropoutBreakdown();
@@ -1104,6 +1107,19 @@ void MainComponent::timerCallback()
     if (ticks % 30 == 0)
     {
         engine.sampleHealthTimeline();
+        if (const auto error = Session::takeError(); error.isNotEmpty())
+            showNote (error);
+        if (engine.getReplay().takeRestartNotice())
+            showNote ("Audio restarted. Replay is buffering again with your selected tracks.");
+        if (const auto loss = engine.getRecorder().lostAudioReport();
+            engine.getRecorder().isRecording() && loss.isNotEmpty())
+        {
+            if (loss != lastRecordingLoss) showNote (loss);
+            lastRecordingLoss = loss;
+            recordButton.setTooltip (loss);
+        }
+        else
+            lastRecordingLoss.clear();
         if (engine.getReplay().isMultiTrack())
         {
             const auto sig = computeReplayStemSignature();
@@ -1669,29 +1685,25 @@ void MainComponent::offerExclusiveOutput()
 
         exclusiveOffered.add (device);
         const auto busName = engine.getBusName (b);
-        const auto mainName = main->getName();
         juce::Component::SafePointer<MainComponent> safe (this);
         juce::AlertWindow::showAsync (
             juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon)
-                .withTitle ("Play " + busName + " in step with " + mainName + "?")
-                .withMessage (busName + " plays on " + device + " through Windows' shared mixer, so it lags "
-                              + mainName + " by 40 ms or more. Exclusive mode opens it the way VoiceMeeter's WDM driver does, "
-                              "so both play together. Other apps can't play to " + device + " directly while OpenMix "
-                              "uses it.\n\nYou can change this later in " + busName + "'s output menu.")
-                .withButton ("Use exclusive mode", 1).withButton ("Not now", 0).withAssociatedComponent (this),
+                .withTitle ("Try exclusive mode on " + busName + "?")
+                .withMessage (device + " currently uses shared audio. Exclusive mode may reduce delay, "
+                              "but other apps cannot play directly to this device while OpenMix uses it. "
+                              "You can switch back in the output menu.")
+                .withButton ("Try exclusive", 1).withButton ("Don't ask again", 2)
+                .withButton ("Not now", 0).withAssociatedComponent (this),
             [safe, b, device, busName] (int result)
             {
-                if (safe == nullptr)
-                    return;
-                if (result != 1)
-                {
-                    AppSettings::get().addExclusiveOfferDeclined (device);
-                    return;
-                }
+                if (safe == nullptr) return;
+                auto& target = safe->engine.getBus (b);
+                if (target.deviceName != device || ! target.active.load()
+                    || (BusTarget) target.target.load() != BusTarget::Device) return;
+                if (result == 2) AppSettings::get().addExclusiveOfferDeclined (device);
+                if (result != 1) return;
                 if (! safe->engine.setBusExclusive (b, true))
-                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Exclusive mode not available",
-                        "Windows didn't give OpenMix exclusive use of " + device + ", so " + busName + " stays in shared mode. "
-                        "Another app may be holding it in exclusive mode, or it doesn't support the main sample rate.");
+                    safe->showNote (busName + (target.sink ? " is using shared audio." : " is disconnected. Check the output device."));
                 for (auto& view : safe->console->buses)
                     view->refreshDevice();
                 Session::save (safe->engine);

@@ -284,12 +284,25 @@ class MediaPlayerPanel::TrackListModel : public juce::ListBoxModel
 public:
     explicit TrackListModel (MediaPlayerPanel& o) : owner (o) {}
 
+    juce::uint64 lastRevision = UINT64_MAX;
+    juce::String lastQuery, lastPlaylist;
+    bool lastQueue = false;
+
     void sync()
     {
+        const auto revision = owner.player.getChangeCounter();
+        const auto query = owner.searchEdit.getText();
+        const auto playlist = owner.player.getActivePlaylistId();
+        if (revision == lastRevision && query == lastQuery && playlist == lastPlaylist
+            && lastQueue == owner.viewingQueue) return;
+        lastRevision = revision;
+        lastQuery = query;
+        lastPlaylist = playlist;
+        lastQueue = owner.viewingQueue;
         if (owner.viewingQueue)
             items = owner.player.getUpNextTracks (100);
         else
-            items = owner.player.getTracksForPlaylist (owner.player.getActivePlaylistId(), owner.searchEdit.getText());
+            items = owner.player.getTracksForPlaylist (playlist, query);
     }
 
     int getNumRows() override { return (int) items.size(); }
@@ -1678,7 +1691,7 @@ MediaPlayerPanel::MediaPlayerPanel (MixerEngine& e)
     popOutButton.setTooltip ("Open pop-out Cinema video player window.");
     collapseStageButton.setTooltip ("Show or hide the video/visualizer preview.");
     previewQualityBtn.onClick = [this] { showPreviewOptionsMenu(); };
-    dmcaButton.setTooltip ("DMCA Safe: mute media playback on Virtual B1-B4 stream buses while keeping A1-A4 monitor buses playing.");
+    dmcaButton.setTooltip ("DMCA Safe keeps media on hardware outputs and out of bus feeds and bus recordings. The separate Mix file still includes media.");
     lufsButton.setTooltip ("Auto-LUFS: automatically match perceived loudness across tracks.");
     xfadeButton.setTooltip ("Cycle equal-power crossfade duration between tracks (Off / 2s / 3s / 5s).");
     editTrackButton.setTooltip ("Open Trim, Video Scrub, Fades, Pitch/Speed & Sections Editor.");
@@ -1962,7 +1975,7 @@ void MediaPlayerPanel::paint (juce::Graphics& g)
             const bool isLive = tr->isStreamUrl && tr->durationSec <= 0.0;
             const juce::String rightTime = isLive
                 ? (formatSec (player.getPositionSeconds()) + " / LIVE")
-                : (formatSec (player.getPositionSeconds()) + " / " + formatSec (MediaPlayer::effectiveDuration (*tr)));
+                : (formatSec (MediaPlayer::elapsedSeconds (*tr, player.getPositionSeconds())) + " / " + formatSec (MediaPlayer::effectiveDuration (*tr)));
             const juce::String bpmTag = tr->bpm > 0.0 ? ("  " + juce::String (juce::roundToInt (tr->bpm)) + " BPM") : juce::String();
             const bool loading = tr->isStreamUrl && player.isResolvingActiveTrack();
             const juce::String leftSub = loading
@@ -3112,7 +3125,7 @@ void MiniNowPlayingBar::paint (juce::Graphics& g)
         else if (tr->isStreamUrl && tr->durationSec <= 0.0)
             subTxt = formatSec (mp.getPositionSeconds()) + " / LIVE";
         else
-            subTxt = formatSec (mp.getPositionSeconds()) + " / " + formatSec (MediaPlayer::effectiveDuration (*tr));
+            subTxt = formatSec (MediaPlayer::elapsedSeconds (*tr, mp.getPositionSeconds())) + " / " + formatSec (MediaPlayer::effectiveDuration (*tr));
     }
     g.drawText (subTxt, bot, juce::Justification::centredLeft, true);
 }

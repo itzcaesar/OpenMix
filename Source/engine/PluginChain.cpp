@@ -118,12 +118,12 @@ void PluginChain::prepare (double newSampleRate, int maxBlockSize)
 
         inProcessScratch.setSize (inProcessMaxChannels, maxBlockSize);
         inProcessDry.setSize (2, maxBlockSize);
-        inProcessMixDry.setSize (2, maxBlockSize);
+        fallbackDry.setSize (2, maxBlockSize);
         inProcessMidi.ensureSize (256);
         const int maxPluginLatency = juce::jmax (1, (int) (sampleRate * 0.5) + maxBlockSize);
-        for (auto& d : inProcessBypassDelay) d.prepare (maxPluginLatency);
+        editFallback.prepare (kNumSlots * maxPluginLatency + 2 * maxBlockSize);
         for (auto& d : inProcessMixDelay)    d.prepare (maxPluginLatency);
-        inProcessWasActive.fill (false);
+        transitions.fill ({});
 
         dryBuffer.setSize (2, maxBlockSize);
         mixDryBuffer.setSize (2, maxBlockSize);
@@ -277,10 +277,7 @@ bool PluginChain::loadPlugin (int slot, const juce::PluginDescription& desc,
 
 int PluginChain::getNumPlugins() const noexcept
 {
-    int n = 0;
-    while (n < kNumSlots && slots[(size_t) n] != nullptr)
-        ++n;
-    return n;
+    return occupied.load (std::memory_order_acquire);
 }
 
 void PluginChain::installPlugin (int slot, std::unique_ptr<juce::AudioPluginInstance> instance)
@@ -312,8 +309,8 @@ void PluginChain::installPlugin (int slot, std::unique_ptr<juce::AudioPluginInst
         slotBypass[(size_t) slot].store (false);
         slotMix[(size_t) slot].store (1.0f);
         slotFault[(size_t) slot].store (false);
-        inProcessWasActive[(size_t) slot] = false;
-        inProcessBypassDelay[(size_t) slot].clear();
+        transitions[(size_t) slot] = {};
+        if (old == nullptr) occupied.fetch_add (1, std::memory_order_release);
         inProcessMixDelay[(size_t) slot].clear();
     }
 
@@ -350,8 +347,7 @@ void PluginChain::removePlugin (int slot)
             slotBypass[(size_t) i].store (slotBypass[(size_t) i + 1].load());
             slotFault[(size_t) i].store (slotFault[(size_t) i + 1].load());
             slotMix[(size_t) i].store (slotMix[(size_t) i + 1].load());
-            inProcessWasActive[(size_t) i] = inProcessWasActive[(size_t) i + 1];
-            std::swap (inProcessBypassDelay[(size_t) i], inProcessBypassDelay[(size_t) i + 1]);
+            transitions[(size_t) i] = transitions[(size_t) i + 1];
             std::swap (inProcessMixDelay[(size_t) i], inProcessMixDelay[(size_t) i + 1]);
         }
         slotBypass[kNumSlots - 1].store (false);
@@ -360,8 +356,8 @@ void PluginChain::removePlugin (int slot)
         parameterPointers[kNumSlots - 1].clear();
         pluginLatencies[kNumSlots - 1].store (0, std::memory_order_relaxed);
         stateRevisions[kNumSlots - 1].fetch_add (1, std::memory_order_relaxed);
-        inProcessWasActive[kNumSlots - 1] = false;
-        inProcessBypassDelay[kNumSlots - 1].clear();
+        transitions[kNumSlots - 1] = {};
+        if (old != nullptr) occupied.fetch_sub (1, std::memory_order_release);
         inProcessMixDelay[kNumSlots - 1].clear();
     }
 
@@ -405,8 +401,7 @@ void PluginChain::movePlugin (int from, int to)
             slotFault[a].store (slotFault[b].load());   slotFault[b].store (faultA);
             const float mixA = slotMix[a].load();
             slotMix[a].store (slotMix[b].load());       slotMix[b].store (mixA);
-            std::swap (inProcessWasActive[a], inProcessWasActive[b]);
-            std::swap (inProcessBypassDelay[a], inProcessBypassDelay[b]);
+            std::swap (transitions[a], transitions[b]);
             std::swap (inProcessMixDelay[a], inProcessMixDelay[b]);
         }
     }
@@ -419,10 +414,20 @@ void PluginChain::movePlugin (int from, int to)
 
 void PluginChain::process (float* L, float* R, int numSamples, int& latency) noexcept
 {
+    const auto previous = latencySamples.load (std::memory_order_relaxed);
+    if (numSamples <= 0) return;
+    // Audio-thread-owned, independent of slot mutations. Never wait for an editor.
+    const bool delayed = previous > 0 && numSamples <= fallbackDry.getNumSamples();
+    if (delayed) omx::captureDry (editFallback, fallbackDry, L, R, numSamples, previous);
     const juce::ScopedTryLock sl (slotLock);
-    if (! sl.isLocked() || numSamples <= 0)
+    if (! sl.isLocked())
     {
-        latency += latencySamples.load (std::memory_order_relaxed);
+        if (delayed)
+        {
+            juce::FloatVectorOperations::copy (L, fallbackDry.getReadPointer (0), numSamples);
+            juce::FloatVectorOperations::copy (R, fallbackDry.getReadPointer (1), numSamples);
+            latency += previous;
+        }
         return;
     }
 
@@ -448,44 +453,28 @@ void PluginChain::processInProcess (float* L, float* R, int numSamples, int& lat
         auto* plugin = slots[(size_t) s].get();
         if (plugin == nullptr)
         {
-            inProcessWasActive[(size_t) s] = false;
+            transitions[(size_t) s] = {};
             continue;
         }
         hasPlugins = true;
 
-        if (slotFault[(size_t) s].load (std::memory_order_acquire))
-        {
-            inProcessWasActive[(size_t) s] = false;
-            continue;
-        }
-
         const int pluginLatency = pluginLatencies[(size_t) s].load (std::memory_order_relaxed);
-        const bool slotOn = ! slotBypass[(size_t) s].load (std::memory_order_relaxed) && ! plugin->isSuspended();
-        const bool crossfade = slotOn != inProcessWasActive[(size_t) s];
-
-        if (! slotOn && ! crossfade && plugin->getBypassParameter() == nullptr)
+        const bool faulted = slotFault[(size_t) s].load (std::memory_order_acquire);
+        const bool slotOn = ! faulted && ! slotBypass[(size_t) s].load (std::memory_order_relaxed) && ! plugin->isSuspended();
+        const bool crossfade = slotOn != transitions[(size_t) s].running;
+        const float mix = slotMix[(size_t) s].load (std::memory_order_relaxed);
+        omx::captureDry (inProcessMixDelay[(size_t) s], inProcessDry, L, R, numSamples, pluginLatency);
+        auto useDry = [&]
         {
-            inProcessBypassDelay[(size_t) s].process (L, R, numSamples, pluginLatency);
+            juce::FloatVectorOperations::copy (L, inProcessDry.getReadPointer (0), numSamples);
+            juce::FloatVectorOperations::copy (R, inProcessDry.getReadPointer (1), numSamples);
             chainLatency += pluginLatency;
-            inProcessWasActive[(size_t) s] = false;
+            transitions[(size_t) s] = {};
+        };
+        if (faulted || (! slotOn && ! crossfade && plugin->getBypassParameter() == nullptr))
+        {
+            useDry();
             continue;
-        }
-
-        if (crossfade)
-        {
-            inProcessDry.copyFrom (0, 0, L, numSamples);
-            inProcessDry.copyFrom (1, 0, R, numSamples);
-        }
-
-        const float mix = juce::jlimit (0.0f, 1.0f, slotMix[(size_t) s].load (std::memory_order_relaxed));
-        const bool blendDry = mix < 0.999f;
-        if (blendDry)
-        {
-            inProcessMixDry.copyFrom (0, 0, L, numSamples);
-            inProcessMixDry.copyFrom (1, 0, R, numSamples);
-            inProcessMixDelay[(size_t) s].process (inProcessMixDry.getWritePointer (0),
-                                                   inProcessMixDry.getWritePointer (1),
-                                                   numSamples, pluginLatency);
         }
 
         const int channels = juce::jmax (2, plugin->getTotalNumInputChannels(), plugin->getTotalNumOutputChannels());
@@ -493,7 +482,7 @@ void PluginChain::processInProcess (float* L, float* R, int numSamples, int& lat
         {
             if (! slotFault[(size_t) s].exchange (true, std::memory_order_acq_rel))
                 faultCount.fetch_add (1, std::memory_order_relaxed);
-            inProcessWasActive[(size_t) s] = false;
+            useDry();
             continue;
         }
 
@@ -524,9 +513,7 @@ void PluginChain::processInProcess (float* L, float* R, int numSamples, int& lat
         {
             if (! slotFault[(size_t) s].exchange (true, std::memory_order_acq_rel))
                 faultCount.fetch_add (1, std::memory_order_relaxed);
-            inProcessBypassDelay[(size_t) s].clear();
-            inProcessMixDelay[(size_t) s].clear();
-            inProcessWasActive[(size_t) s] = false;
+            useDry();
             continue;
         }
 
@@ -534,32 +521,8 @@ void PluginChain::processInProcess (float* L, float* R, int numSamples, int& lat
         juce::FloatVectorOperations::copy (R, view.getReadPointer (rightSource), numSamples);
         chainLatency += pluginLatency;
 
-        if (blendDry && (slotOn || crossfade))
-        {
-            juce::FloatVectorOperations::multiply (L, mix, numSamples);
-            juce::FloatVectorOperations::multiply (R, mix, numSamples);
-            juce::FloatVectorOperations::addWithMultiply (L, inProcessMixDry.getReadPointer (0), 1.0f - mix, numSamples);
-            juce::FloatVectorOperations::addWithMultiply (R, inProcessMixDry.getReadPointer (1), 1.0f - mix, numSamples);
-        }
-        else if (! blendDry)
-        {
-            inProcessMixDelay[(size_t) s].clear();
-        }
-
-        if (crossfade)
-        {
-            const float wetStart = slotOn ? 0.0f : 1.0f;
-            const float wetEnd = slotOn ? 1.0f : 0.0f;
-            float* channelsOut[2] { L, R };
-            juce::AudioBuffer<float> out (channelsOut, 2, numSamples);
-            out.applyGainRamp (0, numSamples, wetStart, wetEnd);
-            out.addFromWithRamp (0, 0, inProcessDry.getReadPointer (0), numSamples, 1.0f - wetStart, 1.0f - wetEnd);
-            out.addFromWithRamp (1, 0, inProcessDry.getReadPointer (1), numSamples, 1.0f - wetStart, 1.0f - wetEnd);
-            if (! slotOn)
-                inProcessBypassDelay[(size_t) s].clear();
-        }
-
-        inProcessWasActive[(size_t) s] = slotOn;
+        if (slotOn || crossfade)
+            transitions[(size_t) s].blend (L, R, numSamples, inProcessDry, mix, slotOn, pluginLatency);
     }
 
     if (! hasPlugins)

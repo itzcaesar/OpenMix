@@ -56,6 +56,14 @@ struct Bus
     // Only the EQ and compressor fields of `fx` are used on a bus.
     ProcessingParams fx;
     PluginChain inserts;
+
+    int processingDelaySamples (double sampleRate) const noexcept
+    {
+        const int comp = fx.compOn.load() ? std::clamp ((int) std::lround (
+            std::clamp (fx.compLookaheadMs.load(), 0.0f, 10.0f) * 0.001 * sampleRate),
+            0, omx::Compressor::kMaxLookahead - 1) : 0;
+        return comp + inserts.latencySamples.load() + (tpLimitOn.load() ? omx::TruePeakLimiter::latency : 0);
+    }
     VoicePadParams pad;
     std::atomic<bool> padEnabled { true };   // off: the voice pad is bypassed on this bus (and its button hidden)
     bool padWasEnabled = true;               // audio thread
@@ -254,6 +262,7 @@ public:
 
     // Message thread: routing changes. Return false + error text on failure.
     void setStripSourceNone (int strip);
+    void setStripSourceAsioReturn (int strip, int pair);
     void setStripSourceMain (int strip, int channel, int rightChannel = -1);   // rightChannel >= 0: stereo pair
     bool setStripSourceDevice (int strip, const juce::String& deviceName, juce::String& error);
     bool setStripSourceApp (int strip, const juce::String& exeName, juce::String& error);
@@ -288,9 +297,11 @@ public:
 
     void setBusOff (int bus);
     void setBusMainPair (int bus, int pair);
-    // The bus stays set to this device even when it can't be opened now (shown as
-    // unplugged); maintainSources() connects it when the device appears.
-    bool setBusDevice (int bus, const juce::String& deviceName, juce::String& error);
+    // A restored session must remember unplugged devices. An interactive change
+    // keeps the current output connected until the replacement opens.
+    enum class DeviceChange { Restore, Select };
+    bool setBusDevice (int bus, const juce::String& deviceName, juce::String& error,
+                       DeviceChange change = DeviceChange::Restore);
     // Message thread. Reopens a device bus; false if exclusive was asked for but Windows refused it.
     bool setBusExclusive (int bus, bool exclusive);
     bool isBusSinkExclusive (int bus) const;
@@ -322,6 +333,9 @@ public:
 
     // Message thread diagnostics: dropouts on extra devices / app captures since start.
     int getLinkDropouts() const;
+    uint64_t callbackOverruns() const noexcept { return overBudget.load(); }
+    int longestCallbackUs() const noexcept { return worstMicros.load(); }
+    int callbackP999Us() const noexcept;
     juce::String getDropoutBreakdown (bool withRates = false) const;
     void resetDropoutCounters();
 
@@ -353,8 +367,16 @@ public:
 
     // Headless / test audio-graph execution without requiring a physical audio device.
     void prepareOffline (double sampleRate, int maxBlockSize);
+    // Optional callback diagnostics. The reference policy reproduces the previous
+    // worker threshold for sample and timing comparisons in the offline harness.
+    struct OfflineTiming
+    {
+        int workers = 0, parks = 0;
+        double waitUs = 0;
+    };
     void processOfflineBlock (const float* const* inputs, int numInputs,
-                              float* const* outputs, int numOutputs, int numSamples);
+                              float* const* outputs, int numOutputs, int numSamples,
+                              OfflineTiming* timing = nullptr, bool referenceDispatch = false);
 
 private:
     void rememberSinkRatio (Bus& bus, const DeviceOutputSink* sink);
@@ -398,11 +420,16 @@ private:
     float mediaDuckEnv = 1.0f;
     float mediaDuckHoldSec = 0.0f;
 
+    std::array<juce::AudioBuffer<float>, omx::drv::kNumVirtualRenderInputs> asioReturns;
     std::array<juce::AudioBuffer<float>, kNumStrips> stripBuffers, preBuffers, sourceBuffers, directBuffers;
     juce::AudioBuffer<float> busBuffer, soundBuffer, soundScratchBuffer, talkBuffer;
     std::array<juce::SmoothedValue<float>, kNumStrips> soundboardDuckGain;
     std::array<juce::SmoothedValue<float>, kNumBuses> talkGain;
-    std::array<omx::TruePeakLimiter, kNumBuses> busTp;
+    // Private monitor audio never enters the feed graph or its stateful processors.
+    juce::AudioBuffer<float> monitorMix;
+    std::array<bool, kNumBuses> hasMonitorAudio {}, hadMonitorAudio {};
+    std::array<omx::TruePeakLimiter, kNumBuses> busTp, monitorTp;
+    std::array<AudioSafety::SafetyLimiter, kNumBuses> monitorLimiter;
     std::array<juce::SmoothedValue<float>, kNumBuses> busTpMix, monitorDimGain, monitorMonoMix;
     omx::Automixer<kNumStrips> automixer;
     std::array<juce::SmoothedValue<float>, kNumBuses> busGain;
@@ -428,6 +455,9 @@ private:
 
     // CPU meter (see the public getters above).
     omx::CpuMeter cpuMeter;
+    std::atomic<uint64_t> overBudget { 0 };
+    std::atomic<int> worstMicros { 0 };
+    std::array<std::atomic<unsigned>, 128> callbackTimes {};
     std::atomic<float> cpuUsagePercent { 0.0f };
 
     mutable juce::CriticalSection healthLock;

@@ -658,7 +658,7 @@ void BusView::tick()
     }
 
     const double sr = engine.getSampleRate();
-    const auto lat = "LATENCY " + juce::String (sr > 0.0 ? 1000.0 * bus.inserts.latencySamples.load() / sr : 0.0, 1) + " ms";
+    const auto lat = "BUS FX " + juce::String (sr > 0.0 ? 1000.0 * bus.processingDelaySamples (sr) / sr : 0.0, 1) + " ms";
     if (lat != latencyText)
     {
         latencyText = lat;
@@ -1226,8 +1226,9 @@ void BusView::showTargetMenu()
                 return;
             }
             juce::String error;
-            if (! engine.setBusDevice (index, name, error))
-                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't open " + name, error);
+            if (! engine.setBusDevice (index, name, error, MixerEngine::DeviceChange::Select))
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't open " + name,
+                                                        error + "\nThe previous output selection is unchanged.");
             refreshDevice();
         });
     };
@@ -1266,14 +1267,13 @@ void BusView::showTargetMenu()
     if (current == BusTarget::Device && ! isVirtualCable (bus.deviceName))
     {
         menu.addSeparator();
-        menu.addItem ("Exclusive mode (lowest latency, like VoiceMeeter WDM)", true, bus.exclusive, [this]
+        menu.addItem ("Exclusive mode (other apps lose direct playback)", true, bus.exclusive, [this]
         {
             const bool on = ! bus.exclusive;
             if (! engine.setBusExclusive (index, on))
-                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Exclusive mode not available",
-                    "Windows didn't give OpenMix exclusive use of " + bus.deviceName + ", so it stays in shared mode. "
-                    "Another app may be holding it in exclusive mode, or it doesn't support "
-                    + juce::String (engine.getSampleRate() / 1000.0, 1) + " kHz. OpenMix tries again when it reconnects.");
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Output mode unavailable",
+                    bus.deviceName + (bus.sink == nullptr ? " is disconnected. Check the device and sample rate."
+                        : engine.isBusSinkExclusive (index) ? " is still in exclusive mode." : " is using shared audio."));
             refreshDevice();
         });
     }
@@ -1417,10 +1417,19 @@ void BusView::resized()
             eqKey.setVisible (true);
             compKey.setVisible (true);
             auto row = f.removeFromTop (keyH);
-            const int kw = (row.getWidth() - 3) / 2;
-            eqKey.setBounds (row.removeFromLeft (kw));
-            row.removeFromLeft (3);
-            compKey.setBounds (row);
+            if (row.getWidth() < 76)
+            {
+                // Two half-width keys truncate "Comp" on the narrowest folded buses.
+                eqKey.setBounds (row);
+                f.removeFromTop (3);
+                compKey.setBounds (f.removeFromTop (keyH));
+            }
+            else
+            {
+                eqKey.setBounds (row.removeFromLeft ((row.getWidth() - 3) / 2));
+                row.removeFromLeft (3);
+                compKey.setBounds (row);
+            }
             f.removeFromTop (4);
             dividerYs.push_back (f.getY());
             f.removeFromTop (5);

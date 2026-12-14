@@ -102,6 +102,11 @@ protected:
 
 private:
     void timerCallback() override;
+    void layoutKeyboardControls();
+    void syncKeyboardControls();
+    void activateUtility (int index);
+    std::vector<std::unique_ptr<juce::Slider>> keyboardValues;
+    std::vector<std::unique_ptr<juce::Button>> keyboardButtons;
     void beginInlineEdit (int pillIndex);
     void commitInlineEdit();
     void cancelInlineEdit();

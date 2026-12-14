@@ -40,7 +40,7 @@ them up, and send a separate mix to your headphones, the stream and the call.
   plus mix-minus, automix, talkback and monitor controls.
 - **Creator tools, Soundboard & Media Player:** multitrack 16/24/32-bit float WAV and lossless
   16/24-bit FLAC recorder (with automatic ~3.8 GB WAV segment rollover and low-disk protection),
-  wait-free replay buffer, 40-pad soundboard with waveform trim/fade/pitch editor, built-in
+  multi-track replay buffer, 40-pad soundboard with waveform trim/fade/pitch editor, built-in
   Myinstants browser and local cache, sidebar **Media Player** tab with playlists/queue, Cinema video
   pop-out, DMCA-Safe stream muting, Auto-LUFS, selectable Auto-Duck, WSOLA pitch/speed, and non-destructive
   Trim/Sections/A–B Loop editor, live post-EQ RTA spectrum overlay, true peak, correlation and LUFS on every bus.
@@ -67,7 +67,7 @@ click **More info**, then **Run anyway**.
 ## Quick start: mic to Discord, music to your headphones
 
 1. **Setup > Audio device:** pick your audio device (ASIO for the lowest latency).
-2. **Input 1:** choose your mic as the source (on an ASIO interface its inputs are under
+2. **IN 1:** choose your mic as the source (on an ASIO interface its inputs are under
    **Main device**) and switch on **NR** to remove background noise.
 3. **Input 2:** choose **Application audio** and pick Spotify or a game.
 4. **A1** is what you hear: set its output to your headphones.
@@ -113,7 +113,7 @@ to `OpenMix.exe` and press F5.
 | Folder | What's in it |
 |---|---|
 | `Source/app/` | Window, menus, session saving, settings, auto-updater, hotkeys, phone/browser WebSocket remote |
-| `Source/engine/` | Zero-syscall parallel multi-core mixer engine, quiescent strip/bus fast-paths, low-latency `IAudioClient3` / desktop & app capture, plugin hosting, `DriverBridge` |
+| `Source/engine/` | Parallel mixer engine with callback timing diagnostics, quiescent strip/bus fast-paths, low-latency `IAudioClient3` / desktop & app capture, plugin hosting, `DriverBridge` |
 | `Source/creator/` | Recorder, replay buffer, wait-free soundboard, Myinstants browser client |
 | `Source/dsp/` | SSE2-vectorized real-time DSP: 16-band EQ, Pro-Suite dynamics (`TTM`), 4-wide XMM reverb, 4-phase true-peak limiter, pitch correction, voice changer, K-weighted loudness, neural denoise |
 | `Source/ui/` | Embedded fonts, theme, widgets, collapsible strip and bus views, 6-tab settings & panels |
@@ -123,8 +123,8 @@ to `OpenMix.exe` and press F5.
 | `installer/` | Inno Setup installer and the signing script |
 | `docs/`, `website/` | Design notes, [code signing](docs/SIGNING.md), the [virtual driver plan](docs/VIRTUAL_DRIVER_PLAN.md), and the user guide source |
 
-**Releases:** run `.\tools\set-version.ps1 0.2.61`, write the changelog entries, then push a
-version tag (`git tag v0.2.61`, `git push origin v0.2.61`). CI builds and tests the app and
+**Releases:** run `.\tools\set-version.ps1 0.2.62`, write the changelog entries, then push a
+version tag (`git tag v0.2.62`, `git push origin v0.2.62`). CI builds and tests the app and
 attaches the installer, the portable zip, `OpenMix.streamDeckPlugin` and `SHA256SUMS.txt` to a
 GitHub release.
 

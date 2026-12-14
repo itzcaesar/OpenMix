@@ -527,7 +527,7 @@ struct AppCapture::Impl
             const double seedSec = lowLatency ? 0.004 : 0.015;
             const int seedFrames = std::clamp ((int) std::llround (captureRate * seedSec), 64, (int) left.size());
             const float* silent[2] { left.data(), right.data() };
-            target->write (silent, 2, seedFrames, captureRate);
+            target->write (silent, 2, seedFrames, captureRate, true);
         }
 
         HANDLE wakeTimer = CreateWaitableTimerExW (nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
@@ -626,7 +626,9 @@ struct AppCapture::Impl
                 std::fill (left.begin(), left.begin() + frames, 0.0f);
                 std::fill (right.begin(), right.begin() + frames, 0.0f);
                 const float* silent[2] { left.data(), right.data() };
-                target->write (silent, 2, frames, captureRate);
+                const int chunk = std::max (128, target->getWriterBlock());
+                for (int offset = 0; offset < frames; offset += chunk)
+                    target->write (silent, 2, std::min (chunk, frames - offset), captureRate, true);
 
                 const auto stepNs = std::chrono::nanoseconds ((int64_t) std::llround ((double) frames / captureRate * 1.0e9));
                 lastWriteTime += stepNs;

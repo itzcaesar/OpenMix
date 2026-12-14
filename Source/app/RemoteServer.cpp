@@ -378,17 +378,18 @@ bool RemoteServer::start (int newPort, juce::String& error)
     stop();
     refreshCachedState();
     listener = std::make_unique<juce::StreamingSocket>();
-    if (! listener->createListener (newPort, "0.0.0.0"))
+    const juce::String address = AppSettings::hasTemporaryProfile() ? "127.0.0.1" : "0.0.0.0";
+    if (! listener->createListener (newPort, address))
     {
         error = "Couldn't listen on TCP port " + juce::String (newPort) + ". Another program may be using it.";
         listener.reset();
         return false;
     }
-    port = newPort;
+    port = newPort == 0 ? listener->getBoundPort() : newPort;
     shouldStop.store (false);
     running.store (true);
     listenerThread = std::thread ([this] { listenLoop(); });
-    juce::Logger::writeToLog ("Remote server listening on http://0.0.0.0:" + juce::String (newPort) + "/");
+    juce::Logger::writeToLog ("Remote server listening on http://" + address + ":" + juce::String (port) + "/");
     return true;
 }
 
@@ -427,8 +428,7 @@ void RemoteServer::stop()
     }
     {
         std::unique_lock<std::mutex> lk (threads->lock);
-        if (! threads->done.wait_for (lk, std::chrono::seconds (5), [this] { return threads->active == 0; }))
-            juce::Logger::writeToLog ("Remote server: a connection didn't close in time");
+        threads->done.wait (lk, [this] { return threads->active == 0; });
     }
     listener.reset();
 }
@@ -458,7 +458,7 @@ void RemoteServer::removeClient (const std::shared_ptr<Client>& client)
 
 void RemoteServer::refreshCachedState()
 {
-    const auto json = remoteStateJson (engine);
+    const auto json = remoteStateJson (engine, true, &mediaCache);
     const std::lock_guard<std::mutex> sl (stateLock);
     cachedStateJson = json;
 }
@@ -469,7 +469,7 @@ juce::String RemoteServer::getCachedState() const
     return cachedStateJson;
 }
 
-RemoteCallbacks RemoteServer::makeSafeCallbacks() const
+RemoteCallbacks RemoteServer::makeSafeCallbacks (std::weak_ptr<Client> recipient, int requestId) const
 {
     RemoteCallbacks cb;
     auto a = alive;
@@ -484,9 +484,25 @@ RemoteCallbacks RemoteServer::makeSafeCallbacks() const
     if (onSaveReplay)
     {
         auto fn = onSaveReplay;
-        cb.onSaveReplay = [a, fn]
+        cb.onSaveReplay = [a, fn, recipient, requestId]
         {
-            juce::MessageManager::callAsync ([a, fn] { if (a->load()) fn(); });
+            juce::MessageManager::callAsync ([a, fn, recipient, requestId]
+            {
+                if (! a->load()) return;
+                fn ([recipient, requestId] (bool ok, const juce::String& error)
+                {
+                    if (auto c = recipient.lock())
+                    {
+                        juce::DynamicObject::Ptr reply = new juce::DynamicObject();
+                        reply->setProperty ("type", "replayResult");
+                        reply->setProperty ("id", requestId);
+                        reply->setProperty ("ok", ok);
+                        reply->setProperty ("error", error);
+                        const std::lock_guard<std::mutex> guard (c->queueLock);
+                        if (c->replies.size() < 32) c->replies.add (juce::JSON::toString (juce::var (reply.get()), true));
+                    }
+                });
+            });
         };
     }
     if (onRecallScene)
@@ -524,11 +540,7 @@ void RemoteServer::listenLoop()
         {
             const std::lock_guard<std::mutex> sl (clientsLock);
             if (clients.size() >= 64)
-            {
-                raw->close();
-                delete raw;
-                continue;
-            }
+                continue;   // client already owns the socket
             clients.push_back (client);
         }
 
@@ -577,30 +589,24 @@ bool RemoteServer::sendText (Client& client, const juce::String& text)
     return writeAll (*client.socket, frame.data(), (int) frame.size());
 }
 
-void RemoteServer::broadcast (const juce::String& text)
+void RemoteServer::broadcast (const juce::String& full, const juce::String& compact)
 {
-    std::vector<std::shared_ptr<Client>> targets, revoked;
     const bool requirePin = AppSettings::get().wsRequirePin();
-    const juce::String expectedPin = requirePin ? AppSettings::get().wsPin() : juce::String();
+    const auto expectedPin = requirePin ? AppSettings::get().wsPin() : juce::String();
+    const std::lock_guard<std::mutex> sl (clientsLock);
+    for (const auto& c : clients)
     {
-        const std::lock_guard<std::mutex> sl (clientsLock);
-        for (auto& c : clients)
+        if (! c->isWebSocket) continue;
+        const std::lock_guard<std::mutex> guard (c->queueLock);
+        if (requirePin && ! constantTimeEquals (c->authPin, expectedPin))
         {
-            if (! c->isWebSocket)
-                continue;
-            if (requirePin && ! constantTimeEquals (c->authPin, expectedPin))
-                revoked.push_back (c);
-            else
-                targets.push_back (c);
+            c->revoked = true;
+            c->pendingState.clear();
+            continue;
         }
+        c->pendingState = c->compact && c->sentRevision == mediaCache.revision ? compact : full;
+        c->pendingRevision = mediaCache.revision;
     }
-    for (auto& r : revoked)
-    {
-        sendText (*r, "{\"type\":\"auth_error\"}");
-        removeClient (r);
-    }
-    for (auto& c : targets)
-        sendText (*c, text);
 }
 
 void RemoteServer::broadcastStateIfChanged()
@@ -629,19 +635,31 @@ void RemoteServer::broadcastStateIfChanged()
     stateRefreshTicks = 0;
     lastExternalChanges = changes;
     refreshCachedState();
+    const auto revision = mediaCache.revision;
 
-    const auto mix = remoteStateJson (engine, false);
+    const auto mix = remoteStateJson (engine, false, &mediaCache, false);
     const auto full = getCachedState();
     const bool mixChanged = (mix != lastBroadcastMix);
     const bool metersChanged = hasWs && (++meterTickCounter >= 2) && (full != lastBroadcastFull);
     if (! mixChanged && ! metersChanged)
         return;
 
+    const auto compact = hasWs ? remoteStateJson (engine, true, &mediaCache, false) : juce::String();
+    if (revision != mediaCache.revision)
+    {
+        // Track analysis changed the catalog between snapshots. Send a matching
+        // pair on the next tick before advancing any connection's revision.
+        lastExternalChanges = -1;
+        return;
+    }
     lastBroadcastMix = mix;
     lastBroadcastFull = full;
     meterTickCounter = 0;
     if (hasWs)
-        broadcast ("{\"type\":\"state\",\"state\":" + full + "}");
+    {
+        broadcast ("{\"type\":\"state\",\"state\":" + full + "}",
+                   "{\"type\":\"state\",\"state\":" + compact + "}");
+    }
 }
 
 juce::String RemoteServer::httpResponse (int code, const juce::String& contentType, const juce::String& body) const
@@ -731,13 +749,38 @@ void RemoteServer::handleClient (std::shared_ptr<Client> client)
             if (! writeAll (socket, response.toRawUTF8(), (int) response.getNumBytesAsUTF8()))
                 return;
         }
-        client->authPin = providedPin;
-        client->isWebSocket = true;
-        sendText (*client, "{\"type\":\"state\",\"state\":" + getCachedState() + "}");
+        {
+            const std::lock_guard<std::mutex> guard (clientsLock);
+            client->authPin = providedPin;
+            client->compact = juce::StringArray::fromTokens (query, "&", "").contains ("compact=1");
+            client->isWebSocket = true;
+        }
+        if (! sendText (*client, "{\"type\":\"state\",\"state\":" + getCachedState() + "}")) return;
 
-        // Frame loop: masked client frames, text only, one message per frame.
+        // The connection thread owns writes. A slow peer can only block itself.
         while (! shouldStop.load() && socket.isConnected())
         {
+            juce::String update;
+            juce::StringArray replies;
+            bool revoked = false;
+            {
+                const std::lock_guard<std::mutex> guard (client->queueLock);
+                revoked = client->revoked;
+                replies.swapWith (client->replies);
+                std::swap (update, client->pendingState);
+                if (update.isNotEmpty()) client->sentRevision = client->pendingRevision;
+            }
+            if (revoked)
+            {
+                sendText (*client, "{\"type\":\"auth_error\"}");
+                break;
+            }
+            for (const auto& reply : replies)
+                if (! sendText (*client, reply)) return;
+            if (update.isNotEmpty() && ! sendText (*client, update)) break;
+            const int ready = socket.waitUntilReady (true, 15);
+            if (ready < 0) break;
+            if (ready == 0) continue;
             uint8_t hdr[2];
             if (! readExact (socket, hdr, 2))
                 break;
@@ -797,10 +840,12 @@ void RemoteServer::handleClient (std::shared_ptr<Client> client)
             auto* obj = parsed.getDynamicObject();
             if (obj == nullptr)
                 continue;
-            const auto cb = makeSafeCallbacks();
+            const int requestId = (int) obj->getProperty ("id");
+            const auto cb = makeSafeCallbacks (client, requestId);
             const bool ok = applyRemoteCommand (engine, obj->getProperty ("path").toString(),
                                                 (float) obj->getProperty ("value"), cb);
-            sendText (*client, ok ? "{\"type\":\"ok\"}" : "{\"type\":\"error\",\"error\":\"unknown path\"}");
+            const auto idField = requestId > 0 ? ",\"id\":" + juce::String (requestId) : juce::String();
+            sendText (*client, (ok ? "{\"type\":\"ok\"" : "{\"type\":\"error\",\"error\":\"unknown path\"") + idField + "}");
             if (ok)
             {
                 auto a = alive;

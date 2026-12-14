@@ -69,7 +69,8 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""O
 Filename: "{app}\OpenMix.exe"; Description: "Open OpenMix now"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-Filename: "{sys}\regsvr32.exe"; Parameters: "/u /s ""{app}\OpenMixASIO.dll"""; Check: IsAdminInstallMode; RunOnceId: "UnregOpenMixASIO"; Flags: runhidden waituntilterminated
+Filename: "{sys}\regsvr32.exe"; Parameters: "/u /s ""{app}\OpenMixASIO.dll"""; Check: IsAdminInstallMode and OwnsAsioRegistration; RunOnceId: "UnregOpenMixASIO"; Flags: runhidden waituntilterminated
+Filename: "{sys}\regsvr32.exe"; Parameters: "/u /s ""{app}\OpenMixASIO.dll"""; Verb: "runas"; Check: (not IsAdminInstallMode) and (not UninstallSilent) and OwnsAsioRegistration; RunOnceId: "UnregOpenMixASIOUser"; Flags: shellexec waituntilterminated
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""OpenMix Remote"""; Check: IsAdminInstallMode; RunOnceId: "DelOpenMixFirewall"; Flags: runhidden waituntilterminated
 
 ; App rerouting is undone by OpenMix itself (when a strip's source changes and when OpenMix
@@ -77,3 +78,12 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 
 [UninstallDelete]
 Type: dirifempty; Name: "{app}"
+
+[Code]
+function OwnsAsioRegistration: Boolean;
+var
+  DllPath: String;
+begin
+  Result := RegQueryStringValue(HKCR64, 'CLSID\{7F5D4A10-3E2A-4D88-9C41-0B8F62E10A15}\InprocServer32', '', DllPath)
+            and (CompareText(DllPath, ExpandConstant('{app}\OpenMixASIO.dll')) = 0);
+end;

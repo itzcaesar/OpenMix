@@ -8,8 +8,10 @@ that nobody changed it since.
 
 `.github/workflows/build.yml` runs `installer/sign.ps1`:
 
-- on every push to `main`: signs `OpenMix.exe` and `df.dll` before they are zipped;
-- on `v*` tags: also signs the installer.
+- Pushes to `main` sign `OpenMix.exe`, `df.dll` and `OpenMixASIO.dll` before packaging.
+- Version tags also sign the installer. The workflow computes SHA-256 for the
+  installer, portable ZIP and `OpenMix.streamDeckPlugin` after packaging.
+  The Stream Deck package is a ZIP archive and carries a checksum only.
 
 It signs only when the repository has two secrets (Settings > Secrets and variables > Actions):
 
@@ -28,7 +30,7 @@ From PowerShell with the Windows SDK installed:
 
 ```powershell
 $env:SIGN_PFX_PASSWORD = '...'
-.\installer\sign.ps1 -PfxPath C:\certs\openmix.pfx build\OpenMix_artefacts\Release\OpenMix.exe build\OpenMix_artefacts\Release\df.dll
+.\installer\sign.ps1 -PfxPath C:\certs\openmix.pfx build\OpenMix_artefacts\Release\OpenMix.exe build\OpenMix_artefacts\Release\df.dll build\OpenMix_artefacts\Release\OpenMixASIO.dll
 ```
 
 ## Getting a certificate

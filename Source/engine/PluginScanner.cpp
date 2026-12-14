@@ -37,8 +37,7 @@ namespace
 PluginScanner::PluginScanner (juce::AudioPluginFormatManager& f)
     : juce::Thread ("OpenMix plugin scanner"),
       formats (f),
-      cacheFile (juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-                     .getChildFile ("OpenMix").getChildFile ("plugin-cache.xml"))
+      cacheFile (AppSettings::getLogFolder().getChildFile ("plugin-cache.xml"))
 {
     if (auto xml = juce::parseXML (cacheFile))
         known.recreateFromXml (*xml);

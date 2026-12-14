@@ -75,6 +75,18 @@ namespace omx::drv
         return (nowMs - hb) <= kStallTimeoutMs;
     }
 
+    // A DAW may choose its clock before the mixer starts. Once connected, only
+    // exchange frames when the engine clock agrees. No resampler runs in the DLL.
+    enum class EngineRate { Offline, Matched, Mismatch };
+
+    inline EngineRate engineRate (const OpenMixVirtualSection* sec, double rate, uint64_t nowMs) noexcept
+    {
+        if (sec == nullptr || ! isEngineFresh (*sec, nowMs))
+            return EngineRate::Offline;
+        return rate == sec->sampleRate.load (std::memory_order_acquire)
+                   ? EngineRate::Matched : EngineRate::Mismatch;
+    }
+
     // Defensive clamping + bitmasking against corrupted or untrusted user-mode indices.
     inline uint64_t maskedRingIndex (uint64_t frameIndex) noexcept
     {

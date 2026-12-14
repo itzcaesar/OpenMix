@@ -99,6 +99,11 @@ public:
     static bool isSupportedStreamUrl (const juce::String& url) noexcept;
     static double effectiveTrimStart (const Track&) noexcept;
     static double effectiveTrimEnd (const Track&) noexcept;
+    static double elapsedSeconds (const Track& t, double position) noexcept
+    {
+        return juce::jlimit (0.0, effectiveDuration (t),
+            (position - effectiveTrimStart (t)) / (double) juce::jlimit (0.25f, 2.0f, t.speed));
+    }
     static double effectiveDuration (const Track&) noexcept;
     static bool isTrimmed (const Track&) noexcept;
 

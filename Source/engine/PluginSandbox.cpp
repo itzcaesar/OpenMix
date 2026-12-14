@@ -1,7 +1,7 @@
 #include "engine/PluginSandbox.h"
 #include "engine/BuiltInPlugins.h"
 #include "dsp/AudioSafety.h"
-#include "dsp/DelayLine.h"
+#include "engine/InsertTransition.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -383,13 +383,12 @@ int PluginSandbox::runWorker (const juce::String& mapping, const juce::String& e
     lastParamVersion.fill (-1);
     std::array<int, kNumSlots> paramCounts {};
     std::array<int, kNumSlots> pluginLatencies {};
-    std::array<bool, kNumSlots> wasActive {};
-    std::array<DelayLine, kNumSlots> bypassDelay, mixDelay;
-    for (auto& delay : bypassDelay) delay.prepare (maxLatency);
+    std::array<omx::InsertTransition, kNumSlots> transitions {};
+    std::array<DelayLine, kNumSlots> mixDelay;
     for (auto& delay : mixDelay) delay.prepare (maxLatency);
 
     juce::AudioBuffer<float> scratch (kSandboxMaxChannels, blockSize);
-    juce::AudioBuffer<float> dry (2, blockSize), mixDry (2, blockSize), chain (2, blockSize);
+    juce::AudioBuffer<float> dry (2, blockSize), chain (2, blockSize);
     juce::MidiBuffer midi;
     midi.ensureSize (256);
     int localFaultMask = disabledMask;
@@ -479,17 +478,18 @@ int PluginSandbox::runWorker (const juce::String& mapping, const juce::String& e
             for (int s = 0; s < kNumSlots; ++s)
             {
                 auto* plugin = plugins[(size_t) s].get();
-                if (plugin == nullptr || (localFaultMask & (1 << s)) != 0)
+                if (plugin == nullptr)
                 {
-                    wasActive[(size_t) s] = false;
+                    transitions[(size_t) s] = {};
                     continue;
                 }
 
                 const int pluginLatency = pluginLatencies[(size_t) s];
-                const bool slotOn = atomicLoad (&shared->bypass[s]) == 0 && ! plugin->isSuspended();
-                const bool crossfade = slotOn != wasActive[(size_t) s];
+                const bool faulted = (localFaultMask & (1 << s)) != 0;
+                const bool slotOn = ! faulted && atomicLoad (&shared->bypass[s]) == 0 && ! plugin->isSuspended();
+                const bool crossfade = slotOn != transitions[(size_t) s].running;
                 const LONG paramVer = atomicLoad (&shared->paramVersion[s]);
-                if (paramVer != lastParamVersion[(size_t) s]
+                if (! faulted && paramVer != lastParamVersion[(size_t) s]
                     && atomicLoad (&shared->parameterCount[s]) == paramCounts[(size_t) s])
                 {
                     lastParamVersion[(size_t) s] = paramVer;
@@ -504,28 +504,21 @@ int PluginSandbox::runWorker (const juce::String& mapping, const juce::String& e
                     }
                 }
 
-                if (! slotOn && ! crossfade && plugin->getBypassParameter() == nullptr)
-                {
-                    bypassDelay[(size_t) s].process (chain.getWritePointer (0), chain.getWritePointer (1), samples, pluginLatency);
-                    chainLatency += pluginLatency;
-                    wasActive[(size_t) s] = false;
-                    InterlockedExchange (&shared->latency[s], pluginLatency);
-                    continue;
-                }
-
-                if (crossfade)
-                {
-                    dry.copyFrom (0, 0, chain, 0, 0, samples);
-                    dry.copyFrom (1, 0, chain, 1, 0, samples);
-                }
-
                 const float mix = bitsFloat (atomicLoad (&shared->mix[s]));
-                const bool blendDry = mix < 0.999f;
-                if (blendDry)
+                omx::captureDry (mixDelay[(size_t) s], dry, chain.getReadPointer (0), chain.getReadPointer (1),
+                                 samples, pluginLatency);
+                auto useDry = [&]
                 {
-                    mixDry.copyFrom (0, 0, chain, 0, 0, samples);
-                    mixDry.copyFrom (1, 0, chain, 1, 0, samples);
-                    mixDelay[(size_t) s].process (mixDry.getWritePointer (0), mixDry.getWritePointer (1), samples, pluginLatency);
+                    chain.copyFrom (0, 0, dry, 0, 0, samples);
+                    chain.copyFrom (1, 0, dry, 1, 0, samples);
+                    chainLatency += pluginLatency;
+                    transitions[(size_t) s] = {};
+                    InterlockedExchange (&shared->latency[s], pluginLatency);
+                };
+                if (faulted || (! slotOn && ! crossfade && plugin->getBypassParameter() == nullptr))
+                {
+                    useDry();
+                    continue;
                 }
 
                 const int channels = juce::jmax (2, plugin->getTotalNumInputChannels(), plugin->getTotalNumOutputChannels());
@@ -533,7 +526,7 @@ int PluginSandbox::runWorker (const juce::String& mapping, const juce::String& e
                 {
                     localFaultMask |= 1 << s;
                     InterlockedOr (&shared->faultedMask, 1 << s);
-                    wasActive[(size_t) s] = false;
+                    useDry();
                     continue;
                 }
 
@@ -568,10 +561,7 @@ int PluginSandbox::runWorker (const juce::String& mapping, const juce::String& e
                 {
                     localFaultMask |= 1 << s;
                     InterlockedOr (&shared->faultedMask, 1 << s);
-                    bypassDelay[(size_t) s].clear();
-                    mixDelay[(size_t) s].clear();
-                    wasActive[(size_t) s] = false;
-                    InterlockedExchange (&shared->latency[s], 0);
+                    useDry();
                     continue;
                 }
 
@@ -580,32 +570,9 @@ int PluginSandbox::runWorker (const juce::String& mapping, const juce::String& e
                 chainLatency += pluginLatency;
                 InterlockedExchange (&shared->latency[s], pluginLatency);
 
-                if (blendDry && (slotOn || crossfade))
-                {
-                    juce::FloatVectorOperations::multiply (chain.getWritePointer (0), mix, samples);
-                    juce::FloatVectorOperations::multiply (chain.getWritePointer (1), mix, samples);
-                    juce::FloatVectorOperations::addWithMultiply (chain.getWritePointer (0), mixDry.getReadPointer (0), 1.0f - mix, samples);
-                    juce::FloatVectorOperations::addWithMultiply (chain.getWritePointer (1), mixDry.getReadPointer (1), 1.0f - mix, samples);
-                }
-                else if (! blendDry)
-                {
-                    mixDelay[(size_t) s].clear();
-                }
-
-                if (crossfade)
-                {
-                    const float wetStart = slotOn ? 0.0f : 1.0f;
-                    const float wetEnd = slotOn ? 1.0f : 0.0f;
-                    float* channelsOut[2] { chain.getWritePointer (0), chain.getWritePointer (1) };
-                    juce::AudioBuffer<float> out (channelsOut, 2, samples);
-                    out.applyGainRamp (0, samples, wetStart, wetEnd);
-                    out.addFromWithRamp (0, 0, dry.getReadPointer (0), samples, 1.0f - wetStart, 1.0f - wetEnd);
-                    out.addFromWithRamp (1, 0, dry.getReadPointer (1), samples, 1.0f - wetStart, 1.0f - wetEnd);
-                    if (! slotOn)
-                        bypassDelay[(size_t) s].clear();
-                }
-
-                wasActive[(size_t) s] = slotOn;
+                if (slotOn || crossfade)
+                    transitions[(size_t) s].blend (chain.getWritePointer (0), chain.getWritePointer (1), samples,
+                                                   dry, mix, slotOn, pluginLatency);
             }
 
             juce::FloatVectorOperations::copy (block.outputLeft, chain.getReadPointer (0), samples);

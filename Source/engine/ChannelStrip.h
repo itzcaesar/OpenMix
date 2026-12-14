@@ -48,7 +48,8 @@ enum class SourceType : int
     Device   = 2,   // a second Windows input device
     App      = 3,   // one application's audio (process loopback)
     Loopback = 4,   // everything a Windows output device plays (device loopback)
-    Desktop  = 5    // all desktop apps except OpenMix itself (exclude-self process loopback)
+    Desktop  = 5,   // all desktop apps except OpenMix itself (exclude-self process loopback)
+    AsioReturn = 6  // stereo pair from the OpenMix ASIO driver's DAW outputs
 };
 
 // Settings of the built-in processors. Written by the UI, read by the audio thread.
@@ -167,6 +168,9 @@ struct ProcessingParams
     std::atomic<float> breathDb { -12.0f };   // -24..0 dB
     std::atomic<bool>  plosiveOn { false };
     std::atomic<bool>  clickOn { false };
+    // Capture only built-in processing, without reading the plugin chain or audio buffers.
+    void copyToPreset (omx::StripPreset&) const;
+
     bool anyCleanup() const noexcept
     {
         return breathOn.load (std::memory_order_relaxed) || plosiveOn.load (std::memory_order_relaxed)

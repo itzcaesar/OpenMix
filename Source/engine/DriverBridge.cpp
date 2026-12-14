@@ -1,4 +1,5 @@
 #include "engine/DriverBridge.h"
+#include "app/AppSettings.h"
 
 #ifdef _WIN32
  #ifndef NOMINMAX
@@ -36,9 +37,12 @@ bool DriverBridge::open (double sampleRate, int blockSize)
         return true;
     }
 
+    const auto name = AppSettings::hasTemporaryProfile()
+        ? "Local\\" + AppSettings::getLogFolder().getFileName()
+        : juce::String (omx::drv::kSharedMemoryNameLocal);
     const DWORD size = (DWORD) sizeof (omx::drv::OpenMixVirtualSection);
     HANDLE h = CreateFileMappingW (INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, size,
-                                   omx::drv::kSharedMemoryNameLocal);
+                                   name.toWideCharPointer());
     if (h == nullptr)
         return false;
 
@@ -58,6 +62,7 @@ bool DriverBridge::open (double sampleRate, int blockSize)
                                (uint32_t) std::lround (sampleRate > 0.0 ? sampleRate : 48000.0),
                                (uint32_t) juce::jmax (32, blockSize));
 
+    beginAudioBlock (sampleRate, blockSize);
     section->engineOnline.store (1u, std::memory_order_release);
     section->heartbeatMs.store ((uint64_t) GetTickCount64(), std::memory_order_release);
     return true;

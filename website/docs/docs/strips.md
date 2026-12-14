@@ -15,7 +15,7 @@ inserts or sends inside it are active.
 
 ## 1. Input
 
-The row at the top shows **INPUT n** and the strip's three-dot menu:
+The row at the top shows **IN n** and the strip's three-dot menu:
 rename, colour, mono, invert polarity, solo-safe, strip presets and remove.
 
 Under it, the **source** picker:
@@ -26,6 +26,11 @@ Under it, the **source** picker:
   OpenMix's version of VoiceMeeter's ASIO patch: pick the mic's input here
   instead of a Windows input device for the lowest latency. Turn inputs on or
   off under **Input channels** in **Setup > Audio device**.
+- **ASIO returns from DAW** lets you choose **OpenMix In 1** or **OpenMix In 2**
+  for a stereo return from a DAW using OpenMix ASIO. Set the DAW and mixer to
+  the same sample rate. If the rate changes, check both applications before
+  resuming playback. Keep the return off any bus routed back into its DAW input
+  to avoid feedback.
 - **Windows input device:** any other mic or capture device, alongside
   the main device (opened with `IAudioClient3` low-latency WASAPI and a tight
   `~3.3–5 ms` `ClockBridge` by default for 2.4 GHz wireless and USB mics).

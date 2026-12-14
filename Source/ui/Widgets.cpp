@@ -1399,7 +1399,7 @@ void ChipButton::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown
     g.setColour (fill);
     g.fillRoundedRectangle (r, radius);
 
-    const auto border = problem ? t.mute : t.line.interpolatedWith (t.controlEdge, isHighlighted ? 0.78f : 0.38f);
+    const auto border = problem ? t.mute : isHighlighted ? t.focus : t.controlEdge;
     g.setColour (border);
     g.drawRoundedRectangle (r, radius, problem ? 1.4f : 1.0f);
 
@@ -1432,7 +1432,27 @@ void ChipButton::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown
 
     g.setColour (waiting ? t.textDim : t.text);
     g.setFont (Theme::ui (12.0f));
-    g.drawFittedText (text, content, juce::Justification::centredLeft, 1, 0.82f);   // squeeze a little before cutting
+    auto label = text;
+    if (content.getWidth() < 95)
+    {
+        if (text == "Choose a source") label = "Choose";
+        else if (text == "Output missing" || text == "Channel missing" || text.endsWith (" (unplugged)"))
+            label = "Missing";
+        else if (text.startsWith ("OpenMix Virtual (")) label = text.fromLastOccurrenceOf ("(", false, false).dropLastCharacters (1);
+        else if (juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), text) * 0.82f > content.getWidth())
+        {
+            // Keep distinguishing device/pair suffixes visible. The accessible
+            // description and tooltip still carry the full name.
+            const auto tail = text.getLastCharacters (juce::jmin (4, text.length() / 2));
+            for (int keep = juce::jmin (24, text.length() - tail.length() - 1); keep >= 1; --keep)
+            {
+                label = text.substring (0, keep) + juce::String::charToString (0x2026) + tail;
+                if (juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), label) * 0.88f <= content.getWidth())
+                    break;
+            }
+        }
+    }
+    g.drawFittedText (label, content, juce::Justification::centredLeft, 1, 0.82f);
 
     if (hasKeyboardFocus (false))
         Theme::drawFocusRing (g, getLocalBounds().toFloat(), radius);
