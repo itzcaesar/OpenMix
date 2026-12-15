@@ -5,6 +5,12 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.63 (2026-12-15)
+
+If an exclusive Windows output accepts a small buffer but cannot keep up, OpenMix retries the device's default buffer. It also detects when Windows reports playback but stops delivering audio callbacks. Enable **Auto restart audio engine** for automatic recovery or press **Ctrl+R** to restart manually.
+
+Pausing an app no longer trains the mixer clock on timer-generated silence. When a small mixer buffer feeds a much larger output, OpenMix keeps a little more audio ready to handle uneven callback timing. See [Troubleshooting](troubleshooting.md#lowering-latency) for buffer advice.
+
 ## 0.2.62 (2026-12-14)
 
 OpenMix ASIO now sends high-resolution timestamps and clears excess queued audio when a DAW reconnects. Short buffers need fewer worker handoffs. If you still hear crackles at 64 frames, try 128.

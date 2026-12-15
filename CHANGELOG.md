@@ -4,6 +4,19 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.63] - 2026-12-15
+
+### Fixed
+- **Exclusive Windows audio** (`MixerEngine`, `DeviceOutputSink`). Some devices accept a small buffer but deliver too few frames to keep up. If the main output or a device bus stays slow at startup, OpenMix retries the device's default buffer and tells you what changed. It waits until recording stops before switching.
+- **Stalled playback** (`MainComponent`, `MixerEngine`). OpenMix now detects when Windows reports playback but the main device stops sending audio callbacks. With **Auto restart audio engine** enabled, OpenMix reopens the device. With it off, a warning shows how to restart audio with **Ctrl+R**.
+- **App capture** (`ClockBridge`). Pausing an app could register false dropouts and increase the delay when playback resumed. OpenMix now drains the last partial block and ignores timer-generated silence when estimating clock drift.
+
+### Changed
+- **Small mixer buffers** (`ClockBridge`). When a small buffer feeds a much larger output, OpenMix queues more audio at startup and checks how close the buffer came to running dry before reducing it. With 64-frame writes and 480-frame reads, this adds about 2 ms of steady buffering. If you still hear crackles at 64 frames, try 128.
+
+### Added
+- **Audio diagnostics** (`OpenMixPerformance`). The optional device probe measures callback timing, missing ASIO blocks and output recovery using a private mixer profile. See [Validation](https://github.com/itzcaesar/OpenMix/blob/v0.2.63/docs/VALIDATION.md) for the commands.
+
 ## [0.2.62] - 2026-12-14
 
 ### Fixed

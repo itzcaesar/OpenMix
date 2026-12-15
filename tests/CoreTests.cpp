@@ -152,6 +152,72 @@ int main()
         CHECK (bridge.getWriterBlock() == 128 && bridge.getDelayMs() < 10.0, "delay stuck after burst");
     });
 
+    run ("ClockBridge: idle app timer gaps preserve the first signal and do not train the clock", []
+    {
+        for (int n : { 64, 128, 480 })
+        {
+            ClockBridge bridge (32768, true);
+            float input[480] {}, l[480], r[480];
+            const float* data[] { input, input };
+            for (int i = 0; i < 600; ++i)
+            {
+                // Synthetic silence can arrive in a batch after a 30 ms timer gap.
+                if (i % 3 == 0)
+                    for (int j = 0; j < 3; ++j)
+                        bridge.write (data, 2, 480, 48000, true);
+                for (int k = i * 480 / n; k < (i + 1) * 480 / n; ++k)
+                    bridge.read (l, r, n, 48000);
+            }
+            CHECK (bridge.underruns == 0 && bridge.overruns == 0, "idle timer caused an xrun at %d", n);
+            CHECK (bridge.getWriterBlock() == 0 && bridge.getAppliedRatio() == 1.0f, "timer trained clock");
+            std::fill_n (input, 480, 0.25f);
+            for (int i = 0; i < 100; ++i)
+            {
+                bridge.write (data, 2, 480, 48000);
+                for (int k = i * 480 / n; k < (i + 1) * 480 / n; ++k)
+                {
+                    bridge.read (l, r, n, 48000);
+                    if (i > 3)
+                        CHECK (l[0] > 0.2f && r[0] > 0.2f, "missing real signal after idle at %d", n);
+                }
+            }
+            CHECK (bridge.getDelayMs() < 26 && bridge.underruns == 0, "idle inflated delay at %d", n);
+            for (int i = 0; i < 64; ++i)
+                bridge.read (l, r, n, 48000);
+            CHECK (bridge.underruns > 0, "real starvation must still be reported");
+        }
+    });
+
+    run ("ClockBridge: a paused app drains its partial block without increasing latency", []
+    {
+        for (int n : { 64, 128, 480 })
+        {
+            ClockBridge bridge (32768, true);
+            float input[480] {}, l[480], r[480];
+            const float* data[] { input, input };
+            bridge.write (data, 2, 192, 48000, true);
+            int attack = 0, tail = 0;
+            // 1 second of audio, then a 30 ms wait for the idle timer.
+            for (int i = 0; i < 110; ++i)
+            {
+                std::fill_n (input, 480, 0.0f);
+                if (i == 0) std::fill_n (input + 80, 64, 0.8f);
+                if (i == 99) std::fill_n (input + 400, 80, -0.8f);
+                if (i < 100 || i >= 102)
+                    bridge.write (data, 2, 480, 48000, i >= 102);
+                for (int k = i * 480 / n; k < (i + 1) * 480 / n; ++k)
+                {
+                    bridge.read (l, r, n, 48000);
+                    attack += (int) std::count_if (l, l + n, [] (float v) { return v > 0.4f; });
+                    tail += (int) std::count_if (r, r + n, [] (float v) { return v < -0.4f; });
+                }
+            }
+            CHECK (attack >= 62 && attack <= 66 && tail >= 78 && tail <= 82,
+                   "lost attack or tail at %d (attack %d tail %d)", n, attack, tail);
+            CHECK (bridge.underruns == 0 && bridge.overruns == 0, "pause inflated margin at %d", n);
+        }
+    });
+
     run ("ClockBridge: +200 ppm drift, jitter, 10 min, no dropouts", []
     {
         const auto r = simulateBridge (48000.0, 48000.0 * (1.0 + 200e-6), 480, 48000.0, 512, 600.0, 1.0, 1000.0);
@@ -1658,6 +1724,65 @@ int main()
             };
             const float p100 = runMix (1.0f), p200 = runMix (2.0f);
             CHECK (p200 > p100 * 1.25f, "TTM Mix=200%% should exceed Mix=100%% upward delta (%.4f vs %.4f)", p200, p100);
+        }
+    });
+
+    run ("ClockBridge: 64-frame mix survives a 4.5 ms early 480-frame output after settling", []
+    {
+        for (const double rate : { 44100.0, 48000.0 })
+        {
+            ClockBridge bridge (32768, true);
+            float input[64], l[480], r[480];
+            std::fill_n (input, 64, 0.5f);
+            const float* data[] { input, input };
+            int written = 0, missed = 0;
+            // Wait for two reductions in the jitter margin before advancing
+            // one device callback. The next one returns to the original grid.
+            for (int i = 1; i <= (int) (rate * 42 / 480); ++i)
+            {
+                double deadline = i * 480.0;
+                if (i == (int) (rate * 20 / 480))
+                    deadline -= rate * 0.0045;
+                while (written < deadline)
+                {
+                    bridge.write (data, 2, 64, rate);
+                    written += 64;
+                }
+                bridge.read (l, r, 480, rate);
+                if (i > 5 && (l[200] < 0.3f || r[200] < 0.3f)) ++missed;
+            }
+            CHECK (bridge.underruns == 0 && bridge.overruns == 0 && missed == 0,
+                   "early device callback lost %d blocks at %.0f Hz", missed, rate);
+            CHECK (bridge.getDelayMs() < 17.0f, "unnecessary margin at %.0f Hz", rate);
+        }
+    });
+
+    run ("ClockBridge: 44.1 kHz output on a 10 ms device clock keeps its jitter reserve", []
+    {
+        for (int offset = 0; offset < 10; ++offset)
+        {
+            ClockBridge bridge (32768, true);
+            float input[64], l[480], r[480];
+            std::fill_n (input, 64, 0.5f);
+            const float* data[] { input, input };
+            int written = 0, missed = 0;
+            // At 44.1 kHz a 480-frame read falls between successive 10 ms
+            // Windows engine ticks. Vary the starting phase of the two clocks.
+            for (int i = 1; i <= 1800; ++i)
+            {
+                const double tick = std::ceil ((i * 480000.0 / 44100 - offset) / 10);
+                const double deadline = (tick * 10 + offset) * 44.1;
+                while (written < deadline - 1.e-7)
+                {
+                    bridge.write (data, 2, 64, 44100);
+                    written += 64;
+                }
+                bridge.read (l, r, 480, 44100);
+                if (i > 5 && (l[200] < 0.3f || r[200] < 0.3f)) ++missed;
+            }
+            CHECK (bridge.underruns == 0 && bridge.overruns == 0 && missed == 0,
+                   "missed %d blocks at clock offset %d ms", missed, offset);
+            CHECK (bridge.getDelayMs() < 20.0f, "excessive delay at offset %d ms", offset);
         }
     });
 

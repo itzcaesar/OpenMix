@@ -356,6 +356,8 @@ static void insertsAudit()
     }
 }
 
+int deviceStability (const juce::StringArray&);
+
 int main (int argc, char **argv)
 {
     if (! AppSettings::useTemporaryProfile())
@@ -364,6 +366,7 @@ int main (int argc, char **argv)
     StreamResolver::setOffline (true);
     const auto mode = argc > 1 ? juce::String (argv[1]) : juce::String();
     const juce::StringArray args (argv, argc);
+    if (mode == "--device") return deviceStability (args);
     const bool mmcss = args.contains ("--audio-thread");
     if (mode == "--soak")
     {

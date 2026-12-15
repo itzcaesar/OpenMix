@@ -278,6 +278,7 @@ private:
     void chooseSceneAutoApp (int sceneIndex);
     void applyLock();
     void globalFocusChanged (juce::Component*) override;   // Lock controls: keeps focus off the desk
+    bool reportedCallbackStall = false;
     juce::String lastDeviceList;   // auto restart (all devices): Windows' device list last time
     juce::String lastForegroundExe;
     std::unique_ptr<juce::FileChooser> settingsChooser;

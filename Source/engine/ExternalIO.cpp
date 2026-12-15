@@ -160,14 +160,15 @@ std::unique_ptr<DeviceOutputSink> DeviceOutputSink::open (juce::AudioIODeviceTyp
                                                           juce::AudioIODeviceType& sharedType,
                                                           const juce::String& name,
                                                           double preferredRate, bool lowLatency,
-                                                          juce::String& error, double seedRatio)
+                                                          juce::String& error, double seedRatio,
+                                                          bool useDefaultBuffer)
 {
     std::unique_ptr<DeviceOutputSink> sink (new DeviceOutputSink());
     sink->bridge.seedRateRatio (seedRatio);
     if (exclusiveType != nullptr)   // in use or format refused: shared mode below
     {
         juce::String exErr;
-        sink->device = openSingleWindowsDevice (*exclusiveType, name, {}, preferredRate, true, exErr);
+        sink->device = openSingleWindowsDevice (*exclusiveType, name, {}, preferredRate, ! useDefaultBuffer, exErr);
         sink->exclusive = sink->device != nullptr;
     }
     // A steady hardware callback with a small buffer: the bridge can keep tight headroom too.
@@ -178,6 +179,8 @@ std::unique_ptr<DeviceOutputSink> DeviceOutputSink::open (juce::AudioIODeviceTyp
         return {};
 
     sink->device->start (sink.get());
+    if (useDefaultBuffer)
+        sink->startup.cancelRetry();
     return sink;
 }
 
@@ -198,6 +201,8 @@ DeviceOutputSink::~DeviceOutputSink()
 void DeviceOutputSink::audioDeviceAboutToStart (juce::AudioIODevice* d)
 {
     rate = d->getCurrentSampleRate();
+    if (exclusive)
+        startup.start (rate, d->getCurrentBufferSizeSamples(), d->getDefaultBufferSize(), juce::Time::getMillisecondCounter());
     temp.setSize (2, juce::jmax (4096, d->getCurrentBufferSizeSamples() * 4));
 }
 
@@ -207,6 +212,8 @@ void DeviceOutputSink::audioDeviceIOCallbackWithContext (const float* const*, in
 {
     juce::ScopedNoDenormals noDenormals;
     watchdog.beat();
+    if (exclusive)
+        startup.observe (numSamples, watchdog.lastBeatMs.load (std::memory_order_relaxed));
 
     for (int i = 0; i < numOutputs; ++i)
         if (outputs[i] != nullptr)

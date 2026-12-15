@@ -30,6 +30,52 @@ struct CallbackWatchdog
     std::atomic<juce::uint32> lastBeatMs { juce::Time::getMillisecondCounter() };
 };
 
+// Some exclusive WASAPI endpoints accept a small period, report "playing"
+// and then deliver a fraction of the requested frames. A heartbeat alone
+// cannot tell this apart from a working device. Only check at startup.
+class ExclusiveStartup
+{
+public:
+    void start (double rate, int actual, int preferred, juce::uint32 now) noexcept
+    {
+        expected = actual > 0 && actual < preferred ? rate : 0;
+        window = now;
+        frames = slowWindows = 0;
+        stalled.store (false);
+        cancelled.store (false);
+    }
+
+    void observe (int n, juce::uint32 now) noexcept
+    {
+        if (expected <= 0) return;
+        frames += n;
+        const auto elapsed = now - window;
+        if (elapsed < 950) return;
+
+        // Even a sustained 4% shortfall drains the downstream ASIO ring.
+        if (elapsed > 3000 || frames >= 0.98 * expected * elapsed / 1000.0)
+            expected = 0;
+        else if (++slowWindows == 2)
+        {
+            expected = 0;
+            stalled.store (true, std::memory_order_release);
+        }
+        window = now;
+        frames = 0;
+    }
+
+    bool watching() const noexcept { return expected > 0; } // callback thread only
+    bool takeRetry() noexcept { return stalled.exchange (false) && ! cancelled.load(); }
+    void cancelRetry() noexcept { cancelled.store (true); }
+    bool needsDefault() const noexcept { return stalled.load (std::memory_order_acquire) && ! cancelled.load(); }
+
+private:
+    double expected = 0;
+    juce::uint32 window = 0;
+    int frames = 0, slowWindows = 0;
+    std::atomic<bool> stalled { false }, cancelled { false };
+};
+
 // A Windows (WASAPI IAudioClient3 low-latency or shared fallback) input device used by one strip.
 class DeviceInputSource : public ExternalSource, private juce::AudioIODeviceCallback
 {
@@ -111,11 +157,13 @@ public:
                                                    juce::AudioIODeviceType& sharedType,
                                                    const juce::String& deviceName,
                                                    double preferredRate, bool lowLatency,
-                                                   juce::String& error, double seedRatio = 1.0);
+                                                   juce::String& error, double seedRatio = 1.0,
+                                                   bool useDefaultBuffer = false);
     ~DeviceOutputSink() override;
 
     bool isHealthy() const;
     bool isExclusive() const noexcept { return exclusive; }
+    bool needsDefaultBuffer() const noexcept { return startup.needsDefault(); }
     ClockBridge bridge;
 
 private:
@@ -132,4 +180,5 @@ private:
     juce::AudioBuffer<float> temp;
     double rate = 48000.0;
     bool exclusive = false;
+    ExclusiveStartup startup;
 };

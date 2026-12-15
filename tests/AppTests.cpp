@@ -4140,6 +4140,45 @@ int main (int argc, char** argv)
         CHECK (! AudioSafety::containsNonFinite (out0L.data(), N), "9-strip parallel worker dispatch produced non-finite output");
     });
 
+    run ("Exclusive output retries only persistent short-buffer stalls", []
+    {
+        ExclusiveStartup check;
+        for (int frames : { 64, 144, 256, 480 })
+        {
+            check.start (48000, frames, 480, 0);
+            for (int i = 1; i <= 3000; ++i)
+                check.observe (frames, (juce::uint32) (i * frames / 48));
+            CHECK (! check.takeRetry(), "healthy device should keep %d frames", frames);
+        }
+        check.start (48000, 144, 480, 0);
+        check.observe (144, 1000);
+        CHECK (! check.takeRetry(), "one late startup callback triggered retry");
+        check.observe (144, 2000);
+        CHECK (check.takeRetry() && ! check.takeRetry(), "stalled heartbeat must trigger once");
+        check.start (48000, 144, 480, 0);
+        check.cancelRetry();
+        check.observe (144, 1000);
+        check.observe (144, 2000);
+        CHECK (! check.needsDefault() && ! check.takeRetry(), "default retry must not loop when clamped");
+        check.start (48000, 256, 480, 0);
+        for (int i = 1; i <= 300; ++i)
+            check.observe (256, (juce::uint32) (i * 7.5));
+        CHECK (check.takeRetry(), "running at 71 percent of the requested rate is not healthy");
+        check.start (48000, 384, 480, 0);
+        for (int i = 1; i <= 250; ++i)
+            check.observe (384, (juce::uint32) (i * 8.33));
+        CHECK (check.takeRetry(), "sustained four percent shortfall must trigger retry");
+        check.start (48000, 144, 480, 0);
+        check.observe (144, 1000);
+        for (int i = 1; i <= 400; ++i)
+            check.observe (144, 1000 + 3 * i);
+        CHECK (! check.takeRetry(), "startup recovered without a buffer change");
+        check.start (48000, 480, 480, 0);
+        check.observe (480, 1000);
+        check.observe (480, 2000);
+        CHECK (! check.takeRetry(), "must not retry the default buffer");
+    });
+
     run ("Short native DSP blocks avoid worker handoffs and preserve every output sample", []
     {
         auto render = [] (bool reference)

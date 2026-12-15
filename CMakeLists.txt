@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(OpenMix VERSION 0.2.62 LANGUAGES C CXX)
+project(OpenMix VERSION 0.2.63 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -384,7 +384,7 @@ if(OPENMIX_BUILD_TESTS)
         COMPANY_NAME "OpenMix" NEEDS_WEB_BROWSER FALSE NEEDS_CURL FALSE)
     set_target_properties(OpenMixPerformance PROPERTIES EXCLUDE_FROM_ALL TRUE)
     juce_generate_juce_header(OpenMixPerformance)
-    target_sources(OpenMixPerformance PRIVATE tests/Performance.cpp
+    target_sources(OpenMixPerformance PRIVATE tests/Performance.cpp tests/DeviceStability.cpp
         Source/engine/PluginChain.cpp Source/engine/PluginSandbox.cpp)
     target_include_directories(OpenMixPerformance PRIVATE Source)
     target_compile_definitions(OpenMixPerformance PRIVATE ${OPENMIX_COMMON_COMPILE_DEFS})

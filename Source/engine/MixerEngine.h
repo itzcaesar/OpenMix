@@ -299,7 +299,7 @@ public:
     void setBusMainPair (int bus, int pair);
     // A restored session must remember unplugged devices. An interactive change
     // keeps the current output connected until the replacement opens.
-    enum class DeviceChange { Restore, Select };
+    enum class DeviceChange { Restore, Select, RetryDefault };
     bool setBusDevice (int bus, const juce::String& deviceName, juce::String& error,
                        DeviceChange change = DeviceChange::Restore);
     // Message thread. Reopens a device bus; false if exclusive was asked for but Windows refused it.
@@ -317,6 +317,11 @@ public:
     // (device unplugged or stalled, app closed, capture stream invalidated) and reconnects
     // them as soon as the device or app is back.
     void maintainSources();
+    // Message thread. Retry an unusable small exclusive period at the device default.
+    juce::String recoverExclusiveOutput();
+    // Some inactive WASAPI sessions still report that their thread is playing.
+    bool mainCallbackStalled() const noexcept;
+    juce::String restartAudioDevices();
     void reopenExternalDevices();   // closes every extra device, app and loopback stream, then reopens them
 
     double getSampleRate() const noexcept { return currentSampleRate.load(); }
@@ -467,4 +472,6 @@ private:
     int maxBlock = 512;
     std::atomic<int> maxBlockSizeAtomic { 512 };
     std::atomic<double> currentSampleRate { 48000.0 };
+    ExclusiveStartup exclusiveStartup;
+    CallbackWatchdog mainCallback;
 };

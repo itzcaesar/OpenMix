@@ -65,6 +65,50 @@ Session timing ends when work is queued. The probe waits for disk completion
 outside that interval. The WebSocket stress test reports loopback command to
 state delivery. Check physical latency and fader paint time separately.
 
+## Live Windows audio checks
+
+Use a spare, idle output. Exclusive tests take control of the named device
+for the duration of the run. They can interrupt other apps. The probe opens
+no input channels, sends silence to the speakers and discards its synthetic
+signal in memory. It uses a temporary profile and a private instance of the
+OpenMix ASIO driver. No driver registration is needed.
+
+```powershell
+$probe = './build/OpenMixPerformance_artefacts/Release/OpenMixPerformance.exe'
+$output = 'Exact output name from Windows'
+# Arguments are mode, output, rate, WASAPI frames, ASIO frames and seconds.
+& $probe --device shared $output 48000 480 64 30
+& $probe --device exclusive $output 48000 256 64 15
+& $probe --device asio $output 48000 480 64 1800
+& $probe --device asio-exclusive $output 44100 480 64 30
+& $probe --device recover-callback $output 48000 480 64 10
+& $probe --device recover-main $output 48000 256 64 10
+& $probe --device recover-bus $output 44100 480 64 10
+```
+
+- `shared` and `exclusive` run eight processed strips and eight buses from the
+  WASAPI callback. A separate ASIO host reads all eight capture channels.
+  Compare requested and actual device sizes. The ASIO size is independent.
+- `asio` and `asio-exclusive` run the same mixer on the ASIO host callback
+  and feed a stereo clock bridge drained by the real WASAPI output. These
+  modes can exercise a 64-frame mixer on a device with a larger period.
+- `recover-callback` deliberately replaces the mixer's callback with a silent
+  one on the shared device after two seconds. The device should still report
+  playback. Check that the callback watchdog detects the stalled mixer, then
+  verify that reopening restores the delivered frame rate. Normal live runs
+  report a failure if the WASAPI callback stops for 1.5 seconds.
+- `recover-main` and `recover-bus` exercise startup recovery. Check the
+  delivered rate before and after retry. The bus chooses its own period.
+  Both modes ignore the ASIO size and need time to settle after reopening.
+- `over` counts callback work longer than one nominal period. A gap exceeds
+  1.5 periods between starts. A burst is shorter than half a period. A
+  migrated gap ended on another logical processor in the same processor
+  group. These counters alone cannot identify the cause of a stall.
+  `missingASIO` counts blocks with a completely silent capture channel.
+  Check bridge underruns, overruns and empty reads after startup separately.
+  These are software signal checks. Physical round-trip latency and the
+  quality of sound at the connector require a loopback rig.
+
 ## Before a release
 
 - **Audio** — On an isolated rig, compare physical loopback at 44.1 and 48 kHz

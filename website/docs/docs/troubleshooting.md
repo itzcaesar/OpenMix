@@ -27,13 +27,24 @@ Click a strip's **LATENCY** readout to see where its delay comes from, then:
   settles at the smallest size your device handles without dropouts.
 - Use small device buffers (ASIO, or `WASAPI Low-Lat`): the main device
   line in the breakdown shows its input, output and buffer delay.
+- **Audio stutters or stops after selecting a small exclusive buffer.**
+  Some devices accept the setting but deliver too few frames. OpenMix checks
+  the stream at startup. If it stays slow, OpenMix retries with the device's
+  default buffer and shows a message. This can briefly interrupt playback.
+  It waits until recording stops before switching. If the problem continues,
+  try shared mode or a larger buffer.
+- **Windows shows playback but the mixer has stopped.** If OpenMix reports
+  missing callbacks, press **Ctrl+R** to restart audio. To let OpenMix
+  recover automatically, set **Auto restart audio engine** to **When the
+  main device stops**. The automatic callback check waits until recording
+  ends before reopening the device.
 - **A second output device plays late** (laptop speakers on A2 behind
   headphones on an ASIO interface): answer **Use exclusive mode** when OpenMix
   asks, or open that bus's output menu and turn on **Exclusive mode**, the
   equivalent of VoiceMeeter's WDM driver. Shared mode
   adds Windows' mixer, the device's sound effects and a bigger sync buffer.
 
-## Known limits (v0.2.62)
+## Known limits (v0.2.63)
 
 Read these before using OpenMix live. They are honest limits, not bugs
 to work around silently.

@@ -1228,14 +1228,29 @@ void MainComponent::timerCallback()
 
     if (ticks % 60 == 0)
     {
+        if (const auto recovery = engine.recoverExclusiveOutput(); recovery.isNotEmpty())
+        {
+            juce::Logger::writeToLog (recovery);
+            showNote (recovery);
+        }
         engine.maintainSources();
 
-        if (const int mode = AppSettings::get().autoRestart(); mode > 0)
+        const int mode = AppSettings::get().autoRestart();
+        const bool stalled = engine.mainCallbackStalled();
+        if (stalled && ! reportedCallbackStall)
+        {
+            juce::Logger::writeToLog ("Main device is playing but no audio callbacks arrived for 1.5 seconds.");
+            if (mode == 0 || engine.getRecorder().isRecording())
+                showNote ("Main audio callbacks stopped. Press Ctrl+R to restart audio.");
+        }
+        reportedCallbackStall = stalled;
+        if (mode > 0)
         {
             const auto setup = engine.getDeviceManager().getAudioDeviceSetup();
             auto* device = engine.getDeviceManager().getCurrentAudioDevice();
             const bool restart = (setup.outputDeviceName.isNotEmpty() || setup.inputDeviceName.isNotEmpty())
-                              && (device == nullptr || ! device->isPlaying());
+                              && (device == nullptr || ! device->isPlaying()
+                                  || (stalled && ! engine.getRecorder().isRecording()));
             if (restart)
             {
                 restartAudioEngine (false);
@@ -1578,16 +1593,12 @@ void MainComponent::undoMix (bool redo)
 
 void MainComponent::restartAudioEngine (bool fromUser)
 {
-    auto& dm = engine.getDeviceManager();
-    const auto setup = dm.getAudioDeviceSetup();
-    dm.closeAudioDevice();
-    const auto error = dm.setAudioDeviceSetup (setup, true);
-    engine.reopenExternalDevices();
+    const auto error = engine.restartAudioDevices();
     engine.resetDropoutCounters();
-    if (fromUser)
-        showNote (error.isEmpty() ? "Audio engine restarted" : "Couldn't reopen the audio device: " + error);
-    else if (error.isEmpty())
-        showNote ("Audio engine restarted after a device change");
+    if (error.isNotEmpty())
+        showNote ("Couldn't reopen the audio device: " + error);
+    else
+        showNote (fromUser ? "Audio engine restarted" : "Audio engine restarted automatically");
 }
 
 void MainComponent::globalFocusChanged (juce::Component* focused)

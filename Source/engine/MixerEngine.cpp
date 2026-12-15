@@ -1117,6 +1117,62 @@ bool MixerEngine::deleteStripPreset (const juce::String& name)
     return false;
 }
 
+bool MixerEngine::mainCallbackStalled() const noexcept
+{
+    auto* d = deviceManager.getCurrentAudioDevice();
+    return d != nullptr && d->isPlaying() && ! mainCallback.alive();
+}
+
+juce::String MixerEngine::restartAudioDevices()
+{
+    const auto setup = deviceManager.getAudioDeviceSetup();
+    deviceManager.closeAudioDevice();
+    auto error = deviceManager.setAudioDeviceSetup (setup, true);
+    reopenExternalDevices();
+    return error;
+}
+
+juce::String MixerEngine::recoverExclusiveOutput()
+{
+    if (recorder.isRecording())
+        return {};
+
+    if (exclusiveStartup.takeRetry())
+    {
+        auto* device = deviceManager.getCurrentAudioDevice();
+        if (device != nullptr && device->getTypeName() == "Windows Audio (Exclusive Mode)"
+            && device->getCurrentBufferSizeSamples() < device->getDefaultBufferSize())
+        {
+            const auto previous = deviceManager.getAudioDeviceSetup();
+            auto setup = previous;
+            setup.bufferSize = device->getDefaultBufferSize();
+            if (auto err = deviceManager.setAudioDeviceSetup (setup, true); err.isNotEmpty())
+            {
+                const auto rollback = deviceManager.setAudioDeviceSetup (previous, true);
+                exclusiveStartup.cancelRetry();
+                return "Exclusive audio stalled. Default buffer failed. " + err + " " + rollback;
+            }
+            // A driver can clamp even its own default to a smaller period.
+            exclusiveStartup.cancelRetry();
+            return "Exclusive audio stalled. Switched to the device default of "
+                   + juce::String (getMaxBlockSize()) + " frames.";
+        }
+    }
+
+    for (int b = 0; b < kNumBuses; ++b)
+    {
+        auto& bus = buses[(size_t) b];
+        if (bus.sink == nullptr || ! bus.sink->needsDefaultBuffer()) continue;
+        const auto name = bus.deviceName;
+        juce::String error;
+        if (! setBusDevice (b, name, error, DeviceChange::RetryDefault))
+            return "Exclusive output stalled on " + name + ". " + error;
+        return name + (isBusSinkExclusive (b) ? " stalled. Switched to its default buffer."
+                                              : " stalled. Switched to shared mode.");
+    }
+    return {};
+}
+
 void MixerEngine::maintainSources()
 {
     // Device lists are only scanned if something actually needs reconnecting.
@@ -1363,7 +1419,7 @@ bool MixerEngine::setBusDevice (int b, const juce::String& name, juce::String& e
         bus.deviceName = name;
         bus.target.store ((int) BusTarget::Device);
     };
-    if (change == DeviceChange::Restore)
+    if (change != DeviceChange::Select)
         selectDevice();
     else if (bus.sink && bus.deviceName == name && bus.sink->isHealthy())
         return true;
@@ -1373,7 +1429,9 @@ bool MixerEngine::setBusDevice (int b, const juce::String& name, juce::String& e
         error = "No output device was selected.";
         return false;
     }
-    const double seedRatio = bus.learnedRatioDevice == name ? bus.learnedRatio : 1.0;
+    // The stalled clock cannot supply a useful drift estimate for its replacement.
+    const double seedRatio = change != DeviceChange::RetryDefault && bus.learnedRatioDevice == name
+                               ? bus.learnedRatio : 1.0;
     auto* type = getWindowsAudioType();
     if (type == nullptr)
     {
@@ -1390,7 +1448,8 @@ bool MixerEngine::setBusDevice (int b, const juce::String& name, juce::String& e
     auto* exType = bus.exclusive && ! isVirtualCableDeviceName (name) ? getWindowsExclusiveAudioType() : nullptr;
     if (exType != nullptr)
         exType->scanForDevices();
-    auto sink = DeviceOutputSink::open (exType, llType, *type, name, getSampleRate(), lowLat, error, seedRatio);
+    auto sink = DeviceOutputSink::open (exType, llType, *type, name, getSampleRate(), lowLat, error,
+                                        seedRatio, change == DeviceChange::RetryDefault);
     if (sink == nullptr)
         return false;
 
@@ -1614,6 +1673,9 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     maxBlock = juce::jmax (32, device != nullptr ? device->getCurrentBufferSizeSamples() : maxBlock);
     maxBlockSizeAtomic.store (maxBlock, std::memory_order_relaxed);
     driverBridge.open (sr, maxBlock);
+    const bool exclusive = device != nullptr && device->getTypeName() == "Windows Audio (Exclusive Mode)";
+    exclusiveStartup.start (sr, maxBlock, exclusive ? device->getDefaultBufferSize() : 0,
+                            juce::Time::getMillisecondCounter());
     cpuMeter.reset();
     worstMicros.store (0);
     overBudget.store (0);
@@ -1701,6 +1763,7 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
             g.setCurrentAndTargetValue (0.0f);   // sends fade in on start
         }
     }
+    mainCallback.beat();
 }
 
 void MixerEngine::audioDeviceStopped()
@@ -1716,6 +1779,9 @@ void MixerEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
                                                     int numSamples, const juce::AudioIODeviceCallbackContext&)
 {
     const auto cpuStart = std::chrono::steady_clock::now();
+    mainCallback.beat();
+    if (exclusiveStartup.watching())
+        exclusiveStartup.observe (numSamples, mainCallback.lastBeatMs.load (std::memory_order_relaxed));
     juce::ScopedNoDenormals noDenormals;
 
     for (int ch = 0; ch < numOutputs; ++ch)
