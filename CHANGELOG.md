@@ -4,6 +4,12 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.64] - 2026-12-16
+
+### Added
+- **Audio health.** Click the CPU meter or choose **Setup > Audio health**. Watch 90 seconds of mixer load, peaks and dropouts while you adjust the desk. Check the device's reported latency, late blocks, buffer sizes and clock correction for each connected input and output. The dashboard suggests what to check next.
+- **Routing protection.** Choose **Never send to** in a strip's menu or right-click a strip send in the routing matrix. A protected destination stays off across scene changes, mix-minus, presets, solo, talkback and phone commands. A send marked **HELD** would reach that destination through another bus. It can resume when that path is removed. The direct send stays off when you unlock it.
+
 ## [0.2.63] - 2026-12-15
 
 ### Fixed

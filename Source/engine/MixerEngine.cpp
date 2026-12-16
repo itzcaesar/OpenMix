@@ -598,7 +598,7 @@ bool MixerEngine::isStripAppUnisolatedOnHardware (int s) const noexcept
     for (int b = 0; b < kNumBuses; ++b)
     {
         const auto& bus = buses[(size_t) b];
-        if (! bus.active.load() || ! strip.busOn[b].load())
+        if (! bus.active.load() || ! strip.busOn[b].load() || blockedDestination (s, b) >= 0)
             continue;
         const auto tgt = (BusTarget) bus.target.load();
         if (tgt == BusTarget::MainPair || tgt == BusTarget::Device)
@@ -780,7 +780,10 @@ void MixerEngine::removeBus (int b)
     bus.padEnabled.store (true);
     busPad[(size_t) b].reset();
     for (auto& s : strips)
+    {
         s->busOn[b].store (false);
+        s->protectedBuses.fetch_and (~(1u << b));
+    }
     for (int o = 0; o < kNumBuses; ++o)
     {
         bus.feedOn[(size_t) o].store (false);
@@ -830,13 +833,71 @@ void MixerEngine::setMonitorBus (int b)
         buses[(size_t) i].monitor.store (i == b);
 }
 
+MixerEngine::BusRoutes MixerEngine::busRoutes() const noexcept
+{
+    static_assert (kNumBuses <= 8); // delay compensation uses 8-bit masks
+    BusRoutes routes;
+    unsigned active = 0;
+    for (int b = 0; b < kNumBuses; ++b)
+        if (buses[(size_t) b].active.load (std::memory_order_relaxed))
+            active |= 1u << b;
+
+    for (int b = 0; b < kNumBuses; ++b)
+        if ((active & (1u << b)) != 0)
+        {
+            for (int d = 0; d < kNumBuses; ++d)
+                if ((active & (1u << d)) != 0 && buses[(size_t) b].feedOn[(size_t) d].load (std::memory_order_relaxed))
+                    routes.feeds[b] |= 1u << d;
+            routes.reach[b] = routes.feeds[b] | (1u << b);
+        }
+
+    // Transitive closure, including the destination itself.
+    for (int d = 0; d < kNumBuses; ++d)
+        for (int b = 0; b < kNumBuses; ++b)
+            if ((routes.reach[b] & (1u << d)) != 0)
+                routes.reach[b] |= routes.reach[d];
+    return routes;
+}
+
+int MixerEngine::blockedDestination (int s, int b) const noexcept
+{
+    if (! juce::isPositiveAndBelow (s, kNumStrips) || ! juce::isPositiveAndBelow (b, kNumBuses))
+        return -1;
+    const auto mask = strips[(size_t) s]->protectedBuses.load();
+    if (mask == 0) return -1;
+    if ((mask & (1u << b)) != 0) return b;
+    const unsigned blocked = busRoutes().reach[b] & mask;
+    for (int d = 0; d < kNumBuses; ++d)
+        if ((blocked & (1u << d)) != 0)
+            return d;
+    return -1;
+}
+
+void MixerEngine::setRouteProtected (int s, int b, bool protect)
+{
+    if (! juce::isPositiveAndBelow (s, kNumStrips) || ! juce::isPositiveAndBelow (b, kNumBuses))
+        return;
+    auto& strip = getStrip (s);
+    if (protect)
+    {
+        strip.protectedBuses.fetch_or (1u << b);
+        strip.busOn[b].store (false);
+    }
+    else if (strip.protects (b))
+    {
+        strip.busOn[b].store (false); // unlocking alone never enables a direct send
+        strip.protectedBuses.fetch_and (~(1u << b));
+    }
+    externalChanges.fetch_add (1);
+}
+
 bool MixerEngine::applyMixMinus (int bus, int caller)
 {
     if (! juce::isPositiveAndBelow (bus, kNumBuses) || ! juce::isPositiveAndBelow (caller, kNumStrips))
         return false;
     for (int s = 0; s < kNumStrips; ++s)
         if (strips[(size_t) s]->active.load())
-            strips[(size_t) s]->busOn[bus].store (s != caller);
+            strips[(size_t) s]->setSend (bus, s != caller);
     for (int src = 0; src < kNumBuses; ++src)
         if (buses[(size_t) src].feedOn[(size_t) bus].load())
             setBusFeed (src, bus, false);
@@ -1505,6 +1566,26 @@ int MixerEngine::callbackP999Us() const noexcept
     return longestCallbackUs();
 }
 
+juce::StringArray MixerEngine::getDisconnectedDevices() const
+{
+    juce::StringArray lost;
+    for (const auto& strip : strips)
+        if (strip->active.load() && (SourceType) strip->sourceType.load() == SourceType::Device
+            && strip->sourceDeviceName.isNotEmpty() && strip->getExternalSource() == nullptr)
+            lost.addIfNotAlreadyThere (strip->sourceDeviceName);
+    for (const auto& bus : buses)
+        if (bus.active.load() && (BusTarget) bus.target.load() == BusTarget::Device
+            && bus.deviceName.isNotEmpty() && bus.sink == nullptr)
+            lost.addIfNotAlreadyThere (bus.deviceName);
+    if (deviceManager.getCurrentAudioDevice() == nullptr)
+    {
+        const auto setup = deviceManager.getAudioDeviceSetup();
+        if (setup.outputDeviceName.isNotEmpty() || setup.inputDeviceName.isNotEmpty())
+            lost.insert (0, setup.inputDeviceName.isNotEmpty() ? setup.inputDeviceName : setup.outputDeviceName);
+    }
+    return lost;
+}
+
 int MixerEngine::getLinkDropouts() const
 {
     int total = 0;
@@ -1584,16 +1665,28 @@ void MixerEngine::sampleHealthTimeline()
         worstMs = juce::jmax (worstMs, r.delayMs);
     }
 
+    const auto* device = deviceManager.getCurrentAudioDevice();
+    const int deviceDrops = device != nullptr ? juce::jmax (0, device->getXRunCount()) : 0;
     const juce::ScopedLock sl (healthLock);
+    const auto generation = audioGeneration.load();
+    if (generation != sampledGeneration)
+    {
+        lastDeviceDropouts = 0;
+        sampledGeneration = generation;
+        healthTimeline.clear();
+    }
     const int delta = juce::jmax (0, drops - lastHealthDropouts);
     lastHealthDropouts = drops;
     HealthPoint pt;
     pt.timeMs = juce::Time::getMillisecondCounter();
     pt.cpuPct = cpuUsagePercent.load (std::memory_order_relaxed);
+    pt.peakPct = intervalPeakPct.exchange (0.0f, std::memory_order_relaxed);
+    pt.deviceDropoutDelta = juce::jmax (0, deviceDrops - lastDeviceDropouts);
+    lastDeviceDropouts = deviceDrops;
     pt.maxBridgeMs = worstMs;
     pt.dropoutDelta = delta;
     healthTimeline.push_back (pt);
-    if (healthTimeline.size() > 90)
+    while (healthTimeline.size() > 90 || pt.timeMs - healthTimeline.front().timeMs > 90000u)
         healthTimeline.erase (healthTimeline.begin());
 }
 
@@ -1614,7 +1707,7 @@ std::vector<MixerEngine::BridgeHealthRow> MixerEngine::getBridgeHealthRows() con
         r.delayMs = br.getDelayMs();
         r.underruns = br.underruns.load (std::memory_order_relaxed);
         r.overruns = br.overruns.load (std::memory_order_relaxed);
-        r.ratioPpm = (br.getAppliedRatio() - 1.0f) * 1.0e6f;
+        r.ratioPpm = br.getCorrectionPpm();
         r.writerBlock = br.getWriterBlock();
         r.readerBlock = br.getReaderBlock();
         rows.push_back (std::move (r));
@@ -1677,6 +1770,9 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     exclusiveStartup.start (sr, maxBlock, exclusive ? device->getDefaultBufferSize() : 0,
                             juce::Time::getMillisecondCounter());
     cpuMeter.reset();
+    intervalPeakPct.store (0.0f);
+    cpuUsagePercent.store (0.0f);
+    audioGeneration.fetch_add (1);
     worstMicros.store (0);
     overBudget.store (0);
     for (auto& bucket : callbackTimes) bucket.store (0);
@@ -1798,6 +1894,10 @@ void MixerEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
         std::chrono::steady_clock::now() - cpuStart).count();
     const double budget = numSamples / currentSampleRate.load();
     cpuMeter.addSample (cpuSeconds, budget);
+    // One writer. The UI consumes the peak once per second, without an audio-thread lock.
+    const float pct = budget > 0 ? (float) (100.0 * cpuSeconds / budget) : 0.0f;
+    if (pct > intervalPeakPct.load (std::memory_order_relaxed))
+        intervalPeakPct.store (pct, std::memory_order_relaxed);
     const auto us = (int) (cpuSeconds * 1.0e6);
     if (cpuSeconds > budget) overBudget.fetch_add (1, std::memory_order_relaxed);
     if (us > worstMicros.load (std::memory_order_relaxed)) worstMicros.store (us, std::memory_order_relaxed);
@@ -2181,31 +2281,21 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
     // delay so enabling a lookahead processor (e.g. 20 ms RNNoise / 33-60 ms DeepFilterNet) on one
     // strip never delays or glitches other strips. Strips explicitly paired in the same Link Group
     // (linkGroup > 0) that reach a common active bus stay sample-aligned.
+    // A scene edit mid-block must never enable a feed that was not checked at the strip.
+    // Use one snapshot for protection, delay compensation and bus mixing.
+    const auto routes = busRoutes();
+    unsigned denied[kNumStrips] {};
+    unsigned protectedDestinations = 0;
     bool anySolo = false;
     {
-        uint8_t busReach[kNumBuses] {};
-        for (int b = 0; b < kNumBuses; ++b)
-            if (buses[(size_t) b].active.load (std::memory_order_relaxed))
-            {
-                uint8_t m = (uint8_t) (1u << b);
-                for (int d = 0; d < kNumBuses; ++d)
-                    if (buses[(size_t) d].active.load (std::memory_order_relaxed)
-                        && buses[(size_t) b].feedOn[(size_t) d].load (std::memory_order_relaxed))
-                        m |= (uint8_t) (1u << d);
-                busReach[b] = m;
-            }
-        for (int pass = 0; pass < kNumBuses; ++pass)
-            for (int b = 0; b < kNumBuses; ++b)
-                for (int d = 0; d < kNumBuses; ++d)
-                    if ((busReach[b] & (1u << d)) != 0)
-                        busReach[b] |= busReach[d];
-
         uint8_t stripMask[kNumStrips] {};
         int stripLat[kNumStrips] {};
         int stripGrp[kNumStrips] {};
         for (int s = 0; s < kNumStrips; ++s)
         {
             const auto& st = *strips[(size_t) s];
+            denied[s] = st.protectedBuses.load (std::memory_order_relaxed);
+            protectedDestinations |= denied[s];
             stripLat[s] = st.latencySamples.load (std::memory_order_relaxed);
             if (! st.active.load (std::memory_order_relaxed))
                 continue;
@@ -2213,9 +2303,10 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
             stripGrp[s] = st.linkGroup.load (std::memory_order_relaxed);
             uint8_t m = 0;
             for (int b = 0; b < kNumBuses; ++b)
-                if (busReach[b] != 0 && (st.busOn[b].load (std::memory_order_relaxed)
-                                         || (talking && s == talkStrip && talkbackBus[(size_t) b].load (std::memory_order_relaxed))))
-                    m |= busReach[b];
+                if (routes.reach[b] != 0 && (routes.reach[b] & denied[s]) == 0
+                    && (st.busOn[b].load (std::memory_order_relaxed)
+                        || (talking && s == talkStrip && talkbackBus[(size_t) b].load (std::memory_order_relaxed))))
+                    m |= (uint8_t) routes.reach[b];
             stripMask[s] = m;
         }
 
@@ -2383,6 +2474,11 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
             for (int b = 0; b < kNumBuses; ++b)
             {
                 auto& g = talkGain[(size_t) b];
+                if ((denied[s] & routes.reach[b]) != 0 || routes.reach[b] == 0)
+                {
+                    g.setCurrentAndTargetValue (0.0f);
+                    continue;
+                }
                 g.setTargetValue (talking && talkbackBus[(size_t) b].load() && buses[(size_t) b].active.load() ? 1.0f : 0.0f);
                 if (! g.isSmoothing() && g.getTargetValue() == 0.0f)
                     continue;
@@ -2406,6 +2502,11 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
         {
             auto& bus = buses[(size_t) b];
             auto& g = sendGain[(size_t) s][(size_t) b];
+            if ((denied[s] & routes.reach[b]) != 0 || routes.reach[b] == 0)
+            {
+                g.setCurrentAndTargetValue (0.0f); // no fade tail, including solo and direct monitor
+                continue;
+            }
 
             const bool busActive = bus.active.load (std::memory_order_relaxed);
             const bool soloing = anySolo && bus.monitor.load (std::memory_order_relaxed);
@@ -2645,7 +2746,7 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
     std::array<int, kNumBuses> pending {};
     for (int s = 0; s < kNumBuses; ++s)
         for (int d = 0; d < kNumBuses; ++d)
-            if (buses[(size_t) s].feedOn[(size_t) d].load (std::memory_order_relaxed))
+            if (routes.feedsBus (s, d))
                 ++pending[(size_t) d];
 
     std::array<bool, kNumBuses> busDone {};
@@ -2677,7 +2778,7 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
                     busDone[(size_t) b] = true;
                     --remainingBuses;
                     for (int d = 0; d < kNumBuses; ++d)
-                        if (buses[(size_t) b].feedOn[(size_t) d].load (std::memory_order_relaxed))
+                        if (routes.feedsBus (b, d))
                             --pending[(size_t) d];
                 }
             }
@@ -2773,12 +2874,19 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
 
             for (int d = 0; d < kNumBuses; ++d)
             {
-                if (bus.feedOn[(size_t) d].load (std::memory_order_relaxed))
+                if (routes.feedsBus (b, d))
                     --pending[(size_t) d];
 
                 auto& dst = buses[(size_t) d];
                 auto& fg = feedGain[(size_t) b][(size_t) d];
-                const bool on = bus.feedOn[(size_t) d].load() && dst.active.load() && ! busDone[(size_t) d]
+                // A disabled feed is absent from the closure. Its fading copy could
+                // otherwise deliver a newly resumed upstream send.
+                if (! routes.feedsBus (b, d) && (protectedDestinations & routes.reach[d]) != 0)
+                {
+                    fg.setCurrentAndTargetValue (0.0f);
+                    continue;
+                }
+                const bool on = routes.feedsBus (b, d) && dst.active.load() && ! busDone[(size_t) d]
                              && ! (anySolo && dst.monitor.load());
                 const float fd = bus.feedDb[(size_t) d].load (std::memory_order_relaxed);
                 fg.setTargetValue (on ? (fd == 0.0f ? 1.0f : dbToGain (fd)) : 0.0f);

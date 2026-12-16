@@ -5,6 +5,12 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.64 (2026-12-16)
+
+Click the CPU meter to open [Audio health](troubleshooting.md#audio-health). See CPU spikes, dropouts, device latency and clock correction while you adjust the mixer.
+
+Use [routing protection](buses.md#routing-protection) to keep a strip out of a bus across scenes, remote commands and indirect feeds. For example, keep Discord out of the mix you send back to callers.
+
 ## 0.2.63 (2026-12-15)
 
 If an exclusive Windows output accepts a small buffer but cannot keep up, OpenMix retries the device's default buffer. It also detects when Windows reports playback but stops delivering audio callbacks. Enable **Auto restart audio engine** for automatic recovery or press **Ctrl+R** to restart manually.

@@ -718,6 +718,7 @@ void MainComponent::showCommandPalette()
     items.push_back ({ "App", Theme::isDeskFolded() ? "Unfold Desk Strips" : "Fold Desk Strips", "Ctrl+Shift+F", [this] { setDeskFolded (! Theme::isDeskFolded()); } });
     items.push_back ({ "App", "Open Media Cinema Window", "", [this] { if (mediaPanel != nullptr) mediaPanel->openCinemaWindow(); } });
     items.push_back ({ "App", "Open Routing Matrix", "", [this] { showRouting(); } });
+    items.push_back ({ "App", "Audio Health Dashboard", "", [this] { showAudioHealth(); } });
     items.push_back ({ "App", "Open Global Hotkeys", "", [this] { showHotkeys(); } });
     items.push_back ({ "App", "Open Settings", "", [this] { showSettings(); } });
     items.push_back ({ "App", "Toggle Dark / Light Theme", "", [this] { toggleTheme(); } });

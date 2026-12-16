@@ -1,5 +1,31 @@
 # Troubleshooting & known limits
 
+## Audio health
+
+Click **CPU** in the status bar, choose **Setup > Audio health**, or search
+for **Audio Health Dashboard** with **Ctrl+K**. Keep it open while you change
+buffer sizes or bypass a processor.
+
+- **Mixer CPU** measures how much of each audio block's time OpenMix uses.
+  The line shows smoothed load. The bars show the busiest callback each second.
+  At 100% the mixer has used the whole block. The chart covers the last 90
+  seconds and marks dropouts in red. **Peak load** covers the last 10 seconds.
+- **Device I/O latency** adds the input and output delays reported by the main
+  driver. Check the strip's **LATENCY** menu for additional processing.
+  A dash means a reading is unavailable. Late blocks exceeded the processing
+  deadline. The 99.9th percentile estimates how long all but the slowest
+  1 in 1,000 callbacks took.
+- **Xruns** counts device dropouts and extra audio link dropouts separately.
+  If the first count grows, try the next larger main buffer. If the second
+  count grows, find the affected input or output in the table.
+- **Write / read** shows block sizes in frames. **Buffer** gives the target
+  delay for that connection. **Correction** shows the clock adjustment in
+  parts per million. Small changes are normal. An underrun means data ran
+  short and an overrun means it arrived faster than the buffer could hold.
+- **Reset link counters** clears the extra connections' underrun and overrun
+  counts. The graph and main device counters remain. Restarting audio starts
+  a new timing history.
+
 ## Lowering latency
 
 Click a strip's **LATENCY** readout to see where its delay comes from, then:
@@ -44,7 +70,7 @@ Click a strip's **LATENCY** readout to see where its delay comes from, then:
   equivalent of VoiceMeeter's WDM driver. Shared mode
   adds Windows' mixer, the device's sound effects and a bigger sync buffer.
 
-## Known limits (v0.2.63)
+## Known limits (v0.2.64)
 
 Read these before using OpenMix live. They are honest limits, not bugs
 to work around silently.

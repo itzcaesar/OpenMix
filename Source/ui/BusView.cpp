@@ -366,7 +366,7 @@ void BusView::paintOverChildren (juce::Graphics& g)
             DeskEvents::drawGlow (g, getLocalBounds().toFloat(), DeskEvents::Glow::Drop);   // a dragged strip is over it
         else if (DeskEvents::hoverBus == index)
             DeskEvents::drawGlow (g, getLocalBounds().toFloat(), DeskEvents::Glow::Source);
-        else if (const int s = DeskEvents::hoverStrip; s >= 0 && engine.getStrip (s).busOn[index].load())
+        else if (const int s = DeskEvents::hoverStrip; s >= 0 && engine.getStrip (s).busOn[index].load() && engine.blockedDestination (s, index) < 0)
             DeskEvents::drawGlow (g, getLocalBounds().toFloat(), DeskEvents::Glow::Target);   // the hovered strip feeds it
         return;
     }

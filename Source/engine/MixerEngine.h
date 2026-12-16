@@ -212,6 +212,11 @@ public:
     // back). The caller then hears everyone but themselves. Returns false for bad indices.
     bool applyMixMinus (int bus, int caller);
 
+    // The direct send is cleared on locking. Other sends are suspended while a feed
+    // would take their audio to a protected bus. Returns the blocking bus or -1.
+    void setRouteProtected (int strip, int bus, bool protect);
+    int blockedDestination (int strip, int bus) const noexcept;
+
     // Bus names and groups (message thread). 8 fixed slots: A1-A4 hardware and
     // B1-B4 virtual (omx::isVirtualBusSlot). Once B1-B4 are taken, a virtual bus
     // may borrow a free hardware slot (Bus::borrowed); hardware never borrows.
@@ -337,6 +342,7 @@ public:
     bool isLowLatencyExternalIo() const noexcept { return lowLatencyExternal.load (std::memory_order_relaxed); }
 
     // Message thread diagnostics: dropouts on extra devices / app captures since start.
+    juce::StringArray getDisconnectedDevices() const;
     int getLinkDropouts() const;
     uint64_t callbackOverruns() const noexcept { return overBudget.load(); }
     int longestCallbackUs() const noexcept { return worstMicros.load(); }
@@ -347,7 +353,8 @@ public:
     struct HealthPoint
     {
         juce::uint32 timeMs = 0;
-        float cpuPct = 0.0f;
+        float cpuPct = 0.0f, peakPct = 0.0f;
+        int deviceDropoutDelta = 0;
         float maxBridgeMs = 0.0f;
         int dropoutDelta = 0;
     };
@@ -384,6 +391,12 @@ public:
                               OfflineTiming* timing = nullptr, bool referenceDispatch = false);
 
 private:
+    struct BusRoutes
+    {
+        unsigned feeds[kNumBuses] {}, reach[kNumBuses] {};
+        bool feedsBus (int from, int to) const noexcept { return (feeds[from] & (1u << to)) != 0; }
+    };
+    BusRoutes busRoutes() const noexcept;
     void rememberSinkRatio (Bus& bus, const DeviceOutputSink* sink);
     void audioDeviceIOCallbackWithContext (const float* const* inputs, int numInputs,
                                            float* const* outputs, int numOutputs,
@@ -463,11 +476,13 @@ private:
     std::atomic<uint64_t> overBudget { 0 };
     std::atomic<int> worstMicros { 0 };
     std::array<std::atomic<unsigned>, 128> callbackTimes {};
-    std::atomic<float> cpuUsagePercent { 0.0f };
+    std::atomic<float> cpuUsagePercent { 0.0f }, intervalPeakPct { 0.0f };
+    std::atomic<unsigned> audioGeneration { 0 };
 
     mutable juce::CriticalSection healthLock;
     std::vector<HealthPoint> healthTimeline;
-    int lastHealthDropouts = 0;
+    int lastHealthDropouts = 0, lastDeviceDropouts = 0;
+    unsigned sampledGeneration = 0;
 
     int maxBlock = 512;
     std::atomic<int> maxBlockSizeAtomic { 512 };

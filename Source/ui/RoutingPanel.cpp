@@ -1,4 +1,5 @@
 #include "ui/RoutingPanel.h"
+#include "app/Session.h"
 #include "ui/DeskEvents.h"
 #include "ui/Theme.h"
 
@@ -80,11 +81,34 @@ void RoutingPanel::rebuild()
             makeLamp (*cell->key, "key");
             cell->key->setClickingTogglesState (true);
             cell->key->setTitle (from + " to " + engine.getBusName (bus));
+            if (isStripRow (row))
+                cell->key->onSecondary = [this, row, bus]
+                {
+                    juce::PopupMenu menu;
+                    menu.addItem (1, "Never send to " + engine.getBusName (bus), true, engine.getStrip (row).protects (bus));
+                    juce::Component::SafePointer<RoutingPanel> safe (this);
+                    menu.showMenuAsync (juce::PopupMenu::Options(), [safe, row, bus] (int choice)
+                    {
+                        if (safe == nullptr || choice != 1) return;
+                        auto& e = safe->engine;
+                        if (! e.getStrip (row).active.load() || ! e.getBus (bus).active.load()) return;
+                        e.setRouteProtected (row, bus, ! e.getStrip (row).protects (bus));
+                        safe->sync();
+                        Session::save (e);
+                    });
+                };
             cell->key->onClick = [this, c]
             {
                 const bool on = c->key->getToggleState();
                 if (isStripRow (c->row))
-                    engine.getStrip (c->row).busOn[c->bus].store (on);
+                {
+                    if (engine.blockedDestination (c->row, c->bus) >= 0)
+                    {
+                        syncValues();
+                        return;
+                    }
+                    engine.getStrip (c->row).setSend (c->bus, on);
+                }
                 else if (! engine.setBusFeed (c->row - kNumStrips, c->bus, on))
                 {
                     c->key->setToggleState (false, juce::dontSendNotification);
@@ -143,6 +167,21 @@ void RoutingPanel::syncValues()
 {
     for (auto& c : cells)
     {
+        const int blocked = isStripRow (c->row) ? engine.blockedDestination (c->row, c->bus) : -1;
+        if (blocked >= 0)
+        {
+            const bool direct = blocked == c->bus;
+            const auto reason = direct ? "Never send to " + engine.getBusName (blocked) + ". Right-click or press M to unlock."
+                                       : "This bus feeds " + engine.getBusName (blocked) + ". The send is held while that path exists.";
+            c->key->setButtonText (direct ? "LOCK" : "HELD");
+            c->key->setToggleState (false, juce::dontSendNotification);
+            c->key->setDescription (reason);
+            c->key->setTooltip (reason);
+            c->key->setAlpha (0.75f);
+            c->knob->setEnabled (false);
+            continue;
+        }
+        c->key->setButtonText (engine.getBusName (c->bus));
         const bool on = onFlag (*c).load();
         c->key->setToggleState (on, juce::dontSendNotification);
 
@@ -152,7 +191,8 @@ void RoutingPanel::syncValues()
         c->key->setAlpha (loops ? 0.55f : 1.0f);
         c->key->setTooltip (loops ? "Not available: " + engine.getBusName (c->bus) + " already feeds "
                                         + engine.getBusName (c->row - kNumStrips) + ", so this would make a loop."
-                                  : juce::String ("Send on or off"));
+                                  : isStripRow (c->row) ? juce::String ("Toggle send. Right-click or press M for routing protection.")
+                                                       : juce::String ("Feed this bus into another bus."));
         c->knob->setEnabled (! loops);
 
         if (! c->knob->isMouseButtonDown())
@@ -253,6 +293,6 @@ void RoutingPanel::paint (juce::Graphics& g)
 
     g.setColour (t.textDim);
     g.setFont (Theme::ui (12.0f));
-    g.drawFittedText ("Strip rows are the strips' own sends. A bus row feeds that bus, after its fader, into another bus.",
+    g.drawFittedText ("Right-click a strip send or press M to protect it. LOCK blocks the send. HELD means a bus feed would reach a protected bus.",
                       pad, y + 8, getWidth() - pad * 2, 30, juce::Justification::topLeft, 2);
 }

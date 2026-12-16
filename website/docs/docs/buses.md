@@ -130,6 +130,31 @@ the level.
 
 Feeds are saved with the session and in scenes.
 
+## Routing protection
+
+To keep callers from hearing themselves, open the Discord strip's three-dot menu,
+choose **Never send to** and tick the bus you send back to Discord. You can also
+right-click a strip send in **Mixer > Routing matrix**, or focus it and press **M**.
+
+- **LOCK** clears the direct send. Untick the rule to unlock it, then switch the
+  send on separately if you want it back.
+- **HELD** marks a send that would reach the protected bus through one or more
+  bus feeds. If A1 feeds B1 and the strip is protected from B1, the strip also
+  stays out of A1. Other strips can still use both buses. Remove the feed and
+  any enabled A1 send on that strip resumes. Hover the key to see which bus
+  caused the hold.
+- The sidebar grid shows **L** and **H**. The phone disables both kinds of sends.
+
+The rule belongs to the strip and bus slots in this session. It survives
+reordering, source changes, scene recall, mix-minus, presets and undo.
+It also applies to pre-fader sends, direct monitoring, solo and talkback.
+Removing the strip or bus clears the corresponding rule.
+
+Protection controls new audio entering those routes. It cannot recall sound
+already buffered in a device or effect. The strip's own recording and the
+separate **Mix** recording still include the strip. If you capture the same
+app on another strip, set a rule there too.
+
 ## Bus menu
 
 The three-dot menu is grouped by section headers: rename the bus, colour and

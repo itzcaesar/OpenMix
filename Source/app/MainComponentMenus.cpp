@@ -2,6 +2,7 @@
 #include "ui/DeskEvents.h"
 #include <juce_opengl/juce_opengl.h>
 #include "ui/RoutingPanel.h"
+#include "ui/AudioHealthPanel.h"
 #include "ui/Panels.h"
 #include "ui/UpdatePanel.h"
 #include "app/Session.h"
@@ -214,6 +215,26 @@ void MainComponent::showFaderGroups()
     o.resizable = true;
     o.componentToCentreAround = this;
     o.launchAsync();
+}
+
+void MainComponent::showAudioHealth()
+{
+    if (healthWindow == nullptr)
+    {
+        juce::DialogWindow::LaunchOptions o;
+        o.content.setOwned (new AudioHealthPanel (engine, [this] { showAudioSettings(); }));
+        o.dialogTitle = "Audio health";
+        o.dialogBackgroundColour = Theme::p().window;
+        o.componentToCentreAround = this;
+        o.resizable = true;
+        o.useNativeTitleBar = false;
+        o.escapeKeyTriggersCloseButton = true;
+        // Keep the mixer usable while watching the effects of a change.
+        healthWindow.reset (o.create());
+        healthWindow->setResizeLimits (650, 490, 1800, 1200);
+    }
+    healthWindow->setVisible (true);
+    healthWindow->toFront (true);
 }
 
 void MainComponent::showRouting()
@@ -452,6 +473,7 @@ void MainComponent::showSetupMenu()
     juce::PopupMenu menu;
     menu.addSectionHeader ("Audio Engine");
     menu.addItem ("Audio device...", [this] { showAudioSettings(); });
+    menu.addItem ("Audio health...", [this] { showAudioHealth(); });
     menu.addItem ("Restart audio engine\tCtrl+R", [this] { restartAudioEngine (true); });
     menu.addItem ("GPU rendering (smoother animation)", true, gl != nullptr, [this] { setGpuRendering (gl == nullptr); });
     juce::PopupMenu autoRestart;

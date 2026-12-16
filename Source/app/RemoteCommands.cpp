@@ -50,12 +50,14 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
         }
         else if (p[2] == "send" && p.size() >= 4)
         {
-            if (const int b = busIndexFromName (engine, p[3]); b >= 0) strip.busOn[b].store (v > 0.5f);
+            if (const int b = busIndexFromName (engine, p[3]); b >= 0 && engine.blockedDestination (s, b) < 0)
+                strip.setSend (b, v > 0.5f);
             else changed = false;
         }
         else if (p[2] == "sendlevel" && p.size() >= 4)
         {
-            if (const int b = busIndexFromName (engine, p[3]); b >= 0) strip.sendDb[b].store (juce::jlimit (-60.0f, 12.0f, v));
+            if (const int b = busIndexFromName (engine, p[3]); b >= 0 && engine.blockedDestination (s, b) < 0)
+                strip.sendDb[b].store (juce::jlimit (-60.0f, 12.0f, v));
             else changed = false;
         }
         else if (p[2] == "pad" && p.size() >= 4)
@@ -351,7 +353,9 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters, RemoteMed
             juce::DynamicObject::Ptr so = new juce::DynamicObject();
             so->setProperty ("bus", juce::String (kBusNames[b]));
             so->setProperty ("displayName", engine.getBusName (b));
-            so->setProperty ("on", strip.busOn[b].load());
+            const int blocked = engine.blockedDestination (s, b);
+            so->setProperty ("on", blocked < 0 && strip.busOn[b].load());
+            so->setProperty ("blockedBy", blocked >= 0 ? juce::String (kBusNames[blocked]) : juce::String());
             so->setProperty ("db", (double) strip.sendDb[b].load());
             sends.add (juce::var (so.get()));
         }

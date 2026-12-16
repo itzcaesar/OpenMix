@@ -216,7 +216,7 @@ void StatusBar::paint (juce::Graphics& g)
     constexpr int pillH = 26;
     constexpr float pillR = 5.0f;
     auto area = getLocalBounds().reduced (consolePad(), 0).withTrimmedRight (reservedRight);
-    livePillBounds = lockPillBounds = devicePillBounds = {};
+    livePillBounds = cpuPillBounds = lockPillBounds = devicePillBounds = {};
 
     // 1. Engine LIVE / OFFLINE pill (exact padding math so text never clips)
     {
@@ -258,8 +258,9 @@ void StatusBar::paint (juce::Graphics& g)
         const int cellW = 10 + cpuLblW + 8 + barW + 8 + pctW + 10;
 
         auto cpuPill = area.removeFromLeft (cellW).withSizeKeepingCentre (cellW, pillH);
+        cpuPillBounds = cpuPill;
         const auto cf = cpuPill.toFloat().reduced (0.5f);
-        g.setColour (t.selBg);
+        g.setColour (hoverCpu ? t.raised : t.selBg);
         g.fillRoundedRectangle (cf, pillR);
         g.setColour (t.line.interpolatedWith (t.controlEdge, 0.28f));
         g.drawRoundedRectangle (cf, pillR, 1.0f);
@@ -432,32 +433,35 @@ void StatusBar::mouseMove (const juce::MouseEvent& e)
 {
     const auto pos = e.getPosition();
     const int nextSvc = hitTestService (pos);
+    const bool nextCpu = cpuPillBounds.contains (pos);
     const bool nextLive = ! livePillBounds.isEmpty() && livePillBounds.expanded (2, 3).contains (pos);
     const bool nextLock = ! lockPillBounds.isEmpty() && lockPillBounds.expanded (2, 3).contains (pos);
     const bool nextDevice = ! devicePillBounds.isEmpty() && devicePillBounds.expanded (2, 3).contains (pos);
 
-    if (nextSvc != hoveredService || nextLive != hoverLive || nextLock != hoverLock || nextDevice != hoverDevice)
+    if (nextSvc != hoveredService || nextCpu != hoverCpu || nextLive != hoverLive || nextLock != hoverLock || nextDevice != hoverDevice)
     {
         hoveredService = nextSvc;
         hoverLive = nextLive;
+        hoverCpu = nextCpu;
         hoverLock = nextLock;
         hoverDevice = nextDevice;
-        setTooltip (hoverDevice ? "A device a strip or bus uses dropped out. OpenMix reconnects it as soon as Windows sees it again; "
+        setTooltip (hoverCpu ? "Open Audio health for CPU peaks, latency and dropouts." : hoverDevice ? "A device a strip or bus uses dropped out. OpenMix reconnects it as soon as Windows sees it again; "
                                   "click to restart the audio engine now." : juce::String());
         repaint();
     }
 
-    setMouseCursor ((hoveredService >= 0 || hoverLive || hoverLock || hoverDevice)
+    setMouseCursor ((hoveredService >= 0 || hoverLive || hoverCpu || hoverLock || hoverDevice)
                         ? juce::MouseCursor::PointingHandCursor
                         : juce::MouseCursor::NormalCursor);
 }
 
 void StatusBar::mouseExit (const juce::MouseEvent&)
 {
-    if (hoveredService >= 0 || hoverLive || hoverLock || hoverDevice)
+    if (hoveredService >= 0 || hoverLive || hoverCpu || hoverLock || hoverDevice)
     {
         hoveredService = -1;
-        hoverLive = hoverLock = hoverDevice = false;
+        hoverLive = hoverCpu = hoverLock = hoverDevice = false;
+        setTooltip ({});
         repaint();
     }
     setMouseCursor (juce::MouseCursor::NormalCursor);
@@ -466,6 +470,11 @@ void StatusBar::mouseExit (const juce::MouseEvent&)
 void StatusBar::mouseUp (const juce::MouseEvent& e)
 {
     const auto pos = e.getPosition();
+    if (cpuPillBounds.contains (pos))
+    {
+        if (onCpuClicked) onCpuClicked();
+        return;
+    }
     if (! livePillBounds.isEmpty() && livePillBounds.expanded (2, 3).contains (pos))
     {
         if (onEngineClicked) onEngineClicked();

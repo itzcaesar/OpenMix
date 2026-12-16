@@ -93,7 +93,7 @@ public:
     void setServices (std::vector<Service> s);
     void setReservedRight (int w) { if (reservedRight != w) { reservedRight = w; repaint(); } }
 
-    std::function<void()> onEngineClicked;
+    std::function<void()> onEngineClicked, onCpuClicked;
     std::function<void()> onLockClicked;
     std::function<void()> onDeviceClicked;
     std::function<void (const juce::String& id, juce::Rectangle<int> chipBounds)> onServiceClicked;
@@ -108,9 +108,9 @@ private:
     Telemetry telemetry;
     std::vector<Service> services;
     std::vector<juce::Rectangle<int>> serviceBounds;
-    juce::Rectangle<int> livePillBounds, lockPillBounds, devicePillBounds;
+    juce::Rectangle<int> livePillBounds, cpuPillBounds, lockPillBounds, devicePillBounds;
     int hoveredService = -1;
-    bool hoverLive = false, hoverLock = false, hoverDevice = false;
+    bool hoverLive = false, hoverCpu = false, hoverLock = false, hoverDevice = false;
     int reservedRight = 0;
 };
 
@@ -258,6 +258,7 @@ private:
     void handleHotkey (const GlobalHotkeys::Binding&, bool down);
     void showHotkeys();
     void showRouting();
+    void showAudioHealth();
     void showFaderGroups();   // the DCA window: one master fader + mute per link group
     void saveLayout();        // View > Desk layouts
     void loadLayout (const juce::File&);
@@ -332,6 +333,7 @@ private:
     UpdateChecker updater;
     UpdateReleaseInfo latestUpdate;
     juce::Component::SafePointer<juce::DialogWindow> updateWindow;
+    std::unique_ptr<juce::DialogWindow> healthWindow;
     juce::Component::SafePointer<juce::Component> settingsPanelRef;
     juce::Component::SafePointer<juce::Component> routingPanelRef, faderGroupsPanelRef;
     std::unique_ptr<FloatingMetersWindow> miniWindow, metersWindow;   // View > Mini window / Big meters

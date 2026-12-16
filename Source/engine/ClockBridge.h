@@ -251,6 +251,8 @@ public:
         const double nudge = ratioLocked ? 0.01 : 0.003;
         const double gain = ratioLocked ? 2.0e-5 : 1.0e-5;
         const double correction = rateRatio * std::clamp (1.0 + (avgFill - target) * gain, 1.0 - nudge, 1.0 + nudge);
+        // Include the fine fill adjustment, excluding sample rate conversion.
+        correctionPpm.store ((float) ((correction - 1.0) * 1.0e6), std::memory_order_relaxed);
         const double s = step * correction;
 
         for (int i = 0; i < numFrames; ++i)
@@ -281,6 +283,7 @@ public:
     float getFillMs() const noexcept { return fillMs.load (std::memory_order_relaxed); }
     int getWriterBlock() const noexcept { return writerBlock.load (std::memory_order_relaxed); }
     float getMeasuredRatio() const noexcept { return ratioSeen.load (std::memory_order_relaxed); }
+    float getCorrectionPpm() const noexcept { return correctionPpm.load (std::memory_order_relaxed); }
     float getAppliedRatio() const noexcept { return appliedRatio.load (std::memory_order_relaxed); }
     int getReaderBlock() const noexcept { return readerBlockSeen.load (std::memory_order_relaxed); }
     // Samples per wall-clock second each side has really moved since it started (0 until 1 s).
@@ -362,7 +365,7 @@ private:
     std::atomic<bool> monoWriter { false };
     std::atomic<float> delayFrames { 0.0f }, delayMs { 0.0f };
     std::atomic<int> readerBlockSeen { 0 };
-    std::atomic<float> ratioSeen { 0.0f }, appliedRatio { 1.0f };
+    std::atomic<float> ratioSeen { 0.0f }, appliedRatio { 1.0f }, correctionPpm { 0.0f };
     std::atomic<double> writerT0 { 0.0 }, readerT0 { 0.0 };
     std::atomic<uint64_t> readerFrames { 0 };
 

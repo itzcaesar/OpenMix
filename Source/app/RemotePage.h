@@ -528,6 +528,9 @@ function renderPad(){
         div.appendChild(row);
       }
       row.dataset.on=sn.on?'1':'0';press(row.children[0],sn.on);
+      row.children[0].textContent=(sn.displayName||sn.bus)+(sn.blockedBy?' (locked)':'');
+      row.title=sn.blockedBy?'Protected from '+sn.blockedBy+' in the routing matrix':'';
+      for(const control of row.children)control.disabled=!!sn.blockedBy;
       setSlider(row.children[1],k,sn.db);
       if(activeDrag!==k)row.children[2].textContent=fmtDb(sn.db);
     });

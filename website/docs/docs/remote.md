@@ -79,7 +79,7 @@ previous track names and durations when a later message omits them. Use the new 
 | `/openmix/strip/<n>/fader`, `/gain` | dB |
 | `/openmix/strip/<n>/mute`, `/solo`, `/mono`, `/invert` | `0` or `1` |
 | `/openmix/strip/<n>/fx/<hpf\|lpf\|nr\|gate\|eq\|comp\|deess\|duck\|rev\|lim>` | `0` or `1` |
-| `/openmix/strip/<n>/send/<bus>` | `0` or `1` (bus name, e.g. `B1`) |
+| `/openmix/strip/<n>/send/<bus>` | `0` or `1` (bus name, e.g. `B1`). [Protected sends](buses.md#routing-protection) reject send and level commands. The send's `blockedBy` field names the protected bus slot or is empty. |
 | `/openmix/strip/<n>/sendlevel/<bus>` | dB |
 | `/openmix/strip/<n>/pad/mode`, `/x`, `/y`, `/reset` | mode `0..4`, `-1..1`, or `1` |
 | `/openmix/strip/<n>/pad/save`, `/clear`, `/snapshot`, `/glide` | slot `1..4`, or seconds (`0..10`) |

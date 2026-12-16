@@ -896,7 +896,7 @@ static void readStripSettings (const juce::XmlElement& xs, ChannelStrip& strip, 
     for (int b = 0; b < kNumBuses; ++b)
     {
         const juce::String bus (kBusNames[b]);
-        strip.busOn[b].store (xs.getBoolAttribute ("bus" + bus, b == 0));
+        strip.setSend (b, xs.getBoolAttribute ("bus" + bus, b == 0));
         strip.sendDb[b].store ((float) xs.getDoubleAttribute ("send" + bus, 0.0));
         strip.sendPre[b].store (xs.getBoolAttribute ("pre" + bus, false));
     }
@@ -1091,7 +1091,7 @@ void Session::applyScene (const juce::XmlElement& root, MixerEngine& engine, int
             for (int b = 0; b < kNumBuses; ++b)
             {
                 const juce::String bus (kBusNames[b]);
-                strip.busOn[b].store (x->getBoolAttribute ("bus" + bus, strip.busOn[b].load()));
+                strip.setSend (b, x->getBoolAttribute ("bus" + bus, strip.busOn[b].load()));
                 strip.sendDb[b].store ((float) x->getDoubleAttribute ("send" + bus, strip.sendDb[b].load()));
                 strip.sendPre[b].store (x->getBoolAttribute ("pre" + bus, strip.sendPre[b].load()));
             }
@@ -1519,6 +1519,7 @@ static std::unique_ptr<juce::XmlElement> captureSession (MixerEngine& engine, bo
         auto* xs = root->createNewChildElement ("Strip");
         xs->setAttribute ("index", s);
         xs->setAttribute ("active", active);
+        xs->setAttribute ("protectedBuses", (int) strip.protectedBuses.load());
         xs->setAttribute ("input", strip.inputChannel.load());
         xs->setAttribute ("inputRight", strip.inputChannelRight.load());
         xs->setAttribute ("sourceType", strip.sourceType.load());
@@ -1741,6 +1742,7 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
             continue;
 
         auto& strip = engine.getStrip (s);
+        strip.protectedBuses.store ((unsigned) xs->getIntAttribute ("protectedBuses", 0) & ((1u << kNumBuses) - 1u));
         strip.active.store (xs->getBoolAttribute ("active", true));
 
         // App routing first, so setStripSourceApp applies it once the app is captured.

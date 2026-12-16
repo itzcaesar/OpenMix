@@ -231,12 +231,19 @@ void RoutingGrid::paint (juce::Graphics& g)
         g.drawFittedText (engine.getStripName (ss[(size_t) r]), name, juce::Justification::centredLeft, 1, 0.7f);
         for (int c = 0; c < (int) bs.size(); ++c)
         {
-            const bool on = strip.busOn[bs[(size_t) c]].load();
+            const int b = bs[(size_t) c];
+            const int blocked = engine.blockedDestination (ss[(size_t) r], b);
+            const bool on = blocked < 0 && strip.busOn[b].load();
             auto box = cell (r, c).withSizeKeepingCentre (18, 18).toFloat();
             g.setColour (on ? t.meterLow : (hover == juce::Point<int> (c, r) ? t.raised.brighter (0.1f) : t.raised));
             g.fillRoundedRectangle (box, 4.0f);
             g.setColour (on ? t.meterLow.darker (0.3f) : t.line);
             g.drawRoundedRectangle (box.reduced (0.5f), 4.0f, 1.0f);
+            if (blocked >= 0)
+            {
+                g.setColour (t.text);
+                g.drawText (blocked == b ? "L" : "H", box.toNearestInt(), juce::Justification::centred);
+            }
         }
     }
 }
@@ -250,7 +257,7 @@ void RoutingGrid::timerCallback()
     {
         h = (h ^ (uint64_t) s) * 1099511628211ull;
         for (int b : buses())
-            h = (h ^ (uint64_t) engine.getStrip (s).busOn[b].load()) * 1099511628211ull;
+            h = (h ^ (uint64_t) (engine.getStrip (s).busOn[b].load() + 2 * (engine.blockedDestination (s, b) + 1))) * 1099511628211ull;
     }
     if (h != lastHash)
     {
@@ -283,11 +290,11 @@ void RoutingGrid::mouseDown (const juce::MouseEvent& e)
     mouseMove (e);
     if (hover.x < 0)
         return;
-    auto& strip = engine.getStrip (strips()[(size_t) hover.y]);
-    if (strip.locked.load())
+    const int s = strips()[(size_t) hover.y], b = buses()[(size_t) hover.x];
+    auto& strip = engine.getStrip (s);
+    if (strip.locked.load() || engine.blockedDestination (s, b) >= 0)
         return;
-    auto& on = strip.busOn[buses()[(size_t) hover.x]];
-    on.store (! on.load());
+    strip.setSend (b, ! strip.busOn[b].load());
     engine.externalChanges.fetch_add (1);   // the desk follows
     Session::save (engine);
     repaint();

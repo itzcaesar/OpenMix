@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(OpenMix VERSION 0.2.63 LANGUAGES C CXX)
+project(OpenMix VERSION 0.2.64 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -218,6 +218,7 @@ add_library(OpenMixShared STATIC
     Source/ui/ProProcessorsVisual.cpp
     Source/ui/SimpleProcessorsVisual.cpp
     Source/ui/RoutingPanel.cpp
+    Source/ui/AudioHealthPanel.cpp
     Source/ui/FloatingMeters.cpp
     Source/ui/SidebarPanels.cpp
     Source/ui/SoundboardBrowser.cpp

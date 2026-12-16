@@ -12,6 +12,8 @@
 #include "ui/SoundboardPanel.h"
 #include "ui/MediaPlayerPanel.h"
 #include "ui/Panels.h"
+#include "ui/AudioHealthPanel.h"
+#include "ui/RoutingPanel.h"
 #include "app/DocShots.h"
 
 // Windows 11 rounded window corners (DWM). Declared here to keep <windows.h> out of this file.
@@ -87,6 +89,8 @@ public:
             busIdx.push_back (b);
         }
 
+        engine.setRouteProtected (stripIdx[1], 3, true);
+        engine.setBusFeed (4, 3, true);
         for (int s : stripIdx)
             desk.addAndMakeVisible (strips.add (new StripView (engine, s)));
         for (int b : busIdx)
@@ -219,8 +223,11 @@ private:
             chrome.sendLookAndFeelChange();
             buildEditors();
             editors.sendLookAndFeelChange();
+            AudioHealthPanel health (engine, {});
+            RoutingPanel routing (engine);
+            routing.setSize (juce::jmax (540, routing.preferredWidth()), routing.preferredHeight());
             for (auto [shot, name] : { std::pair<juce::Component*, const char*> { &desk, "desk" }, { &sheet, "panels" }, { &chrome, "chrome" },
-                                       { &editors, "editors" } })
+                                       { &editors, "editors" }, { &health, "health" }, { &routing, "routing" } })
             {
                 ok = saveShot (*shot, name, dark, 200) && ok;
             }

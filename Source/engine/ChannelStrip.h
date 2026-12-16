@@ -442,6 +442,10 @@ public:
     std::atomic<bool>  mono     { false };
     std::atomic<bool>  invertPolarity { false };
 
+    // Session policy, independent of scenes, presets and mix history. One bit per bus slot.
+    std::atomic<unsigned> protectedBuses { 0 };
+    bool protects (int b) const noexcept { return (protectedBuses.load() & (1u << b)) != 0; }
+    void setSend (int b, bool on) noexcept { busOn[b].store (on && ! protects (b)); }
     std::atomic<bool>  busOn[kNumBuses] {};
     std::atomic<float> sendDb[kNumBuses] {};      // send level, 0 dB = unity
     std::atomic<bool>  sendPre[kNumBuses] {};     // pre-fader send (independent of the fader)

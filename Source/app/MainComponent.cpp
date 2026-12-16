@@ -112,6 +112,7 @@ MainComponent::MainComponent()
     statusDisplay.onClick = [this] { showAudioSettings(); };
     addAndMakeVisible (statusDisplay);
     statusBar.onEngineClicked = [this] { showAudioSettings(); };
+    statusBar.onCpuClicked = [this] { showAudioHealth(); };
     statusBar.onDeviceClicked = [this]
     {
         restartAudioEngine (true);
@@ -546,6 +547,13 @@ void MainComponent::applyTheme()
         soundboardBrowserWindow->repaint();
     }
 
+    if (healthWindow != nullptr)
+    {
+        healthWindow->setBackgroundColour (Theme::p().window);
+        healthWindow->sendLookAndFeelChange();
+        healthWindow->repaint();
+    }
+
     for (auto* ref : { settingsPanelRef.getComponent(), routingPanelRef.getComponent() })
     {
         if (ref != nullptr)
@@ -816,24 +824,7 @@ void MainComponent::updateStatus()
     {
         // Strip inputs and bus outputs on a device that dropped out (unplugged, moved to another
         // port, stalled). maintainSources() reconnects them; until then this stays red.
-        juce::StringArray lost;
-        for (int i = 0; i < kNumStrips; ++i)
-        {
-            auto& s = engine.getStrip (i);
-            if (s.active.load() && (SourceType) s.sourceType.load() == SourceType::Device
-                && s.sourceDeviceName.isNotEmpty() && s.getExternalSource() == nullptr)
-                lost.addIfNotAlreadyThere (s.sourceDeviceName);
-        }
-        for (int i = 0; i < kNumBuses; ++i)
-        {
-            auto& b = engine.getBus (i);
-            if ((BusTarget) b.target.load() == BusTarget::Device && b.deviceName.isNotEmpty() && b.sink == nullptr)
-                lost.addIfNotAlreadyThere (b.deviceName);
-        }
-        const auto setup = engine.getDeviceManager().getAudioDeviceSetup();
-        if (dm.getCurrentAudioDevice() == nullptr && (setup.outputDeviceName.isNotEmpty() || setup.inputDeviceName.isNotEmpty()))
-            lost.insert (0, setup.inputDeviceName.isNotEmpty() ? setup.inputDeviceName : setup.outputDeviceName);
-
+        const auto lost = engine.getDisconnectedDevices();
         for (const auto& name : lost)
             if (! lostDevices.contains (name))
             {
@@ -994,6 +985,7 @@ uint64_t fastMixHash (const MixerEngine& engine) noexcept
         hashString (h, st.name);
         hashCombine (h, (uint64_t) st.colour);
         hashCombine (h, (uint64_t) st.icon);
+        hashCombine (h, st.protectedBuses.load());
         hashCombine (h, (uint64_t) (uint32_t) st.viewMask);
         for (int b = 0; b < kNumBuses; ++b)
         {

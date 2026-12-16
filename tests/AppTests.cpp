@@ -806,6 +806,95 @@ int main (int argc, char** argv)
         CHECK (events.size() == 4 && events[3] == std::make_pair (2, false), "PTT not released when bindings changed");
     });
 
+    run ("Routing protection survives recall, presets, remote writes and session reload", []
+    {
+        auto original = std::make_unique<MixerEngine>();
+        auto& e = *original;
+        auto& strip = e.getStrip (0);
+        e.addBus (3, true);
+        strip.setSend (3, true);
+        auto scene = Session::captureScene (e);
+        e.saveStripPreset ("Live", 0);
+        e.setRouteProtected (0, 3, true);
+        CHECK (! strip.busOn[3].load() && e.blockedDestination (0, 3) == 3, "lock must clear a live send");
+        Session::applyScene (*scene, e);
+        CHECK (! strip.busOn[3].load() && strip.protects (3), "scene reopened a protected route");
+        e.applyStripPreset ("Live", 0);
+        CHECK (! strip.busOn[3].load() && strip.protects (3), "preset reopened a protected route");
+        CHECK (! applyRemoteCommand (e, "/strip/1/send/B1", 1.0f)
+            && ! applyRemoteCommand (e, "/strip/1/sendlevel/B1", 3.0f), "remote changed a protected send");
+        CHECK (e.applyMixMinus (3, 1) && ! strip.busOn[3].load(), "mix-minus ignored the lock");
+        e.setBusFeed (0, 3, true);
+        CHECK (e.blockedDestination (0, 0) == 3 && ! applyRemoteCommand (e, "/strip/1/send/A1", 1.0f),
+               "remote could send to a protected bus via another bus");
+        CHECK (remoteStateJson (e, false).contains ("blockedBy"), "missing phone protection state");
+
+        auto xml = Session::createSessionXml (e, true);
+        auto restored = std::make_unique<MixerEngine>();
+        Session::apply (*xml, *restored, false);
+        CHECK (restored->getStrip (0).protects (3) && restored->blockedDestination (0, 0) == 3,
+               "session lost the lock or the bus feed");
+        restored->setRouteProtected (0, 3, false);
+        CHECK (! restored->getStrip (0).busOn[3].load() && restored->blockedDestination (0, 0) < 0,
+               "unlock changed the direct send or left an upstream block");
+        e.removeBus (3);
+        CHECK (! strip.protects (3), "removed bus left a stale rule");
+        e.setRouteProtected (0, 0, true);
+        e.removeStrip (0);
+        CHECK (! strip.protects (0), "removed strip left a stale rule");
+    });
+
+    run ("Protected sends cut audio through solo, talkback, multi-hop feeds and fading feeds", []
+    {
+        auto engine = std::make_unique<MixerEngine>();
+        auto& e = *engine;
+        for (int s = 1; s < kNumStrips; ++s) e.getStrip (s).active.store (false);
+        for (int b = 0; b < kNumBuses; ++b)
+        {
+            e.getBus (b).active.store (b == 0 || b == 1 || b == 3);
+            e.setBusOff (b);
+        }
+        e.setBusMainPair (0, 0);
+        e.setBusMainPair (3, 1);
+        e.setStripSourceMain (0, 0);
+        auto& mic = e.getStrip (0);
+        mic.setSend (0, true);
+        mic.setSend (3, true);
+        mic.sendPre[3].store (true);
+        e.prepareOffline (48000, 128);
+        juce::AudioBuffer<float> input (1, 128), output (4, 128);
+        for (int i = 0; i < 128; ++i)
+            input.setSample (0, i, 0.15f * std::sin (juce::MathConstants<float>::twoPi * (float) i / 32.0f));
+        auto step = [&]
+        {
+            e.processOfflineBlock (input.getArrayOfReadPointers(), 1, output.getArrayOfWritePointers(), 4, 128);
+            return juce::jmax (output.getMagnitude (2, 0, 128), output.getMagnitude (3, 0, 128));
+        };
+        for (int n = 0; n < 12; ++n) step();
+        CHECK (step() > 0.05f, "test input missing");
+        e.setRouteProtected (0, 3, true);
+        CHECK (step() < 1.0e-6f && output.getMagnitude (0, 0, 128) > 0.05f, "fade leaked or safe output muted");
+        mic.busOn[3].store (true); // even an unguarded write cannot override the audio gate
+        mic.solo.store (true);
+        mic.directMonitor.store (true);
+        e.setMonitorBus (3);
+        e.talkbackStrip.store (0);
+        e.talkbackOn.store (true);
+        e.talkbackBus[3].store (true);
+        CHECK (step() < 1.0e-6f, "talkback or solo leaked");
+        e.setMonitorBus (0);
+        e.talkbackBus[0].store (true);
+        e.setBusFeed (0, 1, true);
+        e.setBusFeed (1, 3, true);
+        CHECK (e.blockedDestination (0, 0) == 3, "two-hop destination missing");
+        for (int n = 0; n < 12; ++n)
+            CHECK (step() < 1.0e-6f && output.getMagnitude (0, 0, 128) < 1.0e-6f, "multi-hop route leaked");
+        e.setBusFeed (1, 3, false);
+        for (int n = 0; n < 12; ++n)
+            CHECK (step() < 1.0e-6f, "disabled feed leaked on fade-out");
+        CHECK (output.getMagnitude (0, 0, 128) > 0.05f, "safe monitor did not resume");
+    });
+
     run ("Mix-minus: the caller's bus gets everyone but the caller", []
     {
         MixerEngine engine;
@@ -5071,6 +5160,16 @@ int main (int argc, char** argv)
         eng.sampleHealthTimeline();
         eng.sampleHealthTimeline();
         CHECK (eng.getHealthTimeline().size() == 2, "Health timeline did not record 2 points");
+        juce::AudioBuffer<float> audio (2, 480);
+        eng.processOfflineBlock (nullptr, 0, audio.getArrayOfWritePointers(), 2, 480);
+        eng.sampleHealthTimeline();
+        CHECK (eng.getHealthTimeline().back().peakPct > 0.0f, "callback peak missing");
+        for (int i = 0; i < 95; ++i) eng.sampleHealthTimeline();
+        const auto history = eng.getHealthTimeline();
+        CHECK (history.size() == 90 && history.back().peakPct == 0.0f, "peak held or history unbounded");
+        eng.prepareOffline (44100.0, 128);
+        eng.sampleHealthTimeline();
+        CHECK (eng.getHealthTimeline().size() == 1 && eng.getCpuUsagePercent() == 0, "stale history after restart");
         tmpDir.deleteRecursively();
     });
 

@@ -95,6 +95,7 @@ void ChannelStrip::resetToDefaults()
     linkGroup.store (0);
     padEnabled.store (true);
     locked.store (false);
+    protectedBuses.store (0);
     for (int b = 0; b < kNumBuses; ++b)
     {
         busOn[b].store (b == 0);
@@ -327,7 +328,7 @@ int ChannelStrip::loadPreset (const omx::StripPreset& p, juce::AudioPluginFormat
 
     for (int b = 0; b < kNumBuses; ++b)
     {
-        busOn[b].store (p.busOn[(size_t) b]);
+        setSend (b, p.busOn[(size_t) b]);
         sendDb[b].store (p.sendDb[(size_t) b]);
         sendPre[b].store (p.sendPre[(size_t) b]);
     }

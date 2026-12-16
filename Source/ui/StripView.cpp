@@ -188,7 +188,13 @@ StripView::StripView (MixerEngine& e, int i)
         btn.onClick = [this, b]
         {
             const bool on = sendButtons[(size_t) b].getToggleState();
-            strip.busOn[b].store (on);
+            if (engine.blockedDestination (index, b) >= 0)
+            {
+                updateKeys();
+                DeskEvents::showToast ("Routing protected. Change Never send to in the strip menu.");
+                return;
+            }
+            strip.setSend (b, on);
             updateKeys();
             forOtherSelected ([b, on] (StripView& o) { o.sendButtons[(size_t) b].setToggleState (on, juce::sendNotification); });
         };
@@ -677,8 +683,15 @@ void StripView::mouseUp (const juce::MouseEvent&)
         if (const int b = DeskEvents::dropBus; b >= 0)
         {
             DeskEvents::setDropBus (-1);
+            if (const int blocked = engine.blockedDestination (index, b); blocked >= 0)
+            {
+                DeskEvents::showToast ("Routing protected. This send would reach " + engine.getBusName (blocked) + ".");
+                if (onLayoutChanged) onLayoutChanged();
+                repaint();
+                return;
+            }
             const bool on = ! strip.busOn[b].load();
-            strip.busOn[b].store (on);
+            strip.setSend (b, on);
             engine.externalChanges.fetch_add (1);
             refreshFromStrip();
             juce::Component::SafePointer<StripView> safe (this);
@@ -686,7 +699,7 @@ void StripView::mouseUp (const juce::MouseEvent&)
             {
                 if (safe == nullptr)
                     return;
-                safe->strip.busOn[b].store (! on);
+                safe->strip.setSend (b, ! on);
                 safe->engine.externalChanges.fetch_add (1);
                 safe->refreshFromStrip();
                 Session::save (safe->engine);
@@ -722,7 +735,7 @@ void StripView::paintOverChildren (juce::Graphics& g)
     }
     if (DeskEvents::hoverStrip == index)
         DeskEvents::drawGlow (g, getLocalBounds().toFloat(), DeskEvents::Glow::Source);
-    else if (const int b = DeskEvents::hoverBus; b >= 0 && strip.busOn[b].load())
+    else if (const int b = DeskEvents::hoverBus; b >= 0 && strip.busOn[b].load() && engine.blockedDestination (index, b) < 0)
         DeskEvents::drawGlow (g, getLocalBounds().toFloat(), DeskEvents::Glow::Target);   // feeds the hovered bus
 }
 
@@ -875,20 +888,25 @@ void StripView::updateKeys()
         auto& btn = sendButtons[(size_t) b];
         auto& knob = sendKnobs[(size_t) b];
         const bool busActive = engine.getBus (b).active.load();
-        const bool on = strip.busOn[b].load();
+        const int blocked = engine.blockedDestination (index, b);
+        const bool on = blocked < 0 && strip.busOn[b].load();
         const bool pre = strip.sendPre[b].load();
 
         // The bus's own name is shown, so a renamed bus reads correctly here.
         const auto busName = engine.getBusName (b);
-        btn.setButtonText (busName + (pre ? " P" : ""));
+        btn.setButtonText (blocked >= 0 ? engine.getBusId (b) + (blocked == b ? " LOCK" : " HELD")
+                                       : busName + (pre ? " P" : ""));
         btn.setToggleState (on, juce::dontSendNotification);
         btn.setTitle ("Send " + name + " to " + busName);
-        btn.setTooltip ("Send " + name + " to " + busName + ". Right-click (or M) for level and pre-fader."
+        btn.setTooltip (blocked >= 0 ? "This send would reach " + engine.getBusName (blocked)
+                                       + ". Change Never send to in the strip menu."
+                        : "Send " + name + " to " + busName + ". Right-click (or M) for level and pre-fader."
                         + (pre ? " Pre-fader." : ""));
         const bool showSend = busActive && ! isSectionCollapsed (SecSends);
         btn.setVisible (showSend);
 
         knob.setValue (strip.sendDb[b].load(), juce::dontSendNotification);
+        knob.setEnabled (blocked < 0 && ! strip.locked.load());
         knob.setTitle ("Send level " + name + " to " + busName);
         knob.setTooltip ("Send level " + dbText (strip.sendDb[b].load()) + " dB. Double-click or Home for 0 dB.");
         knob.getProperties().set ("off", ! on);
@@ -974,6 +992,11 @@ void StripView::openProcessorPanel (int k)
 
 void StripView::openSendPanel (int b)
 {
+    if (engine.blockedDestination (index, b) >= 0)
+    {
+        DeskEvents::showToast ("Routing protected. Change Never send to in the strip menu.");
+        return;
+    }
     auto panel = std::make_unique<SendPanel> (engine, index, b);
     juce::Component::SafePointer<StripView> safe (this);
     panel->onChange = [safe] { if (safe != nullptr) safe->updateKeys(); };
@@ -1016,7 +1039,7 @@ void StripView::showLatencyBreakdown()
     for (int b : kBusOrder)
     {
         const auto& bus = engine.getBus (b);
-        if (! bus.active.load() || ! strip.busOn[b].load()) continue;
+        if (! bus.active.load() || ! strip.busOn[b].load() || engine.blockedDestination (index, b) >= 0) continue;
         const bool direct = strip.directMonitor.load() && bus.monitor.load();
         const int stripDelay = direct ? 0 : strip.latencySamples.load() + strip.alignDelay.load();
         const int busDelay = bus.processingDelaySamples (sr);
@@ -1177,6 +1200,16 @@ void StripView::showStripMenu()
     menu.addSubMenu ("Link group (fader and mute move together)", groups);
     menu.addSeparator();
     menu.addSectionHeader ("Routing & Talkback");
+
+    juce::PopupMenu protection;
+    for (int b : engine.getBusDisplayOrder())
+        if (engine.getBus (b).active.load())
+            protection.addItem (engine.getBusName (b), true, strip.protects (b), [this, b]
+            {
+                engine.setRouteProtected (index, b, ! strip.protects (b));
+                Session::save (engine);
+            });
+    menu.addSubMenu ("Never send to", protection);
 
     // Mix-minus: this strip is a caller; the chosen bus gets everyone but them.
     juce::PopupMenu minus;
@@ -1880,7 +1913,7 @@ void StripView::paint (juce::Graphics& g)
     const bool insActive = strip.inserts.getNumPlugins() > 0;
     bool sendsActive = false;
     for (int b = 0; b < kNumBuses && ! sendsActive; ++b)
-        sendsActive = engine.getBus (b).active.load() && strip.busOn[b].load();
+        sendsActive = engine.getBus (b).active.load() && strip.busOn[b].load() && engine.blockedDestination (index, b) < 0;
 
     Theme::drawCollapsibleLegend (g, isReservedVirtualStrip (index) ? juce::String ("Virtual Cable")
                                                                     : (inputLegend.getWidth() < 105 ? "IN " : "Input ") + juce::String (engine.getStripNumber (index)),

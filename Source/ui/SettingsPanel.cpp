@@ -1974,7 +1974,7 @@ void SettingsPanel::paintContent (juce::Graphics& g)
 
                 g.setFont (Theme::mono (11.0f));
                 g.setColour (t.textDim);
-                const auto stats = juce::String (r.delayMs, 1) + " ms  |  drift "
+                const auto stats = juce::String (r.delayMs, 1) + " ms  |  correction "
                                  + juce::String (r.ratioPpm >= 0 ? "+" : "") + juce::String (r.ratioPpm, 0) + " ppm  |  "
                                  + juce::String (r.underruns) + "u / " + juce::String (r.overruns) + "o";
                 g.drawText (stats, row, juce::Justification::centredRight, true);
