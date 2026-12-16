@@ -1,5 +1,6 @@
 #include "app/RemoteCommands.h"
 #include "ui/Theme.h"
+#include "ui/ProcessorVisibility.h"
 #include "app/AppSettings.h"
 
 bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
@@ -293,6 +294,17 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters, RemoteMed
 {
     juce::DynamicObject::Ptr root = new juce::DynamicObject();
 
+    // Send stable control names to the phone, independent of the desktop bit layout.
+    const auto addVisibility = [] (juce::DynamicObject& state, int mask, bool bus)
+    {
+        state.setProperty ("hideProcessing", (mask & (1 << 8)) != 0);
+        juce::Array<juce::var> hidden;
+        for (const auto& control : ProcessorVisibility::controls)
+            if (mask & (bus ? control.bus : control.strip))
+                hidden.add (control.remote);
+        if (! hidden.isEmpty()) state.setProperty ("hiddenFx", hidden);
+    };
+
     auto buildPadJson = [] (const VoicePadParams& pad)
     {
         juce::DynamicObject::Ptr po = new juce::DynamicObject();
@@ -369,8 +381,8 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters, RemoteMed
         o->setProperty ("sends", sends);
         o->setProperty ("pad", buildPadJson (strip.pad));
         // The phone follows "Show on this strip": hidden processing or sends, and a voice pad switched off.
-        const int look = AppSettings::get().stripCollapsedMask (s);
-        o->setProperty ("hideProcessing", (look & (1 << 8)) != 0);
+        const int look = strip.viewMask >= 0 ? strip.viewMask : AppSettings::get().stripCollapsedMask (s);
+        addVisibility (*o, look, false);
         o->setProperty ("hideSends", (look & (1 << 10)) != 0);
         o->setProperty ("padEnabled", strip.padEnabled.load());
         o->setProperty ("locked", strip.locked.load());
@@ -406,7 +418,8 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters, RemoteMed
         o->setProperty ("isMonitor", bus.monitor.load());
         o->setProperty ("pad", buildPadJson (bus.pad));
         o->setProperty ("padEnabled", bus.padEnabled.load());
-        o->setProperty ("hideProcessing", (AppSettings::get().busCollapsedMask (b) & (1 << 8)) != 0);
+        const int look = bus.viewMask >= 0 ? bus.viewMask : AppSettings::get().busCollapsedMask (b);
+        addVisibility (*o, look, true);
         buses.add (juce::var (o.get()));
     }
     root->setProperty ("buses", buses);

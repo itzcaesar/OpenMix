@@ -75,8 +75,8 @@ input[type=range]::-webkit-slider-runnable-track{height:6px;background:var(--wel
 input[type=range]::-moz-range-track{height:6px;background:var(--well);border:1px solid var(--edge);border-radius:3px}
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:36px;margin-top:-16px;border:1px solid var(--edge);border-radius:4px;background:linear-gradient(var(--raised) 0 44%,var(--text) 44% 56%,var(--raised) 56%)}
 input[type=range]::-moz-range-thumb{width:22px;height:36px;border:1px solid var(--edge);border-radius:4px;background:linear-gradient(var(--raised) 0 44%,var(--text) 44% 56%,var(--raised) 56%)}
-.keys{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:6px}
-.keys button{padding:0 4px}
+.keys{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.keys button{flex:1 0 calc(20% - 5px);min-width:0;padding:0 4px}
 .fx{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 .fx[hidden]{display:none}
 .plate{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:36px;padding:6px 12px;font-weight:650;font-size:15px}
@@ -347,6 +347,19 @@ function syncFader(el,key,db){
 }
 
 const FX=[['hpf','HPF'],['lpf','LPF'],['nr','NR'],['gate','Gate'],['eq','EQ'],['comp','Comp'],['deess','DS'],['duck','Duck'],['rev','Rev'],['lim','Lim']];
+function syncFxKeys(el,channel){
+  let active=0;
+  el.querySelectorAll('[data-fx]').forEach(b=>{
+    const id=b.dataset.fx;
+    b.hidden=!!channel.hiddenFx?.includes(id)||!!(channel.hideProcessing&&(id==='eq'||id==='comp'));
+    if(channel.fx){
+      const on=!!channel.fx[id];
+      if(on&&!b.hidden)active++;
+      press(b,on);
+    }
+  });
+  return active;
+}
 function syncStrip(parent,st){
   const key='s'+st.index,base='/openmix/strip/'+st.index;
   let el=parent.querySelector('[data-k="'+key+'"]');
@@ -382,8 +395,7 @@ function syncStrip(parent,st){
   setMeter(el,st.peakDb??-100);
   press(el.querySelector('.mute'),st.mute);press(el.querySelector('.solo'),st.solo);
   press(el.querySelector('.kmono'),st.mono);press(el.querySelector('.inv'),st.invert);
-  let n=0;
-  if(st.fx)el.querySelectorAll('[data-fx]').forEach(b=>{const on=!!st.fx[b.dataset.fx];if(on)n++;press(b,on);});
+  const n=syncFxKeys(el,st);
   const open=openFx.has(key),fb=el.querySelector('.fxb');
   fb.textContent=n?'FX '+n:'FX';fb.classList.toggle('on',n>0);fb.setAttribute('aria-expanded',open?'true':'false');
   el.querySelector('.fx').hidden=!open||!!st.hideProcessing;
@@ -397,7 +409,7 @@ function syncBus(parent,bs){
   if(!el){
     el=document.createElement('article');el.className='ch';el.dataset.k=key;el.setAttribute('aria-label','Bus '+(bs.displayName||bs.name));
     el.innerHTML='<div class="chb">'+faderRow(esc(bs.displayName||bs.name))
-      +'<div class="keys"><button class="mute">Mute</button><button class="beq">EQ</button><button class="bcmp">Comp</button><button class="norm">Norm</button><button class="tpl" aria-label="True-peak limit at -1 dBTP">TP</button></div>'
+      +'<div class="keys"><button class="mute">Mute</button><button class="beq" data-fx="eq">EQ</button><button class="bcmp" data-fx="comp">Comp</button><button class="norm" data-fx="norm">Norm</button><button class="tpl" data-fx="lim" aria-label="True-peak limit at -1 dBTP">TP</button></div>'
       +'</div><div class="plate"><span></span><small hidden>MON</small></div>';
     wireFader(el,key,base);
     el.querySelector('.mute').onclick=()=>toggle(base+'/mute',el.dataset.mute==='1');
@@ -416,7 +428,7 @@ function syncBus(parent,bs){
   setMeter(el,bs.peakDb??-100);
   press(el.querySelector('.mute'),bs.mute);press(el.querySelector('.beq'),bs.eqOn);press(el.querySelector('.bcmp'),bs.compOn);
   press(el.querySelector('.norm'),bs.normOn);press(el.querySelector('.tpl'),bs.truePeakLimit);
-  el.querySelector('.beq').hidden=el.querySelector('.bcmp').hidden=!!bs.hideProcessing;
+  syncFxKeys(el,bs);
 }
 function syncList(div,items,keyOf,sync){
   const keys=items.map(keyOf);
@@ -513,8 +525,11 @@ function renderPad(){
   const cur=curTarget(),isStrip=selTarget.startsWith('strip:');
   const showSends=!!(cur&&isStrip&&cur.sends&&!cur.hideSends&&!cur.locked);
   $('sendsBox').hidden=!showSends;
-  const padOn=!!(cur&&cur.pad&&cur.padEnabled!==false&&!cur.locked);
-  $('padBox').hidden=!padOn;$('padOff').hidden=!(cur&&(cur.padEnabled===false||cur.locked));$('padOff').textContent=cur&&cur.locked?'This channel is locked on the desk.':'The voice pad is switched off on this channel.';
+  const padHidden=cur?.hiddenFx?.includes('pad');
+  const padOn=!!(cur&&cur.pad&&cur.padEnabled!==false&&!padHidden&&!cur.locked);
+  $('padBox').hidden=!padOn;
+  $('padOff').hidden=!(cur&&(cur.padEnabled===false||padHidden||cur.locked));
+  $('padOff').textContent=cur?.locked?'This channel is locked on the desk.':padHidden?'Voice pad controls are hidden on the desk.':'The voice pad is switched off on this channel.';
   if(showSends){
     const list=$('sends');
     syncList(list,cur.sends,sn=>'snd_'+selTarget+'_'+sn.bus,(div,sn)=>{

@@ -13,6 +13,26 @@ toggles every column at once, or use **View > Console sections**); when a
 section is collapsed, an amber dot on its right marks that processing,
 inserts or sends inside it are active.
 
+## Built-in controls
+
+Open **View > Built-in controls**. Use the **All strips** and **All buses**
+columns independently. For example, hide the compressor on every input and
+keep it on your output buses. Click **Mixed** to show that control everywhere
+in the column, then click **Shown** to hide it everywhere. **Show all** and
+**Hide all** affect only that column. New channels inherit desk-wide choices.
+
+To change one strip, open its three-dot menu and choose **Show on this strip >
+Built-in controls**. You can also right-click **Processing**. If you selected
+multiple strips, the change applies to the other unlocked strips in that
+selection. When you hide every processing key the header disappears, so use
+the three-dot menu to bring keys back.
+
+These settings change visibility only. A hidden gate still acts on the mic.
+Hiding the **Voice pad button** also leaves its processing alone. The separate
+**Voice pad (off bypasses it)** switch still turns the effect on or off.
+Sessions and desk layouts save your choices. Whole sections can still be
+hidden or collapsed independently.
+
 ## 1. Input
 
 The row at the top shows **IN n** and the strip's three-dot menu:

@@ -3,13 +3,14 @@
 #include <JuceHeader.h>
 #include "engine/MixerEngine.h"
 #include "ui/Widgets.h"
+#include "ui/ProcessorVisibility.h"
 
 #include <cstdint>
 
 // Pop-over panels opened from a strip or bus: one per built-in processor,
 // plus wet/dry insert mix and bus send panels.
 
-enum class Processor { Denoise, Gate, Eq, Comp, DeEss, Duck, Reverb, Limiter };
+juce::PopupMenu processorVisibilityMenu (bool bus, int mask, std::function<void (int, bool)> setHidden);
 
 juce::String processorShortName (Processor);   // label on the strip key, e.g. "NR"
 juce::String processorName (Processor);        // full name, e.g. "Noise removal"

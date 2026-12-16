@@ -40,12 +40,12 @@ public:
         HideProcessing = 1 << 8,
         HideInserts    = 1 << 9,
         HideAnalyser   = 1 << 10,
-        HideLimiter    = 1 << 11,
-        HideLoudness   = 1 << 12,
+        HideLimiter    = ProcessorVisibility::busLimiter,
+        HideLoudness   = ProcessorVisibility::busLoudness,
         HideMon        = 1 << 13,
         HideLatency    = 1 << 14
     };
-    static constexpr int maskBits = 0x1f | 0x7f00;
+    static constexpr int maskBits = 0x1f | 0x7f00 | ProcessorVisibility::busControls;
     bool isHidden (SectionBit s) const noexcept { return (collapsedMask & (int) s) != 0; }
 
     int getCollapsedMask() const noexcept { return collapsedMask; }
@@ -73,6 +73,11 @@ public:
 private:
     void showTargetMenu();
     void showBusMenu();
+    juce::PopupMenu builtInMenu();
+    bool showPadButton() const { return bus.padEnabled.load() && (collapsedMask & ProcessorVisibility::pad) == 0; }
+    bool showKey (Processor p) const { return (collapsedMask & ProcessorVisibility::key (p)) == 0; }
+    bool hasKeys() const { return (collapsedMask & ProcessorVisibility::busKeys) != ProcessorVisibility::busKeys; }
+    void layoutProcessingKeys (juce::Rectangle<int>&, int keyH);
     void showIconBrowser();
     void showColourWheel();
     void showCustomNormTargetPopup();

@@ -16,6 +16,24 @@
 #include <cmath>
 #include <numbers>
 
+juce::PopupMenu processorVisibilityMenu (bool bus, int mask, std::function<void (int, bool)> setHidden)
+{
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Hiding controls leaves effects unchanged");
+    for (const auto& control : ProcessorVisibility::controls)
+    {
+        const int bit = bus ? control.bus : control.strip;
+        if (bit == 0) continue;
+        const bool visible = (mask & bit) == 0;
+        menu.addItem (control.name, true, visible, [=] { setHidden (bit, visible); });
+    }
+    const int bits = bus ? ProcessorVisibility::busControls : ProcessorVisibility::stripControls;
+    menu.addSeparator();
+    menu.addItem ("Show all controls", [=] { setHidden (bits, false); });
+    menu.addItem ("Hide all controls", [=] { setHidden (bits, true); });
+    return menu;
+}
+
 juce::String processorShortName (Processor p)
 {
     switch (p)

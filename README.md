@@ -51,7 +51,7 @@ them up, and send a separate mix to your headphones, the stream and the call.
   pop-out, DMCA-Safe stream muting, Auto-LUFS, selectable Auto-Duck, WSOLA pitch/speed, and non-destructive
   Trim/Sections/A–B Loop editor, live post-EQ RTA spectrum overlay, true peak, correlation and LUFS on every bus.
 - **Collapsible desk, scenes, rig bundles & global hotkeys:** collapsible strip and bus sections
-  that keep all 6 insert slots visible without scrolling, instant scene recall with crossfades and
+  with individual controls you can hide under **View > Built-in controls**, instant scene recall with crossfades and
   per-game/app foreground auto-switching, portable single-file `.openmix` Rig Bundles, one-click
   `OpenMixASIO.dll` registration in Settings, global hotkeys that work while a game has focus, and
   a `Ctrl+K` **Command Palette** to find any scene, track, pad, strip or action by typing.
@@ -129,8 +129,8 @@ to `OpenMix.exe` and press F5.
 | `installer/` | Inno Setup installer and the signing script |
 | `docs/`, `website/` | Design notes, [code signing](docs/SIGNING.md), the [virtual driver plan](docs/VIRTUAL_DRIVER_PLAN.md), and the user guide source |
 
-**Releases:** run `.\tools\set-version.ps1 0.2.65`, write the changelog entries, then push a
-version tag (`git tag v0.2.65`, `git push origin v0.2.65`). CI builds and tests the app and
+**Releases:** run `.\tools\set-version.ps1 0.2.66`, write the changelog entries, then push a
+version tag (`git tag v0.2.66`, `git push origin v0.2.66`). CI builds and tests the app and
 attaches the installer, the portable zip, `OpenMix.streamDeckPlugin` and `SHA256SUMS.txt` to a
 GitHub release.
 

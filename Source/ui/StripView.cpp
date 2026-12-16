@@ -490,13 +490,14 @@ int StripView::requiredBayTop() const
         topH += gap + (11 + knobD + 9) + gap + keyH;
     topH += divH;
 
-    if (! isHidden (HideProcessing))
-        topH += legendH + (isSectionCollapsed (SecProcessing) ? 0 : (2 + 4 * keyH + 3 * 2)) + divH;
+    const int rows = (ProcessorVisibility::stripKeyCount (collapsedMask) + 1) / 2;
+    if (! isHidden (HideProcessing) && rows > 0)
+        topH += legendH + (isSectionCollapsed (SecProcessing) ? 0 : rows * (keyH + 2)) + divH;
     if (! isHidden (HideInserts))
         topH += legendH + (isSectionCollapsed (SecInserts) ? 0 : (2 + InsertRack::heightForRows (visRows))) + divH;
     if (! isHidden (HideSends))
         topH += legendH + (isSectionCollapsed (SecSends) ? 0 : (2 + nSends * sendH));
-    topH += (strip.padEnabled.load() ? 5 + keyH : 0) + 11;   // Voice pad + fader-bay divider
+    topH += (showPadButton() ? 5 + keyH : 0) + 11;   // Voice pad + fader-bay divider
     return topH;
 }
 
@@ -1110,6 +1111,19 @@ void StripView::showIconBrowser()
     });
 }
 
+juce::PopupMenu StripView::builtInMenu()
+{
+    return processorVisibilityMenu (false, collapsedMask, [this] (int bits, bool hide)
+    {
+        forOtherSelected ([=] (StripView& v)
+        {
+            v.setCollapsedMask (ProcessorVisibility::setHidden (v.collapsedMask, bits, hide), false);
+        });
+        setCollapsedMask (ProcessorVisibility::setHidden (collapsedMask, bits, hide), false);
+        if (onLayoutChanged) onLayoutChanged();
+    });
+}
+
 void StripView::showStripMenu()
 {
     juce::PopupMenu menu;
@@ -1392,6 +1406,7 @@ void StripView::showStripMenu()
             show.addItem (name, true, ! isHidden (bit), [this, bit] { toggleSection (bit); });
         };
         part ("Processing", HideProcessing);
+        show.addSubMenu ("Built-in controls", builtInMenu());
         part ("Inserts", HideInserts);
         part ("Sends", HideSends);
         show.addItem ("Voice pad (off bypasses it)", true, strip.padEnabled.load(), [this]
@@ -2000,6 +2015,24 @@ void StripView::paint (juce::Graphics& g)
     g.drawText (latencyText, latencyArea, juce::Justification::centred);
 }
 
+void StripView::layoutTrimKnobs (juce::Rectangle<int> row, int diameter)
+{
+    gainKnob.setVisible (true);
+    hpfKnob.setVisible ((collapsedMask & ProcessorVisibility::highPass) == 0);
+    lpfKnob.setVisible ((collapsedMask & ProcessorVisibility::lowPass) == 0);
+    int remaining = 1 + (int) hpfKnob.isVisible() + (int) lpfKnob.isVisible();
+    const auto place = [&] (DbSlider& knob, juce::Rectangle<int>& label)
+    {
+        label = {};
+        if (! knob.isVisible()) return;
+        label = row.removeFromLeft (row.getWidth() / remaining--);
+        knob.setBounds (label.withTrimmedTop (11).withHeight (diameter).withSizeKeepingCentre (diameter, diameter));
+    };
+    place (gainKnob, gainLabel);
+    place (hpfKnob, hpfLabel);
+    place (lpfKnob, lpfLabel);
+}
+
 void StripView::resized()
 {
     const juce::ScopedValueSetter<bool> layoutGuard (inLayout, true);
@@ -2031,21 +2064,7 @@ void StripView::resized()
         f.removeFromTop (3);
 
         const int fKnobD = 24;
-        gainKnob.setVisible (true);
-        hpfKnob.setVisible (true);
-        lpfKnob.setVisible (true);
-        {
-            auto row = f.removeFromTop (11 + fKnobD + 9);
-            const int w = row.getWidth() / 3;
-            juce::Rectangle<int>* labels[] { &gainLabel, &hpfLabel, &lpfLabel };
-            DbSlider* knobs[] { &gainKnob, &hpfKnob, &lpfKnob };
-            for (int k = 0; k < 3; ++k)
-            {
-                auto cell = k == 2 ? row : row.removeFromLeft (w);
-                *labels[k] = cell;
-                knobs[k]->setBounds (cell.withTrimmedTop (11).withHeight (fKnobD).withSizeKeepingCentre (fKnobD, fKnobD));
-            }
-        }
+        layoutTrimKnobs (f.removeFromTop (11 + fKnobD + 9), fKnobD);
 
         f.removeFromTop (4);
         dividerYs.push_back (f.getY());
@@ -2099,26 +2118,12 @@ void StripView::resized()
     sourceButton.setBounds (r.removeFromTop (22));
 
     const bool showTrim = ! isSectionCollapsed (SecTrim);
-    gainKnob.setVisible (showTrim);
-    hpfKnob.setVisible (showTrim);
-    lpfKnob.setVisible (showTrim);
     invertButton.setVisible (showTrim);
     monoButton.setVisible (showTrim);
     if (showTrim)
     {
         r.removeFromTop (gap);
-        {
-            auto row = r.removeFromTop (11 + knobD + 9);
-            const int w = row.getWidth() / 3;
-            juce::Rectangle<int>* labels[] { &gainLabel, &hpfLabel, &lpfLabel };
-            DbSlider* knobs[] { &gainKnob, &hpfKnob, &lpfKnob };
-            for (int k = 0; k < 3; ++k)
-            {
-                auto cell = k == 2 ? row : row.removeFromLeft (w);
-                *labels[k] = cell;
-                knobs[k]->setBounds (cell.withTrimmedTop (11).withHeight (knobD).withSizeKeepingCentre (knobD, knobD));
-            }
-        }
+        layoutTrimKnobs (r.removeFromTop (11 + knobD + 9), knobD);
         r.removeFromTop (gap);
         {
             auto row = r.removeFromTop (keyH);
@@ -2130,29 +2135,45 @@ void StripView::resized()
     }
     else
     {
+        gainKnob.setVisible (false);
+        hpfKnob.setVisible (false);
+        lpfKnob.setVisible (false);
         gainLabel = hpfLabel = lpfLabel = {};
     }
     addDivider();
 
     // Parts switched off in "Show on this strip" take no space, header and divider included.
-    const bool hideProc = isHidden (HideProcessing), hideInserts = isHidden (HideInserts), hideSends = isHidden (HideSends);
-    const bool showPad = strip.padEnabled.load();
+    const int count = ProcessorVisibility::stripKeyCount (collapsedMask);
+    const bool hideProc = isHidden (HideProcessing) || count == 0;
+    const bool hideInserts = isHidden (HideInserts), hideSends = isHidden (HideSends);
+    const bool showPad = showPadButton();
     padButton.setVisible (showPad);
 
-    // 2. PROCESSING keys, 2 columns x 4 rows.
+    // 2. Pack visible keys in processor order. Give an odd last key the full row.
     processLegend = hideProc ? juce::Rectangle<int>() : r.removeFromTop (legendH);
     abArea = hideProc ? juce::Rectangle<int>() : processLegend.removeFromRight (22).reduced (0, 1);
     const bool showProc = ! hideProc && ! isSectionCollapsed (SecProcessing);
-    for (auto& k : processKeys)
-        k.setVisible (showProc);
-    if (showProc)
+    int placed = 0;
+    juce::Rectangle<int> row;
+    for (int i = 0; i < (int) processKeys.size(); ++i)
     {
-        r.removeFromTop (2);
-        auto grid = r.removeFromTop (4 * keyH + 3 * 2);
-        const int kw = (grid.getWidth() - 3) / 2;
-        for (int k = 0; k < (int) processKeys.size(); ++k)
-            processKeys[(size_t) k].setBounds (grid.getX() + (k % 2) * (kw + 3), grid.getY() + (k / 2) * (keyH + 2),
-                                               k % 2 == 0 ? kw : grid.getWidth() - kw - 3, keyH);
+        auto& button = processKeys[(size_t) i];
+        const bool visible = showProc && (collapsedMask & ProcessorVisibility::key ((Processor) i)) == 0;
+        button.setVisible (visible);
+        if (! visible) continue;
+        if (placed % 2 == 0)
+        {
+            r.removeFromTop (2);
+            row = r.removeFromTop (keyH);
+        }
+        if (placed % 2 == 0 && placed + 1 < count)
+        {
+            button.setBounds (row.removeFromLeft ((row.getWidth() - 3) / 2));
+            row.removeFromLeft (3);
+        }
+        else
+            button.setBounds (row);
+        ++placed;
     }
     if (! hideProc)
         addDivider();
@@ -2283,6 +2304,8 @@ void StripView::showSectionMenu (SectionBit sec)
     menu.addSectionHeader (name);
     menu.addItem (collapsed ? "Expand" : "Collapse", [this, sec] { toggleSection (sec); });
     menu.addItem (collapsed ? "Expand on every strip" : "Collapse on every strip", [this, sec] { toggleSection (sec, true); });
+    if (sec == SecProcessing || sec == SecTrim)
+        menu.addSubMenu ("Built-in controls", builtInMenu());
     if (sec != SecTrim)
     {
         const int hideBit = (int) sec << 7;   // SecProcessing -> HideProcessing, Inserts -> HideInserts, Sends -> HideSends

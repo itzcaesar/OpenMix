@@ -15,6 +15,7 @@
 #include "ui/MediaPlayerPanel.h"
 #include "ui/Panels.h"
 #include "ui/AudioHealthPanel.h"
+#include "ui/BuiltInControlsPanel.h"
 #include "ui/RoutingPanel.h"
 #include "app/DocShots.h"
 
@@ -91,6 +92,14 @@ public:
             busIdx.push_back (b);
         }
 
+        // Exercise full, odd and empty processor grids without writing user settings.
+        using namespace ProcessorVisibility;
+        mic.viewMask = 0;
+        engine.getStrip (stripIdx[1]).viewMask = highPass | key (Processor::Denoise) | key (Processor::Gate) | key (Processor::DeEss);
+        if (stripIdx.size() >= 3) engine.getStrip (stripIdx[2]).viewMask = stripControls;
+        engine.getBus (0).viewMask = 0;
+        engine.getBus (3).viewMask = key (Processor::Comp);
+        engine.getBus (4).viewMask = busKeys | pad | busLoudness;
         engine.setRouteProtected (stripIdx[1], 3, true);
         engine.setBusFeed (4, 3, true);
         for (int s : stripIdx)
@@ -226,6 +235,10 @@ private:
             buildEditors();
             editors.sendLookAndFeelChange();
             AudioHealthPanel health (engine, {});
+            ProcessorVisibility::Group inputs, outputs;
+            for (auto* v : strips) inputs.include (v->getCollapsedMask());
+            for (auto* v : buses) outputs.include (v->getCollapsedMask());
+            BuiltInControlsPanel controls (inputs, outputs);
             SidebarHooks hooks;
             RecorderPanel recorder (engine, hooks);
             recorder.setSize (280, recorder.preferredHeight (280));
@@ -235,19 +248,19 @@ private:
             routing.setSize (juce::jmax (540, routing.preferredWidth()), routing.preferredHeight());
             for (auto [shot, name] : { std::pair<juce::Component*, const char*> { &desk, "desk" }, { &sheet, "panels" }, { &chrome, "chrome" },
                                        { &editors, "editors" }, { &health, "health" }, { &routing, "routing" },
-                                       { &recorder, "recorder" }, { editor.get(), "saturation" } })
+                                       { &recorder, "recorder" }, { editor.get(), "saturation" }, { &controls, "controls" } })
             {
                 ok = saveShot (*shot, name, dark, 200) && ok;
             }
             if (scaleMatrix)
-            {
                 for (int percent : { 100, 125, 150 })
                     ok = saveShot (desk, "desk", dark, percent) && ok;
-                layoutDesk (true);
-                for (int percent : { 100, 125, 150, 200 })
+            layoutDesk (true);
+            ok = saveShot (desk, "folded", dark, 200) && ok;
+            if (scaleMatrix)
+                for (int percent : { 100, 125, 150 })
                     ok = saveShot (desk, "folded", dark, percent) && ok;
-                layoutDesk (false);
-            }
+            layoutDesk (false);
         }
         Theme::setDark (wasDark);
 

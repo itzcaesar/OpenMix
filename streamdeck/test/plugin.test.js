@@ -292,6 +292,23 @@ test('faders stay live during 3,000-track autosaves with a stalled phone', needs
   observer.close();
 });
 
+test('phone mirrors individual FX controls and restores them when the desk changes', () => {
+  const page = fs.readFileSync(path.resolve(__dirname, '../../Source/app/RemotePage.h'), 'utf8');
+  const code = page.slice(page.indexOf('function syncFxKeys('), page.indexOf('function syncStrip('));
+  const sync = new Function('press', code + ';return syncFxKeys;')((button, on) => { button.on = on; });
+  const buttons = ['eq', 'comp', 'lim', 'norm'].map(fx => ({ dataset: { fx } }));
+  const el = { querySelectorAll: () => buttons };
+  const fx = { eq: true, comp: true, lim: false };
+  assert.equal(sync(el, { fx, hiddenFx: ['eq'] }), 1);
+  assert.ok(buttons[0].hidden && buttons[0].on);
+  assert.equal(sync(el, { fx }), 2);
+  assert.ok(buttons.every(b => !b.hidden));
+  sync(el, { hideProcessing: true, hiddenFx: ['norm'] });
+  assert.deepEqual(buttons.map(b => b.hidden), [true, true, false, true]);
+  sync(el, { hiddenFx: ['comp', 'lim'] });
+  assert.deepEqual(buttons.map(b => b.hidden), [false, true, true, false]);
+});
+
 test('phone PIN retry cancels stale reconnects and ignores late poll replies', async () => {
   const page = fs.readFileSync(path.resolve(__dirname, '../../Source/app/RemotePage.h'), 'utf8').replaceAll('\r', '');
   const code = page.slice(page.indexOf('function startPolling()'), page.indexOf('\nconnectWs();poll();'));

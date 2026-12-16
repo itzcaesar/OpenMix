@@ -105,6 +105,15 @@ Switching EQ or Comp fades over about 20 ms, so it never clicks.
 fader, monitor dim and mono (monitor bus only), true-peak limiter, safety
 limiter.
 
+### Choose which bus controls to show
+
+Use **View > Built-in controls > All buses** for every output. To adjust
+one bus, open **Show on this bus > Built-in controls** in its three-dot
+menu. You can hide EQ, compression, the limiter, loudness and the Voice pad
+button independently. The remaining keys fill the row, including on the
+folded desk. Hiding the limiter or loudness controls leaves their audio
+settings intact.
+
 ## Analyser
 
 A live spectrum on the bus column. Click it for the full **analyser**:

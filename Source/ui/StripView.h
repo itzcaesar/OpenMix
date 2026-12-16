@@ -59,7 +59,7 @@ public:
         WidthNarrow    = 1 << 14,
         WidthWide      = 1 << 15
     };
-    static constexpr int maskBits = 0x0f | 0xff00;
+    static constexpr int maskBits = 0x0f | 0xff00 | ProcessorVisibility::stripControls;
     // The look a strip can copy to others: everything in the mask.
     static constexpr int lookBits = maskBits;
     // This strip's column width, given the desk's normal strip width.
@@ -99,6 +99,9 @@ private:
     void showSourceMenu();
     void updateSourceButton();
     void showStripMenu();
+    juce::PopupMenu builtInMenu();
+    void layoutTrimKnobs (juce::Rectangle<int> row, int diameter);
+    bool showPadButton() const { return strip.padEnabled.load() && (collapsedMask & ProcessorVisibility::pad) == 0; }
     void showIconBrowser();
     void showColourWheel();
     void editNote();
@@ -144,7 +147,7 @@ private:
     ChipButton sourceButton;
     DbSlider gainKnob, hpfKnob, lpfKnob;
     StripKey invertButton { juce::String::fromUTF8 ("\xc3\x98") }, monoButton { "MONO" };
-    std::array<StripKey, 8> processKeys;
+    std::array<StripKey, ProcessorVisibility::keyCount> processKeys;
     juce::String selectedPreset;
     InsertRack inserts;
     std::array<StripKey, kNumBuses> sendButtons;

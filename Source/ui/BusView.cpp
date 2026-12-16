@@ -253,7 +253,8 @@ int BusView::requiredBayTop() const
     if (isFolded())
     {
         const int keyH = 19;
-        return 4 + 16 + 2 + 22 + (isHidden (HideProcessing) ? 4 : 9 + keyH + 9);
+        const bool stack = (collapsedMask & ProcessorVisibility::busKeys) == 0 && foldedWidth (engine) - 8 < 76;
+        return 4 + 16 + 2 + 22 + (isHidden (HideProcessing) || ! hasKeys() ? 4 : 9 + keyH + (stack ? keyH + 3 : 0) + 9);
     }
     constexpr int legendH = 15, divH = 9;
     const int keyH = 19;
@@ -261,7 +262,7 @@ int BusView::requiredBayTop() const
     const int plotH = 60;
     const int loudExtra = bus.normOn.load() ? (2 + 11) : 0;
 
-    const int padRow = bus.padEnabled.load() ? 3 + keyH : 0;
+    const int rows = (int) hasKeys() + (int) showPadButton();
 
     int topH = 5;
     topH += 16 + 2 + 22 + divH;
@@ -272,10 +273,10 @@ int BusView::requiredBayTop() const
             return;
         topH += (sections++ > 0 ? divH : 0) + legendH + (isSectionCollapsed (sec) ? 0 : body);
     };
-    add (HideProcessing, SecProcessing, 2 + keyH + padRow);
+    if (rows > 0) add (HideProcessing, SecProcessing, rows * (keyH + 3) - 1);
     add (HideInserts,    SecInserts,    2 + InsertRack::heightForRows (visRows));
     add (HideAnalyser,   SecAnalyser,   2 + plotH);
-    add (HideLimiter,    SecLimiter,    2 + 12 + 2 + 6);
+    add (HideLimiter,    SecLimiter,    2 + 14 + 2 + 6);
     add (HideLoudness,   SecLoudness,   2 + 20 + 3 + 20 + loudExtra);
     return topH + 11;   // fader-bay divider
 }
@@ -430,6 +431,8 @@ void BusView::showSectionMenu (SectionBit sec)
     menu.addSectionHeader (name);
     menu.addItem (collapsed ? "Expand" : "Collapse", [this, sec] { toggleSection (sec); });
     menu.addItem (collapsed ? "Expand on every bus" : "Collapse on every bus", [this, sec] { toggleSection (sec, true); });
+    if (sec == SecProcessing)
+        menu.addSubMenu ("Built-in controls", builtInMenu());
     menu.addSeparator();
     auto hide = [this, hideBit, name] (bool every)
     {
@@ -750,6 +753,14 @@ void BusView::showIconBrowser()
     });
 }
 
+juce::PopupMenu BusView::builtInMenu()
+{
+    return processorVisibilityMenu (true, collapsedMask, [this] (int bits, bool hide)
+    {
+        setCollapsedMask (ProcessorVisibility::setHidden (collapsedMask, bits, hide));
+    });
+}
+
 void BusView::showBusMenu()
 {
     juce::PopupMenu menu;
@@ -835,6 +846,7 @@ void BusView::showBusMenu()
             show.addItem (name, true, ! isHidden (bit), [this, bit] { toggleSection (bit); });
         };
         part ("Processing", HideProcessing);
+        show.addSubMenu ("Built-in controls", builtInMenu());
         part ("Inserts", HideInserts);
         part ("Analyser", HideAnalyser);
         part ("Limiter", HideLimiter);
@@ -938,7 +950,7 @@ void BusView::showBusMenu()
         secs.addItem ("Limiter",    true, ! isSectionCollapsed (SecLimiter),    [this] { toggleSection (SecLimiter); });
         secs.addItem ("Loudness",   true, ! isSectionCollapsed (SecLoudness),   [this] { toggleSection (SecLoudness); });
         secs.addSeparator();
-        secs.addItem ("Expand all sections", collapsedMask != 0, false, [this] { setCollapsedMask (0); });
+        secs.addItem ("Expand all sections", (collapsedMask & 0x1f) != 0, false, [this] { setCollapsedMask (collapsedMask & ~0x1f); });
         menu.addSubMenu ("Sections (click header or Alt+click for all)", secs);
     }
     menu.addSeparator();
@@ -1384,6 +1396,30 @@ void BusView::paint (juce::Graphics& g)
     g.drawText (latencyText, latencyArea, juce::Justification::centred);
 }
 
+void BusView::layoutProcessingKeys (juce::Rectangle<int>& area, int keyH)
+{
+    const bool eq = showKey (Processor::Eq), comp = showKey (Processor::Comp);
+    eqKey.setVisible (eq);
+    compKey.setVisible (comp);
+    if (! eq && ! comp) return;
+    auto row = area.removeFromTop (keyH);
+    if (eq && comp && isFolded() && row.getWidth() < 76)
+    {
+        // Two half-width keys truncate "Comp" on the narrowest folded buses.
+        eqKey.setBounds (row);
+        area.removeFromTop (3);
+        compKey.setBounds (area.removeFromTop (keyH));
+    }
+    else if (eq && comp)
+    {
+        eqKey.setBounds (row.removeFromLeft ((row.getWidth() - 3) / 2));
+        row.removeFromLeft (3);
+        compKey.setBounds (row);
+    }
+    else
+        (eq ? eqKey : compKey).setBounds (row);
+}
+
 void BusView::resized()
 {
     const juce::ScopedValueSetter<bool> layoutGuard (inLayout, true);
@@ -1409,27 +1445,12 @@ void BusView::resized()
         f.removeFromTop (2);
         targetButton.setVisible (true);
         targetButton.setBounds (f.removeFromTop (22));
-        if (! isHidden (HideProcessing))
+        if (! isHidden (HideProcessing) && hasKeys())
         {
             f.removeFromTop (4);
             dividerYs.push_back (f.getY());
             f.removeFromTop (5);
-            eqKey.setVisible (true);
-            compKey.setVisible (true);
-            auto row = f.removeFromTop (keyH);
-            if (row.getWidth() < 76)
-            {
-                // Two half-width keys truncate "Comp" on the narrowest folded buses.
-                eqKey.setBounds (row);
-                f.removeFromTop (3);
-                compKey.setBounds (f.removeFromTop (keyH));
-            }
-            else
-            {
-                eqKey.setBounds (row.removeFromLeft ((row.getWidth() - 3) / 2));
-                row.removeFromLeft (3);
-                compKey.setBounds (row);
-            }
+            layoutProcessingKeys (f, keyH);
             f.removeFromTop (4);
             dividerYs.push_back (f.getY());
             f.removeFromTop (5);
@@ -1468,15 +1489,18 @@ void BusView::resized()
     // A divider goes between two shown sections (the one after OUTPUT is already there).
     bool needDivider = false;
     const auto beginSection = [&] { if (needDivider) addDivider(); needDivider = true; };
-    const bool hideProc = isHidden (HideProcessing), hideInserts = isHidden (HideInserts),
-               hideAnalyser = isHidden (HideAnalyser), hideLimiter = isHidden (HideLimiter),
-               hideLoudness = isHidden (HideLoudness);
-    const bool showPad = bus.padEnabled.load();
+    const bool showPad = showPadButton();
+    const bool hideProc = isHidden (HideProcessing) || (! hasKeys() && ! showPad);
+    const bool hideInserts = isHidden (HideInserts), hideAnalyser = isHidden (HideAnalyser),
+               hideLimiter = isHidden (HideLimiter), hideLoudness = isHidden (HideLoudness);
 
     // 2. PROCESSING: EQ / Comp keys, plus Voice pad below them.
     const bool showProc = ! hideProc && ! isSectionCollapsed (SecProcessing);
-    eqKey.setVisible (showProc);
-    compKey.setVisible (showProc);
+    if (! showProc)
+    {
+        eqKey.setVisible (false);
+        compKey.setVisible (false);
+    }
     padButton.setVisible (showProc && showPad);
     processLegend = {};
     if (! hideProc)
@@ -1487,14 +1511,10 @@ void BusView::resized()
     if (showProc)
     {
         r.removeFromTop (2);
-        auto row = r.removeFromTop (keyH);
-        const int kw = (row.getWidth() - 3) / 2;
-        eqKey.setBounds (row.removeFromLeft (kw));
-        row.removeFromLeft (3);
-        compKey.setBounds (row);
+        layoutProcessingKeys (r, keyH);
         if (showPad)
         {
-            r.removeFromTop (3);
+            if (hasKeys()) r.removeFromTop (3);
             padButton.setBounds (r.removeFromTop (keyH));
         }
     }

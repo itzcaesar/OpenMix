@@ -34,7 +34,10 @@ Phone Remote 2.0 adapts automatically to 1-column phones and 2-column tablets/la
   meter, tabular dB readouts (tap a readout to reset to `0.0 dB`), `-`/`+` fine
   nudge buttons, faders, mute, solo, mono, polarity invert, a collapsible strip FX drawer with input gain and the
   10 keys (`HPF`, `LPF`, `NR`, `Gate`, `EQ`, `Comp`, `DS`, `Duck`, `Rev`, `Lim`),
-  and bus `EQ`, `Comp`, `Norm`, and `TP` (`-1 dBTP`) keys.
+  and bus `EQ`, `Comp`, `Norm`, and `TP` (`-1 dBTP`) keys. The phone follows
+  [built-in control visibility](strips.md#built-in-controls) on the desk.
+  When a channel hides controls, its state includes their names in `hiddenFx`.
+  Remote commands can still adjust those effects.
 - **Sends & Pad:** per-bus send switches and dB sliders, interactive 5-mode XY
   VoicePad (`Voice`, `Pan`, `Color`, `Space`, `3D 7.1` with virtual 7.1 speaker
   ring, corner labels and live coordinate readout) for any strip or bus, plus

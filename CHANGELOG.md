@@ -4,6 +4,15 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.66] - 2026-12-17
+
+### Added
+- **Show or hide individual built-in controls.** Open **View > Built-in controls** to choose what appears on all input strips and all output buses independently. Keep only the filters, effect buttons, limiter, loudness controls and Voice pad button you use. Hidden processors keep their settings and continue running.
+- **Per-channel layouts.** Right-click **Processing** or use **Show on this strip** or **Show on this bus** in the three-dot menu. The remaining buttons fill the available space. Sessions and desk layouts remember the choices, and the phone remote follows them.
+
+### Fixed
+- Expanding all sections on a bus now preserves the controls and sections you hid.
+
 ## [0.2.65] - 2026-12-16
 
 ### Added

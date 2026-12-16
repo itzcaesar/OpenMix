@@ -3,6 +3,7 @@
 #include <juce_opengl/juce_opengl.h>
 #include "ui/RoutingPanel.h"
 #include "ui/AudioHealthPanel.h"
+#include "ui/BuiltInControlsPanel.h"
 #include "ui/Panels.h"
 #include "ui/UpdatePanel.h"
 #include "app/Session.h"
@@ -344,6 +345,29 @@ void MainComponent::showViewMenu()
     menu.addSeparator();
 
     menu.addSectionHeader ("Layout & Help");
+    menu.addItem ("Built-in controls...", [this]
+    {
+        ProcessorVisibility::Group strips, buses;
+        for (const auto& s : console->strips) strips.include (s->getCollapsedMask());
+        for (const auto& b : console->buses)  buses.include (b->getCollapsedMask());
+        auto panel = std::make_unique<BuiltInControlsPanel> (strips, buses);
+        panel->onChange = [desk = juce::Component::SafePointer<ConsoleContent> (console.get())] (bool bus, int bits, bool hide)
+        {
+            if (desk == nullptr) return;
+            // Include unused slots so a channel added later gets the same controls.
+            const auto apply = [bits, hide] (auto& views)
+            {
+                for (auto& v : views)
+                    v->setCollapsedMask (ProcessorVisibility::setHidden (v->getCollapsedMask(), bits, hide), false);
+            };
+            if (bus) apply (desk->buses);
+            else     apply (desk->strips);
+            desk->relayout();
+        };
+        auto* top = getTopLevelComponent();
+        juce::CallOutBox::launchAsynchronously (std::move (panel),
+            top->getLocalArea (&viewMenuButton, viewMenuButton.getLocalBounds()), top);
+    });
     {
         juce::PopupMenu secs;
         secs.addItem ("Expand all sections", [this]

@@ -12,6 +12,7 @@
 #include "app/AppSettings.h"
 #include "app/Session.h"
 #include "ui/Theme.h"
+#include "ui/ProcessorVisibility.h"
 #include "ui/OpenMixLookAndFeel.h"
 #include "ui/InsertRack.h"
 #include "ui/RoutingPanel.h"
@@ -749,6 +750,52 @@ int main (int argc, char** argv)
         CHECK (std::abs (engine.getStrip (0).sendDb[3].load() - (-12.0f)) < 0.05f, "sendlevel value mismatch");
     });
 
+    run ("Built-in controls: individual visibility survives sessions without bypassing audio", []
+    {
+        using namespace ProcessorVisibility;
+        int allStrips = 0, allBuses = 0;
+        for (const auto& control : controls)
+        {
+            CHECK (! (allStrips & control.strip) && ! (allBuses & control.bus), "overlapping visibility bits");
+            allStrips |= control.strip;
+            allBuses |= control.bus;
+        }
+        CHECK (allStrips == stripControls && allBuses == busControls, "incomplete visibility menu");
+        CHECK (stripKeyCount (0) == 8 && stripKeyCount (stripControls) == 0, "empty or default grid");
+        const int stripLook = key (Processor::Gate) | key (Processor::Reverb) | highPass | pad;
+        const int busLook = key (Processor::Comp) | busLimiter | busLoudness;
+        CHECK (stripKeyCount (stripLook) == 6, "trim and pad should not count as keys");
+        const int base = 0x4204; // narrow column, hidden inserts, collapsed inserts
+        CHECK (setHidden (setHidden (base, stripControls, true), stripControls, false) == base, "changed other sections");
+        Group summary;
+        summary.include (stripLook);
+        summary.include (highPass);
+        CHECK (summary.anyHidden == stripLook && summary.allHidden == highPass, "mixed visibility");
+
+        auto source = std::make_unique<MixerEngine>();
+        source->getStrip (0).viewMask = stripLook;
+        source->getStrip (0).fx.gateOn.store (true);
+        source->getBus (0).viewMask = busLook;
+        source->getBus (0).fx.compOn.store (true);
+        source->getBus (0).tpLimitOn.store (true);
+        const auto xml = Session::createSessionXml (*source, true);
+        auto restored = std::make_unique<MixerEngine>();
+        Session::apply (*xml, *restored, false);
+        const auto& strip = restored->getStrip (0);
+        const auto& bus = restored->getBus (0);
+        CHECK (strip.viewMask == stripLook && bus.viewMask == busLook, "visibility lost on reload");
+        CHECK (strip.fx.gateOn.load() && strip.padEnabled.load() && bus.fx.compOn.load() && bus.tpLimitOn.load(),
+               "hidden processor bypassed");
+        const auto state = juce::JSON::parse (remoteStateJson (*restored, false));
+        const auto hidden = state["strips"][0]["hiddenFx"], busHidden = state["buses"][0]["hiddenFx"];
+        CHECK (hidden.isArray() && hidden.size() == 4 && hidden.getArray()->contains ("gate")
+               && hidden.getArray()->contains ("pad") && ! hidden.getArray()->contains ("eq"), "wrong phone strip controls");
+        CHECK (busHidden.isArray() && busHidden.size() == 3 && busHidden.getArray()->contains ("comp")
+               && busHidden.getArray()->contains ("lim") && busHidden.getArray()->contains ("norm"), "wrong phone bus controls");
+        CHECK (applyRemoteCommand (*restored, "strip/1/fx/gate", 0.0f) && ! strip.fx.gateOn.load(),
+               "hiding a key should not block automation");
+    });
+
     run ("RemoteCommands: state without meters stays the same while levels move", []
     {
         MixerEngine engine;
@@ -1272,8 +1319,8 @@ int main (int argc, char** argv)
         engine.getStrip (1).faderDb.store (-9.0f);
         engine.getBus (0).colour = 4;
         juce::Array<int> sMasks, bMasks;
-        for (int s = 0; s < kNumStrips; ++s) sMasks.add (s == 1 ? 0x10 : 0);
-        for (int b = 0; b < kNumBuses; ++b) bMasks.add (b == 0 ? 0x2 : 0);
+        for (int s = 0; s < kNumStrips; ++s) sMasks.add (s == 1 ? 0x10 | ProcessorVisibility::stripControls : 0);
+        for (int b = 0; b < kNumBuses; ++b) bMasks.add (b == 0 ? 0x2 | ProcessorVisibility::busControls : 0);
         const auto layout = Session::captureLayout (engine, sMasks, bMasks);
         auto otherPtr = std::make_unique<MixerEngine>();
         auto& other = *otherPtr;
@@ -1281,7 +1328,7 @@ int main (int argc, char** argv)
         CHECK (Session::applyLayout (*layout, other, s2, b2), "layout refused");
         CHECK (other.stripOrder == engine.stripOrder && other.getStrip (1).colour == 5 && other.getStrip (1).icon == 7
                && other.getBus (0).colour == 4, "layout order, colours or icons lost");
-        CHECK (s2[1] == 0x10 && b2[0] == 0x2 && s2[0] == 0, "layout section masks lost");
+        CHECK (s2[1] == sMasks[1] && b2[0] == bMasks[0] && s2[0] == 0, "layout section masks lost");
         CHECK (other.getStrip (1).faderDb.load() == 0.0f, "a layout should not carry the mix");
         CHECK (! Session::applyLayout (*xml, other, s2, b2), "a session file is not a layout");
     });
