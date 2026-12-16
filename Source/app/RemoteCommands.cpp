@@ -244,7 +244,9 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
     }
     else if (p[0] == "marker" && p.size() == 2 && p[1] == "add")
     {
-        if (! cb.onMarker || ! engine.getRecorder().isRecording() || v <= 0.5f) return false;
+        // A preceding record command may still be queued on the message thread.
+        // Check the recording state in Recorder::addMarker there, in command order.
+        if (! cb.onMarker || v <= 0.5f) return false;
         cb.onMarker();
     }
     else if (p[0] == "record")

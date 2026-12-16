@@ -232,9 +232,12 @@ test('end to end: Stream Deck key presses reach a real OpenMix and keys follow i
   client.send({ event: 'keyDown', ...record });
   const markerTitle = (title) => (m) => m.event === 'setTitle' && m.context === 'K4' && m.payload.title === title;
   await box.next(markerTitle('Mark 1'), 'recording started');
+  from = box.seen.length;
   client.send({ event: 'keyDown', ...mark });
-  await box.next((m) => m.event === 'showOk' && m.context === 'K4', 'marker saved');
-  await box.next(markerTitle('Mark 2'), 'marker count increased');
+  const confirmation = await box.next((m) => m.context === 'K4' && ['showAlert', 'showOk'].includes(m.event),
+    'marker result', 4000, from);
+  assert.equal(confirmation.event, 'showOk', 'marker saved immediately after starting a take');
+  await box.next(markerTitle('Mark 2'), 'marker count increased', 4000, from);
   from = box.seen.length;
   client.send({ event: 'keyDown', ...record });
   await box.next(markerTitle('Marker'), 'recording stopped', 4000, from);
