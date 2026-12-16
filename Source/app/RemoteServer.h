@@ -55,7 +55,7 @@ public:
 
     std::function<void (bool)> onRecord;
     using ReplayResult = std::function<void (bool, juce::String)>;
-    std::function<void (ReplayResult)> onSaveReplay;
+    std::function<void (ReplayResult)> onSaveReplay, onMarker;
     std::function<void (int scene)> onRecallScene;
 
 private:

@@ -12,6 +12,7 @@
 //   strip/<n>/send/<bus> <0|1>     strip/<n>/sendlevel/<bus> <dB -60..12>
 //   bus/<name>/fader <dB>          bus/<name>/mute <0|1>
 //   soundboard/<n>/play            record <0|1>
+//   marker/add <1>
 //   replay/save                    scene/<n>   (1-based, recalls a scene)
 //
 // Returns true if the command changed something in the mixer.
@@ -20,6 +21,7 @@ struct RemoteCallbacks
     std::function<void (bool)> onRecord;         // UI decides what to record
     std::function<void()> onSaveReplay;
     std::function<void (int scene)> onRecallScene;   // 0-based
+    std::function<void()> onMarker;
 };
 
 // "A1".."B4", or "B5".. for a virtual bus in a borrowed hardware slot (any case) -> bus index,

@@ -6,8 +6,8 @@ editing (an amber dot marks active slots while collapsed).
 
 ## Built-in Pitch Correction & Voice Changer
 
-OpenMix ships two zero-dependency built-in insert plugins listed right at the
-top of **+ Add plugin** on every strip and bus, using the same bypass
+OpenMix lists its built-in inserts at the top of **+ Add plugin** on every
+strip and bus. They use the same bypass
 crossfade, wet/dry mix, A/B compare, presets, strip-preset state saving, and
 automatic latency compensation as VST3 inserts.
 
@@ -48,6 +48,15 @@ controls (**Drive**, **Tone**, **Band**, **Grit**, **Static**, **Mix**,
 **Output**), plus six built-in presets (*AM Broadcast*, *Bullhorn*, *Comms
 Walkie*, *Classic Phone*, *Studio Intercom*, *8-Bit Lo-Fi*) in its `460x310`
 editor.
+
+## Analog Saturation
+
+Choose **INSERT > + Add plugin > Analog Saturation** on a strip or bus.
+Try **Tube** for asymmetric clipping, **Tape** for softer highs or **Console**
+for a gentler knee. Raise **Drive** to push the signal harder. Turn **Tone**
+down for a darker sound or up for more brightness. Blend the effect with
+**Mix** and adjust **Output** to match the level you hear with bypass on.
+The insert settings are saved with the session.
 
 ## VST3 plugins
 

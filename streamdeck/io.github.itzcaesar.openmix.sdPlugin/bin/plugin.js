@@ -139,13 +139,14 @@ function press(context, c, input, quiet = false) {
     }, 1200) };
     pending.set(cmd.path, edit);
   }
-  if (c.action === 'replay' || c.action === 'command') {
+  if (c.action === 'replay' || c.action === 'marker' || c.action === 'command') {
     const replay = cmd.path.endsWith('replay/save');
     const timer = setTimeout(() => {
       confirmations.delete(id);
       toSd({ event: 'showAlert', context });
     }, replay ? 60000 : 4000);
-    confirmations.set(id, { context, timer, replay });
+    const result = replay ? 'replayResult' : cmd.path.endsWith('marker/add') ? 'markerResult' : null;
+    confirmations.set(id, { context, timer, result });
   }
   applyCommand(mixState, cmd);
   renderAll();
@@ -193,10 +194,10 @@ function connectMix() {
       renderAll();
     } else if (confirmations.has(msg.id)) {
       const c = confirmations.get(msg.id);
-      if (c.replay && msg.type === 'ok') return;
+      if (c.result && msg.type === 'ok') return;
       clearTimeout(c.timer);
       confirmations.delete(msg.id);
-      const success = c.replay ? msg.type === 'replayResult' && msg.ok : msg.type === 'ok';
+      const success = c.result ? msg.type === c.result && msg.ok : msg.type === 'ok';
       toSd({ event: success ? 'showOk' : 'showAlert', context: c.context });
     } else if (msg.type === 'auth_error') {
       ws.close('pin rejected');

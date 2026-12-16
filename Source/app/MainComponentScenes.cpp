@@ -357,6 +357,10 @@ void MainComponent::handleHotkey (const GlobalHotkeys::Binding& b, bool down)
                 if (down) toggleRecording();
                 break;
 
+            case A::AddMarker:
+                if (down) addRecordingMarker();
+                break;
+
             case A::SaveReplay:
                 if (down) saveReplay();
                 break;

@@ -4,6 +4,14 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.65] - 2026-12-16
+
+### Added
+- **Recording markers.** Press **Ctrl+Shift+M** during a take, or type a label in the Recorder and press Enter. The phone remote, global hotkeys and Stream Deck can also add markers. OpenMix saves point labels in `Markers.txt` beside the audio, with a separate timeline for each WAV part.
+- **Adaptive buffer recommendations.** Click the CPU meter to see when a larger buffer could prevent dropouts or a smaller one could reduce latency. OpenMix offers sizes supported by your device. You choose when to apply a change, and the button is disabled during recording.
+- **Acoustic echo cancellation.** On a mono microphone strip, choose the hardware bus playing through your speakers. OpenMix estimates playback delay and reduces the sound picked up by the mic. Cancellation pauses if the mic feeds that bus directly or through another bus.
+- **Analog Saturation.** Add the new built-in insert to any strip or bus. Choose Tube, Tape or Console, then adjust Drive, Tone, Mix and Output.
+
 ## [0.2.64] - 2026-12-16
 
 ### Added

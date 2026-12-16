@@ -45,7 +45,7 @@ h1{margin:0;font-size:17px;font-weight:700;flex:1}
 .conn.ok .dot{background:var(--level)}
 .conn.bad .dot{background:var(--mute)}
 .cpu{font-size:13px;color:var(--dim)}
-.transport{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.transport{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}#btnMarker{grid-column:1/-1}
 @media (min-width:480px){.transport{grid-template-columns:repeat(6,1fr)}}
 .banner{margin:10px 12px 0;padding:10px 12px;border:1px solid var(--mute);border-radius:var(--rc);background:var(--panel);font-size:14px}
 .banner b{display:block;margin-bottom:2px}
@@ -167,6 +167,7 @@ footer button[aria-current=page]{background:var(--panel);border-color:var(--edge
     <button id="btnAlt" aria-pressed="false">Alt spk</button>
     <button id="btnRec" class="rec" aria-pressed="false">Record</button>
     <button id="btnReplay">Save replay</button>
+    <button id="btnMarker" hidden>Add marker</button>
   </div>
 </header>
 <div id="banner" class="banner" role="alert" hidden><b>Can't reach OpenMix</b>Check that the PC is on, Phone remote is enabled in Settings, and this phone is on the same network. Retrying every 2 seconds.</div>
@@ -301,6 +302,7 @@ $('btnDim').onclick=()=>toggle('/openmix/monitor/dim',state&&state.monitorDim);
 $('btnMono').onclick=()=>toggle('/openmix/monitor/mono',state&&state.monitorMono);
 $('btnAlt').onclick=()=>toggle('/openmix/monitor/alt',state&&state.monitorAlt);
 $('btnRec').onclick=()=>toggle('/openmix/record',state&&state.recording);
+$('btnMarker').onclick=()=>cmd('/openmix/marker/add',1);
 $('btnReplay').onclick=()=>cmd('/openmix/replay/save',1);
 document.querySelectorAll('footer button').forEach(b=>b.onclick=()=>{setView(b.dataset.v);render();});
 function setView(v){
@@ -695,6 +697,8 @@ function render(){
   press($('btnTalk'),state.talkback);press($('btnDim'),state.monitorDim);press($('btnMono'),state.monitorMono);
   press($('btnAlt'),state.monitorAlt);press($('btnRec'),state.recording);
   $('btnRec').textContent=state.recording?'Recording':'Record';
+  $('btnMarker').hidden=!state.recording;
+  $('btnMarker').textContent='Add marker '+((state.markerCount||0)+1);
   if(typeof state.cpuPercent==='number'){$('cpu').hidden=false;$('cpu').textContent='CPU '+state.cpuPercent+'%';}
   const strips=state.strips||[],buses=state.buses||[];
   $('inCount').textContent=strips.length;$('outCount').textContent=buses.length;
@@ -741,6 +745,7 @@ function connectWs(){
     ws.onmessage=e=>{
       const m=JSON.parse(e.data);
       if(m.type==='auth_error'){showPin();ws.close();return;}
+      if(m.type==='markerResult')$('status').textContent=m.ok?'Marker saved':(m.error||'Marker failed');
       if(m.type==='replayResult'){
         $('status').textContent=m.ok?'Replay saved':(m.error||'Replay failed');
       }

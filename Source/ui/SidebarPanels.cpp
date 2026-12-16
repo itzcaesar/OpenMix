@@ -320,12 +320,24 @@ RecorderPanel::RecorderPanel (MixerEngine& e, SidebarHooks& h) : SidebarPanel (e
     recordButton.onClick = [this] { if (hooks.toggleRecording) hooks.toggleRecording(); };
     replayButton.onClick = [this] { if (hooks.saveReplay) hooks.saveReplay(); };
     folderButton.onClick = [] { Recorder::getRecordingsFolder().createDirectory(); Recorder::getRecordingsFolder().startAsProcess(); };
-    for (auto* b : { &recordButton, &replayButton, &folderButton })
+    markerName.setTitle ("Recording marker label");
+    markerName.setTextToShowWhenEmpty ("Optional label", Theme::p().textFaint);
+    markerName.setInputRestrictions (120);
+    markerButton.setTooltip ("Add a marker to this recording (Ctrl+Shift+M).");
+    markerButton.onClick = [this]
+    {
+        if (hooks.addMarker && hooks.addMarker (markerName.getText()))
+            markerName.clear();
+    };
+    markerName.onReturnKey = markerButton.onClick;
+    addAndMakeVisible (markerName);
+    markerButton.setEnabled (engine.getRecorder().isRecording());
+    for (auto* b : { &recordButton, &replayButton, &folderButton, &markerButton })
         addAndMakeVisible (*b);
     startTimerHz (4);
 }
 
-int RecorderPanel::preferredHeight (int) const { return 28 + 6 + 22 + 6 + 5 * 22 + 6 + 26; }
+int RecorderPanel::preferredHeight (int) const { return 28 + 6 + 28 + 6 + 22 + 6 + 5 * 22 + 6 + 26; }
 
 void RecorderPanel::resized()
 {
@@ -334,6 +346,10 @@ void RecorderPanel::resized()
     recordButton.setBounds (top.removeFromLeft (top.getWidth() / 2 - 2));
     top.removeFromLeft (4);
     replayButton.setBounds (top);
+    r.removeFromTop (6);
+    auto markerRow = r.removeFromTop (28);
+    markerButton.setBounds (markerRow.removeFromRight (82));
+    markerName.setBounds (markerRow.withTrimmedRight (4));
     r.removeFromTop (6);
     statusArea = r.removeFromTop (22);
     r.removeFromTop (6);
@@ -364,6 +380,8 @@ void RecorderPanel::timerCallback()
     if (ticks++ % 8 == 0)
         rescan();
     auto& rec = engine.getRecorder();
+    markerButton.setEnabled (rec.isRecording());
+    markerButton.setButtonText (rec.isRecording() ? "Mark " + juce::String (rec.markerCount() + 1) : juce::String ("Mark"));
     recordButton.setButtonText (rec.isRecording() ? "Stop" : "Record");
     recordButton.setToggleState (rec.isRecording(), juce::dontSendNotification);
     replayButton.setEnabled (engine.getReplay().isEnabled());

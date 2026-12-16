@@ -175,6 +175,7 @@ namespace
         menu.addItem ("Media player: toggle DMCA safe", [onPick] { onPick (A::MediaDmcaToggle, 0); });
         menu.addSeparator();
         menu.addItem ("Start or stop recording", [onPick] { onPick (A::ToggleRecord, 0); });
+        menu.addItem ("Add recording marker", [onPick] { onPick (A::AddMarker, 0); });
         menu.addItem ("Save replay", [onPick] { onPick (A::SaveReplay, 0); });
         menu.addSeparator();
         menu.addItem ("Talkback (while held)", [onPick] { onPick (A::Talkback, 0); });

@@ -18,6 +18,7 @@ struct SidebarHooks
     std::function<void()> newScene;
     std::function<void (int from, int to)> moveScene;
     std::function<void()> toggleRecording, saveReplay, showRecordMenu;
+    std::function<bool (const juce::String&)> addMarker;
     std::function<void()> openSoundboardBrowser, onSoundboardChanged;
     std::function<std::shared_ptr<BusAnalysis> (int bus)> analysisFor;
     std::function<void (const juce::String& exe)> giveAppAStrip;
@@ -120,6 +121,8 @@ public:
 private:
     void timerCallback() override;
     void rescan();
+    juce::TextEditor markerName;
+    juce::TextButton markerButton { "Mark" };
     juce::TextButton recordButton { "Record" }, replayButton { "Save replay" }, folderButton { "Open folder" };
     juce::Array<juce::File> recent;
     juce::String sizeText;

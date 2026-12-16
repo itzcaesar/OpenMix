@@ -369,6 +369,10 @@ public:
         int writerBlock = 0;
         int readerBlock = 0;
     };
+    // Zero means keep the current size. Only offer sizes advertised by this driver.
+    static int recommendBuffer (const std::vector<HealthPoint>&, int current, const juce::Array<int>& sizes);
+    int suggestedBuffer() const;
+    juce::String applySuggestedBuffer (int frames);
     void sampleHealthTimeline();
     std::vector<HealthPoint> getHealthTimeline() const;
     std::vector<BridgeHealthRow> getBridgeHealthRows() const;

@@ -31,7 +31,8 @@ public:
         MediaPlayPause,     // toggle play/pause on Media Player
         MediaNext,          // skip to next track in Media Player
         MediaPrev,          // jump to previous track in Media Player
-        MediaDmcaToggle     // toggle DMCA safe mode (mute media on virtual B buses)
+        MediaDmcaToggle,    // toggle DMCA safe mode (mute media on virtual B buses)
+        AddMarker           // append only: action numbers persist in saved bindings
     };
 
     enum class MediaKey { PlayPause = 0, Next, Prev, Stop };

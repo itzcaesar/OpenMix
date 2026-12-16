@@ -126,6 +126,8 @@ test('commands follow the settings and the current state', () => {
   assert.equal(commandFor('scene', { scene: '3' }, STATE), null);
   assert.deepEqual(commandFor('pad', { pad: 2 }, STATE, { release: true }), { path: 'soundboard/2/release', value: 1 });
   assert.deepEqual(commandFor('record', {}, STATE), { path: 'record', value: 1 });
+  assert.equal(commandFor('marker', {}, STATE), null);
+  assert.deepEqual(commandFor('marker', {}, { recording: true }), { path: 'marker/add', value: 1 });
   assert.deepEqual(commandFor('replay', {}, null), { path: 'replay/save', value: 1 });
   assert.deepEqual(commandFor('command', { path: ' monitor/dim ', value: '0' }, STATE), { path: 'monitor/dim', value: 0 });
   assert.equal(commandFor('command', { path: '' }, STATE), null);
@@ -221,6 +223,21 @@ test('end to end: Stream Deck key presses reach a real OpenMix and keys follow i
   assert.ok(turned >= 0 && updates.slice(turned).every(m => m.payload.value === '-3.0 dB'),
     'no rollback to an earlier value');
   assert.ok(after.payload.indicator.value < before.payload.indicator.value, 'turning left lowers the fader');
+
+  // Only confirm a marker after the recorder has written it, and display the next number.
+  const mark = { action: A + '.marker', context: 'K4', payload: { settings: {}, controller: 'Keypad' } };
+  const record = { action: A + '.record', context: 'K5', payload: { settings: {}, controller: 'Keypad' } };
+  client.send({ event: 'willAppear', ...mark });
+  client.send({ event: 'willAppear', ...record });
+  client.send({ event: 'keyDown', ...record });
+  const markerTitle = (title) => (m) => m.event === 'setTitle' && m.context === 'K4' && m.payload.title === title;
+  await box.next(markerTitle('Mark 1'), 'recording started');
+  client.send({ event: 'keyDown', ...mark });
+  await box.next((m) => m.event === 'showOk' && m.context === 'K4', 'marker saved');
+  await box.next(markerTitle('Mark 2'), 'marker count increased');
+  from = box.seen.length;
+  client.send({ event: 'keyDown', ...record });
+  await box.next(markerTitle('Marker'), 'recording stopped', 4000, from);
 
   // The command is accepted, but the actual save fails because replay is off.
   client.send({ event: 'keyDown', action: A + '.replay', context: 'K3', payload: { settings: {} } });

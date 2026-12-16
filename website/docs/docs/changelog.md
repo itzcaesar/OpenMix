@@ -5,6 +5,13 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.65 (2026-12-16)
+
+Press **Ctrl+Shift+M** to [mark a moment in a recording](creator.md#recording-markers).
+[Audio health](troubleshooting.md#adaptive-buffering) now recommends a buffer size based on recent load and dropouts.
+
+Use [acoustic echo cancellation](strips.md#acoustic-echo-cancellation) to reduce speaker bleed in a mono mic, or add [Analog Saturation](plugins.md#analog-saturation) to a strip or bus.
+
 ## 0.2.64 (2026-12-16)
 
 Click the CPU meter to open [Audio health](troubleshooting.md#audio-health). See CPU spikes, dropouts, device latency and clock correction while you adjust the mixer.

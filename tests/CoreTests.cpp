@@ -13,6 +13,8 @@
 #include "dsp/TruePeak.h"
 #include "dsp/Reverb.h"
 #include "dsp/VoiceChanger.h"
+#include "dsp/AnalogSaturation.h"
+#include "dsp/AcousticEcho.h"
 #include "dsp/Automix.h"
 #include "../driver/shared/OpenMixDriverABI.h"
 
@@ -136,6 +138,82 @@ static double rms (const std::vector<float>& x, size_t from)
 int main()
 {
     std::printf ("OpenMix core tests\n");
+
+    run ("Acoustic echo: align delayed playback, reduce reflections and keep near speech", []
+    {
+        for (const int rate : { 44100, 48000 })
+        {
+            omx::AcousticEcho echo;
+            echo.prepare (rate, 256);
+            const int lag = rate * 47 / 1000;
+            std::vector<float> playback ((size_t) rate * 2);
+            uint32_t seed = 9383;
+            for (auto& sample : playback)
+            {
+                seed = seed * 1664525u + 1013904223u;
+                sample = ((float) (seed >> 8) / 16777216.0f - 0.5f) * 0.42f;
+            }
+            float mic[256] {}, nearVoice[256] {};
+            double raw = 0, residual = 0, voice = 0, distortion = 0;
+            for (int pos = 0; pos < rate * 2;)
+            {
+                const int n = std::min ((pos % 3 == 0 ? 127 : 256), rate * 2 - pos);
+                for (int i = 0; i < n; ++i)
+                {
+                    const int t = pos + i;
+                    const float reflected = t <= lag + 97 ? 0.0f
+                        : 0.5f * playback[(size_t) (t - lag)] + 0.15f * playback[(size_t) (t - lag - 97)];
+                    nearVoice[i] = t > rate * 3 / 2 ? 0.22f * std::sin (0.09f * t) : 0.0f;
+                    mic[i] = reflected + nearVoice[i];
+                    if (t > rate && t <= rate * 3 / 2) raw += reflected * reflected;
+                }
+                echo.process (mic, n, 1.0f);
+                echo.pushSpeaker (playback.data() + pos, playback.data() + pos, n);
+                for (int i = 0; i < n; ++i)
+                {
+                    const int t = pos + i;
+                    if (t > rate && t <= rate * 3 / 2) residual += mic[i] * mic[i];
+                    if (t > rate * 3 / 2)
+                    {
+                        voice += nearVoice[i] * nearVoice[i];
+                        distortion += (mic[i] - nearVoice[i]) * (mic[i] - nearVoice[i]);
+                    }
+                }
+                pos += n;
+            }
+            CHECK (raw > 0 && residual < 0.02 * raw, "echo residual %.6f of %.6f at %d", residual, raw, rate);
+            CHECK (distortion < voice * 0.1, "near speech distorted %.6f vs %.6f", distortion, voice);
+            echo.reset();
+            for (float& x : mic) x = 0.17f;
+            echo.process (mic, 256, 1.0f);
+            CHECK (echo.delayMs() == -1 && mic[0] == 0.17f && mic[255] == 0.17f, "stale reference after reset");
+        }
+    });
+
+    run ("Analog saturation: dry identity, distinct curves, no channel bleed or runaway DC", []
+    {
+        std::array<float, 3> values {};
+        for (int style = 0; style < 3; ++style)
+        {
+            omx::AnalogSaturation sat;
+            sat.prepare (48000);
+            float left[128] {}, right[128] {};
+            left[0] = 0.53f;
+            sat.process (left, nullptr, 128, style, 18, 0, 0, 0);
+            CHECK (left[0] == 0.53f, "zero mix changed the dry signal");
+            sat.reset();
+            for (int j = 0; j < 100; ++j)
+            {
+                for (auto& x : left) x = 0.71f;
+                sat.process (left, right, 128, style, 18, 0, 100, 0);
+                if (j == 0) values[(size_t) style] = left[0];
+                CHECK (right[41] == 0.0f && std::isfinite (left[41]), "channel bleed or invalid sample");
+            }
+            CHECK (std::abs (left[127]) < 0.001f, "DC blocker did not settle");
+        }
+        CHECK (std::abs (values[0] - values[1]) > 0.001f && std::abs (values[1] - values[2]) > 0.001f
+            && std::abs (values[2] - values[0]) > 0.001f, "identical saturation styles");
+    });
 
     run ("ClockBridge: idle silence and isolated large packets do not permanently increase delay", []
     {

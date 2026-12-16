@@ -21,6 +21,20 @@ static void setupKnob (DbSlider& k, double lo, double hi, double mid, double hom
     makeClickable (k);
 }
 
+static juce::String echoStatusText (const ChannelStrip& strip)
+{
+    const int status = strip.echoStatus.load();
+    switch (status)
+    {
+        case ChannelStrip::SelfRoute: return "Paused. Remove the mic from the speaker mix, including feeds and solo.";
+        case ChannelStrip::NeedMono:  return "Paused. Select one microphone channel or switch on MONO.";
+        case ChannelStrip::NoMic:     return "Paused. Choose a hardware microphone.";
+        case ChannelStrip::NoSpeaker: return "Paused. Connect the selected bus to speakers.";
+        case ChannelStrip::Waiting:   return "Listening for matching speaker audio.";
+        default:                      return "Tracking speaker echo at " + juce::String (status) + " ms.";
+    }
+}
+
 static juce::String dbText (double v)
 {
     return v <= -60.0 ? juce::String ("-inf") : (v > 0.05 ? "+" : "") + juce::String (v, 1);
@@ -849,7 +863,9 @@ void StripView::tick()
     }
 
     const double sr = engine.getSampleRate();
-    const auto text = "LATENCY " + juce::String (sr > 0.0 ? 1000.0 * strip.latencySamples.load() / sr : 0.0, 1) + " ms";
+    const char* prefix = strip.echoBus.load() < 0 ? "LATENCY "
+                       : strip.echoStatus.load() >= 0 ? "AEC  " : strip.echoStatus.load() == ChannelStrip::Waiting ? "AEC...  " : "AEC PAUSED  ";
+    const auto text = prefix + juce::String (sr > 0.0 ? 1000.0 * strip.latencySamples.load() / sr : 0.0, 1) + " ms";
     if (text != latencyText)
     {
         latencyText = text;
@@ -1019,6 +1035,8 @@ void StripView::showLatencyBreakdown()
 
     juce::PopupMenu menu;
     menu.addSectionHeader ("Latency: " + displayName());
+    if (strip.echoBus.load() >= 0)
+        menu.addItem (-1, "Echo cancellation. " + echoStatusText (strip), false);
     if (fx.denoiseOn.load())
         menu.addItem (-1, "Noise removal: " + juce::String (fx.denoiseLatencyMs.load()) + " ms", false);
     if (fx.clickOn.load())
@@ -1176,6 +1194,37 @@ void StripView::showStripMenu()
         strip.setSoloSafe (! strip.isSoloSafe());
         refreshFromStrip();
     });
+    const int speaker = strip.echoBus.load();
+    juce::PopupMenu echoMenu;
+    echoMenu.addSectionHeader ("Choose the bus playing through your speakers");
+    echoMenu.addItem ("Off", true, speaker < 0, [this]
+    {
+        strip.echoBus.store (-1);
+        Session::save (engine);
+    });
+    for (int b : engine.getBusDisplayOrder())
+        if (engine.getBus (b).active.load() && ! engine.isVirtualBus (b))
+            echoMenu.addItem (engine.getBusName (b), true, speaker == b, [this, b]
+            {
+                strip.echoBus.store (b);
+                Session::save (engine);
+                if (strip.busOn[b].load())
+                    DeskEvents::showToast ("Remove the mic send to " + engine.getBusName (b) + " to start echo cancellation.");
+            });
+    if (speaker >= 0)
+    {
+        echoMenu.addSectionHeader ("Cancellation strength");
+        for (int percent : { 50, 75, 100 })
+            echoMenu.addItem (juce::String (percent) + "%", true, strip.echoStrength.load() == percent, [this, percent]
+            {
+                strip.echoStrength.store (percent);
+                Session::save (engine);
+            });
+        echoMenu.addSeparator();
+        echoMenu.addItem (-1, echoStatusText (strip), false);
+    }
+    menu.addSubMenu (speaker < 0 ? juce::String ("Acoustic echo cancellation")
+                                 : "Acoustic echo cancellation (" + engine.getBusName (speaker) + ")", echoMenu);
     const int syncMs = juce::roundToInt (strip.syncDelayMs.load());
     menu.addItem (syncMs > 0 ? "Sync delay (" + juce::String (syncMs) + " ms)..." : juce::String ("Sync delay..."),
                   true, syncMs > 0, [this] { showSyncDelayDialog(); });

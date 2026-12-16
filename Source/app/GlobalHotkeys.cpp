@@ -279,6 +279,7 @@ juce::String GlobalHotkeys::describeAction (Action a, int index, const juce::Str
         case Action::PlayPad:      return "Play soundboard pad " + juce::String (index + 1);
         case Action::StopSounds:   return "Stop all sounds";
         case Action::ToggleRecord: return "Start or stop recording";
+        case Action::AddMarker:    return "Add recording marker";
         case Action::SaveReplay:   return "Save replay";
         case Action::RecallScene:
             return juce::isPositiveAndBelow (index, sceneNames.size()) ? "Recall scene \"" + sceneNames[index] + "\""
@@ -353,7 +354,7 @@ void GlobalHotkeys::load()
             b.keys.shift = e->getBoolAttribute ("shift");
             b.keys.alt = e->getBoolAttribute ("alt");
             b.keys.win = e->getBoolAttribute ("win");
-            b.action = (Action) juce::jlimit (0, (int) Action::MediaDmcaToggle, e->getIntAttribute ("action"));
+            b.action = (Action) juce::jlimit (0, (int) Action::AddMarker, e->getIntAttribute ("action"));
             b.index = e->getIntAttribute ("index");
             b.macroName = e->getStringAttribute ("name");
             if (eightPerPage && b.action == Action::PlayPad)
@@ -363,7 +364,7 @@ void GlobalHotkeys::load()
                 for (auto* xs : e->getChildWithTagNameIterator ("Step"))
                 {
                     MacroStep step;
-                    step.action = (Action) juce::jlimit (0, (int) Action::RecallPadSnapshot, xs->getIntAttribute ("action"));
+                    step.action = (Action) juce::jlimit (0, (int) Action::AddMarker, xs->getIntAttribute ("action"));
                     step.index  = xs->getIntAttribute ("index");
                     if (eightPerPage && step.action == Action::PlayPad)
                         step.index = Soundboard::padFromEightPerPage (step.index);

@@ -26,6 +26,19 @@ buffer sizes or bypass a processor.
   counts. The graph and main device counters remain. Restarting audio starts
   a new timing history.
 
+### Adaptive buffering
+
+Open **Audio health** while you run a typical session. Repeated device dropouts,
+late blocks or high CPU load can prompt a larger buffer. After about a minute
+of clean audio with enough processing time to spare, you may see a smaller
+size suggested for lower latency. A dropout on a secondary link alone does
+not trigger a larger main buffer.
+
+Click **Use … frames** between takes to apply the suggested size. The device
+briefly restarts, so wait for a break in live audio. OpenMix only offers sizes
+reported by the driver and disables the button during recording. If conditions
+change, it checks again before switching.
+
 ## Lowering latency
 
 Click a strip's **LATENCY** readout to see where its delay comes from, then:
@@ -70,7 +83,7 @@ Click a strip's **LATENCY** readout to see where its delay comes from, then:
   equivalent of VoiceMeeter's WDM driver. Shared mode
   adds Windows' mixer, the device's sound effects and a bigger sync buffer.
 
-## Known limits (v0.2.64)
+## Known limits (v0.2.65)
 
 Read these before using OpenMix live. They are honest limits, not bugs
 to work around silently.

@@ -56,6 +56,8 @@ function commandFor(action, settings = {}, state = null, input = {}) {
     }
     case 'record':
       return state ? { path: 'record', value: state.recording ? 0 : 1 } : null;
+    case 'marker':
+      return state?.recording ? { path: 'marker/add', value: 1 } : null;
     case 'replay':
       return { path: 'replay/save', value: 1 };
     case 'command': {
@@ -98,6 +100,8 @@ function viewFor(action, settings = {}, state = null) {
     }
     case 'record':
       return { title: state.recording ? 'REC' : 'Record', state: state.recording ? 1 : 0 };
+    case 'marker':
+      return { title: state.recording ? 'Mark ' + ((state.markerCount || 0) + 1) : 'Marker', state: 0 };
     case 'replay':
       return { title: 'Save\nreplay', state: 0 };
     case 'command':

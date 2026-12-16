@@ -205,6 +205,7 @@ private:
     void applyTheme();
     void updateStatus();
     void toggleRecording();
+    bool addRecordingMarker (const juce::String& label = {}, RemoteServer::ReplayResult done = {});
     void startRecording();
     void showRecordMenu();
     void saveReplay (RemoteServer::ReplayResult done = {});

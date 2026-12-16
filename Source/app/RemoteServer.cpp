@@ -481,20 +481,19 @@ RemoteCallbacks RemoteServer::makeSafeCallbacks (std::weak_ptr<Client> recipient
             juce::MessageManager::callAsync ([a, fn, on] { if (a->load()) fn (on); });
         };
     }
-    if (onSaveReplay)
+    auto withResult = [a, recipient, requestId] (auto fn, const char* type)
     {
-        auto fn = onSaveReplay;
-        cb.onSaveReplay = [a, fn, recipient, requestId]
+        return [a, fn, recipient, requestId, type]
         {
-            juce::MessageManager::callAsync ([a, fn, recipient, requestId]
+            juce::MessageManager::callAsync ([a, fn, recipient, requestId, type]
             {
                 if (! a->load()) return;
-                fn ([recipient, requestId] (bool ok, const juce::String& error)
+                fn ([recipient, requestId, type] (bool ok, const juce::String& error)
                 {
                     if (auto c = recipient.lock())
                     {
                         juce::DynamicObject::Ptr reply = new juce::DynamicObject();
-                        reply->setProperty ("type", "replayResult");
+                        reply->setProperty ("type", type);
                         reply->setProperty ("id", requestId);
                         reply->setProperty ("ok", ok);
                         reply->setProperty ("error", error);
@@ -504,7 +503,9 @@ RemoteCallbacks RemoteServer::makeSafeCallbacks (std::weak_ptr<Client> recipient
                 });
             });
         };
-    }
+    };
+    if (onSaveReplay) cb.onSaveReplay = withResult (onSaveReplay, "replayResult");
+    if (onMarker) cb.onMarker = withResult (onMarker, "markerResult");
     if (onRecallScene)
     {
         auto fn = onRecallScene;

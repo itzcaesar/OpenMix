@@ -242,6 +242,11 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
         }
         else changed = false;
     }
+    else if (p[0] == "marker" && p.size() == 2 && p[1] == "add")
+    {
+        if (! cb.onMarker || ! engine.getRecorder().isRecording() || v <= 0.5f) return false;
+        cb.onMarker();
+    }
     else if (p[0] == "record")
     {
         if (cb.onRecord) cb.onRecord (v > 0.5f);
@@ -528,6 +533,7 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters, RemoteMed
     root->setProperty ("scenes", scenes);
     root->setProperty ("currentScene", engine.currentScene);
     root->setProperty ("recording", engine.getRecorder().isRecording());
+    root->setProperty ("markerCount", engine.getRecorder().markerCount());
     root->setProperty ("monitorDim", engine.monitorDim.load());
     root->setProperty ("monitorMono", engine.monitorMono.load());
     root->setProperty ("monitorAlt", engine.monitorAlt.load());

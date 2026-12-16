@@ -336,6 +336,7 @@ MainComponent::MainComponent()
     sidebarHooks.deleteScene = [this] (int i) { deleteScene (i); };
     sidebarHooks.newScene    = [this] { saveScene (-1); };
     sidebarHooks.moveScene   = [this] (int from, int to) { moveScene (from, to); };
+    sidebarHooks.addMarker = [this] (const juce::String& label) { return addRecordingMarker (label); };
     sidebarHooks.toggleRecording = [this] { toggleRecording(); };
     sidebarHooks.showRecordMenu  = [this] { showRecordMenu(); };
     sidebarHooks.saveReplay  = [this] { saveReplay(); };
@@ -423,6 +424,7 @@ MainComponent::MainComponent()
         updater.checkInBackground (false);
 
     remoteServer.onRecord = [this] (bool on) { if (on != engine.getRecorder().isRecording()) toggleRecording(); };
+    remoteServer.onMarker = [this] (RemoteServer::ReplayResult done) { addRecordingMarker ({}, std::move (done)); };
     remoteServer.onSaveReplay = [this] (RemoteServer::ReplayResult done) { saveReplay (std::move (done)); };
     remoteServer.onRecallScene = [this] (int index) { recallScene (index); };
     applyRemote();
@@ -986,6 +988,8 @@ uint64_t fastMixHash (const MixerEngine& engine) noexcept
         hashCombine (h, (uint64_t) st.colour);
         hashCombine (h, (uint64_t) st.icon);
         hashCombine (h, st.protectedBuses.load());
+        hashCombine (h, (uint64_t) st.echoBus.load());
+        hashCombine (h, (uint64_t) st.echoStrength.load());
         hashCombine (h, (uint64_t) (uint32_t) st.viewMask);
         for (int b = 0; b < kNumBuses; ++b)
         {
@@ -1374,6 +1378,11 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (mods.isCtrlDown() && ! mods.isShiftDown() && ! mods.isAltDown() && code == 'B')
     {
         setSidebarShown (! sidebarView.isVisible());
+        return true;
+    }
+    if (mods.isCtrlDown() && mods.isShiftDown() && ! mods.isAltDown() && code == 'M')
+    {
+        addRecordingMarker();
         return true;
     }
     if (mods.isCtrlDown() && mods.isShiftDown() && ! mods.isAltDown() && code == 'F')

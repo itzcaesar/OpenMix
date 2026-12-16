@@ -444,6 +444,60 @@ namespace
         { "Ducked Studio Space",  340.0f, 120.0f, 42.0f, 240.0f, 4200.0f, 70.0f, 34.0f, 0.0f, true,  false, 1 }
     };
 
+    class SaturationEditor final : public juce::AudioProcessorEditor
+    {
+    public:
+        explicit SaturationEditor (SaturationPlugin& plugin) : juce::AudioProcessorEditor (plugin)
+        {
+            auto& tree = plugin.getValueTreeState();
+            mode.addItemList ({ "Tube", "Tape", "Console" }, 1);
+            mode.setTitle ("Saturation style");
+            addAndMakeVisible (mode);
+            modeLink = std::make_unique<Tree::ComboBoxAttachment> (tree, "mode", mode);
+            const char* ids[] { "drive", "tone", "mix", "outputDb" };
+            for (size_t i = 0; i < knobs.size(); ++i)
+            {
+                auto& knob = knobs[i];
+                knob.setTitle (names[i]);
+                knob.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+                knob.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 78, 22);
+                addAndMakeVisible (knob);
+                links[i] = std::make_unique<Tree::SliderAttachment> (tree, ids[i], knob);
+                knob.setTextValueSuffix (i == 0 || i == 3 ? " dB" : " %");
+            }
+            setSize (440, 200);
+        }
+
+        void resized() override
+        {
+            auto area = getLocalBounds().reduced (14);
+            mode.setBounds (area.removeFromTop (28).removeFromRight (155));
+            area.removeFromTop (33);
+            const int w = area.getWidth() / 4;
+            for (auto& knob : knobs) knob.setBounds (area.removeFromLeft (w).reduced (3, 0));
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (Theme::p().panel);
+            g.setColour (Theme::p().text);
+            g.setFont (Theme::ui (13.0f, true));
+            g.drawText ("ANALOG SATURATION", 14, 14, 210, 28, juce::Justification::centredLeft);
+            g.setColour (Theme::p().textDim);
+            g.setFont (Theme::ui (11.0f, true));
+            for (size_t i = 0; i < knobs.size(); ++i)
+                g.drawText (names[i], knobs[i].getBounds().withHeight (18).translated (0, -18), juce::Justification::centred);
+        }
+
+    private:
+        using Tree = juce::AudioProcessorValueTreeState;
+        const char* names[4] { "Drive", "Tone", "Mix", "Output" };
+        juce::ComboBox mode;
+        std::array<DbSlider, 4> knobs;
+        std::unique_ptr<Tree::ComboBoxAttachment> modeLink;
+        std::array<std::unique_ptr<Tree::SliderAttachment>, 4> links;
+    };
+
     class DelayEditor final : public juce::AudioProcessorEditor
     {
     public:
@@ -733,6 +787,7 @@ juce::Array<juce::PluginDescription> getBuiltInPluginDescriptions()
     out.add (VoiceChangerPlugin::description());
     out.add (DelayPlugin::description());
     out.add (HarmonyPlugin::description());
+    out.add (SaturationPlugin::description());
     return out;
 }
 
@@ -751,6 +806,8 @@ void BuiltInPluginFormat::findAllTypesForFile (juce::OwnedArray<juce::PluginDesc
         results.add (std::make_unique<juce::PluginDescription> (PitchCorrectionPlugin::description()));
     else if (fileOrIdentifier == kVoiceChangerId)
         results.add (std::make_unique<juce::PluginDescription> (VoiceChangerPlugin::description()));
+    else if (fileOrIdentifier == kSaturationId)
+        results.add (std::make_unique<juce::PluginDescription> (SaturationPlugin::description()));
     else if (fileOrIdentifier == kDelayId)
         results.add (std::make_unique<juce::PluginDescription> (DelayPlugin::description()));
     else if (fileOrIdentifier == kVocalHarmonyId)
@@ -760,13 +817,14 @@ void BuiltInPluginFormat::findAllTypesForFile (juce::OwnedArray<juce::PluginDesc
 bool BuiltInPluginFormat::fileMightContainThisPluginType (const juce::String& fileOrIdentifier)
 {
     return fileOrIdentifier == kPitchCorrectionId || fileOrIdentifier == kVoiceChangerId
-        || fileOrIdentifier == kDelayId || fileOrIdentifier == kVocalHarmonyId;
+        || fileOrIdentifier == kSaturationId || fileOrIdentifier == kDelayId || fileOrIdentifier == kVocalHarmonyId;
 }
 
 juce::String BuiltInPluginFormat::getNameOfPluginFromIdentifier (const juce::String& fileOrIdentifier)
 {
     if (fileOrIdentifier == kPitchCorrectionId) return "Pitch Correction";
     if (fileOrIdentifier == kVoiceChangerId)    return "Voice Changer";
+    if (fileOrIdentifier == kSaturationId)      return "Analog Saturation";
     if (fileOrIdentifier == kDelayId)           return "Studio Echo";
     if (fileOrIdentifier == kVocalHarmonyId)    return "Vocal Harmony";
     return {};
@@ -795,6 +853,13 @@ void BuiltInPluginFormat::createPluginInstance (const juce::PluginDescription& d
     if (desc.fileOrIdentifier == kVoiceChangerId)
     {
         auto plugin = std::make_unique<VoiceChangerPlugin>();
+        plugin->prepareToPlay (sr, bs);
+        callback (std::move (plugin), {});
+        return;
+    }
+    if (desc.fileOrIdentifier == kSaturationId)
+    {
+        auto plugin = std::make_unique<SaturationPlugin>();
         plugin->prepareToPlay (sr, bs);
         callback (std::move (plugin), {});
         return;
@@ -1272,6 +1337,87 @@ void VoiceChangerPlugin::setStateInformation (const void* data, int sizeInBytes)
 }
 
 //==============================================================================
+// Analog Saturation
+
+juce::PluginDescription SaturationPlugin::description()
+{
+    juce::PluginDescription d;
+    d.name = "Analog Saturation";
+    d.descriptiveName = "Tube, tape and console colour with drive, tone and parallel mix";
+    d.pluginFormatName = kBuiltInFormatName;
+    d.category = "Distortion";
+    d.manufacturerName = "OpenMix";
+    d.version = JUCE_APPLICATION_VERSION_STRING;
+    d.fileOrIdentifier = kSaturationId;
+    d.uniqueId = 0x4f4d5853;
+    d.deprecatedUid = d.uniqueId;
+    d.isInstrument = false;
+    d.numInputChannels = 2;
+    d.numOutputChannels = 2;
+    d.hasSharedContainer = false;
+    return d;
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout SaturationPlugin::createParameterLayout()
+{
+    juce::AudioProcessorValueTreeState::ParameterLayout layout;
+    layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID ("mode", 1), "Style",
+                                                            juce::StringArray { "Tube", "Tape", "Console" }, 0));
+    auto add = [&] (const char* id, const char* name, float lo, float hi, float value)
+    {
+        layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID (id, 1), name,
+                     juce::NormalisableRange<float> (lo, hi, 0.1f), value));
+    };
+    add ("drive", "Drive", 0, 24, 6);
+    add ("tone", "Tone", -100, 100, 0);
+    add ("mix", "Mix", 0, 100, 65);
+    add ("outputDb", "Output", -24, 12, 0);
+    return layout;
+}
+
+SaturationPlugin::SaturationPlugin()
+    : AudioPluginInstance (BusesProperties()
+                               .withInput ("Input", juce::AudioChannelSet::stereo(), true)
+                               .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      apvts (*this, nullptr, "SaturationState", createParameterLayout())
+{
+    mode = apvts.getRawParameterValue ("mode");
+    drive = apvts.getRawParameterValue ("drive");
+    tone = apvts.getRawParameterValue ("tone");
+    mix = apvts.getRawParameterValue ("mix");
+    output = apvts.getRawParameterValue ("outputDb");
+}
+
+void SaturationPlugin::prepareToPlay (double sr, int) { processor.prepare (sr); }
+void SaturationPlugin::releaseResources() { reset(); }
+void SaturationPlugin::reset() { processor.reset(); }
+bool SaturationPlugin::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    const auto in = layouts.getMainInputChannelSet();
+    return in == layouts.getMainOutputChannelSet() && (in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo());
+}
+void SaturationPlugin::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    if (buffer.getNumChannels() == 0) return;
+    processor.process (buffer.getWritePointer (0), buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) : nullptr,
+                       buffer.getNumSamples(), juce::roundToInt (mode->load()), drive->load(), tone->load(),
+                       mix->load(), output->load());
+}
+juce::AudioProcessorEditor* SaturationPlugin::createEditor() { return new SaturationEditor (*this); }
+
+void SaturationPlugin::getStateInformation (juce::MemoryBlock& destData)
+{
+    if (auto xml = apvts.copyState().createXml())
+        copyXmlToBinary (*xml, destData);
+}
+
+void SaturationPlugin::setStateInformation (const void* data, int sizeInBytes)
+{
+    if (auto xml = getXmlFromBinary (data, sizeInBytes))
+        if (xml->hasTagName (apvts.state.getType()))
+            apvts.replaceState (juce::ValueTree::fromXml (*xml));
+}
+
 // DelayPlugin (Studio Echo)
 
 juce::PluginDescription DelayPlugin::description()

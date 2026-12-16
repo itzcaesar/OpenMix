@@ -122,6 +122,23 @@ int main (int argc, char** argv)
                 replay.pushBus (0, tone, tone, 128);
         }
         RemoteServer server (*engine);
+        server.onRecord = [&engine] (bool on)
+        {
+            auto& rec = engine->getRecorder();
+            if (! on) { rec.stop(); return; }
+            juce::String error;
+            if (rec.start ({{ "Main", true, 0 }}, 48000.0, error))
+            {
+                float block[128] {};
+                rec.writeBus (0, block, block, 128);
+            }
+        };
+        server.onMarker = [&engine] (RemoteServer::ReplayResult done)
+        {
+            juce::String error;
+            const bool ok = engine->getRecorder().addMarker ({}, error);
+            done (ok, error);
+        };
         server.onSaveReplay = [&engine] (RemoteServer::ReplayResult done)
         {
             engine->getReplay().save ([done = std::move (done)] (juce::File, juce::String error)
@@ -804,6 +821,84 @@ int main (int argc, char** argv)
         hotkeys.setBindings ({});
         pump();
         CHECK (events.size() == 4 && events[3] == std::make_pair (2, false), "PTT not released when bindings changed");
+    });
+
+    run ("Adaptive buffer advice requires sustained pressure or measured headroom", []
+    {
+        const juce::Array<int> sizes { 512, 64, 256, 128 };
+        std::vector<MixerEngine::HealthPoint> history (60);
+        for (int i = 0; i < 60; ++i)
+        {
+            history[(size_t) i].timeMs = (juce::uint32) (i * 1000);
+            history[(size_t) i].peakPct = 20;
+        }
+        CHECK (MixerEngine::recommendBuffer (history, 256, sizes) == 128, "stable recommendation");
+        history.back().dropoutDelta = 5;
+        CHECK (MixerEngine::recommendBuffer (history, 256, sizes) == 0, "link dropouts changed main buffer");
+        history.back().peakPct = 102;
+        CHECK (MixerEngine::recommendBuffer (history, 128, sizes) == 0, "isolated peak changed buffer");
+        history[58].peakPct = 110;
+        CHECK (MixerEngine::recommendBuffer (history, 128, sizes) == 256, "late blocks missed");
+        CHECK (MixerEngine::recommendBuffer (history, 512, sizes) == 0, "unsupported buffer suggested");
+        history.back().deviceDropoutDelta = 2;
+        history[58].peakPct = 20;
+        CHECK (MixerEngine::recommendBuffer (history, 64, sizes) == 128, "device xruns missed");
+    });
+
+    run ("Echo reference follows hardware routing and never trains on a mic return", []
+    {
+        auto mixer = std::make_unique<MixerEngine>();
+        auto& e = *mixer;
+        e.setStripSourceMain (0, 0);
+        e.setBusMainPair (0, 0);
+        auto& mic = e.getStrip (0);
+        mic.echoBus.store (0);
+        mic.echoStrength.store (75);
+        e.prepareOffline (48000, 128);
+        juce::AudioBuffer<float> in (1, 128), out (2, 128);
+        in.clear();
+        auto step = [&] { e.processOfflineBlock (in.getArrayOfReadPointers(), 1, out.getArrayOfWritePointers(), 2, 128); };
+        step();
+        CHECK (mic.echoStatus.load() == ChannelStrip::SelfRoute, "mic feedback not detected");
+        mic.setSend (0, false);
+        step();
+        CHECK (mic.activeEchoBus == 0, "valid speaker reference rejected");
+        e.addBus (1);
+        mic.setSend (1, true);
+        e.setBusFeed (1, 0, true);
+        step();
+        CHECK (mic.echoStatus.load() == ChannelStrip::SelfRoute, "indirect mic return was not detected");
+        auto xml = Session::createSessionXml (e, true);
+        auto restored = std::make_unique<MixerEngine>();
+        Session::apply (*xml, *restored, false);
+        CHECK (restored->getStrip (0).echoBus.load() == 0 && restored->getStrip (0).echoStrength.load() == 75,
+               "lost echo cancellation setup");
+        e.removeBus (0);
+        CHECK (mic.echoBus.load() < 0, "stale speaker reference after bus removal");
+    });
+
+    run ("Analog Saturation loads in the host and recalls its controls", []
+    {
+        auto engine = std::make_unique<MixerEngine>();
+        auto& rack = engine->getBus (0).inserts;
+        juce::String error;
+        const auto desc = omx::SaturationPlugin::description();
+        CHECK (rack.loadPlugin (0, desc, engine->getFormatManager(), error), "saturation insert failed");
+        omx::SaturationPlugin instance;
+        auto& params = instance.getValueTreeState();
+        params.getParameter ("drive")->setValueNotifyingHost (0.75f);
+        juce::MemoryBlock saved;
+        instance.getStateInformation (saved);
+        params.getParameter ("drive")->setValueNotifyingHost (0);
+        instance.setStateInformation (saved.getData(), (int) saved.getSize());
+        CHECK (std::abs (params.getRawParameterValue ("drive")->load() - 18.0f) < 0.01f, "drive was not restored");
+        instance.prepareToPlay (44100, 128);
+        juce::AudioBuffer<float> audio (2, 128);
+        audio.clear();
+        audio.setSample (0, 0, 0.8f);
+        juce::MidiBuffer midi;
+        instance.processBlock (audio, midi);
+        CHECK (audio.getSample (0, 0) < 0.79f && audio.getMagnitude (1, 0, 128) == 0, "saturation DSP bypassed");
     });
 
     run ("Routing protection survives recall, presets, remote writes and session reload", []
@@ -2447,12 +2542,12 @@ int main (int argc, char** argv)
         strip.prepare (48000.0, 256);
 
         const auto builtIns = omx::getBuiltInPluginDescriptions();
-        CHECK (builtIns.size() == 4
+        CHECK (builtIns.size() == 5
                && omx::isBuiltInPluginDescription (builtIns[0])
                && omx::isBuiltInPluginDescription (builtIns[1])
                && omx::isBuiltInPluginDescription (builtIns[2])
-               && omx::isBuiltInPluginDescription (builtIns[3]),
-               "expected built-in Pitch Correction, Voice Changer, Studio Echo, and Vocal Harmony descriptions");
+               && omx::isBuiltInPluginDescription (builtIns[3]) && builtIns[4].fileOrIdentifier == omx::kSaturationId,
+               "expected all five built-in effects");
 
         juce::String err;
         CHECK (strip.inserts.loadPlugin (0, builtIns[0], engine.getFormatManager(), err),
@@ -3325,6 +3420,9 @@ int main (int argc, char** argv)
 
             juce::String maintMsg;
             bool stopped = false;
+            CHECK (rec.addMarker ("Chorus\tstart\n", err), "could not write a label");
+            CHECK (rec.getLastFolder().getChildFile ("Markers.txt").loadFileAsString().trim()
+                   == "0.213333\t0.213333\tChorus start", "marker should use frame time with a single-line label");
             const bool hadMsg = rec.checkMaintenance (maintMsg, stopped);
             CHECK (hadMsg && ! stopped && rec.getCurrentSegment() == 2,
                    "expected rollover to segment 2 (hadMsg=%d, stopped=%d, seg=%d, msg=%s)",
@@ -3332,8 +3430,13 @@ int main (int argc, char** argv)
 
             for (int b = 0; b < 10; ++b)
                 rec.writeBus (3, L.data(), R.data(), 512);
+            CHECK (rec.addMarker ({}, err) && rec.markerCount() == 2, "second-part marker failed");
             juce::Thread::sleep (60);
             rec.stop();
+
+            CHECK (! rec.addMarker ({}, err), "marker accepted after recording ended");
+            CHECK (rec.getLastFolder().getChildFile ("Markers_part2.txt").loadFileAsString().trim()
+                   == "0.106667\t0.106667\tMarker 2", "wrong second-part timestamp or label");
 
             const auto p1 = rec.getLastFolder().getChildFile ("Stream.wav");
             const auto p2 = rec.getLastFolder().getChildFile ("Stream_part2.wav");

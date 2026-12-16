@@ -76,6 +76,7 @@ void MainComponent::showShortcuts()
                           "  Ctrl+Z / Ctrl+Y: Undo / redo the mix\n"
                           "  Ctrl+R: Restart the audio engine\n"
                           "  Ctrl+Shift+R: Start / stop recording\n"
+                          "  Ctrl+Shift+M: Add recording marker\n"
                           "  Ctrl+Shift+S: Save a replay\n"
                           "  Ctrl+Shift+F: Fold the desk\n"
                           "  Ctrl+K: Command Palette (quick jump)\n"
@@ -209,6 +210,16 @@ void MainComponent::updateRecordButton()
         : juce::String ("Turn on the replay buffer in the recording options (the dots next to Record)."));
 }
 
+bool MainComponent::addRecordingMarker (const juce::String& label, RemoteServer::ReplayResult done)
+{
+    auto& recorder = engine.getRecorder();
+    juce::String error;
+    const bool ok = recorder.addMarker (label, error);
+    showNote (ok ? "Saved recording marker " + juce::String (recorder.markerCount()) : error);
+    if (done) done (ok, error);
+    return ok;
+}
+
 void MainComponent::toggleRecording()
 {
     auto& rec = engine.getRecorder();
@@ -269,6 +280,7 @@ void MainComponent::showRecordMenu()
     auto& settings = AppSettings::get();
     juce::PopupMenu menu;
 
+    menu.addItem ("Add recording marker\tCtrl+Shift+M", engine.getRecorder().isRecording(), false, [this] { addRecordingMarker(); });
     menu.addSectionHeader ("Record (one stem file each)");
     const char* choices[] { "Every bus", "Every strip", "Buses and strips" };
     for (int i = 0; i < 3; ++i)
@@ -714,6 +726,8 @@ void MainComponent::showCommandPalette()
 
     // 5. Console & App Actions
     items.push_back ({ "App", engine.getRecorder().isRecording() ? "Stop Recording" : "Start Recording", "Ctrl+Shift+R", [this] { toggleRecording(); } });
+    if (engine.getRecorder().isRecording())
+        items.push_back ({ "App", "Add Recording Marker", "Ctrl+Shift+M", [this] { addRecordingMarker(); } });
     items.push_back ({ "App", "Save Replay Buffer", "Ctrl+Shift+S", [this] { saveReplay(); } });
     items.push_back ({ "App", Theme::isDeskFolded() ? "Unfold Desk Strips" : "Fold Desk Strips", "Ctrl+Shift+F", [this] { setDeskFolded (! Theme::isDeskFolded()); } });
     items.push_back ({ "App", "Open Media Cinema Window", "", [this] { if (mediaPanel != nullptr) mediaPanel->openCinemaWindow(); } });

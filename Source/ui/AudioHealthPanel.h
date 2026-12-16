@@ -22,5 +22,9 @@ private:
     MixerEngine& engine;
     Links links;
     juce::Viewport viewport;
+    juce::TextButton applyBuffer;
+    int suggested = 0;
+    juce::String bufferMessage;
+    juce::uint32 messageTime = 0, lastSuggestionTime = 0;
     juce::TextButton settings { "Audio device..." }, reset { "Reset link counters" };
 };

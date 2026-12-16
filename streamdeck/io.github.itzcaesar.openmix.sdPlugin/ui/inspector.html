@@ -90,7 +90,7 @@
     settings = action.payload.settings || {};
     const kind = actionUuid.split('.').pop();
     document.querySelectorAll('[data-for]').forEach((el) => { el.hidden = !el.dataset.for.split(' ').includes(kind); });
-    if (kind === 'record' || kind === 'replay') $('connection').open = true;
+    if (kind === 'record' || kind === 'marker' || kind === 'replay') $('connection').open = true;
     fillFields(ACTION_FIELDS, settings);
 
     socket = new WebSocket('ws://127.0.0.1:' + port);

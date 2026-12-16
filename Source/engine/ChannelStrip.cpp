@@ -14,6 +14,9 @@ void ChannelStrip::prepare (double newSampleRate, int maxBlockSize)
 {
     sampleRate = newSampleRate;
     dcBlocker.prepare (sampleRate);
+    echo.prepare (sampleRate, maxBlockSize);
+    activeEchoBus = -1;
+    echoStatus.store (Waiting);
 
     denoiser.prepare (sampleRate, maxBlockSize);
     rmsMeterL.prepare (sampleRate);
@@ -91,6 +94,8 @@ void ChannelStrip::resetToDefaults()
     invertPolarity.store (false);
     syncDelayMs.store (0.0f);
     directMonitor.store (false);
+    echoBus.store (-1);
+    echoStrength.store (100);
     automix.store (false);
     linkGroup.store (0);
     padEnabled.store (true);
@@ -422,6 +427,17 @@ bool ChannelStrip::pullExternal (float* l, float* r, int numSamples, double rate
 //==============================================================================
 // Audio
 
+void ChannelStrip::selectEchoBus (int busOrStatus) noexcept
+{
+    const int next = busOrStatus < 0 ? -1 : busOrStatus;
+    if (next != activeEchoBus)
+    {
+        echo.reset();
+        activeEchoBus = next;
+    }
+    if (busOrStatus < 0) echoStatus.store (busOrStatus, std::memory_order_relaxed);
+}
+
 void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffer<float>& out,
                             juce::AudioBuffer<float>& preOut, int numSamples,
                             juce::AudioBuffer<float>* preMuteOut,
@@ -492,6 +508,22 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
     {
         directOut->copyFrom (0, 0, out, 0, 0, numSamples);
         directOut->copyFrom (1, 0, out, 1, 0, numSamples);
+    }
+
+    // Work from the raw mic, ahead of the gate, noise removal and compression.
+    // The zero-latency headphone tap above stays untouched.
+    if (activeEchoBus >= 0)
+    {
+        if (inL == nullptr) selectEchoBus (NoMic);
+        else if (! monoSource && ! mono.load()) selectEchoBus (NeedMono);
+        else
+        {
+            // The DC blocker may leave a tail even on a digitally muted input.
+            const float strength = rawBlockPeak > 1.0e-7f ? echoStrength.load (std::memory_order_relaxed) * 0.01f : 0.0f;
+            echo.process (L, numSamples, strength);
+            juce::FloatVectorOperations::copy (R, L, numSamples);
+            echoStatus.store (echo.delayMs(), std::memory_order_relaxed);
+        }
     }
 
     // 2. Built-in processing (with silent-strip quiescent fast-path after tails decay)

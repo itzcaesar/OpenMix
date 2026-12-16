@@ -101,6 +101,19 @@ app, so pick combinations it doesn't use (for example with Ctrl+Alt).
     headphone output through desktop capture, a virtual cable or an external
     loopback. Check your destination before going live.
 
+### Recording markers
+
+While recording, press **Ctrl+Shift+M** to mark the current point. To name it,
+type in **Optional label** in the Recorder and press Enter or click **Mark**.
+Leave the label blank for a numbered marker. You can also assign a global
+hotkey or use **Add marker** on the phone or **Add recording marker** on Stream Deck.
+
+Open the take folder to find `Markers.txt`. Import it as a label track in your
+editor. Each line contains the same start and end time in seconds followed by
+the label, separated by tabs. The time comes from the audio frames recorded.
+When a WAV splits, import `Markers_part2.txt` with the second part, and so on.
+Times restart at zero for each part and marker numbers continue across the take.
+
 ## Soundboard
 
 A tab of the right sidebar (the header's **Sidebar** button or `Ctrl+B` shows

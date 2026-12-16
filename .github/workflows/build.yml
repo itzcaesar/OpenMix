@@ -52,7 +52,7 @@ jobs:
           New-Item -ItemType Directory -Force $renders | Out-Null
           $shot = Start-Process -FilePath build/OpenMix_artefacts/Release/OpenMix.exe -ArgumentList "--ui-snapshot", "`"$renders`"" -WindowStyle Hidden -PassThru
           if (!$shot.WaitForExit(60000) -or $shot.ExitCode) { throw "UI snapshot failed" }
-          foreach ($view in "desk", "chrome", "editors", "panels", "health", "routing") {
+          foreach ($view in "desk", "chrome", "editors", "panels", "health", "routing", "recorder", "saturation") {
             foreach ($theme in "dark", "light") {
               if (!(Get-Item "$renders/$view-$theme.png").Length) { throw "Missing $view-$theme" }
             }
@@ -60,6 +60,15 @@ jobs:
           cmake --build build --config Release --target OpenMixPerformance --parallel
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./build/OpenMixPerformance_artefacts/Release/OpenMixPerformance.exe --quick
+
+      - name: Save recorder and saturation previews
+        uses: actions/upload-artifact@v7
+        with:
+          name: OpenMix-UI
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/openmix-snapshots/recorder-*.png
+            ${{ runner.temp }}/openmix-snapshots/saturation-*.png
 
       # Signs only when the repository has the SIGN_PFX_BASE64 / SIGN_PFX_PASSWORD secrets
       # (see docs/SIGNING.md); otherwise the script notes it and the build goes on unsigned.

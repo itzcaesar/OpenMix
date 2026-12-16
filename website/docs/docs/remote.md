@@ -91,6 +91,7 @@ previous track names and durations when a later message omits them. Use the new 
 | `/openmix/media/<playpause\|play\|pause\|stop\|next\|prev>` | `1` |
 | `/openmix/media/seek`, `/volume`, `/mute`, `/dmca`, `/shuffle`, `/repeat` | seconds, dB, `0`/`1`, or `0..2` |
 | `/openmix/media/playlist`, `/track`, `/section` | playlist/track/section index (`0..`) |
+| `/openmix/marker/add` | `1` during a recording. State includes `markerCount` and WebSocket callers receive `markerResult`. |
 | `/openmix/record`, `/replay/save`, `/scene/<n>` | `1`/`0`, or none |
 
 ## Stream Deck
@@ -111,6 +112,7 @@ WebSocket above, so it needs **Phone / Browser Remote** switched on in OpenMix.
 | **Fader** | On a key, sets a level or moves it by a step. On a Stream Deck + dial, each click moves it by the step, a press mutes, and the screen shows the level. |
 | **Scene** | Recalls a scene; the key lights while that scene is active. |
 | **Soundboard pad** | Plays a pad; the key lights while it plays, and Hold pads play while the key is held. |
+| **Add recording marker** | Adds a numbered marker to the current take. |
 | **Record** / **Save replay** | Start or stop recording, or save the replay buffer. |
 | **Remote command** | Sends any path from the table above, e.g. `media/playpause` or `monitor/dim` with `1`. |
 

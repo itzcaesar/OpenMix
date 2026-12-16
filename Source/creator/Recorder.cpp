@@ -301,8 +301,38 @@ bool Recorder::start (const std::vector<Target>& targets, double sampleRate, juc
     if (! openPartWriters (1, error))
         return false;
 
+    markers = 0;
     startedAtMs = juce::Time::getMillisecondCounter();
     recording.store (true, std::memory_order_release);
+    return true;
+}
+
+bool Recorder::addMarker (const juce::String& label, juce::String& error)
+{
+    error.clear();
+    if (! isRecording() || slots.empty())
+    {
+        error = "Start recording before adding a marker.";
+        return false;
+    }
+
+    // Do not take the writer lock. The message thread owns the slots, and the
+    // longest accepted stem keeps time even if a different source disappears.
+    uint64_t frames = 0;
+    for (const auto& s : slots)
+        frames = std::max (frames, s.framesInPart.load (std::memory_order_relaxed));
+    const auto stamp = juce::String ((double) frames / startedAtRate, 6);
+    auto name = label.replaceCharacters ("\t\r\n", "   ").trim().substring (0, 120);
+    if (name.isEmpty()) name = "Marker " + juce::String (markers + 1);
+    const auto file = lastFolder.getChildFile (currentPart == 1 ? juce::String ("Markers.txt")
+                                            : "Markers_part" + juce::String (currentPart) + ".txt");
+    const auto line = stamp + "\t" + stamp + "\t" + name + "\n";
+    if (! file.appendData (line.toRawUTF8(), line.getNumBytesAsUTF8()))
+    {
+        error = "Could not save a marker in " + file.getFileName();
+        return false;
+    }
+    ++markers;
     return true;
 }
 

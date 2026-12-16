@@ -1520,6 +1520,8 @@ static std::unique_ptr<juce::XmlElement> captureSession (MixerEngine& engine, bo
         xs->setAttribute ("index", s);
         xs->setAttribute ("active", active);
         xs->setAttribute ("protectedBuses", (int) strip.protectedBuses.load());
+        xs->setAttribute ("echoBus", strip.echoBus.load());
+        xs->setAttribute ("echoStrength", strip.echoStrength.load());
         xs->setAttribute ("input", strip.inputChannel.load());
         xs->setAttribute ("inputRight", strip.inputChannelRight.load());
         xs->setAttribute ("sourceType", strip.sourceType.load());
@@ -1742,6 +1744,9 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
             continue;
 
         auto& strip = engine.getStrip (s);
+        const int speaker = xs->getIntAttribute ("echoBus", -1);
+        strip.echoBus.store (juce::isPositiveAndBelow (speaker, kNumBuses) ? speaker : -1);
+        strip.echoStrength.store (juce::jlimit (0, 100, xs->getIntAttribute ("echoStrength", 100)));
         strip.protectedBuses.store ((unsigned) xs->getIntAttribute ("protectedBuses", 0) & ((1u << kNumBuses) - 1u));
         strip.active.store (xs->getBoolAttribute ("active", true));
 

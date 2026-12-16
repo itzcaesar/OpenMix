@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 #include "dsp/PitchCorrection.h"
 #include "dsp/VoiceChanger.h"
+#include "dsp/AnalogSaturation.h"
 #include "dsp/CreatorEffects.h"
 
 namespace omx
@@ -10,6 +11,7 @@ namespace omx
     inline constexpr const char* kBuiltInFormatName = "OpenMix";
     inline constexpr const char* kPitchCorrectionId = "openmix://pitch-correction";
     inline constexpr const char* kVoiceChangerId    = "openmix://voice-changer";
+    inline constexpr const char* kSaturationId = "openmix://analog-saturation";
     inline constexpr const char* kDelayId           = "openmix://delay";
     inline constexpr const char* kVocalHarmonyId    = "openmix://vocal-harmony";
 
@@ -173,6 +175,49 @@ namespace omx
         std::atomic<float>* pNoise = nullptr;
         std::atomic<float>* pMix = nullptr;
         std::atomic<float>* pOutputDb = nullptr;
+    };
+
+    class SaturationPlugin final : public juce::AudioPluginInstance
+    {
+    public:
+        SaturationPlugin();
+        ~SaturationPlugin() override = default;
+
+        static juce::PluginDescription description();
+
+        const juce::String getName() const override { return "Analog Saturation"; }
+        void fillInPluginDescription (juce::PluginDescription& desc) const override { desc = description(); }
+
+        void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+        void releaseResources() override;
+        void reset() override;
+        void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) override;
+        bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+
+        bool hasEditor() const override { return true; }
+        juce::AudioProcessorEditor* createEditor() override;
+
+        double getTailLengthSeconds() const override { return 0.0; }
+        bool acceptsMidi() const override { return false; }
+        bool producesMidi() const override { return false; }
+
+        int getNumPrograms() override { return 1; }
+        int getCurrentProgram() override { return 0; }
+        void setCurrentProgram (int) override {}
+        const juce::String getProgramName (int) override { return "Default"; }
+        void changeProgramName (int, const juce::String&) override {}
+
+        void getStateInformation (juce::MemoryBlock& destData) override;
+        void setStateInformation (const void* data, int sizeInBytes) override;
+
+        juce::AudioProcessorValueTreeState& getValueTreeState() noexcept { return apvts; }
+
+    private:
+        static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+
+        juce::AudioProcessorValueTreeState apvts;
+        AnalogSaturation processor;
+        std::atomic<float> *mode, *drive, *tone, *mix, *output;
     };
 
     // Real-time stereo / ping-pong Studio Echo insert plugin.

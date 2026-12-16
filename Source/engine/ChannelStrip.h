@@ -13,6 +13,7 @@
 #include "dsp/Reverb.h"
 #include "dsp/TruePeak.h"
 #include "dsp/VoiceCleanup.h"
+#include "dsp/AcousticEcho.h"
 
 // Capacity. Slots 0..kNumUserStrips-1 are the 8 regular input strips; the last slot
 // (kVirtualCableStrip) is reserved solely for the temporary Workaround #1 virtual-cable
@@ -414,6 +415,14 @@ public:
     // removal, processing, plugins or alignment, so no added delay), still following its mute and
     // fader. Every other bus gets the processed sound.
     std::atomic<bool> directMonitor { false };
+
+    // AEC belongs to the mic / speaker wiring, separate from sound presets.
+    std::atomic<int> echoBus { -1 }, echoStrength { 100 };
+    enum EchoStatus : int { Waiting = -1, SelfRoute = -2, NeedMono = -3, NoSpeaker = -4, NoMic = -5 };
+    std::atomic<int> echoStatus { Waiting }; // non-negative = estimated acoustic delay in ms
+    int activeEchoBus = -1;                  // audio thread only
+    omx::AcousticEcho echo;
+    void selectEchoBus (int busOrStatus) noexcept;
 
     // Automix (gain sharing between open mics, see omx::Automixer): the engine sets
     // automixTarget each block from every member's automixLevel (mean square before ducking).

@@ -248,6 +248,22 @@ for example to line a mic up with a webcam or capture card that runs
 behind it. It adds to the plugin latency alignment, so strips that meet on
 a bus stay in time.
 
+## Acoustic echo cancellation
+
+If people on a call hear themselves through your speakers, open the mic strip's
+three-dot menu and choose **Acoustic echo cancellation**. Select the hardware
+bus that plays the call through your speakers. Use a mono mic input or switch
+on **MONO**. Send the mic to your call mix and keep it out of the speaker
+bus. **Never send to** can enforce this across scene changes.
+
+Play some audio through that bus. Reopen the menu to check the estimated delay
+or see why cancellation paused. Try 50% or 75% strength if the voice sounds
+less natural at 100%. Choose **Off** when using headphones.
+
+The filter listens to the selected bus before private previews and local-only
+music are added. It cannot cancel playback from other applications that bypass
+that mix. The direct monitoring tap remains unprocessed.
+
 ## Direct monitoring
 
 **Direct monitoring** in the three-dot menu lets the monitor bus hear the

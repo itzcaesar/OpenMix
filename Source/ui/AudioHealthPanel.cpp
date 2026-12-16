@@ -32,6 +32,16 @@ AudioHealthPanel::AudioHealthPanel (MixerEngine& e, std::function<void()> openSe
     settings.onClick = std::move (openSettings);
     reset.setTooltip ("Clear link underruns and overruns. Device counters and the timeline are kept.");
     reset.onClick = [this] { engine.resetDropoutCounters(); timerCallback(); };
+    applyBuffer.setTitle ("Apply recommended audio buffer size");
+    applyBuffer.setTooltip ("Changing the buffer briefly interrupts audio. Disabled during recording.");
+    applyBuffer.onClick = [this]
+    {
+        bufferMessage = engine.applySuggestedBuffer (suggested);
+        messageTime = juce::Time::getMillisecondCounter();
+        lastSuggestionTime = 0;
+        timerCallback();
+    };
+    addChildComponent (applyBuffer);
     addAndMakeVisible (settings);
     addAndMakeVisible (reset);
     viewport.setScrollBarsShown (true, false);
@@ -45,6 +55,16 @@ AudioHealthPanel::AudioHealthPanel (MixerEngine& e, std::function<void()> openSe
 void AudioHealthPanel::timerCallback()
 {
     if (! isShowing()) return;
+    const auto now = juce::Time::getMillisecondCounter();
+    if (lastSuggestionTime == 0 || now - lastSuggestionTime >= 1000u)
+    {
+        suggested = engine.suggestedBuffer();
+        lastSuggestionTime = now;
+        applyBuffer.setVisible (suggested > 0);
+        applyBuffer.setButtonText ("Use " + juce::String (suggested) + " frames");
+    }
+    applyBuffer.setEnabled (! engine.getRecorder().isRecording());
+    if (now - messageTime > 6000u) bufferMessage.clear();
     links.rows = engine.getBridgeHealthRows();
     links.setSize (viewport.getWidth() - viewport.getScrollBarThickness(),
                    rowHeight * juce::jmax (1, (int) links.rows.size()));
@@ -58,6 +78,7 @@ void AudioHealthPanel::resized()
     auto buttons = area.removeFromBottom (28);
     settings.setBounds (buttons.removeFromRight (130));
     reset.setBounds (buttons.removeFromLeft (156));
+    applyBuffer.setBounds (buttons.withSizeKeepingCentre (170, buttons.getHeight()));
     viewport.setBounds (area.withTop (tableTop).withTrimmedBottom (10));
     links.setSize (viewport.getWidth() - viewport.getScrollBarThickness(),
                    rowHeight * juce::jmax (1, (int) links.rows.size()));
@@ -123,7 +144,14 @@ void AudioHealthPanel::paint (juce::Graphics& g)
     else if (stalled) advice = "Audio callbacks have stopped. Check your device, then restart audio with Ctrl+R.";
     else if (! disconnected.isEmpty()) advice = "Reconnect " + disconnected.joinIntoString (", ") + ". OpenMix retries automatically.";
     else if (engine.mainDeviceHasSplitClocks()) advice = "Use one main device for both directions. Add the other as a separate input or bus to avoid clock drift.";
-    else if (deviceDrops > 0 || peak >= 100.0f) advice = "Recent dropouts or late blocks. Try the next larger buffer, or bypass a demanding insert.";
+    else if (bufferMessage.isNotEmpty()) advice = bufferMessage;
+    else if (suggested > 0)
+    {
+        advice = suggested > frames ? "For more processing time, try " : "Stable timing with spare capacity. For lower latency, try ";
+        advice << suggested << " frames (" << juce::String (1000.0 * suggested / juce::jmax (1.0, rate), 2) << " ms). "
+               << (engine.getRecorder().isRecording() ? "Available after recording." : "Applying this briefly interrupts audio.");
+    }
+    else if (deviceDrops > 0 || peak >= 100.0f) advice = "Recent dropouts or late blocks. Keep watching for a buffer recommendation or bypass a demanding insert.";
     else if (linkDrops > 0) advice = "A link dropped audio recently. Check the counters below and try disabling low-latency mode for extra devices.";
     else if (engine.getCpuUsagePercent() >= 80.0) advice = "The mixer is close to its processing limit. Increase the buffer size or reduce processing.";
     else if (history.empty() || history.back().peakPct == 0.0f) advice = "Collecting callback timing and dropout counts...";

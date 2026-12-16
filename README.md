@@ -40,10 +40,13 @@ them up, and send a separate mix to your headphones, the stream and the call.
   plus mix-minus, automix, talkback and monitor controls. **Never send to** keeps a strip
   out of a chosen bus across scenes, remote commands and indirect feeds.
 - **Audio health:** click the CPU meter for a 90-second history of load peaks and dropouts,
-  device latency, clock correction, per-link counters and suggestions for resolving problems.
+  device latency, clock correction and per-link counters. Adaptive buffer recommendations
+  let you trade latency for stability between takes.
+- **Acoustic echo cancellation** uses a separate speaker bus to reduce playback leaking
+  into a mono mic. **Analog Saturation** adds Tube, Tape or Console colour to any strip or bus.
 - **Creator tools, Soundboard & Media Player:** multitrack 16/24/32-bit float WAV and lossless
   16/24-bit FLAC recorder (with automatic ~3.8 GB WAV segment rollover and low-disk protection),
-  multi-track replay buffer, 40-pad soundboard with waveform trim/fade/pitch editor, built-in
+  recording markers (**Ctrl+Shift+M**), multi-track replay buffer, 40-pad soundboard with waveform trim/fade/pitch editor, built-in
   Myinstants browser and local cache, sidebar **Media Player** tab with playlists/queue, Cinema video
   pop-out, DMCA-Safe stream muting, Auto-LUFS, selectable Auto-Duck, WSOLA pitch/speed, and non-destructive
   Trim/Sections/A–B Loop editor, live post-EQ RTA spectrum overlay, true peak, correlation and LUFS on every bus.
@@ -126,8 +129,8 @@ to `OpenMix.exe` and press F5.
 | `installer/` | Inno Setup installer and the signing script |
 | `docs/`, `website/` | Design notes, [code signing](docs/SIGNING.md), the [virtual driver plan](docs/VIRTUAL_DRIVER_PLAN.md), and the user guide source |
 
-**Releases:** run `.\tools\set-version.ps1 0.2.64`, write the changelog entries, then push a
-version tag (`git tag v0.2.64`, `git push origin v0.2.64`). CI builds and tests the app and
+**Releases:** run `.\tools\set-version.ps1 0.2.65`, write the changelog entries, then push a
+version tag (`git tag v0.2.65`, `git push origin v0.2.65`). CI builds and tests the app and
 attaches the installer, the portable zip, `OpenMix.streamDeckPlugin` and `SHA256SUMS.txt` to a
 GitHub release.
 

@@ -35,6 +35,9 @@ public:
     void stop();
     bool isRecording() const noexcept { return recording.load (std::memory_order_relaxed); }
     double getElapsedSeconds() const;
+    // Message thread. Tab-separated point labels use recorded frames in this segment.
+    bool addMarker (const juce::String& label, juce::String& error);
+    int markerCount() const noexcept { return markers; }
     juce::String lostAudioReport() const;
     double getSampleRate() const noexcept { return startedAtRate; }
     juce::File getLastFolder() const { return lastFolder; }
@@ -104,7 +107,7 @@ private:
     double startedAtRate = 0.0;
     Format activeFormat = Format::Wav;
     int activeBits = 24;
-    int currentPart = 1;
+    int currentPart = 1, markers = 0;
     bool warnedLowDisk = false;
     int64_t availableBytes (const juce::File& folder) const;
     int64_t freeBytesOverride = -1;

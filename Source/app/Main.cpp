@@ -3,6 +3,8 @@
 #include "ui/Theme.h"
 #include "ui/OpenMixLookAndFeel.h"
 #include "engine/PluginScanner.h"
+#include "engine/BuiltInPlugins.h"
+#include "ui/SidebarPanels.h"
 #include "engine/PluginSandbox.h"
 #include "app/AppSettings.h"
 #include "ui/TrayIcon.h"
@@ -224,10 +226,16 @@ private:
             buildEditors();
             editors.sendLookAndFeelChange();
             AudioHealthPanel health (engine, {});
+            SidebarHooks hooks;
+            RecorderPanel recorder (engine, hooks);
+            recorder.setSize (280, recorder.preferredHeight (280));
+            omx::SaturationPlugin saturation;
+            std::unique_ptr<juce::AudioProcessorEditor> editor (saturation.createEditor());
             RoutingPanel routing (engine);
             routing.setSize (juce::jmax (540, routing.preferredWidth()), routing.preferredHeight());
             for (auto [shot, name] : { std::pair<juce::Component*, const char*> { &desk, "desk" }, { &sheet, "panels" }, { &chrome, "chrome" },
-                                       { &editors, "editors" }, { &health, "health" }, { &routing, "routing" } })
+                                       { &editors, "editors" }, { &health, "health" }, { &routing, "routing" },
+                                       { &recorder, "recorder" }, { editor.get(), "saturation" } })
             {
                 ok = saveShot (*shot, name, dark, 200) && ok;
             }

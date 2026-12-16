@@ -783,6 +783,7 @@ void MixerEngine::removeBus (int b)
     {
         s->busOn[b].store (false);
         s->protectedBuses.fetch_and (~(1u << b));
+        if (s->echoBus.load() == b) s->echoBus.store (-1);
     }
     for (int o = 0; o < kNumBuses; ++o)
     {
@@ -1655,6 +1656,69 @@ void MixerEngine::resetDropoutCounters()
     lastHealthDropouts = 0;
 }
 
+int MixerEngine::recommendBuffer (const std::vector<HealthPoint>& history, int current, const juce::Array<int>& sizes)
+{
+    if (current <= 0 || history.size() < 5) return 0;
+    int larger = 0, smaller = 0;
+    for (const int frames : sizes)
+    {
+        if (frames > current && (larger == 0 || frames < larger)) larger = frames;
+        if (frames < current && frames >= 64 && frames > smaller) smaller = frames;
+    }
+
+    int samples = 0, xruns = 0, late = 0, busy = 0;
+    float peak = 0;
+    bool clean = true;
+    for (auto it = history.rbegin(); it != history.rend(); ++it)
+    {
+        const auto age = history.back().timeMs - it->timeMs;
+        if (age > 65000u || it->peakPct <= 0.0f) break;
+        ++samples;
+        if (age < 20000u)
+        {
+            xruns += it->deviceDropoutDelta;
+            if (it->peakPct >= 100.0f) ++late;
+            if (it->cpuPct >= 80.0f) ++busy;
+        }
+        peak = juce::jmax (peak, it->peakPct);
+        if (it->deviceDropoutDelta || it->dropoutDelta) clean = false;
+    }
+    // Ignore isolated spikes. A late app or second device has its own clock bridge.
+    if (samples >= 5 && (xruns >= 2 || late >= 2 || busy >= 3)) return larger;
+    // Only suggest a lower-latency trial with enough margin for shorter callbacks.
+    if (clean && samples >= 60 && smaller > 0 && peak * current < 55.0f * smaller)
+        return smaller;
+    return 0;
+}
+
+int MixerEngine::suggestedBuffer() const
+{
+    auto* device = deviceManager.getCurrentAudioDevice();
+    if (device == nullptr || ! device->isPlaying() || mainCallbackStalled() || mainDeviceHasSplitClocks()
+        || sampledGeneration != audioGeneration.load())
+        return 0;
+    return recommendBuffer (getHealthTimeline(), device->getCurrentBufferSizeSamples(), device->getAvailableBufferSizes());
+}
+
+juce::String MixerEngine::applySuggestedBuffer (int frames)
+{
+    if (recorder.isRecording()) return "Stop recording before changing the buffer.";
+    if (frames <= 0 || frames != suggestedBuffer()) return "Conditions changed. Check the latest recommendation.";
+    auto previous = deviceManager.getAudioDeviceSetup();
+    auto next = previous;
+    next.bufferSize = frames;
+    const auto error = deviceManager.setAudioDeviceSetup (next, true);
+    auto* device = deviceManager.getCurrentAudioDevice();
+    if (error.isEmpty() && device != nullptr && device->getCurrentBufferSizeSamples() == frames)
+        return "Buffer set to " + juce::String (frames) + " frames. Checking the new timing.";
+    if (device == nullptr || device->getCurrentBufferSizeSamples() != previous.bufferSize)
+    {
+        const auto restoreError = deviceManager.setAudioDeviceSetup (previous, true);
+        if (restoreError.isNotEmpty()) return "Could not restore the previous setup. " + restoreError;
+    }
+    return error.isNotEmpty() ? error : juce::String ("The driver did not accept that buffer size.");
+}
+
 void MixerEngine::sampleHealthTimeline()
 {
     int drops = 0;
@@ -2312,6 +2376,30 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
 
         for (int s = 0; s < kNumStrips; ++s)
         {
+            auto& mic = *strips[(size_t) s];
+            const int speaker = mic.echoBus.load (std::memory_order_relaxed);
+            if (juce::isPositiveAndBelow (speaker, kNumBuses))
+            {
+                const auto source = (SourceType) mic.sourceType.load (std::memory_order_relaxed);
+                const auto target = (BusTarget) buses[(size_t) speaker].target.load (std::memory_order_relaxed);
+                // Do not train on a direct or indirect copy of the microphone.
+                bool loop = (stripMask[s] & (1u << speaker)) != 0;
+                if (mic.solo.load (std::memory_order_relaxed))
+                    for (int b = 0; b < kNumBuses; ++b)
+                        if (buses[(size_t) b].monitor.load (std::memory_order_relaxed)
+                            && (routes.reach[b] & denied[s]) == 0 && (routes.reach[b] & (1u << speaker)) != 0)
+                            loop = true;
+                if (! mic.active.load() || (source != SourceType::Main && source != SourceType::Device))
+                    mic.selectEchoBus (ChannelStrip::NoMic);
+                else if (isVirtualBus (speaker) || routes.reach[speaker] == 0
+                         || (target != BusTarget::MainPair && target != BusTarget::Device))
+                    mic.selectEchoBus (ChannelStrip::NoSpeaker);
+                else
+                    mic.selectEchoBus (loop ? (int) ChannelStrip::SelfRoute : speaker);
+            }
+            else if (mic.activeEchoBus >= 0)
+                mic.selectEchoBus (ChannelStrip::Waiting);
+
             int groupMaxLat = stripLat[s];
             const int grp = stripGrp[s];
             if (grp > 0 && stripMask[s] != 0)
@@ -2821,6 +2909,12 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
 
             const auto* busL = busBuffer.getReadPointer (b * 2);
             const auto* busR = busBuffer.getReadPointer (b * 2 + 1);
+
+            // Strip workers have joined. Store the same post-limiter speaker signal
+            // for the next block, excluding all private previews and DMCA-safe audio.
+            for (auto& mic : strips)
+                if (mic->activeEchoBus == b)
+                    mic->echo.pushSpeaker (busL, busR, n);
 
             recorder.writeBus (b, busL, busR, n);
             replay.pushBus (b, busL, busR, n);

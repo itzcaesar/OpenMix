@@ -2,9 +2,9 @@
   "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
   "Name": "OpenMix",
   "UUID": "io.github.itzcaesar.openmix",
-  "Version": "0.1.0.0",
+  "Version": "0.1.1.0",
   "Author": "OpenMix",
-  "Description": "Mute channels, move faders, recall scenes, fire soundboard pads, record and save replays in OpenMix.",
+  "Description": "Mute channels, move faders, recall scenes, fire soundboard pads, record, add markers and save replays in OpenMix.",
   "URL": "https://github.com/itzcaesar/OpenMix",
   "Icon": "imgs/plugin/icon",
   "Category": "OpenMix",
@@ -64,6 +64,14 @@
       "Controllers": ["Keypad"],
       "DisableAutomaticStates": true,
       "States": [{ "Image": "imgs/keys/record-off" }, { "Image": "imgs/keys/record-on" }]
+    },
+    {
+      "Name": "Add recording marker",
+      "UUID": "io.github.itzcaesar.openmix.marker",
+      "Icon": "imgs/actions/marker",
+      "Tooltip": "Mark this moment in the current recording.",
+      "Controllers": ["Keypad"],
+      "States": [{ "Image": "imgs/keys/marker" }]
     },
     {
       "Name": "Save replay",
