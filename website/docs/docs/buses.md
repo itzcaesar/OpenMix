@@ -107,6 +107,10 @@ limiter.
 
 ### Choose which bus controls to show
 
+Right-click **EQ**, **Comp** or **Voice pad** and choose **Hide on this bus**
+or **Hide on every bus**. Left-click still opens settings. Use **Undo** to
+restore the buttons you just hid.
+
 Use **View > Built-in controls > All buses** for every output. To adjust
 one bus, open **Show on this bus > Built-in controls** in its three-dot
 menu. You can hide EQ, compression, the limiter, loudness and the Voice pad

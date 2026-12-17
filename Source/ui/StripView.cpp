@@ -5,6 +5,7 @@
 #include "engine/AppCapture.h"
 #include "ui/BusView.h"
 #include "ui/DeskEvents.h"
+#include "ui/VisibilityMenu.h"
 #include "engine/FactoryPresets.h"
 
 // A small rotary knob for the narrow strip (green value ring, see OpenMixLookAndFeel).
@@ -182,7 +183,8 @@ StripView::StripView (MixerEngine& e, int i)
         key.setButtonText (processorShortName (proc));
         makeLamp (key, "key");
         key.onClick = [this, k] { openProcessorPanel (k); };
-        key.onSecondary = [this, k] { openProcessorPanel (k); };
+        VisibilityMenu::attachProcessorMenu (key, *this, allStrips, "strip",
+                                             processorName (proc), ProcessorVisibility::key (proc));
         key.onSpace = [this, proc]
         {
             auto& flag = processorOn (strip.fx, proc);
@@ -234,9 +236,9 @@ StripView::StripView (MixerEngine& e, int i)
     }
 
     makeLamp (padButton, "key");
-    padButton.setTooltip ("Voice pad: tone and echo, pan, colour, space and 3D 7.1 binaural on one XY pad.");
+    padButton.setTooltip ("Voice pad for tone, echo, pan, colour, space and 3D 7.1 binaural. Right-click to hide.");
     padButton.onClick = [this] { openVoicePad(); };
-    padButton.onSecondary = [this] { openVoicePad(); };
+    VisibilityMenu::attachProcessorMenu (padButton, *this, allStrips, "strip", "Voice pad", ProcessorVisibility::pad);
     addAndMakeVisible (padButton);
 
     makeLamp (muteButton, "mutekey");
@@ -897,7 +899,7 @@ void StripView::updateKeys()
         auto& key = processKeys[(size_t) k];
         key.setToggleState (on, juce::dontSendNotification);
         key.setTitle (processorName (proc) + (on ? ", on" : ", off"));
-        key.setTooltip (processorName (proc) + (on ? " (on)" : " (off)") + ". Click for settings, Space to switch on or off.");
+        key.setTooltip (processorName (proc) + (on ? " (on)" : " (off)") + ". Click for settings, right-click to hide, Space to switch on or off.");
     }
 
     for (int b = 0; b < kNumBuses; ++b)
@@ -2304,33 +2306,14 @@ void StripView::showSectionMenu (SectionBit sec)
     menu.addSectionHeader (name);
     menu.addItem (collapsed ? "Expand" : "Collapse", [this, sec] { toggleSection (sec); });
     menu.addItem (collapsed ? "Expand on every strip" : "Collapse on every strip", [this, sec] { toggleSection (sec, true); });
-    if (sec == SecProcessing || sec == SecTrim)
-        menu.addSubMenu ("Built-in controls", builtInMenu());
     if (sec != SecTrim)
     {
         const int hideBit = (int) sec << 7;   // SecProcessing -> HideProcessing, Inserts -> HideInserts, Sends -> HideSends
-        menu.addSeparator();
-        auto hide = [this, hideBit, name] (bool every)
-        {
-            std::vector<std::pair<juce::Component::SafePointer<StripView>, int>> before;
-            for (auto* v : allStrips)
-                if (v != nullptr && (every || v == this))
-                    before.push_back ({ v, v->collapsedMask });
-            for (auto& [v, m] : before)
-                if (v != this)
-                    v->setCollapsedMask (m | hideBit, false);
-            setCollapsedMask (collapsedMask | hideBit);
-            DeskEvents::showToast (name + " hidden" + (every ? " on every strip" : ""), [before]
-            {
-                for (auto& [v, m] : before)
-                    if (v != nullptr)
-                        v->setCollapsedMask (m);
-            });
-        };
-        menu.addItem ("Hide on this strip", [hide] { hide (false); });
-        menu.addItem ("Hide on every strip", [hide] { hide (true); });
+        VisibilityMenu::addHideItems (menu, *this, allStrips, "strip", name, hideBit);
         menu.addItem ("Bring it back from the strip menu: Show on this strip", false, false, [] {});
     }
+    if (sec == SecProcessing || sec == SecTrim)
+        menu.addSubMenu ("Built-in controls", builtInMenu());
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
 }
 

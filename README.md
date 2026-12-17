@@ -129,8 +129,8 @@ to `OpenMix.exe` and press F5.
 | `installer/` | Inno Setup installer and the signing script |
 | `docs/`, `website/` | Design notes, [code signing](docs/SIGNING.md), the [virtual driver plan](docs/VIRTUAL_DRIVER_PLAN.md), and the user guide source |
 
-**Releases:** run `.\tools\set-version.ps1 0.2.66`, write the changelog entries, then push a
-version tag (`git tag v0.2.66`, `git push origin v0.2.66`). CI builds and tests the app and
+**Releases:** run `.\tools\set-version.ps1 0.2.67`, write the changelog entries, then push a
+version tag (`git tag v0.2.67`, `git push origin v0.2.67`). CI builds and tests the app and
 attaches the installer, the portable zip, `OpenMix.streamDeckPlugin` and `SHA256SUMS.txt` to a
 GitHub release.
 

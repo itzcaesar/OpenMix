@@ -4,6 +4,7 @@
 #include "app/Session.h"
 #include "app/AppSettings.h"
 #include "ui/DeskEvents.h"
+#include "ui/VisibilityMenu.h"
 
 namespace
 {
@@ -91,6 +92,8 @@ BusView::BusView (MixerEngine& e, int i)
     {
         makeLamp (*key, "key");
         key->onClick = [this, p = proc] { openProcessorPanel (p); };
+        VisibilityMenu::attachProcessorMenu (*key, *this, allBuses, "bus",
+                                             processorName (proc), ProcessorVisibility::key (proc));
         key->onSpace = [this, p = proc]
         {
             auto& flag = processorOn (bus.fx, p);
@@ -102,7 +105,7 @@ BusView::BusView (MixerEngine& e, int i)
 
     makeLamp (padButton, "key");
     padButton.onClick = [this] { openVoicePad(); };
-    padButton.onSecondary = [this] { openVoicePad(); };
+    VisibilityMenu::attachProcessorMenu (padButton, *this, allBuses, "bus", "Voice pad", ProcessorVisibility::pad);
     padButton.onSpace = [this] { openVoicePad(); };
     addAndMakeVisible (padButton);
 
@@ -431,29 +434,10 @@ void BusView::showSectionMenu (SectionBit sec)
     menu.addSectionHeader (name);
     menu.addItem (collapsed ? "Expand" : "Collapse", [this, sec] { toggleSection (sec); });
     menu.addItem (collapsed ? "Expand on every bus" : "Collapse on every bus", [this, sec] { toggleSection (sec, true); });
+    VisibilityMenu::addHideItems (menu, *this, allBuses, "bus", name, hideBit);
+    menu.addItem ("Bring it back from the bus menu: Show on this bus", false, false, [] {});
     if (sec == SecProcessing)
         menu.addSubMenu ("Built-in controls", builtInMenu());
-    menu.addSeparator();
-    auto hide = [this, hideBit, name] (bool every)
-    {
-        std::vector<std::pair<juce::Component::SafePointer<BusView>, int>> before;
-        for (auto* v : allBuses)
-            if (v != nullptr && (every || v == this))
-                before.push_back ({ v, v->collapsedMask });
-        for (auto& [v, m] : before)
-            if (v != this)
-                v->setCollapsedMask (m | hideBit, false);
-        setCollapsedMask (collapsedMask | hideBit);
-        DeskEvents::showToast (name + " hidden" + (every ? " on every bus" : ""), [before]
-        {
-            for (auto& [v, m] : before)
-                if (v != nullptr)
-                    v->setCollapsedMask (m);
-        });
-    };
-    menu.addItem ("Hide on this bus", [hide] { hide (false); });
-    menu.addItem ("Hide on every bus", [hide] { hide (true); });
-    menu.addItem ("Bring it back from the bus menu: Show on this bus", false, false, [] {});
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
 }
 
@@ -608,15 +592,15 @@ void BusView::updateKeys()
     compKey.setToggleState (bus.fx.compOn.load(), juce::dontSendNotification);
     eqKey.setTitle ("Bus " + name + " EQ, " + (bus.fx.eqOn.load() ? "on" : "off"));
     compKey.setTitle ("Bus " + name + " compressor, " + (bus.fx.compOn.load() ? "on" : "off"));
-    eqKey.setTooltip ("EQ on " + name + " only. Click for settings, Space switches it on or off.");
-    compKey.setTooltip ("Compressor on " + name + " only. Click for settings, Space switches it on or off.");
+    eqKey.setTooltip ("EQ on " + name + ". Click for settings, right-click to hide, Space to switch on or off.");
+    compKey.setTooltip ("Compressor on " + name + ". Click for settings, right-click to hide, Space to switch on or off.");
 
     bool padActive = false;
     for (int m = 0; m < VoicePadParams::numModes && ! padActive; ++m)
         padActive = bus.pad.isModeActive (m);
     padButton.setToggleState (padActive, juce::dontSendNotification);
     padButton.setTitle ("Bus " + name + " voice pad" + (padActive ? ", active" : ""));
-    padButton.setTooltip ("Voice pad on " + name + ": tone and echo, pan, colour, space and 3D 7.1 binaural on one XY pad.");
+    padButton.setTooltip ("Voice pad on " + name + ". Adjust tone, echo, pan, colour, space and 3D 7.1 binaural. Right-click to hide.");
 }
 
 void BusView::openVoicePad()

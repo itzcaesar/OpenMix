@@ -21,11 +21,15 @@ keep it on your output buses. Click **Mixed** to show that control everywhere
 in the column, then click **Shown** to hide it everywhere. **Show all** and
 **Hide all** affect only that column. New channels inherit desk-wide choices.
 
-To change one strip, open its three-dot menu and choose **Show on this strip >
-Built-in controls**. You can also right-click **Processing**. If you selected
-multiple strips, the change applies to the other unlocked strips in that
-selection. When you hide every processing key the header disappears, so use
-the three-dot menu to bring keys back.
+Right-click an effect key or **Voice pad** and choose **Hide on this strip**
+or **Hide on every strip**. With the key focused, **M** or **Shift+Enter**
+opens the same menu. Left-click opens the editor. Right-click the **Processing**
+header to hide the whole section.
+
+To bring a key back, click **Undo** or open the three-dot menu and choose
+**Show on this strip > Built-in controls**. Changes in that submenu also
+apply to the other unlocked strips in your selection. The three-dot menu
+stays available when every key is hidden.
 
 These settings change visibility only. A hidden gate still acts on the mic.
 Hiding the **Voice pad button** also leaves its processing alone. The separate

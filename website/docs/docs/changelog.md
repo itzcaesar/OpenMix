@@ -5,6 +5,12 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.67 (2026-12-17)
+
+Right-click a [processing button](strips.md#built-in-controls) to hide it on one strip or every strip.
+The same menu works on [buses](buses.md#choose-which-bus-controls-to-show).
+Undo keeps any controls you had already hidden.
+
 ## 0.2.66 (2026-12-17)
 
 Choose [which built-in controls to show](strips.md#built-in-controls) on every strip or bus, or adjust one channel at a time. Hidden effects keep processing audio. The phone remote and saved desk layouts follow your choices.

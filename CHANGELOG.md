@@ -4,6 +4,14 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.67] - 2026-12-17
+
+### Added
+- **Right-click a processing button to hide it.** Choose **Hide on this strip** or **Hide on every strip**. Bus EQ, compressor and Voice pad buttons have the same options for buses. Left-click still opens settings. Hiding a button leaves the sound unchanged.
+
+### Fixed
+- **Undo** after hiding a control or section restores only what that action hid. Other layout changes and previously hidden controls stay in place.
+
 ## [0.2.66] - 2026-12-17
 
 ### Added

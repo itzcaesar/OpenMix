@@ -13,6 +13,7 @@
 #include "app/Session.h"
 #include "ui/Theme.h"
 #include "ui/ProcessorVisibility.h"
+#include "ui/VisibilityMenu.h"
 #include "ui/OpenMixLookAndFeel.h"
 #include "ui/InsertRack.h"
 #include "ui/RoutingPanel.h"
@@ -748,6 +749,58 @@ int main (int argc, char** argv)
         CHECK (engine.getStrip (0).busOn[3].load() != before, "send command should toggle B1 send");
         CHECK (applyRemoteCommand (engine, "/openmix/strip/1/sendlevel/B1", -12.0f), "sendlevel command failed");
         CHECK (std::abs (engine.getStrip (0).sendDb[3].load() - (-12.0f)) < 0.05f, "sendlevel value mismatch");
+    });
+
+    run ("Processor context menus hide one key locally or across the desk and undo only that change", []
+    {
+        struct Column : juce::Component
+        {
+            int mask = 0;
+            int getCollapsedMask() const { return mask; }
+            void setCollapsedMask (int m, bool) { mask = m; }
+            std::function<void()> onLayoutChanged;
+        };
+        Column first, second, third;
+        std::array<Column*, 4> views { &first, &second, nullptr, &third };
+        juce::TextButton button;
+        bool opened = false;
+        button.onClick = [&] { opened = true; };
+        std::function<void()> undo;
+        const juce::ScopedValueSetter<decltype (DeskEvents::toast)> reset (DeskEvents::toast,
+            [&undo] (const juce::String&, std::function<void()> fn) { undo = std::move (fn); });
+        const auto choose = [] (const juce::PopupMenu& menu, const juce::String& label)
+        {
+            juce::PopupMenu::MenuItemIterator it (menu);
+            while (it.next())
+                if (auto& item = it.getItem(); item.text == label && item.isEnabled && item.action)
+                {
+                    item.action();
+                    return true;
+                }
+            return false;
+        };
+
+        const int eq = ProcessorVisibility::key (Processor::Eq);
+        const int comp = ProcessorVisibility::key (Processor::Comp);
+        const auto strip = VisibilityMenu::processorMenu (button, first, views, "strip", "EQ", eq);
+        CHECK (choose (strip, "Open settings...") && opened, "processor settings action missing");
+        opened = false;
+        CHECK (choose (strip, "Hide on this strip") && first.mask == eq && second.mask == 0 && third.mask == 0,
+               "local hide changed a different strip");
+        CHECK (undo && ! opened, "hide should offer undo without opening the editor");
+        if (undo) undo();
+        CHECK (first.mask == 0, "local undo did not restore EQ");
+
+        third.mask = comp;
+        const auto bus = VisibilityMenu::processorMenu (button, first, views, "bus", "Compressor", comp);
+        CHECK (choose (bus, "Hide on every bus") && first.mask == comp && second.mask == comp && third.mask == comp,
+               "bus hide missed a column");
+        second.mask |= eq;
+        if (undo) undo();
+        CHECK (first.mask == 0 && second.mask == eq && third.mask == comp, "undo overwrote another layout choice");
+        CHECK (choose (bus, "Hide on this bus") && first.mask == comp && second.mask == eq, "wrong bus scope");
+        CHECK (choose (strip, "Hide on every strip") && first.mask == (comp | eq) && third.mask == (comp | eq),
+               "strip hide missed a column or erased another choice");
     });
 
     run ("Built-in controls: individual visibility survives sessions without bypassing audio", []
