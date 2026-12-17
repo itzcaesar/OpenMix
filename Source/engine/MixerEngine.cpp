@@ -1686,36 +1686,33 @@ int MixerEngine::getLinkDropouts() const
 juce::String MixerEngine::getDropoutBreakdown (bool withRates) const
 {
     juce::StringArray parts;
-    for (int i = 0; i < kNumStrips; ++i)
+    const auto append = [&] (const juce::String& name, const ClockBridge& br, bool output)
     {
+        const int u = br.underruns.load(), o = br.overruns.load();
+        if (u + o == 0) return;
+        auto text = name + ": " + juce::String (u) + "u/" + juce::String (o) + "o";
+        if (output || withRates)
+        {
+            text << " (buffer " << juce::String (br.getDelayMs(), 1) << " ms, blocks "
+                 << br.getWriterBlock() << " in / " << br.getReaderBlock() << " out";
+            if (withRates)
+                text << ", fill " << juce::String (br.getFillMs(), 1) << " ms, rates "
+                     << juce::String (br.measuredWriterRate(), 1) << " in / "
+                     << juce::String (br.measuredReaderRate(), 1) << " out, ratio "
+                     << juce::String (br.getMeasuredRatio(), 5) << " applied "
+                     << juce::String (br.getAppliedRatio(), 5);
+            text << ")";
+        }
+        parts.add (text);
+    };
+    for (int i = 0; i < kNumStrips; ++i)
         strips[(size_t) i]->forEachExternalSource ([&] (ExternalSource& src, const juce::String& exe)
         {
-            const int u = src.bridge.underruns.load();
-            const int o = src.bridge.overruns.load();
-            if (u + o > 0)
-                parts.add (getStripName (i) + (exe.isEmpty() ? "" : " / " + exe)
-                           + ": " + juce::String (u) + "u/" + juce::String (o) + "o");
+            append (getStripName (i) + (exe.isEmpty() ? "" : " / " + exe), src.bridge, false);
         });
-    }
     for (int b = 0; b < kNumBuses; ++b)
-    {
         if (buses[(size_t) b].sink != nullptr)
-        {
-            const auto& br = buses[(size_t) b].sink->bridge;
-            const int u = br.underruns.load();
-            const int o = br.overruns.load();
-            if (u + o > 0)
-                parts.add (getBusName (b) + ": " + juce::String (u) + "u/" + juce::String (o) + "o (buffer "
-                           + juce::String (br.getDelayMs(), 1) + " ms, blocks " + juce::String (br.getWriterBlock())
-                           + " in / " + juce::String (br.getReaderBlock()) + " out"
-                           + (withRates ? ", rates " + juce::String (br.measuredWriterRate(), 1) + " in / "
-                                              + juce::String (br.measuredReaderRate(), 1) + " out, ratio "
-                                              + juce::String (br.getMeasuredRatio(), 5) + " applied "
-                                              + juce::String (br.getAppliedRatio(), 5)
-                                        : juce::String())
-                           + ")");
-        }
-    }
+            append (getBusName (b), buses[(size_t) b].sink->bridge, true);
     return parts.joinIntoString (", ");
 }
 

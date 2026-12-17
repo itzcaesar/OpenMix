@@ -1602,6 +1602,8 @@ int main (int argc, char** argv)
         second.overruns.store (2);
         CHECK (engine->getLinkDropouts() == 3 && engine->getBridgeHealthRows().size() == 2
                && engine->getDropoutBreakdown (false).contains (b->exe), "each connected app needs diagnostics");
+        CHECK (engine->getDropoutBreakdown (true).contains ("blocks 128 in / 128 out, fill")
+               && ! engine->getDropoutBreakdown (false).contains ("blocks"), "app timing details belong in the log");
         engine->resetDropoutCounters();
         CHECK (engine->getLinkDropouts() == 0, "dropouts not reset on all inputs");
 

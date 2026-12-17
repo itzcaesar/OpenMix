@@ -682,11 +682,13 @@ struct AppCapture::Impl
                 continue;
             }
 
-            // Windows sends no loopback packets while an app is quiet or stalled. Keep ClockBridge fed
-            // at exact wall-clock captureRate once idle for >= 22 ms so silence never counts as xruns.
+            // A browser can deliver several 10 ms packets together. Allow one
+            // more period for a late batch before inserting synthetic silence.
+            // Keep the threshold inside the bridge's 40 ms pause grace period.
+            const double idleThreshold = ! deviceMode && ! excludeSelf ? 0.032 : 0.022;
             const double gapSinceReal = std::chrono::duration<double> (now - lastRealPacket).count();
             const double dt           = std::chrono::duration<double> (now - lastWriteTime).count();
-            if (gapSinceReal >= 0.022 && dt >= 0.008)
+            if (gapSinceReal >= idleThreshold && dt >= 0.008)
             {
                 const int maxFrames = std::min ((int) left.size(), std::max (64, (int) (captureRate * 0.06)));
                 const int frames = std::clamp ((int) std::llround (dt * captureRate), 1, maxFrames);

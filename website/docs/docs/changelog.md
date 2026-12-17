@@ -5,6 +5,13 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.70 (2026-12-17)
+
+OpenMix reduces clicks when Windows delivers browser audio late.
+It adjusts the affected capture buffer as needed. The
+[dropout log](troubleshooting.md#the-status-bar-counts-xruns) now includes
+input buffer timing and packet sizes.
+
 ## 0.2.69 (2026-12-17)
 
 [APP 2X](setups.md#hear-apps-only-through-openmix) checks live Windows playback

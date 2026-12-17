@@ -290,10 +290,101 @@ int main()
                     tail += (int) std::count_if (r, r + n, [] (float v) { return v < -0.4f; });
                 }
             }
-            CHECK (attack >= 62 && attack <= 66 && tail >= 78 && tail <= 82,
-                   "lost attack or tail at %d (attack %d tail %d)", n, attack, tail);
+            // The 80 real tail samples are followed by a 32-frame release.
+            // Exactly 15 or 16 frames of that ramp exceed half amplitude.
+            CHECK (attack >= 62 && attack <= 66 && tail >= 93 && tail <= 98,
+                   "lost attack or tail at %d (attack %d tail including release %d)", n, attack, tail);
             CHECK (bridge.underruns == 0 && bridge.overruns == 0, "pause inflated margin at %d", n);
         }
+    });
+
+    run ("ClockBridge: 480-frame browser playback learns from a late packet before a larger burst", []
+    {
+        ClockBridge bridge (32768, true);
+        constexpr int n = 480;
+        float left[n] {}, right[n] {}, l[n], r[n];
+        const float* data[] { left, right };
+        bridge.write (data, 2, 192, 48000, true); // same 4 ms seed as the process loopback thread
+        int pending = 0, missed = 0;
+        double phase = 0.0;
+        float last = 0.0f, maxStep = 0.0f;
+        for (int block = 0; block < 7500; ++block)
+        {
+            // First let the normal low-latency margin settle. Delay one packet
+            // for one callback, then deliver two late packets together every 7 s.
+            ++pending;
+            const bool late = block == 3400 || (block >= 4100 && (block - 4100) % 700 < 2);
+            while (! late && pending > 0)
+            {
+                for (int i = 0; i < n; ++i)
+                {
+                    left[i] = (float) (0.4 * std::sin (phase));
+                    right[i] = 0.25f;
+                    phase += 2 * std::numbers::pi * 440.0 / 48000.0;
+                }
+                bridge.write (data, 2, n, 48000);
+                --pending;
+            }
+            bridge.read (l, r, n, 48000);
+            for (int i = 0; i < n; ++i)
+            {
+                if (block > 5)
+                {
+                    if (r[i] < 0.24f) ++missed;
+                    maxStep = std::max (maxStep, std::abs (l[i] - last));
+                }
+                last = l[i];
+            }
+            if (block == 3399)
+                CHECK (bridge.getDelayMs() < 23.0f, "steady app acquired unnecessary delay");
+            if (block == 3450)
+                CHECK (bridge.getDelayMs() > 25.0f && bridge.getDelayMs() <= 32.1f, "missing or excessive jitter reserve");
+        }
+        CHECK (missed == 0 && maxStep < 0.026f && bridge.underruns == 0 && bridge.overruns == 0,
+               "app lost %d samples, worst step %.4f, underruns %d", missed, maxStep, bridge.underruns.load());
+    });
+
+    run ("ClockBridge: a missing interpolation guard does not restart a full browser block", []
+    {
+        ClockBridge bridge (32768, true);
+        float input[480] {}, l[480], r[480];
+        const float* data[] { input, input };
+        bridge.write (data, 2, 480, 48000, true);
+        std::fill_n (input, 480, 0.5f);
+        for (int i = 0; i < 2; ++i) bridge.write (data, 2, 480, 48000);
+        bridge.read (l, r, 480, 48000);
+        bridge.write (data, 2, 240, 48000);
+        bridge.read (l, r, 480, 48000);
+        for (int i = 0; i < 20; ++i)
+        {
+            if (i > 0) bridge.write (data, 2, 480, 48000);
+            bridge.read (l, r, 480, 48000);
+            CHECK (*std::min_element (l, l + 480) > 0.49f, "lost audio at guard boundary %d", i);
+        }
+        CHECK (bridge.underruns == 0 && bridge.getFillMs() > 10.3f, "guard failed to recover");
+    });
+
+    run ("ClockBridge: real app starvation tapers to silence and recovers on the first complete batch", []
+    {
+        ClockBridge bridge (32768, true);
+        float input[480] {}, l[480], r[480];
+        const float* data[] { input, input };
+        bridge.write (data, 2, 480, 48000, true);
+        std::fill_n (input, 480, 0.5f);
+        for (int i = 0; i < 2; ++i) bridge.write (data, 2, 480, 48000);
+        bridge.read (l, r, 480, 48000);
+        bridge.read (l, r, 480, 48000);
+        const float previous = l[479];
+        bridge.read (l, r, 480, 48000); // only the final 240 frames are available
+        CHECK (previous > 0.49f && l[239] > 0.49f && r[256] > 0.2f && l[272] == 0.0f && l[479] == 0.0f,
+               "lost real audio or missing release at the dropout");
+        for (int i = 1; i < 480; ++i)
+            CHECK (std::abs (l[i] - l[i - 1]) < 0.02f, "click at %d", i);
+        std::fill_n (input, 480, -0.25f);
+        for (int i = 0; i < 3; ++i) bridge.write (data, 2, 480, 48000);
+        bridge.read (l, r, 480, 48000);
+        CHECK (bridge.underruns == 1 && l[0] == 0.0f && l[80] < -0.24f && r[479] < -0.24f,
+               "a real late batch must count once and resume without another silent callback");
     });
 
     run ("ClockBridge: +200 ppm drift, jitter, 10 min, no dropouts", []

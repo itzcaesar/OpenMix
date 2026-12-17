@@ -83,7 +83,7 @@ Click a strip's **LATENCY** readout to see where its delay comes from, then:
   equivalent of VoiceMeeter's WDM driver. Shared mode
   adds Windows' mixer, the device's sound effects and a bigger sync buffer.
 
-## Known limits (v0.2.69)
+## Known limits (v0.2.70)
 
 Read these before using OpenMix live. They are honest limits, not bugs
 to work around silently.
@@ -124,7 +124,14 @@ Hover the xruns count in the status bar. It splits the count into the main
 device and each extra device, app capture or bus output ("links"), with a bus
 output's sync buffer and block sizes. **Setup > Restart audio engine** resets
 the count. `%APPDATA%\OpenMix\openmix.log` also records every dropout with a
-timestamp and the measured sample rate on both sides of that link.
+timestamp, buffer target, fill level, block sizes and the measured sample
+rate on both sides of that link.
+
+If the browser clicks while the main device count stays at zero, check
+the browser entry in **Audio Health**. The app capture buffer gradually
+adds headroom when packets arrive late. A brief fade softens the transition
+to silence if it runs out of audio. If the problem continues, note the
+time of the click and check the matching app entry in the log.
 
 - **A few dropouts right after a start or restart** are normal: each link
   grows its buffer until it stops dropping out.

@@ -118,10 +118,12 @@ public:
             activeLowLatency = wantLowLat;
             margin = wantLowLat ? kLowLatInitMargin : kInitMargin;
             marginFloor = 0.0;
+            appLowWater = false;
             primed = false;
         }
         const double step = wr / rate;
         const auto idle = silenceFrom.load (std::memory_order_relaxed);
+        bool caughtUp = false;
         if (gapFrames > 0)
         {
             // Loopback stops delivering packets on pause. Give its timer a chance to
@@ -132,9 +134,14 @@ public:
                 return drainAppTail (outL, outR, numFrames, step, w);
             }
             if (idle != gapAt || w == gapAt)
+            {
                 recordUnderrun (step);
+                caughtUp = w > gapAt && idle >= w;
+            }
             gapFrames = 0;
         }
+        if (idle < w)
+            appLowWater = false;  // an intentional pause is not evidence of jitter
         if (idle < w && (idle == 0 || readPos >= (double) idle))
         {
             // Timer packets are not a source clock. Keep enough zeros for
@@ -153,7 +160,19 @@ public:
         if (idle < w)
             ratioAnchored = false;
         else if (w != lastObservedWrite)
+        {
             trackRateRatio (w, step, rate);
+            if (appLowWater)
+            {
+                // The next real packet confirmed a near miss. Keep one packet
+                // plus interpolation headroom in reserve, then let the existing
+                // drift controller build it gradually without inserting silence.
+                const double packet = writerBlock.load (std::memory_order_relaxed);
+                margin = std::max (margin, std::min (packet, 0.010 * wr) + kLowLatMinMargin);
+                framesSinceUnderrun = 0;
+                appLowWater = false;
+            }
+        }
         lastObservedWrite = w;
 
         // Anti-alias cutoff follows the conversion ratio (only recomputed when it changes).
@@ -186,7 +205,11 @@ public:
             // Windows can deliver the first pair of callbacks close together.
             // Prime for both, capped at one extra startup margin. Do not feed
             // the initial surplus into the drift estimate.
-            const double prime = shortWriter ? std::clamp (2 * outputBlock, target, target + kLowLatInitMargin)
+            // A late loopback batch can already cover playback. Resume at the
+            // first unread frame instead of throwing away its start or waiting
+            // another full block for the newly increased margin.
+            const double prime = caughtUp ? std::min (target, packet + outputBlock + kLowLatMinMargin)
+                               : shortWriter ? std::clamp (2 * outputBlock, target, target + kLowLatInitMargin)
                                              : target;
             if ((double) w < prime || fill < prime)
                 return silence (outL, outR, numFrames);
@@ -197,15 +220,33 @@ public:
             const auto resume = resumeAt.load (std::memory_order_relaxed);
             appTimerSeen = resume != 0;
             const auto start = (double) w - prime;
-            readPos = appTimerSeen && readPos <= (double) resume ? std::min (start, (double) resume) : start;
+            if (! caughtUp)
+                readPos = appTimerSeen && readPos <= (double) resume ? std::min (start, (double) resume) : start;
             avgFill = target;
             fill = (double) w - readPos;
             fadeInPos = 0;   // resume with a short fade instead of a click
         }
 
         const double required = numFrames * step * 1.01 + 12.0;   // includes sinc look-ahead
+        if (appTimerSeen && idle < w && readPos + numFrames * step >= (double) idle)
+        {
+            primed = false;
+            return drainAppTail (outL, outR, numFrames, step, idle);
+        }
+
+        // A 10 ms app packet and a 10 ms mixer callback can slip past
+        // each other even though neither is a short writer. Learn from a
+        // shallow read only after we know it wasn't the end of playback.
+        if (appTimerSeen && activeLowLatency && idle >= w && fill - required < 0.75 * std::min (packet, outputBlock))
+            appLowWater = true;
+
         if (fill < required)
         {
+            // We may be missing only the sinc guard, not any audio. The
+            // bounded tail reader can finish this block without a restart.
+            if (appTimerSeen && idle >= w && fill >= numFrames * step)
+                return drainAppTail (outL, outR, numFrames, step * 0.997, w); // rebuild the guard within the normal 0.3% limit
+
             primed = false;
             if (appTimerSeen && idle >= w)
             {
@@ -271,6 +312,8 @@ public:
             }
         }
 
+        if (appTimerSeen && numFrames > 0)
+            rememberAppEnd (outL[numFrames - 1], outR[numFrames - 1]);
         publishReadPosition();
     }
 
@@ -300,10 +343,27 @@ private:
         const double secs = (nowMs() - t0) / 1000.0;
         return t0 > 0.0 && secs >= 1.0 ? frames / secs : 0.0;
     }
-    static void silence (float* l, float* r, int n) noexcept
+    void rememberAppEnd (float l, float r) noexcept
     {
-        std::fill (l, l + n, 0.0f);
-        std::fill (r, r + n, 0.0f);
+        lastAppL = l;
+        lastAppR = r;
+        releaseLeft = releaseLength;
+    }
+
+    void silence (float* l, float* r, int n) noexcept
+    {
+        // Only missing samples are replaced. Preserve every real sample and
+        // taper the boundary over 0.67 ms at 48 kHz, including across callbacks.
+        int i = 0;
+        while (i < n && releaseLeft > 0)
+        {
+            const float g = (float) --releaseLeft / (float) releaseLength;
+            l[i] = lastAppL * g;
+            r[i] = lastAppR * g;
+            ++i;
+        }
+        std::fill (l + i, l + n, 0.0f);
+        std::fill (r + i, r + n, 0.0f);
     }
 
     void recordUnderrun (double step) noexcept
@@ -315,11 +375,12 @@ private:
     }
 
     // Finish the last partial packet without reading any unpublished ring slots.
-    // The last eight samples need zero padding for the sinc look-ahead.
+    // Extend the last published value through the sinc look-ahead. Padding
+    // with zeros would introduce a step before the release can start.
     void drainAppTail (float* l, float* r, int n, double step, uint64_t w) noexcept
     {
-        silence (l, r, n);
-        for (int i = 0; i < n && readPos < (double) w; ++i, readPos += step)
+        int i = 0;
+        for (; i < n && readPos < (double) w; ++i, readPos += step)
         {
             const auto idx = (int64_t) readPos;
             const auto t = (float) (readPos - (double) idx);
@@ -330,10 +391,10 @@ private:
             }
             else
             {
-                float a[16] {}, b[16] {};
-                for (int j = 0; j < 16 && idx - 7 + j < (int64_t) w; ++j)
+                float a[16], b[16];
+                for (int j = 0; j < 16; ++j)
                 {
-                    const auto k = (uint64_t) (idx - 7 + j) & mask;
+                    const auto k = (uint64_t) std::min (idx - 7 + j, (int64_t) w - 1) & mask;
                     a[j] = buf[0][k];
                     b[j] = buf[1][k];
                 }
@@ -341,6 +402,8 @@ private:
                 r[i] = sinc.at (b, 15, 7, t);
             }
         }
+        if (i > 0) rememberAppEnd (l[i - 1], r[i - 1]);
+        silence (l + i, r + i, n - i);
         readPos = std::min (readPos, (double) w);
         publishReadPosition();
     }
@@ -452,7 +515,10 @@ public:
 
 private:
     int readerBlock = 0;
-    bool primed = false, appTimerSeen = false;
+    bool primed = false, appTimerSeen = false, appLowWater = false;
+    static constexpr int releaseLength = 32;
+    int releaseLeft = 0;
+    float lastAppL = 0.0f, lastAppR = 0.0f;
     uint64_t gapAt = 0;
     int gapFrames = 0;
     int64_t framesSinceUnderrun = 0;

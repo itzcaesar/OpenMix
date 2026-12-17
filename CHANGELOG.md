@@ -4,6 +4,12 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.70] - 2026-12-17
+
+### Fixed
+- **Clicks during browser and app playback.** OpenMix now gives late Windows audio packets more time to arrive before inserting silence. If capture nearly runs dry, it gradually builds a small reserve on that input. Steady playback keeps its usual low-latency target.
+- **Short audio gaps.** OpenMix plays the remaining samples and fades briefly into silence if a packet is missing. When a late batch catches up, playback can resume without waiting for another full block. The dropout log now includes input buffer timing and packet sizes.
+
 ## [0.2.69] - 2026-12-17
 
 ### Fixed
