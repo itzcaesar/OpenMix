@@ -5,6 +5,14 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.72 (2026-12-18)
+
+Virtual microphone outputs recover from brief audio shortages without
+increasing the buffer target when the cable and mixer use the same block
+duration. OpenMix preserves available audio and smooths the transition
+back to live speech. The [dropout log](troubleshooting.md#the-status-bar-counts-xruns)
+shows the initial shortfall in frames.
+
 ## 0.2.71 (2026-12-17)
 
 OpenMix handles late browser audio without queuing silence ahead of it.

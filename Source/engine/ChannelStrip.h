@@ -31,13 +31,6 @@ constexpr int kDefaultStrips     = 3;
 inline bool isDefaultBus (int b) { return b == 0 || b == 1 || b == 3; }   // A1, A2, B1
 inline bool isReservedVirtualStrip (int s) noexcept { return s == kVirtualCableStrip; }
 
-// Names used by common virtual-cable drivers (VB-Audio Virtual Cable, VoiceMeeter, VAC, etc.).
-inline bool isVirtualCableDeviceName (const juce::String& deviceName)
-{
-    const auto n = deviceName.toLowerCase();
-    return n.contains ("cable") || n.contains ("vb-audio") || n.contains ("voicemeeter") || n.contains ("virtual");
-}
-
 // Fader/gain dB to gain; -60 dB and below is silence.
 inline float dbToGain (float db) noexcept { return db <= -60.0f ? 0.0f : juce::Decibels::decibelsToGain (db); }
 

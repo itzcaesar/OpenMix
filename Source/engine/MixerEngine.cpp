@@ -1720,6 +1720,8 @@ juce::String MixerEngine::getDropoutBreakdown (bool withRates) const
                      << juce::String (br.measuredReaderRate(), 1) << " out, ratio "
                      << juce::String (br.getMeasuredRatio(), 5) << " applied "
                      << juce::String (br.getAppliedRatio(), 5);
+            if (output && withRates && u > 0 && br.lastMissingFrames() > 0)
+                text << ", last gap began " << juce::String (br.lastMissingFrames()) << " frames short";
             text << ")";
         }
         parts.add (text);

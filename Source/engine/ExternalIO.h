@@ -4,6 +4,13 @@
 #include "engine/AppCapture.h"
 #include "engine/ClockBridge.h"
 
+// Names used by common virtual-cable drivers (VB-Audio Virtual Cable, VoiceMeeter, VAC, etc.).
+inline bool isVirtualCableDeviceName (const juce::String& deviceName)
+{
+    const auto n = deviceName.toLowerCase();
+    return n.contains ("cable") || n.contains ("vb-audio") || n.contains ("voicemeeter") || n.contains ("virtual");
+}
+
 // Audio that arrives on a different clock than the main device: a second Windows
 // input device, or one app's audio. The main callback pulls it through `bridge`.
 class ExternalSource

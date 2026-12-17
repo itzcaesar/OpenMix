@@ -83,7 +83,7 @@ Click a strip's **LATENCY** readout to see where its delay comes from, then:
   equivalent of VoiceMeeter's WDM driver. Shared mode
   adds Windows' mixer, the device's sound effects and a bigger sync buffer.
 
-## Known limits (v0.2.71)
+## Known limits (v0.2.72)
 
 Read these before using OpenMix live. They are honest limits, not bugs
 to work around silently.
@@ -134,6 +134,13 @@ between audio packets. The log groups these flags by app at the next check.
 OpenMix plays late packets in order and fades short gaps. Steady playback
 keeps the usual buffer target. Audio that Windows never delivers cannot be
 fully recovered.
+
+For a virtual microphone such as B1 feeding VB-Audio Cable B, check the
+output entry. With matching block durations, OpenMix plays whatever audio
+is available and fades any gap. The log shows how many frames were missing
+on the first affected callback. At 48 kHz, 48 frames equal 1 ms. A continuous
+gap counts once, and a shortage of filter look-ahead alone does not count
+as lost audio. The buffer target stays unchanged after a short read.
 
 - **A few dropouts right after a start or restart** are normal: each link
   grows its buffer until it stops dropping out.

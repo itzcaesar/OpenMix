@@ -4,6 +4,12 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.72] - 2026-12-18
+
+### Fixed
+- **Virtual microphone dropouts.** When a virtual cable and the mixer use the same block duration, OpenMix keeps playing available samples through a short read. It smooths any missing audio and resumes without waiting for another full buffer. A gap no longer increases the target delay on these outputs.
+- **Cable timing.** OpenMix checks for consistent clock drift before adjusting the cable rate after a burst of callbacks. The dropout log reports how many frames were missing at the start of a gap.
+
 ## [0.2.71] - 2026-12-17
 
 ### Fixed

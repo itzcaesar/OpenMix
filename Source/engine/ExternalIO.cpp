@@ -164,6 +164,8 @@ std::unique_ptr<DeviceOutputSink> DeviceOutputSink::open (juce::AudioIODeviceTyp
                                                           bool useDefaultBuffer)
 {
     std::unique_ptr<DeviceOutputSink> sink (new DeviceOutputSink());
+    if (isVirtualCableDeviceName (name))
+        sink->bridge.prepareCableOutput();
     sink->bridge.seedRateRatio (seedRatio);
     if (exclusiveType != nullptr)   // in use or format refused: shared mode below
     {

@@ -715,6 +715,125 @@ int main()
         }
     });
 
+    run ("Virtual mic: a complete 480-frame block plays even without filter look-ahead", []
+    {
+        ClockBridge bridge (32768, true);
+        bridge.prepareCableOutput();
+        float a[480], b[480], l[480], r[480];
+        std::fill_n (a, 480, 0.25f);
+        std::fill_n (b, 480, -0.5f);
+        const float* data[] { a, b };
+        for (int i = 0; i < 3; ++i) bridge.write (data, 2, 480, 48000);
+        bridge.read (l, r, 480, 48000);
+        bridge.read (l, r, 480, 48000);
+        bridge.write (data, 2, 240, 48000);
+        for (int i = 0; i < 40; ++i)
+        {
+            if (i > 0) bridge.write (data, 2, 480, 48000);
+            bridge.read (l, r, 480, 48000);
+            CHECK (*std::min_element (l, l + 480) > 0.249f && *std::max_element (r, r + 480) < -0.499f,
+                   "missing stereo output at the guard boundary, block %d", i);
+        }
+        CHECK (bridge.underruns == 0 && bridge.overruns == 0 && bridge.getFillMs() > 10.2f,
+               "false dropout or lost interpolation guard");
+        CHECK (bridge.getDelayFrames() == 1200.0f, "startup target changed");
+    });
+
+    run ("Virtual mic: partial reads preserve the real tail, count once and resume without refilling", []
+    {
+        for (int extra : { 0, 236 })
+        {
+            ClockBridge bridge (32768, true);
+            bridge.prepareCableOutput();
+            float a[480], b[480], l[480], r[480];
+            std::fill_n (a, 480, 0.5f);
+            std::fill_n (b, 480, -0.25f);
+            const float* data[] { a, b };
+            for (int i = 0; i < 3; ++i) bridge.write (data, 2, 480, 48000);
+            bridge.read (l, r, 480, 48000);
+            bridge.read (l, r, 480, 48000);
+            if (extra) bridge.write (data, 2, extra, 48000);
+            bridge.read (l, r, 480, 48000);
+            CHECK (l[239 + extra] > 0.49f && r[239 + extra] < -0.24f,
+                   "discarded usable audio, extra %d", extra);
+            CHECK (std::abs (bridge.lastMissingFrames() - (240 - extra)) <= 1,
+                   "reported %d missing frames", bridge.lastMissingFrames());
+            if (extra == 0)
+            {
+                CHECK (l[479] == 0 && r[479] == 0, "unbounded release");
+                for (int i = 0; i < 4; ++i)
+                {
+                    bridge.read (l, r, 480, 48000);
+                    CHECK (*std::max_element (l, l + 480) == 0, "replayed a previous block");
+                }
+            }
+            const float last = l[479];
+            std::fill_n (a, 480, -0.4f);
+            std::fill_n (b, 480, 0.3f);
+            bridge.write (data, 2, 480, 48000);
+            bridge.read (l, r, 480, 48000);
+            CHECK (std::abs (last - l[0]) < 0.02f && l[80] < -0.39f && r[479] > 0.29f,
+                   "click or extra silent callback on recovery, extra %d", extra);
+            for (int i = 1; i < 480; ++i)
+                CHECK (std::abs (l[i] - l[i - 1]) < 0.025f, "abrupt recovery at %d", i);
+            CHECK (bridge.underruns == 1 && bridge.getDelayFrames() == 1200.0f,
+                   "one gap counted %d times or raised target %.2f ms", bridge.underruns.load(), bridge.getDelayMs());
+        }
+    });
+
+    run ("Virtual mic: 480 in/out stays at 22 ms after bursty delivery and a real stall", []
+    {
+        ClockBridge bridge (32768, true);
+        bridge.prepareCableOutput();
+        float input[480], l[480], r[480];
+        std::fill_n (input, 480, 0.25f);
+        const float* data[] { input, input };
+        int missing = 0;
+        for (int block = 0; block < 7000; ++block)
+        {
+            // Two callbacks cross the first rate-measurement boundary. Later
+            // one late block tests the reserve, then a real stall exhausts it.
+            const int packets = block == 299 ? 3 : block == 501 ? 2
+                              : block == 300 || block == 301 || block == 500 || block == 4000 || block == 4001 ? 0 : 1;
+            for (int k = 0; k < packets; ++k) bridge.write (data, 2, 480, 48000);
+            bridge.read (l, r, 480, 48000);
+            if (block > 5 && block != 4001 && block != 4002 && *std::min_element (l, l + 480) < 0.24f) ++missing;
+            if (block == 4002) CHECK (l[90] > 0.24f, "first available packet was delayed");
+            if (block > 3200)
+                CHECK (bridge.getDelayMs() <= 22.01f, "target grew to %.2f at %d", bridge.getDelayMs(), block);
+            CHECK (bridge.getAppliedRatio() == 1.0f, "false cable clock lock in block %d", block);
+        }
+        CHECK (missing == 0 && bridge.underruns == 1 && bridge.overruns == 0,
+               "lost %d extra blocks, %d underruns", missing, bridge.underruns.load());
+        CHECK (std::abs (bridge.getFillMs() - 22.0f) < 0.5f, "actual queue %.2f ms", bridge.getFillMs());
+    });
+
+    run ("Virtual mic: measured 48000.5 to 48001.7 Hz clocks with jitter over eight minutes", []
+    {
+        ClockBridge bridge (32768, true);
+        bridge.prepareCableOutput();
+        float input[480], l[480], r[480];
+        std::fill_n (input, 480, 0.3f);
+        const float* data[] { input, input };
+        Lcg rng;
+        double writeTime = 0, nextWrite = 0;
+        int missing = 0;
+        for (int block = 0; block < 48000; ++block)
+        {
+            const double readTime = block * 480.0 / 48001.7 + 0.005 + rng.next() * 0.001;
+            while (nextWrite <= readTime)
+            {
+                bridge.write (data, 2, 480, 48000);
+                writeTime += 480.0 / 48000.5;
+                nextWrite = writeTime + rng.next() * 0.001;
+            }
+            bridge.read (l, r, 480, 48000);
+            if (block > 5 && *std::min_element (l, l + 480) < 0.29f) ++missing;
+        }
+        CHECK (missing == 0 && bridge.underruns == 0 && bridge.overruns == 0 && bridge.getDelayMs() <= 22.01f,
+               "drifting mic clock lost %d blocks, target %.2f ms", missing, bridge.getDelayMs());
+    });
+
     run ("ClockBridge: shared WASAPI back-to-back double-quantum pulls stay xrun-free", []
     {
         ClockBridge bridge;
@@ -2232,6 +2351,7 @@ int main()
         for (const auto [skew0, skew1] : { std::pair { 1.011, 1.015 }, std::pair { 0.989, 0.985 } })
         {
             ClockBridge bridge (1 << 15, true);
+            bridge.prepareCableOutput();
             const auto [late, total] = simulate (bridge, 120.0, 15.0, skew0, skew1);
             CHECK (late == 0, "skew %.3f->%.3f: %d dropouts after 15 s (%d underruns total)", skew0, skew1, late, total);
             CHECK (total <= 4, "skew %.3f->%.3f: %d underruns before locking on", skew0, skew1, total);
@@ -2240,6 +2360,7 @@ int main()
 
             // The device resets (an app started listening): the new bridge starts from the learned ratio.
             ClockBridge reopened (1 << 15, true);
+            reopened.prepareCableOutput();
             reopened.seedRateRatio (bridge.getAppliedRatio());
             const auto [lateR, totalR] = simulate (reopened, 30.0, 0.0, skew1, skew1);
             CHECK (totalR == 0 && lateR == 0, "skew %.3f: reopened bridge dropped out %d times", skew1, totalR);
