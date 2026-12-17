@@ -5,6 +5,14 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.71 (2026-12-17)
+
+OpenMix handles late browser audio without queuing silence ahead of it.
+Single-app strips can play directly through larger callbacks, and grouped
+apps keep their independent volume and mute controls. The
+[dropout log](troubleshooting.md#the-status-bar-counts-xruns) distinguishes
+Windows capture interruptions from mixer buffer underruns.
+
 ## 0.2.70 (2026-12-17)
 
 OpenMix reduces clicks when Windows delivers browser audio late.

@@ -4,6 +4,13 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.71] - 2026-12-17
+
+### Fixed
+- **Edge and other Windows app audio.** OpenMix keeps late audio in order, distinguishes a missing packet from silence and starts playback again as soon as one usable block returns. Short fades soften gaps and Windows stream breaks. A delayed batch no longer inflates the usual buffer target.
+- **Single and grouped app strips.** A single app plays directly into the strip even if a callback exceeds the temporary mixing buffer. Extra apps mix in smaller pieces as needed. Opening a browser tab without an audio session no longer triggers another Windows routing change during routine checks.
+- **Dropout diagnostics.** The log now separates Windows capture discontinuities from mixer underruns and reports when the main device counter is unavailable.
+
 ## [0.2.70] - 2026-12-17
 
 ### Fixed

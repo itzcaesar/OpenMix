@@ -28,6 +28,7 @@ public:
     AudioAppSnapshot();
     uint32_t rootPid (const std::wstring& exeName) const;  // includes quiet apps
     std::vector<uint32_t> allPids (const std::wstring& exeName) const;
+    bool hasSession (uint32_t pid) const noexcept;
 
     struct Process
     {

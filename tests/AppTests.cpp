@@ -1536,6 +1536,49 @@ int main (int argc, char** argv)
         CHECK (overlap (*edge) < 0, "disconnected capture");
     });
 
+    run ("One Windows app bypasses mix scratch, including while another app is offline", []
+    {
+        struct Input final : ExternalSource { bool isHealthy() const override { return true; } };
+        auto engine = std::make_unique<MixerEngine>();
+        auto& strip = engine->getStrip (0);
+        strip.prepare (48000.0, 128);
+        auto* edge = strip.addApp ("msedge.exe");
+        strip.setAppCapture (*edge, std::make_unique<Input>());
+        auto& source = edge->capture()->bridge;
+        source.setLowLatency (true);
+        ClockBridge direct (32768, true);
+        constexpr int n = 480;
+        float a[n] {}, b[n] {}, l[n], r[n], refL[n], refR[n];
+        const float* data[] { a, b };
+        for (auto* link : { &source, &direct }) link->write (data, 2, 192, 48000, true);
+        for (int block = 0; block < 80; ++block)
+        {
+            if (block == 30) strip.addApp ("Waiting.exe");
+            for (int i = 0; i < n; ++i)
+            {
+                a[i] = 0.3f * std::sin ((block * n + i) * 0.025f);
+                b[i] = -a[i];
+            }
+            for (auto* link : { &source, &direct }) link->write (data, 2, n, 48000);
+            direct.read (refL, refR, n, 48000);
+            bool mono = true;
+            CHECK (strip.pullExternal (l, r, n, 48000, mono) && ! mono, "missing callback %d", block);
+            CHECK (std::equal (l, l + n, refL) && std::equal (r, r + n, refR), "direct signal changed at %d", block);
+        }
+        auto* second = strip.findApp ("Waiting.exe");
+        strip.setAppCapture (*second, std::make_unique<Input>());
+        std::fill_n (a, n, 0.25f);
+        std::fill_n (b, n, 0.25f);
+        for (int block = 0; block < 16; ++block)
+        {
+            second->capture()->bridge.write (data, 2, n, 48000);
+            source.write (data, 2, n, 48000);
+            bool mono = false;
+            CHECK (strip.pullExternal (l, r, n, 48000, mono), "larger callback dropped both inputs");
+        }
+        CHECK (*std::min_element (l, l + n) > 0.49f && r[n - 1] > 0.49f, "partial mix omitted the second app");
+    });
+
     run ("App inputs sum in the current block, stay live while muted and reconnect independently", []
     {
         struct TestInput final : ExternalSource { bool isHealthy() const override { return true; } };

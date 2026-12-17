@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cwctype>
 #include <future>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -30,7 +31,7 @@
 #endif
 
 #include "engine/AppCapture.h"
-#include "engine/ClockBridge.h"
+#include "engine/AppPacketStream.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -345,6 +346,11 @@ uint32_t AudioAppSnapshot::rootPid (const std::wstring& exeName) const
     return root;
 }
 
+bool AudioAppSnapshot::hasSession (uint32_t pid) const noexcept
+{
+    return std::any_of (sessions.begin(), sessions.end(), [pid] (const auto& s) { return s.pid == pid; });
+}
+
 std::vector<uint32_t> AudioAppSnapshot::allPids (const std::wstring& exeName) const
 {
     std::vector<uint32_t> pids;
@@ -531,7 +537,10 @@ struct AppCapture::Impl
                 CoTaskMemFree (mix);
             }
         }
-        const REFERENCE_TIME bufferDuration = lowLatency ? 200000 : 400000;   // 20 ms low-latency / 40 ms conservative ring capacity
+        // Give Windows room to retain packets through a delayed thread wakeup.
+        // Capacity is not pre-roll: every event still drains all packets immediately.
+        const bool processMode = ! deviceMode && ! excludeSelf;
+        const REFERENCE_TIME bufferDuration = processMode ? 1000000 : (lowLatency ? 200000 : 400000);
 
         bool isFloat = true;
         hr = client->Initialize (AUDCLNT_SHAREMODE_SHARED, flags, bufferDuration, 0, &fmt, nullptr);
@@ -586,10 +595,13 @@ struct AppCapture::Impl
         DWORD taskIndex = 0;
         HANDLE mmcss = AvSetMmThreadCharacteristicsW (L"Pro Audio", &taskIndex);
 
-        const size_t minScratch = (size_t) std::max (4096.0, captureRate * 0.08);
+        const size_t minScratch = (size_t) std::max (4096.0, captureRate * (processMode ? 0.10 : 0.08));
         std::vector<float> left (minScratch, 0.0f), right (minScratch, 0.0f);
 
-        // Pre-seed minimal silence so ClockBridge has initial headroom without excess delay.
+        std::optional<AppPacketStream> app;
+        if (processMode)
+            app.emplace (*target, lowLatency);
+        else
         {
             const double seedSec = lowLatency ? 0.004 : 0.015;
             const int seedFrames = std::clamp ((int) std::llround (captureRate * seedSec), 64, (int) left.size());
@@ -649,10 +661,14 @@ struct AppCapture::Impl
                     right.resize (frames);
                 }
 
-                if ((bufferFlags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || data == nullptr)
+                const bool silent = (bufferFlags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || data == nullptr;
+                if (silent)
                 {
-                    std::fill (left.begin(), left.begin() + frames, 0.0f);
-                    std::fill (right.begin(), right.begin() + frames, 0.0f);
+                    if (! app)
+                    {
+                        std::fill_n (left.data(), frames, 0.0f);
+                        std::fill_n (right.data(), frames, 0.0f);
+                    }
                 }
                 else if (isFloat)
                 {
@@ -668,8 +684,14 @@ struct AppCapture::Impl
                     for (UINT32 i = 0; i < frames; ++i) { left[i] = s[channels * i] / 32768.0f; right[i] = s[channels * i + rightCh] / 32768.0f; }
                 }
 
-                const float* chans[2] { left.data(), right.data() };
-                target->write (chans, 2, (int) frames, captureRate);
+                if (app)
+                    app->push (left.data(), right.data(), (int) frames, silent,
+                               (bufferFlags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0);
+                else
+                {
+                    const float* chans[2] { left.data(), right.data() };
+                    target->write (chans, 2, (int) frames, captureRate);
+                }
                 realFramesThisTurn += frames;
                 capture->ReleaseBuffer (frames);
             }
@@ -682,13 +704,15 @@ struct AppCapture::Impl
                 continue;
             }
 
-            // A browser can deliver several 10 ms packets together. Allow one
-            // more period for a late batch before inserting synthetic silence.
-            // Keep the threshold inside the bridge's 40 ms pause grace period.
-            const double idleThreshold = ! deviceMode && ! excludeSelf ? 0.032 : 0.022;
             const double gapSinceReal = std::chrono::duration<double> (now - lastRealPacket).count();
-            const double dt           = std::chrono::duration<double> (now - lastWriteTime).count();
-            if (gapSinceReal >= idleThreshold && dt >= 0.008)
+            if (app)
+            {
+                app->pollEmpty (gapSinceReal);
+                continue;
+            }
+            // Desktop and device loopback keep their original timer clock.
+            const double dt = std::chrono::duration<double> (now - lastWriteTime).count();
+            if (gapSinceReal >= 0.022 && dt >= 0.008)
             {
                 const int maxFrames = std::min ((int) left.size(), std::max (64, (int) (captureRate * 0.06)));
                 const int frames = std::clamp ((int) std::llround (dt * captureRate), 1, maxFrames);

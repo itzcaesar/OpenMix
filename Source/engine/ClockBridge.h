@@ -52,7 +52,15 @@ public:
         // expires after stable traffic. Underrun-based safety margins are independent.
         if (! synthetic)
         {
-            windowPeak = std::max (windowPeak, numFrames);
+            // An isolated coalesced Windows packet is backlog, not a new
+            // device period. Require two large packets to raise the estimate.
+            int period = numFrames;
+            if (processLoopback.load (std::memory_order_relaxed))
+            {
+                period = std::min (numFrames, std::max (480, previousPacket));
+                previousPacket = numFrames;
+            }
+            windowPeak = std::max (windowPeak, period);
             windowFrames += numFrames;
             writerBlock.store (std::max (windowPeak, previousPeak), std::memory_order_relaxed);
             if (windowFrames >= 4.0 * rate)
@@ -123,12 +131,14 @@ public:
         }
         const double step = wr / rate;
         const auto idle = silenceFrom.load (std::memory_order_relaxed);
+        const bool process = processLoopback.load (std::memory_order_relaxed);
         bool caughtUp = false;
         if (gapFrames > 0)
         {
             // Loopback stops delivering packets on pause. Give its timer a chance to
             // confirm silence before treating the gap as a clock or buffer failure.
-            if (w == gapAt && gapFrames < rate * 0.04)
+            const double grace = process ? appPauseSeconds + 0.02 : 0.04;
+            if (w == gapAt && gapFrames < rate * grace)
             {
                 gapFrames += numFrames;
                 return drainAppTail (outL, outR, numFrames, step, w);
@@ -137,11 +147,16 @@ public:
             {
                 recordUnderrun (step);
                 caughtUp = w > gapAt && idle >= w;
+                recoveringApp = process;
             }
             gapFrames = 0;
         }
         if (idle < w)
-            appLowWater = false;  // an intentional pause is not evidence of jitter
+        {
+            appLowWater = recoveringApp = false; // a pause is not evidence of jitter
+            if (process && activeLowLatency)
+                margin = std::min (margin, kLowLatInitMargin);
+        }
         if (idle < w && (idle == 0 || readPos >= (double) idle))
         {
             // Timer packets are not a source clock. Keep enough zeros for
@@ -151,6 +166,7 @@ public:
             readPos = std::max (readPos, (double) w - keep);
             publishReadPosition();
             primed = false;
+            primeWait = 0;
             ratioAnchored = false;
             fillMs.store (0, std::memory_order_relaxed);
             return silence (outL, outR, numFrames);
@@ -202,26 +218,34 @@ public:
 
         if (! primed)
         {
-            // Windows can deliver the first pair of callbacks close together.
-            // Prime for both, capped at one extra startup margin. Do not feed
-            // the initial surplus into the drift estimate.
-            // A late loopback batch can already cover playback. Resume at the
-            // first unread frame instead of throwing away its start or waiting
-            // another full block for the newly increased margin.
-            const double prime = caughtUp ? std::min (target, packet + outputBlock + kLowLatMinMargin)
+            // Short writers can see two callbacks close together at startup.
+            // A recovering process already has a known read position and can
+            // restart as soon as one callback is available.
+            const double prime = recoveringApp ? numFrames * step
+                               : caughtUp ? std::min (target, packet + outputBlock + kLowLatMinMargin)
                                : shortWriter ? std::clamp (2 * outputBlock, target, target + kLowLatInitMargin)
                                              : target;
             if ((double) w < prime || fill < prime)
-                return silence (outL, outR, numFrames);
+            {
+                // A short notification may never fill the target. Start it
+                // within the normal pre-roll even if no next packet arrives.
+                if (! process || recoveringApp || fill <= 0.0 || primeWait * step < target)
+                {
+                    if (process && ! recoveringApp && fill > 0.0) primeWait += numFrames;
+                    return silence (outL, outR, numFrames);
+                }
+            }
 
+            primeWait = 0;
             primed = true;
             // A short pre-roll can require a second packet to prime. Do not
             // discard the attack of the first packet or replay consumed audio.
             const auto resume = resumeAt.load (std::memory_order_relaxed);
             appTimerSeen = resume != 0;
-            const auto start = (double) w - prime;
-            if (! caughtUp)
+            const auto start = process ? std::max (readPos, (double) w - prime) : (double) w - prime;
+            if (! caughtUp && ! recoveringApp)
                 readPos = appTimerSeen && readPos <= (double) resume ? std::min (start, (double) resume) : start;
+            recoveringApp = false;
             avgFill = target;
             fill = (double) w - readPos;
             fadeInPos = 0;   // resume with a short fade instead of a click
@@ -253,7 +277,7 @@ public:
                 gapAt = w;
                 gapFrames = numFrames;
                 ratioAnchored = false;
-                return drainAppTail (outL, outR, numFrames, step, w);
+                return drainAppTail (outL, outR, numFrames, step, w, process);
             }
             recordUnderrun (step);
             return silence (outL, outR, numFrames);
@@ -313,12 +337,7 @@ public:
             outR[i] = sinc.at (buf[1].data(), mask, idx, t);
             readPos += s;
 
-            if (fadeInPos < fadeInLength)
-            {
-                const float g = (float) fadeInPos++ / (float) fadeInLength;
-                outL[i] *= g;
-                outR[i] *= g;
-            }
+            fadeIn (outL[i], outR[i]);
         }
 
         if (appTimerSeen && numFrames > 0)
@@ -331,6 +350,9 @@ public:
 
     // Diagnostics
     std::atomic<int> underruns { 0 }, overruns { 0 };
+    std::atomic<int> pendingDiscontinuities { 0 }; // Windows packet flags, separate from bridge xruns
+    static constexpr double appPauseSeconds = 0.100;
+    std::atomic<bool> processLoopback { false };
     float getDelayMs() const noexcept { return delayMs.load (std::memory_order_relaxed); }
     float getFillMs() const noexcept { return fillMs.load (std::memory_order_relaxed); }
     int getWriterBlock() const noexcept { return writerBlock.load (std::memory_order_relaxed); }
@@ -351,6 +373,13 @@ private:
     {
         const double secs = (nowMs() - t0) / 1000.0;
         return t0 > 0.0 && secs >= 1.0 ? frames / secs : 0.0;
+    }
+    void fadeIn (float& l, float& r) noexcept
+    {
+        if (fadeInPos >= fadeInLength) return;
+        const float g = (float) fadeInPos++ / (float) fadeInLength;
+        l *= g;
+        r *= g;
     }
     void rememberAppEnd (float l, float r) noexcept
     {
@@ -378,15 +407,78 @@ private:
     void recordUnderrun (double step) noexcept
     {
         underruns.fetch_add (1, std::memory_order_relaxed);
-        margin = std::min (margin + std::max (activeLowLatency ? 160.0 : 256.0, readerBlock * step), 8192.0);
-        marginFloor = std::max (marginFloor, margin);
+        if (processLoopback.load (std::memory_order_relaxed))
+        {
+            // Repeated late packets must not permanently train a browser up
+            // to the 8192-frame device limit. Decay the reserve after recovery.
+            const double packet = std::clamp ((double) writerBlock.load (std::memory_order_relaxed), 96.0, 480.0);
+            const double limit = (activeLowLatency ? kLowLatMinMargin : kMinMargin) + 2 * packet;
+            margin = std::max (margin, std::min (margin + packet, limit));
+        }
+        else
+        {
+            margin = std::min (margin + std::max (activeLowLatency ? 160.0 : 256.0, readerBlock * step), 8192.0);
+            marginFloor = std::max (marginFloor, margin);
+        }
         framesSinceUnderrun = 0;
+    }
+
+    // For a first, unexpected gap in steady pitched audio, fade a matched
+    // cycle instead of a held sample. Never consume future packets or repeat
+    // across callbacks. Reject noise, transients and short/quiet histories.
+    static constexpr int history = 1024;
+    int extendTone (float* l, float* r, int n, uint64_t w) noexcept
+    {
+        if (n < 64 || capacity < 4096 || w < resumeAt.load (std::memory_order_relaxed) + history)
+            return 0;
+
+        constexpr int window = 48;
+        float energy = 0.0f;
+        for (int j = 1; j <= window; ++j)
+        {
+            const auto k = (w - j) & mask;
+            energy += buf[0][k] * buf[0][k] + buf[1][k] * buf[1][k];
+        }
+        if (energy < 1.0e-6f) return 0;
+        const auto error = [&] (int lag, int length, float limit)
+        {
+            float sum = 0.0f;
+            for (int j = 1; j <= length && sum < limit; ++j)
+            {
+                const auto k = (w - j) & mask, p = (w - j - lag) & mask;
+                const float dl = buf[0][k] - buf[0][p], dr = buf[1][k] - buf[1][p];
+                sum += dl * dl + dr * dr;
+            }
+            return sum;
+        };
+        int period = 0;
+        float best = 0.01f * energy;
+        for (int lag = window; lag <= 480; ++lag)
+        {
+            const float e = error (lag, window, best);
+            if (e < best) { best = e; period = lag; }
+        }
+        if (period == 0) return 0;
+        const float limit = 0.02f * energy * (float) period / window;
+        if (error (period, period, limit) >= limit) return 0;
+
+        const int count = std::min (n, 480);
+        for (int j = 0; j < count; ++j)
+        {
+            const auto k = (w - period + j % period) & mask;
+            const float mix = std::min (1.0f, (j + 1) / 8.0f);
+            const float gain = (float) (count - 1 - j) / (float) count;
+            l[j] = gain * (lastAppL + mix * (buf[0][k] - lastAppL));
+            r[j] = gain * (lastAppR + mix * (buf[1][k] - lastAppR));
+        }
+        releaseLeft = 0;
+        return count;
     }
 
     // Finish the last partial packet without reading any unpublished ring slots.
     // Extend the last published value through the sinc look-ahead. Padding
     // with zeros would introduce a step before the release can start.
-    void drainAppTail (float* l, float* r, int n, double step, uint64_t w) noexcept
+    void drainAppTail (float* l, float* r, int n, double step, uint64_t w, bool firstGap = false) noexcept
     {
         int i = 0;
         for (; i < n && readPos < (double) w; ++i, readPos += step)
@@ -410,8 +502,11 @@ private:
                 l[i] = sinc.at (a, 15, 7, t);
                 r[i] = sinc.at (b, 15, 7, t);
             }
+            fadeIn (l[i], r[i]);
         }
         if (i > 0) rememberAppEnd (l[i - 1], r[i - 1]);
+        if (firstGap && step == 1.0)
+            i += extendTone (l + i, r + i, n - i, w);
         silence (l + i, r + i, n - i);
         readPos = std::min (readPos, (double) w);
         publishReadPosition();
@@ -419,7 +514,9 @@ private:
 
     void publishReadPosition() noexcept
     {
-        readFloor.store ((uint64_t) std::max<int64_t> (0, (int64_t) std::floor (readPos) - 10),
+        // Retaining past samples affects the ring's free space, not playback delay.
+        const int keep = capacity >= 4096 && processLoopback.load (std::memory_order_relaxed) ? history : 10;
+        readFloor.store ((uint64_t) std::max<int64_t> (0, (int64_t) std::floor (readPos) - keep),
                          std::memory_order_release);
     }
 
@@ -430,7 +527,7 @@ private:
     bool writingSilence = false;
     std::atomic<uint64_t> readFloor { 0 };
     std::atomic<double> writerRate { 0.0 };
-    int windowFrames = 0, windowPeak = 0, previousPeak = 0;  // writer only
+    int windowFrames = 0, windowPeak = 0, previousPeak = 0, previousPacket = 0;  // writer only
     std::atomic<int> writerBlock { 0 };
     std::atomic<float> fillMs { 0 };
     std::atomic<bool> lowLatencyRequested { false };
@@ -524,12 +621,12 @@ public:
 
 private:
     int readerBlock = 0;
-    bool primed = false, appTimerSeen = false, appLowWater = false;
+    bool primed = false, appTimerSeen = false, appLowWater = false, recoveringApp = false;
     static constexpr int releaseLength = 32;
     int releaseLeft = 0;
     float lastAppL = 0.0f, lastAppR = 0.0f;
     uint64_t gapAt = 0;
-    int gapFrames = 0;
+    int gapFrames = 0, primeWait = 0;
     int64_t framesSinceUnderrun = 0;
     static constexpr int fadeInLength = 64;   // ~1.3 ms at 48 kHz
     int fadeInPos = fadeInLength;

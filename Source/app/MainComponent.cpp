@@ -744,7 +744,9 @@ void MainComponent::updateStatus()
         const int bs = device->getCurrentBufferSizeSamples();
         const int reportedLatSamples = device->getInputLatencyInSamples() + device->getOutputLatencyInSamples();
         const double latencyMs = sr > 0.0 ? 1000.0 * (reportedLatSamples > 0 ? reportedLatSamples : bs) / sr : 0.0;
-        const int devDropouts = juce::jmax (0, device->getXRunCount());
+        const int reportedDropouts = device->getXRunCount();
+        const int devDropouts = juce::jmax (0, reportedDropouts);
+        const auto deviceCount = reportedDropouts < 0 ? juce::String ("unavailable") : juce::String (devDropouts);
         const int linkDropouts = engine.getLinkDropouts();
         const int dropouts = devDropouts + linkDropouts;
 
@@ -766,7 +768,7 @@ void MainComponent::updateStatus()
             const auto bridgeInfo = engine.getDropoutBreakdown();
             if (dropouts != lastLoggedDropouts)   // a timestamped trail for diagnosing link dropouts
                 juce::Logger::writeToLog (juce::Time::getCurrentTime().toString (false, true, true, true) + " dropouts "
-                                          + juce::String (dropouts) + " (device: " + juce::String (devDropouts)
+                                          + juce::String (dropouts) + " (device: " + deviceCount
                                           + ", links: " + engine.getDropoutBreakdown (true) + ")");
             lastLoggedDropouts = dropouts;
             // Crackles: say what usually fixes it, at most once a minute.
@@ -778,7 +780,7 @@ void MainComponent::updateStatus()
                             [this] { showAudioSettings(); }, { getWidth() / 2, statusBar.getY() - 10 }, "Audio settings");
             }
             statusSegments.add (juce::String (dropouts) + (dropouts == 1 ? " xrun" : " xruns")
-                                + " (device: " + juce::String (devDropouts)
+                                + " (device: " + deviceCount
                                 + (bridgeInfo.isNotEmpty() ? ", links: " + bridgeInfo : juce::String()) + ")");
         }
         else

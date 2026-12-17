@@ -482,8 +482,15 @@ namespace
         auto pids = snapshot.allPids (app.exe.toWideCharPointer());
         auto& routed = app.redirectedPids;
         std::erase_if (routed, [&] (auto pid) { return std::find (pids.begin(), pids.end(), pid) == pids.end(); });
+        // A browser starts new renderer/helper processes even while its audio
+        // service stays put. Do not rewrite Windows routing for every new tab.
+        // Initial isolation and explicit device changes still cover the whole app.
         if (! force && ! app.routeFailed)
-            std::erase_if (pids, [&] (auto pid) { return std::find (routed.begin(), routed.end(), pid) != routed.end(); });
+            std::erase_if (pids, [&] (auto pid)
+            {
+                return std::find (routed.begin(), routed.end(), pid) != routed.end()
+                    || ! snapshot.hasSession (pid);
+            });
         if (pids.empty()) return true;
 
         std::vector<uint32_t> applied;
@@ -518,7 +525,10 @@ namespace
         if (strip.appOutputDeviceId.isNotEmpty())
         {
             juce::String routeError;
-            routeApp (app, *snapshot, strip.appOutputDeviceId, reopen, routeError);
+            const auto pid = app.capture()->capturedAppPid();
+            const bool newRoot = reopen && std::find (app.redirectedPids.begin(), app.redirectedPids.end(), pid)
+                                           == app.redirectedPids.end();
+            routeApp (app, *snapshot, strip.appOutputDeviceId, newRoot, routeError);
         }
         return true;
     }
@@ -1416,6 +1426,15 @@ void MixerEngine::maintainSources()
 
                 for (const auto& app : s.getApps())
                 {
+                    // Drain flags on the message thread, never log from a capture callback.
+                    if (auto* input = app->capture())
+                    {
+                        const int breaks = input->bridge.pendingDiscontinuities.exchange (0, std::memory_order_relaxed);
+                        if (breaks > 0)
+                            juce::Logger::writeToLog (juce::Time::getCurrentTime().toString (false, true, true, true)
+                                + " Windows capture discontinuities since last check " + juce::String (breaks)
+                                + " (" + getStripName (i) + " / " + app->exe + ")");
+                    }
                     juce::String error;
                     connectApp (s, *app, appSnapshot, isLowLatencyExternalIo(), error);
                 }
@@ -1723,6 +1742,7 @@ void MixerEngine::resetDropoutCounters()
         {
             src.bridge.underruns.store (0);
             src.bridge.overruns.store (0);
+            src.bridge.pendingDiscontinuities.store (0);
         });
 
     for (auto& bus : buses)

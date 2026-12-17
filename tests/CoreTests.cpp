@@ -3,6 +3,7 @@
 #include "dsp/AudioSafety.h"
 #include "dsp/Biquad.h"
 #include "engine/ClockBridge.h"
+#include "engine/AppPacketStream.h"
 #include "engine/CpuMeter.h"
 #include "engine/StripLogic.h"
 #include "dsp/DelayLine.h"
@@ -368,6 +369,126 @@ int main()
             if (block > 5 && *std::min_element (l, l + 480) < 0.19f) ++missed;
         }
         CHECK (missed == 0 && bridge.underruns == 0, "late browser burst lost %d blocks", missed);
+    });
+
+    run ("App capture: a first late burst cannot queue timer silence or lose the restart", []
+    {
+        ClockBridge bridge (32768, true);
+        AppPacketStream stream (bridge, true);
+        constexpr int n = 480;
+        float a[n], b[n], l[n], r[n];
+        // A 500 Hz tone through many ring wraps, with no earlier near miss.
+        for (int block = 0; block < 3400; ++block)
+        {
+            for (int i = 0; i < n; ++i)
+            {
+                a[i] = 0.4f * std::sin (2.0f * std::numbers::pi_v<float> * i / 96.0f);
+                b[i] = -a[i];
+            }
+            stream.push (a, b, n, false, block == 0);
+            bridge.read (l, r, n, 48000);
+        }
+        CHECK (bridge.getDelayMs() < 23.0f && bridge.underruns == 0, "delay before jitter %.2f", bridge.getDelayMs());
+        float prev = l[n - 1], jump = 0.0f, energy = 0.0f;
+        for (int ms = 5; ms <= 40; ms += 5)
+        {
+            stream.pollEmpty (ms / 1000.0);
+            if (ms % 10 != 0) continue;
+            bridge.read (l, r, n, 48000);
+            for (int i = 0; i < n; ++i)
+            {
+                jump = std::max (jump, std::abs (l[i] - prev));
+                prev = l[i];
+                if (ms == 20 && i >= 160) energy += l[i] * l[i];
+                if (ms >= 30) CHECK (l[i] == 0.0f && r[i] == 0.0f, "repeated stale sound at %d", ms);
+            }
+        }
+        CHECK (jump < 0.055f && energy > 0.5f, "unconcealed first gap, step %.4f energy %.3f", jump, energy);
+        // The capture thread wakes at 45 ms with just one usable packet.
+        std::fill_n (a, n, -0.25f);
+        std::fill_n (b, n, 0.25f);
+        stream.push (a, b, n, false, false);
+        bridge.read (l, r, n, 48000);
+        CHECK (bridge.underruns == 1 && bridge.pendingDiscontinuities == 0,
+               "late packet classified as idle or first packet flagged as a break");
+        CHECK (l[0] == 0.0f && l[100] < -0.24f && r[470] > 0.24f, "first returned packet delayed or dropped");
+        for (int block = 0; block < 1500; ++block)
+        {
+            stream.push (a, b, n, false, false);
+            bridge.read (l, r, n, 48000);
+            CHECK (*std::min_element (r, r + n) > 0.23f, "second gap during recovery at %d", block);
+        }
+        CHECK (bridge.underruns == 1 && bridge.getDelayMs() <= 42.1f, "unbounded delay %.2f", bridge.getDelayMs());
+    });
+
+    run ("App capture: catch-up batch after 45 ms keeps the nominal period and first sample block", []
+    {
+        ClockBridge bridge (32768, true);
+        AppPacketStream stream (bridge, true);
+        float a[1920], b[1920], l[480], r[480];
+        std::fill_n (a, 1920, 0.2f);
+        std::fill_n (b, 1920, -0.2f);
+        for (int i = 0; i < 100; ++i)
+        {
+            stream.push (a, b, 480, false, false);
+            bridge.read (l, r, 480, 48000);
+        }
+        for (int ms = 5; ms <= 40; ms += 5)
+        {
+            stream.pollEmpty (ms / 1000.0);
+            if (ms % 10 == 0) bridge.read (l, r, 480, 48000);
+        }
+        for (int packet = 0; packet < 4; ++packet)
+            std::fill_n (a + packet * 480, 480, -0.1f * (packet + 1));
+        stream.push (a, b, 1920, false, false);
+        for (int i = 0; i < 4; ++i)
+        {
+            bridge.read (l, r, 480, 48000);
+            CHECK (std::abs (l[240] + 0.1f * (i + 1)) < 0.005f, "lost or reordered packet %d", i);
+        }
+        CHECK (bridge.underruns == 1 && bridge.getWriterBlock() == 480 && bridge.getDelayMs() <= 42.1f,
+               "catch-up packet trained a false period, delay %.2f", bridge.getDelayMs());
+    });
+
+    run ("App capture: confirmed pauses, short notifications and Windows silence", []
+    {
+        ClockBridge bridge (32768, true);
+        AppPacketStream stream (bridge, true);
+        float a[480], b[480], l[480], r[480];
+        for (int repeat = 0; repeat < 3; ++repeat)
+        {
+            std::fill_n (a, 480, 0.4f);
+            std::fill_n (b, 480, -0.4f);
+            stream.push (a, b, 480, false, true);
+            int heard = 0;
+            for (int block = 0; block < 30; ++block)
+            {
+                stream.pollEmpty (block * 0.010);
+                bridge.read (l, r, 480, 48000);
+                if (block < 6)
+                    heard += (int) std::count_if (l, l + 480, [] (float f) { return f > 0.2f; });
+                if (block >= 6) CHECK (*std::max_element (l, l + 480) == 0.0f, "old sound after pause");
+            }
+            CHECK (heard >= 420 && heard < 510, "short sound lost or duplicated, %d samples", heard);
+            CHECK (bridge.underruns == 0 && bridge.pendingDiscontinuities == 0, "intentional pause counted as a dropout");
+        }
+
+        const auto packet = [&] (float value, bool silent, bool broken, int n = 480)
+        {
+            std::fill_n (a, n, value);
+            std::fill_n (b, n, -value);
+            stream.push (a, b, n, silent, broken);
+        };
+        packet (0.5f, false, true);
+        packet (-0.5f, false, true, 16);
+        CHECK (a[0] > 0.47f && a[15] > 0.15f, "abrupt transition at Windows discontinuity");
+        packet (-0.5f, false, false);
+        CHECK (a[0] > 0.13f && a[31] == -0.5f && b[31] == 0.5f, "ramp across packets");
+        packet (0.7f, true, false);
+        CHECK (a[0] < -0.48f && a[47] == 0.0f && a[479] == 0.0f, "Windows silence must settle to zero");
+        packet (0.4f, false, false);
+        CHECK (a[0] < 0.01f && a[47] == 0.4f, "click on exit from digital silence");
+        CHECK (bridge.pendingDiscontinuities == 1 && bridge.overruns == 0, "incorrect Windows break count");
     });
 
     run ("ClockBridge: a missing interpolation guard does not restart a full browser block", []

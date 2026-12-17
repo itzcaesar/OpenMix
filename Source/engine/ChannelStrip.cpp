@@ -469,23 +469,16 @@ bool ChannelStrip::pullExternal (float* l, float* r, int numSamples, double rate
 
     if (! apps.empty())
     {
-        if (numSamples > appScratch.getNumSamples()) return false;
         bool haveAudio = false;
         int delay = 0;
         monoSource = false;
         for (const auto& app : apps)
         {
             if (app->source == nullptr) continue;
-            // Pull every bridge, including muted ones, so unmute is always live.
-            // Sum in this callback without waiting for, or aligning to, another app.
             auto& bridge = app->source->bridge;
-            auto* left = haveAudio ? appScratch.getWritePointer (0) : l;
-            auto* right = haveAudio ? appScratch.getWritePointer (1) : r;
-            bridge.read (left, right, numSamples, rate);
-            delay = juce::jmax (delay, (int) bridge.getDelayFrames());
-
+            const float db = app->gainDb.load (std::memory_order_relaxed);
             const float target = app->mute.load (std::memory_order_relaxed) ? 0.0f
-                               : dbToGain (app->gainDb.load (std::memory_order_relaxed));
+                               : db == 0.0f ? 1.0f : dbToGain (db);
             auto& gain = app->gain;
             if (app->gainRate != rate)
             {
@@ -494,34 +487,58 @@ bool ChannelStrip::pullExternal (float* l, float* r, int numSamples, double rate
                 gain.setCurrentAndTargetValue (target);
             }
             gain.setTargetValue (target);
-            if (gain.isSmoothing())
+
+            // The first connected app always goes straight to the strip, even
+            // with other apps waiting to connect. At unity this is just a read.
+            // Muted apps must still advance so unmuting never replays old audio.
+            if (! haveAudio)
             {
-                for (int i = 0; i < numSamples; ++i)
+                bridge.read (l, r, numSamples, rate);
+                if (gain.isSmoothing())
                 {
-                    const auto g = gain.getNextValue();
-                    left[i] *= g;
-                    right[i] *= g;
+                    for (int i = 0; i < numSamples; ++i)
+                    {
+                        const auto g = gain.getNextValue();
+                        l[i] *= g;
+                        r[i] *= g;
+                    }
                 }
-                if (haveAudio)
-                {
-                    juce::FloatVectorOperations::add (l, left, numSamples);
-                    juce::FloatVectorOperations::add (r, right, numSamples);
-                }
-            }
-            else if (! haveAudio)
-            {
-                if (target != 1.0f)
+                else if (target != 1.0f)
                 {
                     juce::FloatVectorOperations::multiply (l, target, numSamples);
                     juce::FloatVectorOperations::multiply (r, target, numSamples);
                 }
+                haveAudio = true;
             }
-            else if (target != 0.0f)
+            else
             {
-                juce::FloatVectorOperations::addWithMultiply (l, left, target, numSamples);
-                juce::FloatVectorOperations::addWithMultiply (r, right, target, numSamples);
+                // Only additional inputs use temporary storage. A larger
+                // callback can be mixed in pieces without dropping the strip.
+                const int capacity = appScratch.getNumSamples();
+                if (capacity <= 0) continue;
+                auto* left = appScratch.getWritePointer (0);
+                auto* right = appScratch.getWritePointer (1);
+                for (int offset = 0; offset < numSamples; offset += capacity)
+                {
+                    const int n = juce::jmin (capacity, numSamples - offset);
+                    bridge.read (left, right, n, rate);
+                    if (gain.isSmoothing())
+                    {
+                        for (int i = 0; i < n; ++i)
+                        {
+                            const auto g = gain.getNextValue();
+                            l[offset + i] += left[i] * g;
+                            r[offset + i] += right[i] * g;
+                        }
+                    }
+                    else if (target != 0.0f)
+                    {
+                        juce::FloatVectorOperations::addWithMultiply (l + offset, left, target, n);
+                        juce::FloatVectorOperations::addWithMultiply (r + offset, right, target, n);
+                    }
+                }
             }
-            haveAudio = true;
+            delay = juce::jmax (delay, (int) bridge.getDelayFrames());
         }
         sourceDelaySamples.store (delay, std::memory_order_relaxed);
         return haveAudio;
