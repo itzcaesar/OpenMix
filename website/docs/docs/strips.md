@@ -110,7 +110,9 @@ of input. Each executable appears once, including its child processes.
 If you hear an app twice or still hear it after muting, Windows may also
 be playing it directly. Click **Isolate** and choose an unused output for
 the whole group. OpenMix picks a free virtual cable when one is available.
-The **APP 2X** warning flags possible direct playback.
+The [APP 2X warning](setups.md#hear-apps-only-through-openmix) identifies
+an app and a bus playing to the same Windows output. Hover over the input
+to see the device. The check leaves your routing unchanged.
 
 Each app uses its own Windows capture buffer. OpenMix combines the streams
 in the current audio block, so grouping adds no extra block of delay.

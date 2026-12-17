@@ -4,6 +4,12 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.69] - 2026-12-17
+
+### Fixed
+- **APP 2X now checks Windows playback.** Sending a captured app to A1 alone no longer triggers a warning. OpenMix checks for active, unmuted Windows sessions from the app and OpenMix on the same device, then checks whether the strip feeds that device. A separate B1 microphone output can stay connected.
+- Hover over the input to see the app, bus and device involved. **Mix Windows apps** identifies the affected app in a group. The check runs in the background and leaves your routing unchanged.
+
 ## [0.2.68] - 2026-12-17
 
 ### Added

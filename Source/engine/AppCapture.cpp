@@ -157,78 +157,150 @@ namespace
 }
 
 //==============================================================================
+namespace
+{
+    template <typename Visit>
+    void visitSessions (IMMDevice& device, Visit visit)
+    {
+        ComPtr<IAudioSessionManager2> manager;
+        ComPtr<IAudioSessionEnumerator> sessions;
+        if (FAILED (device.Activate (__uuidof (IAudioSessionManager2), CLSCTX_ALL, nullptr, (void**) manager.GetAddressOf()))
+            || FAILED (manager->GetSessionEnumerator (&sessions)))
+            return;
+
+        int count = 0;
+        sessions->GetCount (&count);
+        for (int i = 0; i < count; ++i)
+        {
+            ComPtr<IAudioSessionControl> control;
+            ComPtr<IAudioSessionControl2> details;
+            if (FAILED (sessions->GetSession (i, &control)) || FAILED (control.As (&details))
+                || details->IsSystemSoundsSession() == S_OK)
+                continue;
+
+            DWORD pid = 0;
+            const auto owner = details->GetProcessId (&pid);
+            AudioSessionState state = AudioSessionStateExpired;
+            if (FAILED (owner) || pid == 0 || FAILED (details->GetState (&state)) || state == AudioSessionStateExpired)
+                continue;
+
+            visit (pid, state == AudioSessionStateActive, owner == S_OK, control);
+        }
+    }
+}
+
 std::vector<AudioApp> listAudioApps()
 {
     ComScope com;
     std::vector<AudioApp> apps;
-
     ComPtr<IMMDeviceEnumerator> enumerator;
-    if (FAILED (CoCreateInstance (__uuidof (MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS (&enumerator))))
-        return apps;
-
     ComPtr<IMMDeviceCollection> devices;
-    if (FAILED (enumerator->EnumAudioEndpoints (eRender, DEVICE_STATE_ACTIVE, &devices)))
+    if (FAILED (CoCreateInstance (__uuidof (MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS (&enumerator)))
+        || FAILED (enumerator->EnumAudioEndpoints (eRender, DEVICE_STATE_ACTIVE, &devices)))
         return apps;
 
-    UINT numDevices = 0;
-    devices->GetCount (&numDevices);
+    UINT count = 0;
+    devices->GetCount (&count);
     const DWORD self = GetCurrentProcessId();
-
-    for (UINT d = 0; d < numDevices; ++d)
+    for (UINT d = 0; d < count; ++d)
     {
         ComPtr<IMMDevice> device;
-        ComPtr<IAudioSessionManager2> manager;
-        ComPtr<IAudioSessionEnumerator> sessions;
-
-        if (FAILED (devices->Item (d, &device))
-            || FAILED (device->Activate (__uuidof (IAudioSessionManager2), CLSCTX_ALL, nullptr, (void**) manager.GetAddressOf()))
-            || FAILED (manager->GetSessionEnumerator (&sessions)))
-            continue;
-
-        int numSessions = 0;
-        sessions->GetCount (&numSessions);
-
-        for (int i = 0; i < numSessions; ++i)
+        if (FAILED (devices->Item (d, &device))) continue;
+        visitSessions (*device.Get(), [&] (DWORD pid, bool active, bool, const auto&)
         {
-            ComPtr<IAudioSessionControl> control;
-            ComPtr<IAudioSessionControl2> control2;
-            if (FAILED (sessions->GetSession (i, &control)) || FAILED (control.As (&control2)))
-                continue;
-
-            if (control2->IsSystemSoundsSession() == S_OK)
-                continue;
-
-            AudioSessionState state = AudioSessionStateExpired;
-            control2->GetState (&state);
-            if (state == AudioSessionStateExpired)
-                continue;
-
-            DWORD pid = 0;
-            if (FAILED (control2->GetProcessId (&pid)) || pid == 0 || pid == self)
-                continue;
-
+            if (pid == self) return;
             auto existing = std::find_if (apps.begin(), apps.end(), [pid] (const AudioApp& a) { return a.pid == pid; });
             if (existing != apps.end())
             {
-                existing->active = existing->active || state == AudioSessionStateActive;
-                continue;
+                existing->active = existing->active || active;
+                return;
             }
 
             AudioApp app;
             app.pid = pid;
             app.exeName = exeNameForPid (pid);
-            app.active = state == AudioSessionStateActive;
+            app.active = active;
             if (! app.exeName.empty())
                 apps.push_back (std::move (app));
-        }
+        });
     }
 
     std::sort (apps.begin(), apps.end(), [] (const AudioApp& a, const AudioApp& b)
     {
         return _wcsicmp (a.exeName.c_str(), b.exeName.c_str()) < 0;
     });
-
     return apps;
+}
+
+AppPlaybackSnapshot AppPlaybackSnapshot::scan()
+{
+    ComScope com;
+    AppPlaybackSnapshot result;
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    if (FAILED (CoCreateInstance (__uuidof (MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS (&enumerator))))
+        return result;
+
+    result.mixerPid = GetCurrentProcessId();
+    result.processes = snapshotProcesses();
+    for (auto& endpoint : listRenderDevices())
+    {
+        auto& output = result.outputs.emplace_back();
+        output.device = std::move (endpoint);
+        ComPtr<IMMDevice> device;
+        if (FAILED (enumerator->GetDevice (output.device.id.c_str(), &device))) continue;
+        visitSessions (*device.Get(), [&] (DWORD pid, bool active, bool singleOwner, const ComPtr<IAudioSessionControl>& control)
+        {
+            // A shared session's initial PID doesn't prove which process is rendering.
+            if (! active || ! singleOwner) return;
+            ComPtr<ISimpleAudioVolume> volume;
+            BOOL muted = TRUE;
+            float level = 0.0f;
+            if (SUCCEEDED (control.As (&volume)) && SUCCEEDED (volume->GetMute (&muted))
+                && SUCCEEDED (volume->GetMasterVolume (&level)))
+                output.sessions.push_back ({ (uint32_t) pid, active, muted != FALSE, level });
+        });
+    }
+    return result;
+}
+
+std::vector<std::wstring> AppPlaybackSnapshot::sharedOutputs (uint32_t captureRoot) const
+{
+    std::vector<std::wstring> names;
+    if (captureRoot == 0 || mixerPid == 0 || captureRoot == mixerPid) return names;
+
+    // Match the exact process tree passed to Windows loopback. An unrelated
+    // browser instance with the same executable name must not trigger a warning.
+    const auto captured = [&] (uint32_t pid)
+    {
+        for (size_t hop = 0; pid != 0 && hop < processes.size(); ++hop)
+        {
+            auto it = std::find_if (processes.begin(), processes.end(), [pid] (const auto& p) { return p.pid == pid; });
+            if (it == processes.end() || pid == mixerPid) break;
+            if (pid == captureRoot) return true;
+            if (pid == it->parentPid) break;
+            pid = it->parentPid;
+        }
+        return false;
+    };
+
+    for (const auto& output : outputs)
+    {
+        bool app = false, mixer = false;
+        for (const auto& session : output.sessions)
+        {
+            if (! session.active || session.muted || ! (session.volume > 0.0f)) continue;
+            if (session.pid == mixerPid) mixer = true;
+            else if (! app) app = captured (session.pid);
+        }
+        if (! mixer || ! app || output.device.id.empty() || output.device.name.empty()) continue;
+
+        // Both sessions were observed on this exact endpoint ID. JUCE exposes the
+        // output by friendly name, so decline ambiguous mappings to mixer buses.
+        if (std::count_if (outputs.begin(), outputs.end(), [&] (const auto& other)
+            { return equalsIgnoreCase (other.device.name, output.device.name); }) == 1)
+            names.push_back (output.device.name);
+    }
+    return names;
 }
 
 AudioAppSnapshot::AudioAppSnapshot() : sessions (listAudioApps()), procs (snapshotProcesses()) {}

@@ -55,6 +55,30 @@ struct RenderDevice
 };
 std::vector<RenderDevice> listRenderDevices();
 
+// A read-only Windows render-session scan. Keep each endpoint separate even if the
+// same process has streams on several devices. No COM objects cross threads.
+struct AppPlaybackSnapshot
+{
+    struct Session
+    {
+        uint32_t pid;
+        bool active, muted;
+        float volume;
+    };
+    struct Output
+    {
+        RenderDevice device;
+        std::vector<Session> sessions;
+    };
+
+    static AppPlaybackSnapshot scan();
+    std::vector<std::wstring> sharedOutputs (uint32_t captureRoot) const;
+
+    uint32_t mixerPid = 0;
+    std::vector<AudioAppSnapshot::Process> processes;
+    std::vector<Output> outputs;
+};
+
 // Points one app's own output at another device (empty id = back to the Windows default).
 // Used so a captured app isn't heard twice: OpenMix captures it, and its direct output goes to
 // a device nobody listens to. This is the per-app device setting from Windows' Sound settings;

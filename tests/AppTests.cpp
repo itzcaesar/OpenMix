@@ -1446,6 +1446,96 @@ int main (int argc, char** argv)
         CHECK (AudioAppSnapshot().rootPid (L"NoSuchOpenMixApp.exe") == 0, "an app that isn't running should not be found");
     });
 
+    run ("APP 2X needs the captured process tree and OpenMix on the same live Windows output", []
+    {
+        struct TestApp final : ExternalSource
+        {
+            explicit TestApp (uint32_t p) : pid (p) {}
+            uint32_t capturedAppPid() const noexcept override { return pid; }
+            bool isHealthy() const override { return true; }
+            uint32_t pid;
+        };
+        auto engine = std::make_unique<MixerEngine>();
+        auto& strip = engine->getStrip (1);
+        strip.sourceType.store ((int) SourceType::App);
+        auto* edge = strip.addApp ("msedge.exe");
+        auto* music = strip.addApp ("Spotify.exe");
+        strip.setAppCapture (*edge, std::make_unique<TestApp> (10));
+        strip.setAppCapture (*music, std::make_unique<TestApp> (20));
+        constexpr int a1 = 0, b1 = 3;
+        MixerEngine::BusOutputs outputs;
+        outputs[a1] = "IEM (NVIDIA High Definition Audio)";
+        outputs[b1] = "CABLE-B Input";
+        engine->getBus (b1).target.store ((int) BusTarget::Device);
+        strip.setSend (a1, true);
+        strip.setSend (b1, false);
+
+        AppPlaybackSnapshot scan;
+        scan.mixerPid = 99;
+        scan.processes = { { 10, 0, L"msedge.exe" }, { 11, 10, L"utility.exe" }, { 12, 11, L"msedge.exe" },
+                           { 13, 0, L"msedge.exe" }, { 20, 0, L"Spotify.exe" } };
+        scan.outputs = {
+            { { L"iem-id", L"IEM (NVIDIA High Definition Audio)" }, { { 99, true, false, 1.0f }, { 13, true, false, 1.0f } } },
+            { { L"mic-id", L"CABLE-B Input" }, { { 99, true, false, 1.0f }, { 20, true, false, 1.0f } } },
+            { { L"other-id", L"Speakers" }, { { 12, true, false, 1.0f } } }
+        };
+        const auto overlap = [&] (const ChannelStrip::AppInput& app)
+        {
+            engine->updateAppPlayback (scan);
+            return engine->appPlaybackOverlap (1, app, outputs);
+        };
+        CHECK (overlap (*edge) < 0, "different output or unrelated browser instance on IEM");
+        CHECK (overlap (*music) < 0, "the B1 microphone cable is not part of this A1-only send");
+        auto& sessions = scan.outputs[0].sessions;
+        sessions.push_back ({ 12, true, false, 0.5f });
+        CHECK (overlap (*edge) == a1 && overlap (*music) < 0, "actual child session overlap must identify only Edge on A1");
+        strip.appOutputDeviceId = "other-id";
+        CHECK (overlap (*edge) == a1, "requested isolation must not hide a stream still on A1");
+        sessions.back().active = false;
+        CHECK (overlap (*edge) < 0, "inactive Windows session");
+        sessions.back().active = true;
+        sessions.back().muted = true;
+        CHECK (overlap (*edge) < 0, "Windows muted app");
+        sessions.back().muted = false;
+        sessions.back().volume = 0.0f;
+        CHECK (overlap (*edge) < 0, "zero Windows volume");
+        sessions.back().volume = 1.0f;
+        sessions.front().muted = true;
+        CHECK (overlap (*edge) < 0, "Windows muted OpenMix");
+        sessions.front().muted = false;
+        edge->mute.store (true);
+        CHECK (overlap (*edge) < 0, "individual mute");
+        edge->mute.store (false);
+        engine->getBus (a1).mute.store (true);
+        CHECK (overlap (*edge) < 0, "muted bus");
+        engine->getBus (a1).mute.store (false);
+        strip.mute.store (true);
+        CHECK (overlap (*edge) < 0, "muted strip");
+        strip.mute.store (false);
+        strip.sendDb[a1].store (-60.0f);
+        CHECK (overlap (*edge) < 0, "silent send");
+        strip.sendDb[a1].store (0.0f);
+        strip.setSend (a1, false);
+        strip.setSend (b1, true);
+        CHECK (overlap (*edge) < 0, "a different bus cannot trigger an A1 warning");
+        CHECK (engine->setBusFeed (b1, a1, true) && overlap (*edge) == a1, "a live feed reaches A1");
+        engine->getBus (b1).mute.store (true);
+        CHECK (overlap (*edge) < 0, "muted intermediate bus");
+        engine->getBus (b1).mute.store (false);
+        engine->setRouteProtected (1, a1, true);
+        CHECK (overlap (*edge) < 0, "protected feed must not warn");
+        engine->setRouteProtected (1, a1, false);
+        CHECK (overlap (*edge) == a1, "resumed feed did not restore warning");
+        scan.outputs.push_back ({ { L"second-iem-id", L"IEM (NVIDIA High Definition Audio)" }, {} });
+        CHECK (overlap (*edge) < 0, "ambiguous duplicate device names");
+        scan.outputs.pop_back();
+        CHECK (overlap (*edge) == a1, "unique endpoint must match again");
+        engine->updateAppPlayback ({});
+        CHECK (engine->appPlaybackOverlap (1, *edge, outputs) < 0, "missing scan must clear stale evidence");
+        strip.setAppCapture (*edge, nullptr);
+        CHECK (overlap (*edge) < 0, "disconnected capture");
+    });
+
     run ("App inputs sum in the current block, stay live while muted and reconnect independently", []
     {
         struct TestInput final : ExternalSource { bool isHealthy() const override { return true; } };
@@ -4468,18 +4558,17 @@ int main (int argc, char** argv)
         CHECK (s1.alignDelay.load() == s0.latencySamples.load(),
                "linked strips sharing A1 must align (%d vs %d)", s1.alignDelay.load(), s0.latencySamples.load());
 
-        // App isolation guards: unisolated App strip on hardware bus warns, virtual-only bus does not
+        // A send alone is not evidence of a second Windows playback path.
         s1.linkGroup.store (0);
         s0.linkGroup.store (0);
         s1.sourceType.store ((int) SourceType::App);
-        s1.addApp ("Spotify.exe");
-        s1.appOutputDeviceId.clear();
-        CHECK (engine.isStripAppUnisolatedOnHardware (1), "unisolated App strip on A1 MainPair must be flagged");
+        auto* input = s1.addApp ("Spotify.exe");
+        CHECK (input && engine.appPlaybackOverlap (1, *input, engine.liveBusOutputs()) < 0,
+               "unverified App strip on A1 must not warn");
         engine.setBusVirtualDriver (0);
-        CHECK (! engine.isStripAppUnisolatedOnHardware (1), "App strip routed only to VirtualDriver bus should not be flagged as hardware 2X");
+        CHECK (engine.liveBusOutputs()[0].isEmpty(), "virtual driver is not a Windows render endpoint");
         engine.setBusMainPair (0, 0);
-        s1.appOutputDeviceId = "{0.0.0.00000000}.{dummy}";
-        CHECK (! engine.isStripAppUnisolatedOnHardware (1), "isolated App strip must not be flagged");
+        engine.setStripSourceNone (1);
 
         // Virtual cable capture conflict detection across strips
         auto& vc = engine.getStrip (kVirtualCableStrip);

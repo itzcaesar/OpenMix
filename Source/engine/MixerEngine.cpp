@@ -9,6 +9,7 @@
 #include <windows.h>
 #include <avrt.h>
 #include <emmintrin.h>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <optional>
@@ -456,6 +457,7 @@ namespace
     // Keep the process list per app. Removing one input must leave the others isolated.
     void restoreAppOutput (ChannelStrip::AppInput& app)
     {
+        app.sharedOutputs.clear();
         app.routeFailed = false;
         if (app.redirectedPids.empty()) return;
 
@@ -486,6 +488,7 @@ namespace
 
         std::vector<uint32_t> applied;
         std::string err;
+        if (force) app.sharedOutputs.clear();
         app.routeFailed = ! setAppOutputDevices (pids, deviceId.toWideCharPointer(), applied, err);
         for (auto pid : applied)
             if (std::find (routed.begin(), routed.end(), pid) == routed.end())
@@ -498,8 +501,8 @@ namespace
     bool connectApp (ChannelStrip& strip, ChannelStrip::AppInput& app, std::optional<AudioAppSnapshot>& snapshot,
                      bool lowLatency, juce::String& error)
     {
-        auto* capture = dynamic_cast<AppLoopbackSource*> (app.capture());
-        const bool reopen = capture == nullptr || ! capture->isHealthy() || ! isProcessAlive (capture->getPid());
+        auto* capture = app.capture();
+        const bool reopen = capture == nullptr || ! capture->isHealthy() || ! isProcessAlive (capture->capturedAppPid());
         if (! reopen && strip.appOutputDeviceId.isEmpty()) return true;
         if (! snapshot) snapshot.emplace();
         if (reopen)
@@ -650,27 +653,90 @@ bool MixerEngine::findUnusedVirtualCableForAppIsolation (int forStrip, juce::Str
     return false;
 }
 
-bool MixerEngine::isStripAppUnisolatedOnHardware (int s) const noexcept
+void MixerEngine::updateAppPlayback (const AppPlaybackSnapshot& snapshot)
 {
-    if (! juce::isPositiveAndBelow (s, kNumStrips))
-        return false;
-    const auto& strip = *strips[(size_t) s];
-    if (! strip.active.load() || (SourceType) strip.sourceType.load() != SourceType::App)
-        return false;
-    if (strip.appOutputDeviceId.isNotEmpty()
-        && std::none_of (strip.getApps().begin(), strip.getApps().end(), [] (const auto& app) { return app->routeFailed; }))
-        return false;
+    for (const auto& strip : strips)
+        for (const auto& app : strip->getApps())
+        {
+            app->sharedOutputs.clear();
+            if (auto* capture = app->capture())
+                for (const auto& name : snapshot.sharedOutputs (capture->capturedAppPid()))
+                    app->sharedOutputs.add (juce::String (name.c_str()));
+        }
+}
 
+MixerEngine::BusOutputs MixerEngine::liveBusOutputs() const
+{
+    BusOutputs outputs;
+    auto* main = deviceManager.getCurrentAudioDevice();
+    const int channels = main && main->isPlaying() ? main->getActiveOutputChannels().countNumberOfSetBits() : 0;
     for (int b = 0; b < kNumBuses; ++b)
     {
         const auto& bus = buses[(size_t) b];
-        if (! bus.active.load() || ! strip.busOn[b].load() || blockedDestination (s, b) >= 0)
-            continue;
-        const auto tgt = (BusTarget) bus.target.load();
-        if (tgt == BusTarget::MainPair || tgt == BusTarget::Device)
-            return true;
+        if (! bus.active.load()) continue;
+        const auto target = (BusTarget) bus.target.load();
+        if (target == BusTarget::MainPair)
+        {
+            const int alt = monitorAltPair.load();
+            const int pair = bus.monitor.load() && monitorAlt.load() && alt >= 0 ? alt : bus.outputPair.load();
+            if (juce::isPositiveAndBelow (pair, (channels + 1) / 2))
+                outputs[(size_t) b] = main->getName();
+        }
+        else if (target == BusTarget::Device && bus.sink && bus.sink->isHealthy())
+            outputs[(size_t) b] = bus.deviceName;
     }
-    return false;
+    return outputs;
+}
+
+int MixerEngine::appPlaybackOverlap (int s, const ChannelStrip::AppInput& app, const BusOutputs& outputs) const
+{
+    if (! juce::isPositiveAndBelow (s, kNumStrips) || app.sharedOutputs.isEmpty()
+        || ! app.capture() || ! app.capture()->isHealthy() || app.mute.load() || app.gainDb.load() <= -60.0f)
+        return -1;
+
+    const auto& strip = *strips[(size_t) s];
+    if (! strip.active.load() || (SourceType) strip.sourceType.load() != SourceType::App)
+        return -1;
+
+    const auto routes = busRoutes();
+    const bool anySolo = isSoloActive();
+    const bool talking = talkbackOn.load() && talkbackStrip.load() == s;
+    const bool post = strip.faderDb.load() + strip.groupDb.load() > -60.0f;
+    unsigned pending = 0;
+    for (int b = 0; b < kNumBuses; ++b)
+    {
+        if (! routes.reach[b] || (routes.reach[b] & strip.protectedBuses.load()) != 0) continue;
+        const bool monitoring = buses[(size_t) b].monitor.load();
+        const bool soloing = anySolo && monitoring;
+        const bool soloed = soloing && strip.solo.load();
+        const bool enabled = soloing ? omx::stripAudibleOnMonitorBus (soloed, strip.soloSafe.load(), strip.busOn[b].load())
+                                     : strip.busOn[b].load();
+        const bool pre = ! (monitoring && strip.directMonitor.load())
+                      && (soloed ? soloPreFader.load() : strip.sendPre[b].load());
+        if ((talking && talkbackBus[(size_t) b].load())
+            || (enabled && ! strip.mute.load() && (soloed || strip.sendDb[b].load() > -60.0f)
+                && (pre || post)))
+            pending |= 1u << b;
+    }
+
+    // Follow only audible feeds. A muted intermediate bus breaks the path.
+    unsigned visited = 0;
+    while (pending != 0)
+    {
+        const int b = (int) std::countr_zero (pending);
+        pending &= pending - 1;
+        visited |= 1u << b;
+        const auto& bus = buses[(size_t) b];
+        if (bus.mute.load() || bus.faderDb.load() + bus.groupDb.load() <= -60.0f) continue;
+
+        const auto& name = outputs[(size_t) b];
+        if (name.isNotEmpty() && app.sharedOutputs.contains (name, true)) return b;
+        for (int d = 0; d < kNumBuses; ++d)
+            if (routes.feedsBus (b, d) && (visited & (1u << d)) == 0 && bus.feedDb[(size_t) d].load() > -60.0f
+                && ! (anySolo && buses[(size_t) d].monitor.load()))
+                pending |= 1u << d;
+    }
+    return -1;
 }
 
 bool MixerEngine::setStripAppOutput (int s, const juce::String& deviceId, const juce::String& deviceName, juce::String& error)

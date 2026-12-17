@@ -18,7 +18,7 @@ juce::PopupMenu appOutputMenu (MixerEngine& engine, int index, std::function<voi
     };
 
     juce::PopupMenu menu;
-    menu.addItem ("Leave on Windows default (plays twice if routed to A1)", true, strip.appOutputDeviceId.isEmpty(),
+    menu.addItem ("Use Windows default output", true, strip.appOutputDeviceId.isEmpty(),
                   [route] { route ({}, {}); });
     menu.addSectionHeader ("Isolate direct audio from all apps on this strip");
     for (const auto& d : listRenderDevices())
@@ -77,11 +77,20 @@ namespace
             addAndMakeVisible (remove);
         }
 
-        void sync (const ChannelStrip::AppInput& app)
+        void sync (const ChannelStrip::AppInput& app, int overlap, const MixerEngine::BusOutputs& outputs)
         {
             if (! level.isMouseButtonDown()) level.setValue (app.gainDb.load(), juce::dontSendNotification);
             mute.setToggleState (app.mute.load(), juce::dontSendNotification);
-            status = app.capture() == nullptr ? "Waiting for app" : app.routeFailed ? "Isolation failed" : "Connected";
+            if (overlap >= 0)
+            {
+                status = "APP 2X on " + juce::String (kBusNames[overlap]);
+                setTooltip (exe + " and " + kBusNames[overlap] + " both play to " + outputs[(size_t) overlap]);
+            }
+            else
+            {
+                status = app.capture() == nullptr ? "Waiting for app" : app.routeFailed ? "Isolation failed" : "Connected";
+                setTooltip (exe);
+            }
             repaint();
         }
 
@@ -181,9 +190,9 @@ namespace
             g.setColour (t.textDim);
             g.setFont (Fonts::ui (13.0f));
             const auto info = rows.isEmpty() ? juce::String ("Apps reconnect automatically when they reopen.")
-                            : engine.isStripAppUnisolatedOnHardware (index) ? juce::String ("Windows may also play these apps directly.")
+                            : overlapMessage.isNotEmpty() ? overlapMessage
                             : strip.appOutputDeviceId.isEmpty() ? juce::String ("Direct output follows Windows settings.")
-                            : "Direct output to " + strip.appOutputDeviceName;
+                            : "Isolation output: " + strip.appOutputDeviceName;
             g.drawText (info, 14, getHeight() - 52, getWidth() - (rows.isEmpty() ? 28 : 136), 52, juce::Justification::centredLeft);
         }
 
@@ -234,7 +243,17 @@ namespace
                 setSize (492, 107 + juce::jlimit (2, 5, rows.size()) * rowHeight);
                 resized();
             }
-            for (int i = 0; i < rows.size(); ++i) rows[i]->sync (*apps[(size_t) i]);
+            const auto outputs = engine.liveBusOutputs();
+            overlapMessage.clear();
+            for (int i = 0; i < rows.size(); ++i)
+            {
+                const auto& app = *apps[(size_t) i];
+                const int b = engine.appPlaybackOverlap (index, app, outputs);
+                rows[i]->sync (app, b, outputs);
+                if (b >= 0 && overlapMessage.isEmpty())
+                    overlapMessage = "Windows and " + juce::String (kBusNames[b]) + " both play to " + outputs[(size_t) b];
+            }
+            isolate.setTooltip (overlapMessage);
             repaint();
         }
 
@@ -242,6 +261,7 @@ namespace
         int index;
         ChannelStrip& strip;
         std::function<void()> changed;
+        juce::String overlapMessage;
         juce::TextButton add { "+ Add app" }, isolate { "Isolate..." };
         juce::Component list;
         juce::Viewport viewport;

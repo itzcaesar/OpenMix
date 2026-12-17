@@ -12,7 +12,7 @@ Download the latest release straight from the
 [GitHub Releases page](https://github.com/itzcaesar/OpenMix/releases/latest)
 (or browse all versions on [Releases](https://github.com/itzcaesar/OpenMix/releases)):
 
-- `OpenMix-0.2.68-setup.exe`: the Windows 64-bit installer (Windows 10 2004 or later, with optional `OpenMixASIO.dll` DAW registration).
+- `OpenMix-0.2.69-setup.exe`: the Windows 64-bit installer (Windows 10 2004 or later, with optional `OpenMixASIO.dll` DAW registration).
 - `OpenMix-windows-x64.zip`: the portable app (`OpenMix.exe`, `df.dll`, `OpenMixASIO.dll`, `README.md`, and licences).
 
 Builds are not code-signed yet, so Windows SmartScreen may say "Windows
@@ -112,9 +112,10 @@ these settings across your **Playback** and **Recording** devices:
     desktop app without feedback or third-party virtual cables.
   - *Per-app capture (`Application audio`):* Leave Windows Default Playback on
     your real headphones/speakers. Use **Isolate app's own output** in a captured
-    strip's source menu to move that app's direct sound onto an unused device
-    (auto-selected when a free Virtual Cable exists, or flagged with **`APP 2X`**
-    if direct Windows audio is still audible) so you don't hear it twice.
+    strip's source menu to move that app's direct sound onto an unused device.
+    OpenMix picks a free virtual cable when available. If you see
+    [APP 2X](setups.md#hear-apps-only-through-openmix), hover over the input
+    to see which app and bus share a Windows playback device.
   - *Whole-desktop capture via virtual cable (`Virtual Cable`, until EV signing):*
     Set Windows Default Playback to a virtual cable (`CABLE Input`), then pick
     that cable on OpenMix's pinned **Virtual Cable** strip (under **Virtual

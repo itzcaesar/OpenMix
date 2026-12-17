@@ -378,6 +378,7 @@ public:
         std::atomic<bool> mute;
         std::vector<uint32_t> redirectedPids;
         bool routeFailed = false;
+        juce::StringArray sharedOutputs; // last observed Windows playback overlap, message thread only
         ExternalSource* capture() const noexcept { return source.get(); }
 
     private:

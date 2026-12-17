@@ -284,7 +284,11 @@ public:
     bool setStripAppOutput (int strip, const juce::String& deviceId, const juce::String& deviceName, juce::String& error);
     bool isRenderDeviceCapturedOnOtherStrip (int forStrip, const juce::String& deviceId, const juce::String& deviceName) const;
     bool findUnusedVirtualCableForAppIsolation (int forStrip, juce::String& deviceId, juce::String& deviceName) const;
-    bool isStripAppUnisolatedOnHardware (int strip) const noexcept;
+    // APP 2X uses observed render sessions and current, unblocked signal paths.
+    using BusOutputs = std::array<juce::String, kNumBuses>;
+    BusOutputs liveBusOutputs() const;
+    int appPlaybackOverlap (int strip, const ChannelStrip::AppInput&, const BusOutputs&) const;
+    void updateAppPlayback (const AppPlaybackSnapshot&);
     void undoAppRedirect (int strip);        // puts the app back on the Windows default output
     void undoAllAppRedirects();              // on shutdown
 

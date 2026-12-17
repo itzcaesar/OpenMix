@@ -14,6 +14,7 @@ public:
     // False once the device/capture has died (unplugged, stopped, stalled, stream invalidated).
     // The engine then drops it and reconnects when possible.
     virtual bool isHealthy() const = 0;
+    virtual uint32_t capturedAppPid() const noexcept { return 0; }
 
     ClockBridge bridge;
 };
@@ -110,7 +111,7 @@ public:
     static std::unique_ptr<AppLoopbackSource> open (uint32_t pid, bool lowLatency, juce::String& error);
     ~AppLoopbackSource() override { capture.stop(); }
 
-    uint32_t getPid() const noexcept { return pid; }
+    uint32_t capturedAppPid() const noexcept override { return pid; }
     bool isHealthy() const override { return ! capture.hasFailed(); }
 
 private:

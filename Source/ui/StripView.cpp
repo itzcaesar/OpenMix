@@ -1643,25 +1643,28 @@ void StripView::updateSourceButton()
         case SourceType::App:
         {
             const bool missing = strip.getExternalSource() == nullptr;
-            const bool unisolated = ! missing && engine.isStripAppUnisolatedOnHardware (index);
-            const auto app = strip.firstAppExe().upToLastOccurrenceOf (".", false, true);
+            const auto outputs = engine.liveBusOutputs();
             const int count = (int) strip.getApps().size();
-            // A closed app isn't a fault: maintainSources() connects it as soon as it plays audio again.
-            caption = missing ? "WAIT" : unisolated ? "APP 2X" : count > 1 ? "APPS" : "APP";
-            problem = unisolated;
             waiting = missing;
-            text = count > 1 ? juce::String (count) + " Windows apps" : app;
+            text = count > 1 ? juce::String (count) + " Windows apps"
+                             : strip.firstAppExe().upToLastOccurrenceOf (".", false, true);
             for (const auto& input : strip.getApps())
             {
                 tooltip << input->exe;
                 if (input->capture() == nullptr) tooltip << " (waiting)";
                 if (input->mute.load()) tooltip << " (muted)";
+                if (input->routeFailed) tooltip << " (isolation failed)";
+                if (const int b = engine.appPlaybackOverlap (index, *input, outputs); b >= 0)
+                {
+                    problem = true;
+                    tooltip << " - Windows and " << kBusNames[b] << " both play to " << outputs[(size_t) b];
+                }
                 tooltip << "\n";
             }
-            tooltip << "Choose Mix Windows apps to add apps or adjust volume and mute.";
-            if (missing) tooltip << " OpenMix reconnects automatically.";
-            else if (unisolated) tooltip << " Windows may play a second copy. Choose Isolate to control it.";
-            else if (strip.appOutputDeviceId.isNotEmpty()) tooltip << " Direct audio goes to " << strip.appOutputDeviceName << ".";
+            caption = missing ? "WAIT" : problem ? "APP 2X" : count > 1 ? "APPS" : "APP";
+            if (problem) tooltip << "To keep your send, choose Mix Windows apps > Isolate and pick an unused output.";
+            else if (missing) tooltip << "OpenMix reconnects automatically when the app starts.";
+            else tooltip << "Choose Mix Windows apps to add apps or adjust volume and mute.";
             break;
         }
 

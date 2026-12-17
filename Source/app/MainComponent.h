@@ -1,6 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include <future>
 #include "app/MixHistory.h"
 #include "engine/MixerEngine.h"
 #include "ui/StripView.h"
@@ -363,6 +364,8 @@ private:
     uint64_t lastMixHash = 0;
     bool hasMixHash = false;
     std::atomic<bool> deviceScanInFlight { false };
+    std::future<AppPlaybackSnapshot> playbackScan;
+    bool playbackScanExpired = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };

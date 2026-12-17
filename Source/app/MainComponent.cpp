@@ -1228,6 +1228,19 @@ void MainComponent::timerCallback()
     if (ticks % (30 * 60 * 30) == 0 && AppSettings::get().checkForUpdates())
         updater.checkInBackground (false);
 
+    // Windows session enumeration may stall inside a device driver. Poll a single
+    // read-only worker for all app strips, without waiting in the UI or audio callback.
+    if (playbackScan.valid() && ticks % 6 == 0
+        && playbackScan.wait_for (std::chrono::milliseconds (0)) == std::future_status::ready)
+    {
+        const auto playback = playbackScan.get();
+        if (! playbackScanExpired)
+        {
+            engine.updateAppPlayback (playback);
+            for (auto& strip : console->strips) strip->refreshDevice();
+        }
+    }
+
     if (ticks % 60 == 0)
     {
         if (const auto recovery = engine.recoverExclusiveOutput(); recovery.isNotEmpty())
@@ -1236,6 +1249,23 @@ void MainComponent::timerCallback()
             showNote (recovery);
         }
         engine.maintainSources();
+
+        if (playbackScan.valid())
+        {
+            playbackScanExpired = true;
+            engine.updateAppPlayback ({}); // never keep a warning based on stale evidence
+        }
+        else
+        {
+            for (int s = 0; s < kNumUserStrips; ++s)
+            {
+                const auto& strip = engine.getStrip (s);
+                if (! strip.active.load() || strip.getApps().empty() || ! strip.getExternalSource()) continue;
+                playbackScanExpired = false;
+                playbackScan = std::async (std::launch::async, AppPlaybackSnapshot::scan);
+                break;
+            }
+        }
 
         const int mode = AppSettings::get().autoRestart();
         const bool stalled = engine.mainCallbackStalled();

@@ -150,22 +150,30 @@ recording inside OpenMix.
 
 ## Hear apps only through OpenMix
 
-When you capture an app with **Application audio**, Windows still plays it
-on your speakers too. If those are also your A1 headphones, you hear it
-twice (the strip shows **`APP 2X`**), and the strip's fader and mute seem
-to do nothing.
+You can send your apps to **A1** for headphones and use **B1** as a
+microphone output. That setup alone does not trigger **APP 2X**.
 
-Fix it with **Isolate app's own output** in the strip's source menu: it
-moves the app's own playback onto an output nobody listens to, while
-OpenMix keeps capturing the app. OpenMix picks a free cable automatically
-when it can.
+The warning appears when an app and OpenMix have active, unmuted Windows
+playback sessions on the same output and the strip has an enabled path
+to it. Hover over the input for the app, bus and device. Open **Mix Windows
+apps** to check individual apps. Muted sends and blocked routes do not count.
+
+OpenMix checks in the background about every two seconds. If Windows
+cannot identify the session or the device name is ambiguous, the warning
+stays off. The check identifies overlapping routes. It cannot tell whether
+a particular sound is audible.
+
+If you hear a second copy, mute the strip briefly while the app plays. If
+you still hear it directly, keep your A1 send and choose **Isolate app's
+own output** in the source menu. Pick a spare output that no one listens
+to. Keep any cable used for your microphone output free of app audio.
+OpenMix picks a free cable automatically when it can.
 
 - Any unused output works: a spare cable, or monitor HDMI/DisplayPort
   audio with no speakers attached.
 - One spare output can hold every isolated app.
 - Outputs OpenMix plays into are greyed out (isolating there would mix the
   app into that bus).
-- You don't need to isolate an app you only send to B buses and never to A1.
 
 ## Avoid feedback, echo and doubles
 

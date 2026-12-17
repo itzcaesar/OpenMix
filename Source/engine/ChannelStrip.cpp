@@ -435,6 +435,7 @@ void ChannelStrip::removeApp (AppInput& input)
 
 void ChannelStrip::setAppCapture (AppInput& app, std::unique_ptr<ExternalSource> source)
 {
+    app.sharedOutputs.clear();
     const juce::ScopedLock sl (sourceLock);
     app.source.swap (source);
     app.gainRate = 0.0;

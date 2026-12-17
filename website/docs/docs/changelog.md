@@ -5,6 +5,12 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.69 (2026-12-17)
+
+[APP 2X](setups.md#hear-apps-only-through-openmix) checks live Windows playback
+before warning. Hover over the input to see which app and bus share an output.
+Sending an app to A1 alone no longer triggers the warning.
+
 ## 0.2.68 (2026-12-17)
 
 [Mix several Windows apps on one strip](strips.md#mix-windows-apps).
