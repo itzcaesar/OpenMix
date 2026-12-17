@@ -928,13 +928,13 @@ void Session::rememberApps (MixerEngine& engine)
     for (int s = 0; s < kNumStrips; ++s)
     {
         auto& strip = engine.getStrip (s);
-        if (strip.active.load() && strip.sourceType.load() == (int) SourceType::App && strip.sourceAppExe.isNotEmpty())
+        if (strip.active.load() && strip.sourceType.load() == (int) SourceType::App && strip.getApps().size() == 1)
         {
             juce::XmlElement xs ("Strip");
             writeStripSettings (xs, strip);
             xs.removeAttribute ("section");
             xs.removeAttribute ("locked");
-            engine.appMemory.insert_or_assign (strip.sourceAppExe.toLowerCase(), xs);
+            engine.appMemory.insert_or_assign (strip.firstAppExe().toLowerCase(), xs);
         }
     }
 }
@@ -943,7 +943,9 @@ bool Session::recallAppMemory (MixerEngine& engine, int s)
 {
     if (! juce::isPositiveAndBelow (s, kNumStrips))
         return false;
-    const auto exe = engine.getStrip (s).sourceAppExe.toLowerCase();
+    const auto& strip = engine.getStrip (s);
+    if (strip.getApps().size() != 1) return false;
+    const auto exe = strip.firstAppExe().toLowerCase();
     const auto it = engine.appMemory.find (exe);
     if (exe.isEmpty() || it == engine.appMemory.end())
         return false;
@@ -1012,6 +1014,17 @@ void Session::pasteStrip (const juce::XmlElement& xs, MixerEngine& engine, int s
     }
 }
 
+static void writeAppMix (juce::XmlElement& stripXml, const ChannelStrip& strip)
+{
+    for (const auto& app : strip.getApps())
+    {
+        auto* x = stripXml.createNewChildElement ("AppInput");
+        x->setAttribute ("exe", app->exe);
+        x->setAttribute ("gain", app->gainDb.load());
+        x->setAttribute ("mute", app->mute.load());
+    }
+}
+
 std::unique_ptr<juce::XmlElement> Session::captureScene (MixerEngine& engine)
 {
     auto root = std::make_unique<juce::XmlElement> ("Mix");
@@ -1021,6 +1034,7 @@ std::unique_ptr<juce::XmlElement> Session::captureScene (MixerEngine& engine)
         auto& strip = engine.getStrip (s);
         auto* x = root->createNewChildElement ("Strip");
         x->setAttribute ("index", s);
+        writeAppMix (*x, strip);
         x->setAttribute ("gain", strip.gainDb.load());
         x->setAttribute ("fader", strip.faderDb.load());
         x->setAttribute ("mute", strip.mute.load());
@@ -1076,6 +1090,14 @@ void Session::applyScene (const juce::XmlElement& root, MixerEngine& engine, int
         if (! juce::isPositiveAndBelow (s, kNumStrips))
             continue;
         auto& strip = engine.getStrip (s);
+        // Scenes and Undo adjust matching apps without changing live capture assignments.
+        for (auto* input : x->getChildWithTagNameIterator ("AppInput"))
+            if (auto* app = strip.findApp (input->getStringAttribute ("exe")))
+            {
+                const auto db = (float) input->getDoubleAttribute ("gain", app->gainDb.load());
+                if (faders && std::isfinite (db)) app->gainDb.store (juce::jlimit (-60.0f, 12.0f, db));
+                if (mutes) app->mute.store (input->getBoolAttribute ("mute", app->mute.load()));
+            }
         if (faders)
         {
             strip.gainDb.store ((float) x->getDoubleAttribute ("gain", strip.gainDb.load()));
@@ -1526,7 +1548,9 @@ static std::unique_ptr<juce::XmlElement> captureSession (MixerEngine& engine, bo
         xs->setAttribute ("inputRight", strip.inputChannelRight.load());
         xs->setAttribute ("sourceType", strip.sourceType.load());
         xs->setAttribute ("sourceDevice", strip.sourceDeviceName);
-        xs->setAttribute ("sourceApp", strip.sourceAppExe);
+        xs->setAttribute ("sourceApp", strip.firstAppExe());  // older versions can still open the first app
+        xs->setAttribute ("appOutputAuto", strip.appOutputAutoAssigned);
+        writeAppMix (*xs, strip);
         xs->setAttribute ("loopbackId", strip.loopbackId);
         xs->setAttribute ("loopbackName", strip.loopbackName);
         xs->setAttribute ("appOutputId", strip.appOutputDeviceId);
@@ -1735,7 +1759,11 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
 
     // Only strips present in the file are active (version 1 files list exactly the 3 defaults).
     for (int s = 0; s < kNumStrips; ++s)
-        engine.getStrip (s).active.store (false);
+    {
+        auto& strip = engine.getStrip (s);
+        strip.active.store (false);
+        if (! strip.getApps().empty()) engine.setStripSourceNone (s);
+    }
 
     for (auto* xs : root.getChildWithTagNameIterator ("Strip"))
     {
@@ -1750,11 +1778,6 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
         strip.protectedBuses.store ((unsigned) xs->getIntAttribute ("protectedBuses", 0) & ((1u << kNumBuses) - 1u));
         strip.active.store (xs->getBoolAttribute ("active", true));
 
-        // App routing first, so setStripSourceApp applies it once the app is captured.
-        strip.appOutputDeviceId = xs->getStringAttribute ("appOutputId");
-        strip.appOutputDeviceName = xs->getStringAttribute ("appOutputName");
-        strip.sourceAppExe = xs->getStringAttribute ("sourceApp");
-
         juce::String error;
         switch ((SourceType) xs->getIntAttribute ("sourceType", (int) SourceType::Main))
         {
@@ -1762,7 +1785,21 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
             case SourceType::AsioReturn: engine.setStripSourceAsioReturn (s, xs->getIntAttribute ("input", -1)); break;
             case SourceType::Main:    engine.setStripSourceMain (s, xs->getIntAttribute ("input", -1), xs->getIntAttribute ("inputRight", -1)); break;
             case SourceType::Device:  engine.setStripSourceDevice (s, xs->getStringAttribute ("sourceDevice"), error); break;
-            case SourceType::App:     engine.setStripSourceApp (s, xs->getStringAttribute ("sourceApp"), error); break;
+            case SourceType::App:
+            {
+                engine.setStripSourceNone (s);
+                strip.appOutputDeviceId = xs->getStringAttribute ("appOutputId");
+                strip.appOutputDeviceName = xs->getStringAttribute ("appOutputName");
+                strip.appOutputAutoAssigned = xs->getBoolAttribute ("appOutputAuto", false);
+                strip.sourceType.store ((int) SourceType::App);
+                for (auto* input : xs->getChildWithTagNameIterator ("AppInput"))
+                    engine.addStripApp (s, input->getStringAttribute ("exe"), error,
+                                        (float) input->getDoubleAttribute ("gain", 0.0), input->getBoolAttribute ("mute", false));
+                if (strip.getApps().empty())  // legacy single-app session
+                    engine.addStripApp (s, xs->getStringAttribute ("sourceApp"), error);
+                if (strip.getApps().empty()) engine.setStripSourceNone (s);
+                break;
+            }
             case SourceType::Desktop: engine.setStripSourceDesktop (s, error); break;
             case SourceType::Loopback:
                 if (! engine.setStripSourceLoopback (s, xs->getStringAttribute ("loopbackId"), xs->getStringAttribute ("loopbackName"), error))

@@ -366,9 +366,42 @@ public:
     // mono: the source has one channel (r then holds a copy of l).
     bool pullExternal (float* l, float* r, int numSamples, double sampleRate, bool& monoSource) noexcept;
 
-    // Message thread: replaces the external source (nullptr removes it).
-    void setExternalSource (std::unique_ptr<ExternalSource>);
-    ExternalSource* getExternalSource() const noexcept { return external.get(); }
+    // One process tree per executable. Only gain/mute are edited while the audio
+    // thread reads a block. Membership and capture swaps are message-thread operations.
+    struct AppInput
+    {
+        explicit AppInput (juce::String name, float db, bool muted)
+            : exe (std::move (name)), gainDb (db), mute (muted) {}
+
+        const juce::String exe;
+        std::atomic<float> gainDb;
+        std::atomic<bool> mute;
+        std::vector<uint32_t> redirectedPids;
+        bool routeFailed = false;
+        ExternalSource* capture() const noexcept { return source.get(); }
+
+    private:
+        friend class ChannelStrip;
+        std::unique_ptr<ExternalSource> source;
+        juce::SmoothedValue<float> gain;
+        double gainRate = 0.0;
+    };
+
+    const auto& getApps() const noexcept { return apps; }
+    AppInput* findApp (const juce::String& exe) const noexcept;
+    juce::String firstAppExe() const { return apps.empty() ? juce::String() : apps.front()->exe; }
+    AppInput* addApp (const juce::String& exe, float db = 0.0f, bool muted = false);
+    void removeApp (AppInput&);
+    void setAppCapture (AppInput&, std::unique_ptr<ExternalSource>);
+    void setExternalSource (std::unique_ptr<ExternalSource>);  // also clears any app inputs
+    ExternalSource* getExternalSource() const noexcept;        // first connected input
+    template <typename Fn> void forEachExternalSource (Fn visit) const
+    {
+        if (external != nullptr) visit (*external, juce::String());
+        for (const auto& app : apps)
+            if (app->source != nullptr)
+                visit (*app->source, app->exe);
+    }
 
     // Audio thread: true when the most recent process() block left out / preOut digitally silent.
     bool isOutputSilent() const noexcept    { return lastOutputSilent.load (std::memory_order_relaxed); }
@@ -393,12 +426,10 @@ public:
     int icon = 0;                       // name plate icon (StripIcons), 0 = none
     int viewMask = -1;                  // StripView's folded / hidden parts and width, -1 = not set yet (message thread)
     juce::String sourceDeviceName;      // for SourceType::Device
-    juce::String sourceAppExe;          // for SourceType::App, e.g. "Spotify.exe"
     juce::String loopbackId, loopbackName;   // for SourceType::Loopback (endpoint ID, friendly name)
     juce::String appOutputDeviceId;     // where the captured app's own output goes ("" = leave it)
     juce::String appOutputDeviceName;
     bool appOutputAutoAssigned = false; // true when OpenMix auto-picked an unused virtual cable
-    std::vector<uint32_t> redirectedPids; // all app processes OpenMix rerouted (to undo later)
 
     std::atomic<int> sourceType { (int) SourceType::Main };
 
@@ -486,6 +517,8 @@ private:
             meter.store (value, std::memory_order_relaxed);
     }
 
+    std::vector<std::unique_ptr<AppInput>> apps;
+    juce::AudioBuffer<float> appScratch;
     std::unique_ptr<ExternalSource> external;
     juce::CriticalSection sourceLock;
 

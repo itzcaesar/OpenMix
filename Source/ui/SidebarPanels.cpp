@@ -713,7 +713,7 @@ void AppsPanel::rescan()
         for (int s = 0; s < kNumStrips; ++s)
         {
             const auto& strip = engine.getStrip (s);
-            if (strip.active.load() && strip.sourceType.load() == (int) SourceType::App && strip.sourceAppExe.equalsIgnoreCase (r.exe))
+            if (strip.active.load() && strip.sourceType.load() == (int) SourceType::App && strip.findApp (r.exe) != nullptr)
                 r.strip = s;
         }
         if (std::none_of (now.begin(), now.end(), [&r] (const Row& o) { return o.exe.equalsIgnoreCase (r.exe); }))

@@ -13,6 +13,7 @@ ChannelStrip::~ChannelStrip() = default;
 void ChannelStrip::prepare (double newSampleRate, int maxBlockSize)
 {
     sampleRate = newSampleRate;
+    appScratch.setSize (2, maxBlockSize);
     dcBlocker.prepare (sampleRate);
     echo.prepare (sampleRate, maxBlockSize);
     activeEchoBus = -1;
@@ -75,13 +76,11 @@ void ChannelStrip::resetToDefaults()
     colour = 0;
     icon = 0;
     sourceDeviceName.clear();
-    sourceAppExe.clear();
     loopbackId.clear();
     loopbackName.clear();
     appOutputDeviceId.clear();
     appOutputDeviceName.clear();
     appOutputAutoAssigned = false;
-    redirectedPids.clear();
     sourceType.store ((int) SourceType::Main);
     inputChannel.store (-1);
     inputChannelRight.store (-1);
@@ -403,11 +402,60 @@ int ChannelStrip::loadPreset (const omx::StripPreset& p, juce::AudioPluginFormat
 //==============================================================================
 // External source
 
+ChannelStrip::AppInput* ChannelStrip::findApp (const juce::String& exe) const noexcept
+{
+    for (const auto& app : apps)
+        if (app->exe.equalsIgnoreCase (exe))
+            return app.get();
+    return nullptr;
+}
+
+ChannelStrip::AppInput* ChannelStrip::addApp (const juce::String& exe, float db, bool muted)
+{
+    const auto appName = exe.trim();
+    if (appName.isEmpty() || findApp (appName) != nullptr)
+        return nullptr;
+
+    auto app = std::make_unique<AppInput> (appName, std::isfinite (db) ? juce::jlimit (-60.0f, 12.0f, db) : 0.0f, muted);
+    const juce::ScopedLock sl (sourceLock);
+    apps.push_back (std::move (app));
+    return apps.back().get();
+}
+
+void ChannelStrip::removeApp (AppInput& input)
+{
+    const auto it = std::find_if (apps.begin(), apps.end(), [&] (const auto& a) { return a.get() == &input; });
+    if (it == apps.end()) return;
+    std::unique_ptr<AppInput> dead;
+    const juce::ScopedLock sl (sourceLock);
+    dead = std::move (*it);
+    apps.erase (it);
+    // The lock is released before the capture thread stops.
+}
+
+void ChannelStrip::setAppCapture (AppInput& app, std::unique_ptr<ExternalSource> source)
+{
+    const juce::ScopedLock sl (sourceLock);
+    app.source.swap (source);
+    app.gainRate = 0.0;
+}
+
+ExternalSource* ChannelStrip::getExternalSource() const noexcept
+{
+    for (const auto& app : apps)
+        if (app->source != nullptr)
+            return app->source.get();
+    return external.get();
+}
+
 void ChannelStrip::setExternalSource (std::unique_ptr<ExternalSource> source)
 {
+    decltype (apps) previous;
     {
         const juce::ScopedLock sl (sourceLock);
+        apps.swap (previous);
         std::swap (external, source);
+        sourceDelaySamples.store (0, std::memory_order_relaxed);
     }
     // `source` now holds the old one; it stops its device/thread here, outside the lock.
 }
@@ -415,9 +463,70 @@ void ChannelStrip::setExternalSource (std::unique_ptr<ExternalSource> source)
 bool ChannelStrip::pullExternal (float* l, float* r, int numSamples, double rate, bool& monoSource) noexcept
 {
     const juce::ScopedTryLock sl (sourceLock);
-    if (! sl.isLocked() || external == nullptr)
+    if (! sl.isLocked())
         return false;
 
+    if (! apps.empty())
+    {
+        if (numSamples > appScratch.getNumSamples()) return false;
+        bool haveAudio = false;
+        int delay = 0;
+        monoSource = false;
+        for (const auto& app : apps)
+        {
+            if (app->source == nullptr) continue;
+            // Pull every bridge, including muted ones, so unmute is always live.
+            // Sum in this callback without waiting for, or aligning to, another app.
+            auto& bridge = app->source->bridge;
+            auto* left = haveAudio ? appScratch.getWritePointer (0) : l;
+            auto* right = haveAudio ? appScratch.getWritePointer (1) : r;
+            bridge.read (left, right, numSamples, rate);
+            delay = juce::jmax (delay, (int) bridge.getDelayFrames());
+
+            const float target = app->mute.load (std::memory_order_relaxed) ? 0.0f
+                               : dbToGain (app->gainDb.load (std::memory_order_relaxed));
+            auto& gain = app->gain;
+            if (app->gainRate != rate)
+            {
+                app->gainRate = rate;
+                gain.reset (rate, 0.004);
+                gain.setCurrentAndTargetValue (target);
+            }
+            gain.setTargetValue (target);
+            if (gain.isSmoothing())
+            {
+                for (int i = 0; i < numSamples; ++i)
+                {
+                    const auto g = gain.getNextValue();
+                    left[i] *= g;
+                    right[i] *= g;
+                }
+                if (haveAudio)
+                {
+                    juce::FloatVectorOperations::add (l, left, numSamples);
+                    juce::FloatVectorOperations::add (r, right, numSamples);
+                }
+            }
+            else if (! haveAudio)
+            {
+                if (target != 1.0f)
+                {
+                    juce::FloatVectorOperations::multiply (l, target, numSamples);
+                    juce::FloatVectorOperations::multiply (r, target, numSamples);
+                }
+            }
+            else if (target != 0.0f)
+            {
+                juce::FloatVectorOperations::addWithMultiply (l, left, target, numSamples);
+                juce::FloatVectorOperations::addWithMultiply (r, right, target, numSamples);
+            }
+            haveAudio = true;
+        }
+        sourceDelaySamples.store (delay, std::memory_order_relaxed);
+        return haveAudio;
+    }
+
+    if (external == nullptr) return false;
     external->bridge.read (l, r, numSamples, rate);
     monoSource = external->bridge.isMono();
     sourceDelaySamples.store ((int) external->bridge.getDelayFrames(), std::memory_order_relaxed);

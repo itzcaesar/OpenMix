@@ -69,12 +69,7 @@ namespace
                            [] (wchar_t x, wchar_t y) { return std::towlower (x) == std::towlower (y); });
     }
 
-    struct ProcEntry
-    {
-        uint32_t pid = 0;
-        uint32_t parentPid = 0;
-        std::wstring exeName;
-    };
+    using ProcEntry = AudioAppSnapshot::Process;
 
     std::vector<ProcEntry> snapshotProcesses()
     {
@@ -101,12 +96,11 @@ namespace
         return out;
     }
 
-    uint32_t findRootPidSameExe (uint32_t startPid, const std::wstring& exeName)
+    uint32_t findRootPidSameExe (uint32_t startPid, const std::wstring& exeName, const std::vector<ProcEntry>& procs)
     {
         if (startPid == 0)
             return 0;
 
-        const auto procs = snapshotProcesses();
         const uint32_t self = (uint32_t) GetCurrentProcessId();
         uint32_t cur = startPid;
 
@@ -237,10 +231,12 @@ std::vector<AudioApp> listAudioApps()
     return apps;
 }
 
-uint32_t findAudioAppByExe (const std::wstring& exeName)
+AudioAppSnapshot::AudioAppSnapshot() : sessions (listAudioApps()), procs (snapshotProcesses()) {}
+
+uint32_t AudioAppSnapshot::rootPid (const std::wstring& exeName) const
 {
     uint32_t best = 0;
-    for (const auto& app : listAudioApps())
+    for (const auto& app : sessions)
         if (equalsIgnoreCase (app.exeName, exeName))
         {
             if (app.active)
@@ -252,12 +248,11 @@ uint32_t findAudioAppByExe (const std::wstring& exeName)
                 best = app.pid;
         }
     if (best != 0)
-        return findRootPidSameExe (best, exeName);
+        return findRootPidSameExe (best, exeName, procs);
 
     // No audio session yet: the app is quiet (after a restart, or a browser that closed its audio
     // process when idle). Process-tree loopback still works on the app's main process and picks up
     // the audio process it starts later, so attach to that rather than show the app as not running.
-    const auto procs = snapshotProcesses();
     const uint32_t self = (uint32_t) GetCurrentProcessId();
     uint32_t root = 0;
     size_t rootChildren = 0;
@@ -278,18 +273,18 @@ uint32_t findAudioAppByExe (const std::wstring& exeName)
     return root;
 }
 
-std::vector<uint32_t> findAllPidsForExe (const std::wstring& exeName)
+std::vector<uint32_t> AudioAppSnapshot::allPids (const std::wstring& exeName) const
 {
     std::vector<uint32_t> pids;
     if (exeName.empty())
         return pids;
 
     const uint32_t self = (uint32_t) GetCurrentProcessId();
-    for (const auto& p : snapshotProcesses())
+    for (const auto& p : procs)
         if (p.pid != 0 && p.pid != self && equalsIgnoreCase (p.exeName, exeName) && isProcessAlive (p.pid))
             pids.push_back (p.pid);
 
-    for (const auto& app : listAudioApps())
+    for (const auto& app : sessions)
         if (app.pid != 0 && app.pid != self && equalsIgnoreCase (app.exeName, exeName) && isProcessAlive (app.pid))
             pids.push_back (app.pid);
 

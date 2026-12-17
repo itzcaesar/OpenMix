@@ -1,4 +1,5 @@
 #include "ui/StripView.h"
+#include "ui/WindowsAppsPanel.h"
 #include "ui/Theme.h"
 #include "app/Session.h"
 #include "app/AppSettings.h"
@@ -1054,9 +1055,12 @@ void StripView::showLatencyBreakdown()
         menu.addItem (-1, "Limiter: " + ms (omx::TruePeakLimiter::latency), false);
     menu.addItem (-1, "Strip total: " + ms (strip.latencySamples.load()), false);
 
-    if (auto* src = strip.getExternalSource())
-        menu.addItem (-1, "Source buffer target " + ms (strip.sourceDelaySamples.load()) + ", fill "
-                          + juce::String (src->bridge.getFillMs(), 1) + " ms", false);
+    strip.forEachExternalSource ([&] (ExternalSource& src, const juce::String& exe)
+    {
+        menu.addItem (-1, (exe.isEmpty() ? juce::String ("Source") : exe) + " buffer target "
+                          + ms ((int) src.bridge.getDelayFrames()) + ", fill "
+                          + juce::String (src.bridge.getFillMs(), 1) + " ms", false);
+    });
     for (int b : kBusOrder)
     {
         const auto& bus = engine.getBus (b);
@@ -1640,14 +1644,24 @@ void StripView::updateSourceButton()
         {
             const bool missing = strip.getExternalSource() == nullptr;
             const bool unisolated = ! missing && engine.isStripAppUnisolatedOnHardware (index);
-            const auto app = strip.sourceAppExe.upToLastOccurrenceOf (".", false, true);
+            const auto app = strip.firstAppExe().upToLastOccurrenceOf (".", false, true);
+            const int count = (int) strip.getApps().size();
             // A closed app isn't a fault: maintainSources() connects it as soon as it plays audio again.
-            caption = missing ? "WAIT" : unisolated ? "APP 2X" : "APP";
+            caption = missing ? "WAIT" : unisolated ? "APP 2X" : count > 1 ? "APPS" : "APP";
             problem = unisolated;
             waiting = missing;
-            text = app;
-            if (missing)
-                tooltip = app + " isn't running. OpenMix connects it by itself when it starts playing audio. Click to change.";
+            text = count > 1 ? juce::String (count) + " Windows apps" : app;
+            for (const auto& input : strip.getApps())
+            {
+                tooltip << input->exe;
+                if (input->capture() == nullptr) tooltip << " (waiting)";
+                if (input->mute.load()) tooltip << " (muted)";
+                tooltip << "\n";
+            }
+            tooltip << "Choose Mix Windows apps to add apps or adjust volume and mute.";
+            if (missing) tooltip << " OpenMix reconnects automatically.";
+            else if (unisolated) tooltip << " Windows may play a second copy. Choose Isolate to control it.";
+            else if (strip.appOutputDeviceId.isNotEmpty()) tooltip << " Direct audio goes to " << strip.appOutputDeviceName << ".";
             break;
         }
 
@@ -1674,14 +1688,6 @@ void StripView::updateSourceButton()
     else if (isReservedVirtualStrip (index))
     {
         sourceButton.setTooltip ("Workaround #1 input reserved for a virtual audio cable (or zero-cable Desktop exclude-self capture) until EV driver signing.");
-    }
-    else if ((SourceType) strip.sourceType.load() == SourceType::App && strip.getExternalSource() != nullptr)
-    {
-        if (engine.isStripAppUnisolatedOnHardware (index))
-            sourceButton.setTooltip ("Windows still plays " + text + " directly to your speakers, so this strip's Fader & Mute won't silence the direct copy. "
-                                     "Click -> Isolate app's own output -> choose an unused output (e.g. a free Virtual Cable or unused monitor), or turn off A1 if only routing to B1.");
-        else if (strip.appOutputDeviceId.isNotEmpty())
-            sourceButton.setTooltip ("Capturing " + text + " (direct Windows output isolated to " + strip.appOutputDeviceName + " so Fader, Mute & Processing control this strip cleanly).");
     }
 }
 
@@ -1755,6 +1761,18 @@ void StripView::showSourceMenu()
         updateSourceButton();
     });
 
+    const auto safe = juce::Component::SafePointer<StripView> (this);
+    auto changed = [safe] { if (safe != nullptr) safe->updateSourceButton(); };
+    auto mixApps = [safe, changed]
+    {
+        if (safe == nullptr) return;
+        auto& button = safe->sourceButton;
+        auto* top = safe->popupParent();
+        auto panel = makeWindowsAppsPanel (safe->engine, safe->index, changed);
+        juce::CallOutBox::launchAsynchronously (std::move (panel), top->getLocalArea (&button, button.getLocalBounds()), top);
+    };
+    menu.addItem ("Mix Windows apps...", mixApps);
+
     juce::PopupMenu returns;
     for (int pair = 0; pair < omx::drv::kNumVirtualRenderInputs; ++pair)
         returns.addItem ("OpenMix In " + juce::String (pair + 1) + " (stereo)", true,
@@ -1810,6 +1828,9 @@ void StripView::showSourceMenu()
     menu.addSubMenu ("Windows input device", devices);
 
     juce::PopupMenu apps;
+    apps.addItem ("Mix Windows apps...", mixApps);
+    apps.addSeparator();
+    apps.addSectionHeader ("Replace the input");
     apps.addItem ("All desktop audio (except OpenMix - no cable needed)", true, current == SourceType::Desktop, [this]
     {
         juce::String error;
@@ -1839,9 +1860,9 @@ void StripView::showSourceMenu()
     {
         const juce::String exe (app.exeName.c_str());
         const auto label = exe.upToLastOccurrenceOf (".", false, true) + (app.active ? "  (playing)" : "");
-        apps.addItem (label, true, current == SourceType::App && strip.sourceAppExe.equalsIgnoreCase (exe), [this, exe]
+        apps.addItem (label, true, current == SourceType::App && strip.getApps().size() == 1 && strip.findApp (exe) != nullptr, [this, exe]
         {
-            const bool sameApp = strip.sourceType.load() == (int) SourceType::App && strip.sourceAppExe.equalsIgnoreCase (exe);
+            const bool sameApp = strip.getApps().size() == 1 && strip.findApp (exe) != nullptr;
             std::shared_ptr<juce::XmlElement> before (Session::copyStrip (engine, index));
             juce::String error;
             if (! engine.setStripSourceApp (index, exe, error))
@@ -1886,36 +1907,8 @@ void StripView::showSourceMenu()
     }
     menu.addSubMenu ("Windows output (loopback)", loops);
 
-    // Where the captured app's own sound goes, so it isn't heard twice and Fader/Mute control it.
     if (current == SourceType::App)
-    {
-        juce::PopupMenu route;
-        route.addItem ("Leave on Windows default (plays twice if routed to A1)", true, strip.appOutputDeviceId.isEmpty(), [this]
-        {
-            juce::String error;
-            engine.setStripAppOutput (index, {}, {}, error);
-            updateSourceButton();
-        });
-        route.addSectionHeader ("Isolate direct output to an unused device (so Fader & Mute control it)");
-        for (const auto& d : listRenderDevices())
-        {
-            const juce::String id (d.id.c_str()), name (d.name.c_str());
-            const bool usedByOpenMix = own.contains (name);
-            const bool capturedElsewhere = engine.isRenderDeviceCapturedOnOtherStrip (index, id, name);
-            const auto label = usedByOpenMix    ? (name + "  (OpenMix outputs here: won't isolate)")
-                             : capturedElsewhere ? (name + "  (captured on another strip: would mix there)")
-                                                 : name;
-            route.addItem (label, ! usedByOpenMix, strip.appOutputDeviceId == id, [this, id, name]
-            {
-                juce::String error;
-                if (! engine.setStripAppOutput (index, id, name, error))
-                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
-                                                            "Couldn't move the app's output", error);
-                updateSourceButton();
-            });
-        }
-        menu.addSubMenu ("Isolate app's own output", route);
-    }
+        menu.addSubMenu ("Isolate app's own output", appOutputMenu (engine, index, changed));
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (sourceButton).withMinimumWidth (sourceButton.getWidth()));
 }

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(OpenMix VERSION 0.2.67 LANGUAGES C CXX)
+project(OpenMix VERSION 0.2.68 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -308,6 +308,7 @@ target_sources(OpenMix PRIVATE
 
     # interface
     Source/ui/StripView.cpp
+    Source/ui/WindowsAppsPanel.cpp
     Source/ui/BusView.cpp
     Source/ui/Panels.cpp
     Source/ui/InsertRack.cpp

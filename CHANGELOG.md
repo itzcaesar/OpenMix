@@ -4,6 +4,12 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.68] - 2026-12-17
+
+### Added
+- **Mix several Windows apps on one strip.** Click the source, choose **Mix Windows apps**, then **Add app**. Adjust each app's volume and mute before the shared strip effects, fader and sends. Sessions remember the apps and their levels. Scenes and Undo adjust matching apps without changing the sources.
+- **Independent capture and reconnect.** The mixer combines apps in the current audio block. Each app keeps its own capture buffer, including while muted. Closing one app leaves the others playing. Audio Health reports each connected app separately.
+
 ## [0.2.67] - 2026-12-17
 
 ### Added

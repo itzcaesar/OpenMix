@@ -974,6 +974,12 @@ uint64_t fastMixHash (const MixerEngine& engine) noexcept
         hashCombine (h, (uint64_t) st.active.load());
         if (! st.active.load())
             continue;
+        for (const auto& app : st.getApps())
+        {
+            hashString (h, app->exe);
+            hashFloat (h, app->gainDb.load());
+            hashCombine (h, (uint64_t) app->mute.load());
+        }
         hashFloat (h, st.gainDb.load());
         hashFloat (h, st.faderDb.load());
         hashCombine (h, (uint64_t) st.mute.load());

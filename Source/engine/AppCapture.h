@@ -21,14 +21,24 @@ struct AudioApp
 // Apps that have an audio session on any active output device, sorted by name.
 std::vector<AudioApp> listAudioApps();
 
-// Finds the root audio-session process for an exe name (case-insensitive) so process-tree
-// loopback captures all child audio processes. With no audio session yet (the app is quiet),
-// its main process; 0 if not running.
-uint32_t findAudioAppByExe (const std::wstring& exeName);
+// Share one Windows session and process scan across all inputs in a reconnect pass.
+class AudioAppSnapshot
+{
+public:
+    AudioAppSnapshot();
+    uint32_t rootPid (const std::wstring& exeName) const;  // includes quiet apps
+    std::vector<uint32_t> allPids (const std::wstring& exeName) const;
 
-// Returns all live PIDs matching `exeName` (case-insensitive, excluding OpenMix itself),
-// used so per-app endpoint redirection silences child audio utility processes too.
-std::vector<uint32_t> findAllPidsForExe (const std::wstring& exeName);
+    struct Process
+    {
+        uint32_t pid = 0, parentPid = 0;
+        std::wstring exeName;
+    };
+
+private:
+    std::vector<AudioApp> sessions;
+    std::vector<Process> procs;
+};
 
 bool isProcessAlive (uint32_t pid);
 

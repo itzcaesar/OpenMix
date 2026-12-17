@@ -271,6 +271,8 @@ public:
     void setStripSourceMain (int strip, int channel, int rightChannel = -1);   // rightChannel >= 0: stereo pair
     bool setStripSourceDevice (int strip, const juce::String& deviceName, juce::String& error);
     bool setStripSourceApp (int strip, const juce::String& exeName, juce::String& error);
+    bool addStripApp (int strip, const juce::String& exeName, juce::String& error, float db = 0.0f, bool muted = false);
+    void removeStripApp (int strip, const juce::String& exeName);
     bool setStripSourceDesktop (int strip, juce::String& error);
     bool setStripSourceLoopback (int strip, const juce::String& endpointId, const juce::String& name, juce::String& error);
 

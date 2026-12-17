@@ -58,20 +58,16 @@ Under it, the **source** picker:
 - **Windows input device:** any other mic or capture device, alongside
   the main device (opened with `IAudioClient3` low-latency WASAPI and a tight
   `~3.3–5 ms` `ClockBridge` by default for 2.4 GHz wireless and USB mics).
-- **Application audio:** either **All desktop audio (except OpenMix - no cable
-  needed)** (`PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE`, zero feedback)
-  or one app's sound using Windows' per-process tree loopback. If the app isn't
-  playing or quits, the picker says "(not running)" and reconnects automatically.
-  **Isolate app's own output** moves all audio subprocesses of that app to an
-  unused device (auto-picking a free Virtual Cable when available, or warning
-  with **`APP 2X`** if direct Windows audio still reaches your speakers) so the
-  strip Fader, Mute and Processing control it cleanly.
+- **Mix Windows apps** lets you [group several apps](#mix-windows-apps) on
+  this strip with individual levels and mute buttons.
+- **Application audio** lets you replace the input with a single app or
+  **All desktop audio (except OpenMix - no cable needed)**.
 - **Windows output (loopback):** everything one output device plays,
   without a virtual cable. Devices OpenMix itself plays into are greyed
   out, because capturing them would feed the sound back into itself.
 
-A source that is missing (unplugged, not running) gets a red edge on the
-picker and says why, never colour alone.
+The picker shows **WAIT** if every assigned app is closed. An unplugged
+device gets a red edge and a message explaining the problem.
 
 Then three knobs:
 
@@ -95,6 +91,31 @@ same controls.
     loopback natively, so no virtual driver is needed for inputs. See
     [Windows and audio setup](getting-started.md#windows-and-audio-setup)
     for which Windows default output device to pick.
+
+### Mix Windows apps
+
+Click the source at the top of a regular input strip. Choose **Mix Windows
+apps** and click **Add app** for each program. If the strip already captures
+an app, it stays in the mix. Adding the first app replaces any other kind
+of input. Each executable appears once, including its child processes.
+
+- Drag a slider to change one app's volume. Double-click for 0 dB.
+  **Mute** silences that app in the mix. **Remove** drops it from the strip.
+- The apps share the strip's processing, fader and sends. Use separate
+  strips if you need different effects or destinations.
+- Sessions save the list, levels and mutes. Scenes adjust levels and mutes
+  for matching apps. If one app closes, the others keep playing. OpenMix
+  reconnects the missing app automatically.
+
+If you hear an app twice or still hear it after muting, Windows may also
+be playing it directly. Click **Isolate** and choose an unused output for
+the whole group. OpenMix picks a free virtual cable when one is available.
+The **APP 2X** warning flags possible direct playback.
+
+Each app uses its own Windows capture buffer. OpenMix combines the streams
+in the current audio block, so grouping adds no extra block of delay.
+Windows capture, device buffers and effects can still add latency. Check
+**Audio Health** for each app's buffer and dropouts.
 
 ## 2. Processing
 

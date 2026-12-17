@@ -451,60 +451,125 @@ bool MixerEngine::setStripSourceDevice (int s, const juce::String& name, juce::S
     return strip.getExternalSource() != nullptr;
 }
 
+namespace
+{
+    // Keep the process list per app. Removing one input must leave the others isolated.
+    void restoreAppOutput (ChannelStrip::AppInput& app)
+    {
+        app.routeFailed = false;
+        if (app.redirectedPids.empty()) return;
+
+        const auto current = AudioAppSnapshot().allPids (app.exe.toWideCharPointer());
+        std::vector<uint32_t> live;
+        for (auto pid : app.redirectedPids)
+            if (std::find (current.begin(), current.end(), pid) != current.end())
+                live.push_back (pid);
+
+        if (! live.empty())
+        {
+            std::vector<uint32_t> restored;
+            std::string err;
+            setAppOutputDevices (live, L"", restored, err);
+        }
+        app.redirectedPids.clear();
+    }
+
+    bool routeApp (ChannelStrip::AppInput& app, const AudioAppSnapshot& snapshot,
+                   const juce::String& deviceId, bool force, juce::String& error)
+    {
+        auto pids = snapshot.allPids (app.exe.toWideCharPointer());
+        auto& routed = app.redirectedPids;
+        std::erase_if (routed, [&] (auto pid) { return std::find (pids.begin(), pids.end(), pid) == pids.end(); });
+        if (! force && ! app.routeFailed)
+            std::erase_if (pids, [&] (auto pid) { return std::find (routed.begin(), routed.end(), pid) != routed.end(); });
+        if (pids.empty()) return true;
+
+        std::vector<uint32_t> applied;
+        std::string err;
+        app.routeFailed = ! setAppOutputDevices (pids, deviceId.toWideCharPointer(), applied, err);
+        for (auto pid : applied)
+            if (std::find (routed.begin(), routed.end(), pid) == routed.end())
+                routed.push_back (pid);
+        if (app.routeFailed)
+            error = app.exe + " - " + juce::String (err);
+        return ! app.routeFailed;
+    }
+
+    bool connectApp (ChannelStrip& strip, ChannelStrip::AppInput& app, std::optional<AudioAppSnapshot>& snapshot,
+                     bool lowLatency, juce::String& error)
+    {
+        auto* capture = dynamic_cast<AppLoopbackSource*> (app.capture());
+        const bool reopen = capture == nullptr || ! capture->isHealthy() || ! isProcessAlive (capture->getPid());
+        if (! reopen && strip.appOutputDeviceId.isEmpty()) return true;
+        if (! snapshot) snapshot.emplace();
+        if (reopen)
+        {
+            if (app.capture() != nullptr) strip.setAppCapture (app, nullptr);
+            const auto pid = snapshot->rootPid (app.exe.toWideCharPointer());
+            if (pid == 0) return true;  // wait for this app without disturbing other inputs
+            auto source = AppLoopbackSource::open (pid, lowLatency, error);
+            if (source == nullptr) return false;
+            strip.setAppCapture (app, std::move (source));
+        }
+        // Also pick up new child processes, e.g. a browser's audio utility.
+        if (strip.appOutputDeviceId.isNotEmpty())
+        {
+            juce::String routeError;
+            routeApp (app, *snapshot, strip.appOutputDeviceId, reopen, routeError);
+        }
+        return true;
+    }
+}
+
 bool MixerEngine::setStripSourceApp (int s, const juce::String& exeName, juce::String& error)
 {
     auto& strip = getStrip (s);
-    if (! strip.sourceAppExe.equalsIgnoreCase (exeName))
+    if (strip.getApps().size() == 1 && strip.findApp (exeName) != nullptr)
     {
-        undoAppRedirect (s);
+        std::optional<AudioAppSnapshot> snapshot;
+        return connectApp (strip, *strip.getApps().front(), snapshot, isLowLatencyExternalIo(), error);
+    }
+
+    if (! strip.getApps().empty()) setStripSourceNone (s);
+    return addStripApp (s, exeName, error);
+}
+
+bool MixerEngine::addStripApp (int s, const juce::String& exeName, juce::String& error, float db, bool muted)
+{
+    auto& strip = getStrip (s);
+    if (exeName.trim().isEmpty() || isReservedVirtualStrip (s))
+    {
+        error = "Choose a Windows app on a regular input strip.";
+        return false;
+    }
+    if ((SourceType) strip.sourceType.load() != SourceType::App)
+    {
+        if ((SourceType) strip.sourceType.load() != SourceType::None) setStripSourceNone (s);
         strip.appOutputDeviceId.clear();
         strip.appOutputDeviceName.clear();
-        strip.appOutputAutoAssigned = false;
+        strip.appOutputAutoAssigned = findUnusedVirtualCableForAppIsolation (s, strip.appOutputDeviceId, strip.appOutputDeviceName);
+        strip.sourceType.store ((int) SourceType::App);
     }
-    strip.sourceAppExe = exeName;
-    strip.sourceType.store ((int) SourceType::App);
 
-    // Auto-isolate onto a free, uncaptured virtual cable if one is available so the strip's
-    // fader, mute, and processing control what the user hears immediately.
-    if (strip.appOutputDeviceId.isEmpty())
+    auto* app = strip.addApp (exeName, db, muted);
+    if (app == nullptr)
     {
-        juce::String autoId, autoName;
-        if (findUnusedVirtualCableForAppIsolation (s, autoId, autoName))
-        {
-            strip.appOutputDeviceId = autoId;
-            strip.appOutputDeviceName = autoName;
-            strip.appOutputAutoAssigned = true;
-        }
+        error = exeName + " is already on this strip.";
+        return false;
     }
+    std::optional<AudioAppSnapshot> snapshot;
+    return connectApp (strip, *app, snapshot, isLowLatencyExternalIo(), error);
+}
 
-    const auto pid = findAudioAppByExe (exeName.toWideCharPointer());
-    if (pid == 0)
+void MixerEngine::removeStripApp (int s, const juce::String& exeName)
+{
+    auto& strip = getStrip (s);
+    if (auto* app = strip.findApp (exeName))
     {
-        // Not running yet: maintainSources() connects it when it starts playing.
-        strip.setExternalSource (nullptr);
-        return true;
+        restoreAppOutput (*app);
+        strip.removeApp (*app);
+        if (strip.getApps().empty()) setStripSourceNone (s);
     }
-
-    const bool lowLat = lowLatencyExternal.load (std::memory_order_relaxed);
-    auto source = AppLoopbackSource::open (pid, lowLat, error);
-    strip.setExternalSource (std::move (source));
-
-    if (strip.getExternalSource() != nullptr && strip.appOutputDeviceId.isNotEmpty())
-    {
-        juce::String routeError;
-        const bool wasAuto = strip.appOutputAutoAssigned;
-        if (! setStripAppOutput (s, strip.appOutputDeviceId, strip.appOutputDeviceName, routeError) && wasAuto)
-        {
-            strip.appOutputDeviceId.clear();
-            strip.appOutputDeviceName.clear();
-            strip.appOutputAutoAssigned = false;
-        }
-        else
-        {
-            strip.appOutputAutoAssigned = wasAuto;
-        }
-    }
-    return strip.getExternalSource() != nullptr;
 }
 
 bool MixerEngine::setStripSourceDesktop (int s, juce::String& error)
@@ -592,7 +657,8 @@ bool MixerEngine::isStripAppUnisolatedOnHardware (int s) const noexcept
     const auto& strip = *strips[(size_t) s];
     if (! strip.active.load() || (SourceType) strip.sourceType.load() != SourceType::App)
         return false;
-    if (strip.appOutputDeviceId.isNotEmpty())
+    if (strip.appOutputDeviceId.isNotEmpty()
+        && std::none_of (strip.getApps().begin(), strip.getApps().end(), [] (const auto& app) { return app->routeFailed; }))
         return false;
 
     for (int b = 0; b < kNumBuses; ++b)
@@ -620,46 +686,18 @@ bool MixerEngine::setStripAppOutput (int s, const juce::String& deviceId, const 
         return true;
     }
 
-    auto pids = findAllPidsForExe (strip.sourceAppExe.toWideCharPointer());
-    if (auto* app = dynamic_cast<AppLoopbackSource*> (strip.getExternalSource()))
-        if (app->getPid() != 0 && std::find (pids.begin(), pids.end(), app->getPid()) == pids.end())
-            pids.push_back (app->getPid());
-
-    if (pids.empty())
-        return true;   // applied when the app starts
-
-    std::vector<uint32_t> applied;
-    std::string err;
-    if (! setAppOutputDevices (pids, deviceId.toWideCharPointer(), applied, err))
-    {
-        error = juce::String (err);
-        return false;
-    }
-
-    for (uint32_t pid : applied)
-        if (std::find (strip.redirectedPids.begin(), strip.redirectedPids.end(), pid) == strip.redirectedPids.end())
-            strip.redirectedPids.push_back (pid);
-    return true;
+    const AudioAppSnapshot snapshot;
+    bool ok = true;
+    for (const auto& app : strip.getApps())
+        if (app->capture() != nullptr && ! routeApp (*app, snapshot, deviceId, true, error))
+            ok = false;
+    return ok;
 }
 
 void MixerEngine::undoAppRedirect (int s)
 {
-    auto& strip = getStrip (s);
-    if (strip.redirectedPids.empty())
-        return;
-
-    std::vector<uint32_t> alive;
-    for (uint32_t pid : strip.redirectedPids)
-        if (pid != 0 && isProcessAlive (pid))
-            alive.push_back (pid);
-
-    if (! alive.empty())
-    {
-        std::vector<uint32_t> restored;
-        std::string err;
-        setAppOutputDevices (alive, L"", restored, err);   // back to the Windows default
-    }
-    strip.redirectedPids.clear();
+    for (const auto& app : getStrip (s).getApps())
+        restoreAppOutput (*app);
 }
 
 void MixerEngine::undoAllAppRedirects()
@@ -1239,6 +1277,7 @@ void MixerEngine::maintainSources()
 {
     // Device lists are only scanned if something actually needs reconnecting.
     std::optional<juce::StringArray> inputNames, outputNames;
+    std::optional<AudioAppSnapshot> appSnapshot;
 
     for (int i = 0; i < kNumStrips; ++i)
     {
@@ -1282,7 +1321,7 @@ void MixerEngine::maintainSources()
 
             case SourceType::App:
             {
-                if (s.sourceAppExe.isEmpty())
+                if (s.getApps().empty())
                     break;
 
                 // If OpenMix auto-assigned an isolation virtual cable that the user has now
@@ -1309,42 +1348,10 @@ void MixerEngine::maintainSources()
                     }
                 }
 
-                auto* app = dynamic_cast<AppLoopbackSource*> (current);
-                if (app != nullptr && app->isHealthy() && isProcessAlive (app->getPid()))
-                {
-                    // Catch newly spawned audio-utility subprocesses (e.g. browser tabs / Discord voice).
-                    if (s.appOutputDeviceId.isNotEmpty())
-                    {
-                        std::vector<uint32_t> missing;
-                        for (uint32_t pid : findAllPidsForExe (s.sourceAppExe.toWideCharPointer()))
-                            if (std::find (s.redirectedPids.begin(), s.redirectedPids.end(), pid) == s.redirectedPids.end())
-                                missing.push_back (pid);
-                        if (! missing.empty())
-                        {
-                            std::vector<uint32_t> applied;
-                            std::string err;
-                            if (setAppOutputDevices (missing, s.appOutputDeviceId.toWideCharPointer(), applied, err))
-                                for (uint32_t pid : applied)
-                                    s.redirectedPids.push_back (pid);
-                        }
-                    }
-                    break;
-                }
-
-                if (current != nullptr)
-                    s.setExternalSource (nullptr);   // app exited or stream died
-
-                if (const auto pid = findAudioAppByExe (s.sourceAppExe.toWideCharPointer()); pid != 0)
+                for (const auto& app : s.getApps())
                 {
                     juce::String error;
-                    s.redirectedPids.clear();   // the old process is gone
-                    s.setExternalSource (AppLoopbackSource::open (pid, lowLatencyExternal.load (std::memory_order_relaxed), error));
-                    if (s.getExternalSource() != nullptr && s.appOutputDeviceId.isNotEmpty())
-                    {
-                        const bool wasAuto = s.appOutputAutoAssigned;
-                        setStripAppOutput (i, s.appOutputDeviceId, s.appOutputDeviceName, error);
-                        s.appOutputAutoAssigned = wasAuto;
-                    }
+                    connectApp (s, *app, appSnapshot, isLowLatencyExternalIo(), error);
                 }
                 break;
             }
@@ -1421,8 +1428,15 @@ void MixerEngine::maintainSources()
 void MixerEngine::reopenExternalDevices()
 {
     for (auto& s : strips)
-        if (s->getExternalSource() != nullptr)
+    {
+        if (! s->getApps().empty())
+        {
+            for (const auto& app : s->getApps())
+                s->setAppCapture (*app, nullptr);
+        }
+        else if (s->getExternalSource() != nullptr)
             s->setExternalSource (nullptr);
+    }
 
     for (auto& bus : buses)
     {
@@ -1591,8 +1605,10 @@ int MixerEngine::getLinkDropouts() const
 {
     int total = 0;
     for (auto& s : strips)
-        if (auto* src = s->getExternalSource())
-            total += src->bridge.underruns.load() + src->bridge.overruns.load();
+        s->forEachExternalSource ([&] (ExternalSource& src, const auto&)
+        {
+            total += src.bridge.underruns.load() + src.bridge.overruns.load();
+        });
 
     for (auto& bus : buses)
         if (bus.sink != nullptr)
@@ -1606,13 +1622,14 @@ juce::String MixerEngine::getDropoutBreakdown (bool withRates) const
     juce::StringArray parts;
     for (int i = 0; i < kNumStrips; ++i)
     {
-        if (auto* src = strips[(size_t) i]->getExternalSource())
+        strips[(size_t) i]->forEachExternalSource ([&] (ExternalSource& src, const juce::String& exe)
         {
-            const int u = src->bridge.underruns.load();
-            const int o = src->bridge.overruns.load();
+            const int u = src.bridge.underruns.load();
+            const int o = src.bridge.overruns.load();
             if (u + o > 0)
-                parts.add (getStripName (i) + ": " + juce::String (u) + "u/" + juce::String (o) + "o");
-        }
+                parts.add (getStripName (i) + (exe.isEmpty() ? "" : " / " + exe)
+                           + ": " + juce::String (u) + "u/" + juce::String (o) + "o");
+        });
     }
     for (int b = 0; b < kNumBuses; ++b)
     {
@@ -1639,11 +1656,11 @@ juce::String MixerEngine::getDropoutBreakdown (bool withRates) const
 void MixerEngine::resetDropoutCounters()
 {
     for (auto& s : strips)
-        if (auto* src = s->getExternalSource())
+        s->forEachExternalSource ([] (ExternalSource& src, const auto&)
         {
-            src->bridge.underruns.store (0);
-            src->bridge.overruns.store (0);
-        }
+            src.bridge.underruns.store (0);
+            src.bridge.overruns.store (0);
+        });
 
     for (auto& bus : buses)
         if (bus.sink != nullptr)
@@ -1778,8 +1795,10 @@ std::vector<MixerEngine::BridgeHealthRow> MixerEngine::getBridgeHealthRows() con
     };
 
     for (int i = 0; i < kNumStrips; ++i)
-        if (auto* src = strips[(size_t) i]->getExternalSource())
-            pushBridge (getStripName (i), true, src->bridge);
+        strips[(size_t) i]->forEachExternalSource ([&] (ExternalSource& src, const juce::String& exe)
+        {
+            pushBridge (getStripName (i) + (exe.isEmpty() ? "" : " / " + exe), true, src.bridge);
+        });
 
     for (int b = 0; b < kNumBuses; ++b)
         if (buses[(size_t) b].sink != nullptr)

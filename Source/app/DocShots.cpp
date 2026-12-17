@@ -297,7 +297,7 @@ struct DocShots::Staging
             }
             else
             {
-                st.sourceAppExe = it.app;
+                auto* input = st.addApp (it.app);
                 st.appOutputDeviceId = "staged";   // isolated: its sound only reaches you through OpenMix
                 st.sourceType.store ((int) SourceType::App);
                 auto app = std::make_unique<StagedApp>();
@@ -305,7 +305,7 @@ struct DocShots::Staging
                 silence.clear();
                 app->bridge.write (silence.getArrayOfReadPointers(), 2, silence.getNumSamples(), kRate);   // primes the bridge
                 apps.push_back (app.get());
-                st.setExternalSource (std::move (app));
+                st.setAppCapture (*input, std::move (app));
             }
             stripIdx.push_back (strip);
         }

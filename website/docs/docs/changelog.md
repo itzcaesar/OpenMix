@@ -5,6 +5,12 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.68 (2026-12-17)
+
+[Mix several Windows apps on one strip](strips.md#mix-windows-apps).
+Each app has its own volume, mute and automatic reconnect. The apps share
+the strip's effects and sends. Mixing adds no extra audio block.
+
 ## 0.2.67 (2026-12-17)
 
 Right-click a [processing button](strips.md#built-in-controls) to hide it on one strip or every strip.

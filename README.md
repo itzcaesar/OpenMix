@@ -1,7 +1,7 @@
 # OpenMix
 
-A free, open-source audio mixer for Windows. Put your mic, other devices, single apps
-(Spotify, a game, Discord) or everything an output device plays on their own strips, clean
+A free, open-source audio mixer for Windows. Put your mic, other devices, Windows apps
+(individually or grouped) or everything an output device plays on their own strips, clean
 them up, and send a separate mix to your headphones, the stream and the call.
 
 <picture>
@@ -17,8 +17,8 @@ them up, and send a separate mix to your headphones, the stream and the call.
 ## Features
 
 - **Inputs:** up to 8 regular strips plus a dedicated **Virtual Cable** strip. Each strip takes a
-  channel of your audio interface (ASIO, WASAPI or DirectSound), any other Windows input, one
-  app's audio, or everything an output device plays.
+  channel of your audio interface (ASIO, WASAPI or DirectSound), any other Windows input, a mix
+  of Windows apps with individual volume and mute, or everything an output device plays.
 - **Voice processing on every strip & bus:** RNNoise and DeepFilterNet 3 noise removal,
   per-strip direct monitoring, a click-for-breakdown latency readout,
   Pro-Suite gate, filters, 16-band Pro-Q 4 dynamic/M-S parametric EQ (with slopes up to
@@ -75,7 +75,7 @@ click **More info**, then **Run anyway**.
 1. **Setup > Audio device:** pick your audio device (ASIO for the lowest latency).
 2. **IN 1:** choose your mic as the source (on an ASIO interface its inputs are under
    **Main device**) and switch on **NR** to remove background noise.
-3. **Input 2:** choose **Application audio** and pick Spotify or a game.
+3. On **Input 2**, choose **Mix Windows apps > Add app** to put Spotify and a game on one strip.
 4. **A1** is what you hear: set its output to your headphones.
 5. **B1** is for apps that need a microphone: set its output to a virtual cable such as
    [VB-Cable](https://vb-audio.com/Cable/) ("CABLE Input"), then pick "CABLE Output" as the
@@ -129,8 +129,8 @@ to `OpenMix.exe` and press F5.
 | `installer/` | Inno Setup installer and the signing script |
 | `docs/`, `website/` | Design notes, [code signing](docs/SIGNING.md), the [virtual driver plan](docs/VIRTUAL_DRIVER_PLAN.md), and the user guide source |
 
-**Releases:** run `.\tools\set-version.ps1 0.2.67`, write the changelog entries, then push a
-version tag (`git tag v0.2.67`, `git push origin v0.2.67`). CI builds and tests the app and
+**Releases:** run `.\tools\set-version.ps1 0.2.68`, write the changelog entries, then push a
+version tag (`git tag v0.2.68`, `git push origin v0.2.68`). CI builds and tests the app and
 attaches the installer, the portable zip, `OpenMix.streamDeckPlugin` and `SHA256SUMS.txt` to a
 GitHub release.
 

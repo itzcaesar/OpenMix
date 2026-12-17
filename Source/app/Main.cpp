@@ -9,6 +9,7 @@
 #include "app/AppSettings.h"
 #include "ui/TrayIcon.h"
 #include "ui/StripView.h"
+#include "ui/WindowsAppsPanel.h"
 #include "ui/BusView.h"
 #include "ui/Widgets.h"
 #include "ui/SoundboardPanel.h"
@@ -74,10 +75,15 @@ public:
         auto& mic = engine.getStrip (stripIdx.front());
         mic.fx.denoiseOn.store (true); mic.fx.gateOn.store (true); mic.fx.eqOn.store (true);
         mic.fx.compOn.store (true);    mic.fx.hpfOn.store (true);  mic.busOn[0].store (true);
-        if (stripIdx.size() > 1)   // an app source whose app is closed: the "WAIT" chip
+        if (stripIdx.size() > 1)
         {
+            struct PreviewSource final : ExternalSource { bool isHealthy() const override { return true; } };
             auto& music = engine.getStrip (stripIdx[1]);
-            music.sourceAppExe = "Spotify.exe";
+            music.setAppCapture (*music.addApp ("Spotify.exe", -6.0f), std::make_unique<PreviewSource>());
+            music.setAppCapture (*music.addApp ("Discord.exe", -2.5f, true), std::make_unique<PreviewSource>());
+            music.addApp ("chrome.exe");  // waiting for the app
+            music.appOutputDeviceId = "preview";
+            music.appOutputDeviceName = "Virtual Cable";
             music.sourceType.store ((int) SourceType::App);
         }
         if (stripIdx.size() >= 3)
@@ -235,6 +241,7 @@ private:
             buildEditors();
             editors.sendLookAndFeelChange();
             AudioHealthPanel health (engine, {});
+            auto apps = makeWindowsAppsPanel (engine, stripIdx.at (1), {});
             ProcessorVisibility::Group inputs, outputs;
             for (auto* v : strips) inputs.include (v->getCollapsedMask());
             for (auto* v : buses) outputs.include (v->getCollapsedMask());
@@ -248,7 +255,7 @@ private:
             routing.setSize (juce::jmax (540, routing.preferredWidth()), routing.preferredHeight());
             for (auto [shot, name] : { std::pair<juce::Component*, const char*> { &desk, "desk" }, { &sheet, "panels" }, { &chrome, "chrome" },
                                        { &editors, "editors" }, { &health, "health" }, { &routing, "routing" },
-                                       { &recorder, "recorder" }, { editor.get(), "saturation" }, { &controls, "controls" } })
+                                       { &recorder, "recorder" }, { editor.get(), "saturation" }, { &controls, "controls" }, { apps.get(), "apps" } })
             {
                 ok = saveShot (*shot, name, dark, 200) && ok;
             }

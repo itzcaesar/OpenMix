@@ -1437,13 +1437,133 @@ int main (int argc, char** argv)
         uint32_t pid = 0;
         for (int i = 0; i < 20 && pid == 0; ++i)
         {
-            pid = findAudioAppByExe (L"PING.EXE");
+            pid = AudioAppSnapshot().rootPid (L"PING.EXE");
             if (pid == 0)
                 juce::Thread::sleep (50);
         }
         CHECK (pid != 0 && isProcessAlive (pid), "a quiet running app should still be found");
         quiet.kill();
-        CHECK (findAudioAppByExe (L"NoSuchOpenMixApp.exe") == 0, "an app that isn't running should not be found");
+        CHECK (AudioAppSnapshot().rootPid (L"NoSuchOpenMixApp.exe") == 0, "an app that isn't running should not be found");
+    });
+
+    run ("App inputs sum in the current block, stay live while muted and reconnect independently", []
+    {
+        struct TestInput final : ExternalSource { bool isHealthy() const override { return true; } };
+        auto engine = std::make_unique<MixerEngine>();
+        auto& strip = engine->getStrip (0);
+        strip.active.store (true);
+        strip.sourceType.store ((int) SourceType::App);
+        constexpr int frames = 128;
+        strip.prepare (48000.0, frames);
+        auto* a = strip.addApp ("OpenMixTestA.exe");
+        auto* b = strip.addApp ("OpenMixTestB.exe", -6.0f);
+        strip.addApp ("OpenMixTestWaiting.exe");
+        CHECK (a && b && ! strip.addApp ("OPENMIXTESTA.exe"), "case-insensitive duplicate");
+        if (! a || ! b) return;
+        strip.setAppCapture (*a, std::make_unique<TestInput>());
+        strip.setAppCapture (*b, std::make_unique<TestInput>());
+        auto& first = a->capture()->bridge;
+        auto& second = b->capture()->bridge;
+        first.setLowLatency (true);
+        second.setLowLatency (true);
+        ClockBridge single (1 << 15, true);
+        auto feed = [] (ClockBridge& bridge, float l, float r)
+        {
+            std::array<float, frames> left, right;
+            left.fill (l);
+            right.fill (r);
+            const float* data[] { left.data(), right.data() };
+            bridge.write (data, 2, frames, 48000.0);
+        };
+        float l[frames] {}, r[frames] {}, refL[frames] {}, refR[frames] {};
+        bool mono = true;
+        auto read = [&] { return strip.pullExternal (l, r, frames, 48000.0, mono); };
+        for (int block = 0; block < 10; ++block)
+        {
+            feed (first, 0.25f, 0.0f);
+            feed (second, 0.0f, -0.5f);
+            feed (single, 0.25f, -0.5f);
+            single.read (refL, refR, frames, 48000.0);
+            CHECK (read() && ! mono, "stereo block missing");
+            for (int i = 0; i < frames; ++i)
+                CHECK (std::abs (l[i] - refL[i]) < 0.0001f && std::abs (r[i] - refR[i] * dbToGain (-6.0f)) < 0.0001f,
+                       "group changed timing or gain in block %d, frame %d", block, i);
+        }
+        CHECK (l[100] > 0.24f && r[100] < -0.24f, "both apps must be audible");
+        CHECK (strip.sourceDelaySamples.load() == (int) single.getDelayFrames(), "buffer targets must not stack");
+        a->mute.store (true);
+        b->gainDb.store (0.0f);
+        for (int i = 0; i < 16; ++i)
+        {
+            feed (first, -0.125f, 0.0f);
+            feed (second, 0.0f, -0.5f);
+            read();
+        }
+        CHECK (std::abs (l[100]) < 0.0001f && r[100] < -0.49f, "mute and gain must be independent");
+        a->mute.store (false);
+        for (int i = 0; i < 2; ++i)
+        {
+            feed (first, -0.125f, 0.0f);
+            feed (second, 0.0f, -0.5f);
+            read();
+        }
+        CHECK (l[100] < -0.12f, "unmuting replayed stale audio");
+        first.underruns.store (1);
+        second.overruns.store (2);
+        CHECK (engine->getLinkDropouts() == 3 && engine->getBridgeHealthRows().size() == 2
+               && engine->getDropoutBreakdown (false).contains (b->exe), "each connected app needs diagnostics");
+        engine->resetDropoutCounters();
+        CHECK (engine->getLinkDropouts() == 0, "dropouts not reset on all inputs");
+
+        strip.setAppCapture (*a, nullptr);
+        feed (second, 0.0f, -0.5f);
+        CHECK (read() && r[100] < -0.49f && std::abs (l[100]) < 0.0001f, "one app exiting cut another out");
+        a->mute.store (true);
+        strip.setAppCapture (*a, std::make_unique<TestInput>());
+        for (int i = 0; i < 12; ++i) feed (a->capture()->bridge, 0.5f, 0.0f);
+        feed (second, 0.0f, -0.5f);
+        CHECK (read() && r[100] < -0.49f && std::abs (l[100]) < 0.0001f, "muted app leaked on reconnect");
+        engine->removeStripApp (0, "openmixtesta.exe");
+        CHECK (strip.firstAppExe() == b->exe && strip.getExternalSource() == b->capture(), "removing first app reset the group");
+        engine->setStripSourceMain (0, 0);
+        CHECK (strip.getApps().empty() && ! read(), "changing source must remove every capture");
+        strip.release();
+    });
+
+    run ("Windows app mixes round-trip, respect scene filters and read legacy sessions", []
+    {
+        auto engine = std::make_unique<MixerEngine>();
+        auto& strip = engine->getStrip (0);
+        strip.active.store (true);
+        juce::String error;
+        CHECK (engine->addStripApp (0, "OpenMixAbsentOne.exe", error, -8.5f, true)
+               && engine->addStripApp (0, "OpenMixAbsentTwo.exe", error, 2.0f), "missing apps must be retained");
+        CHECK (! engine->addStripApp (0, "openmixabsenttwo.EXE", error), "duplicate app was accepted");
+        const auto session = Session::createSessionXml (*engine);
+        engine->setStripSourceNone (0);
+        Session::apply (*session, *engine, false);
+        auto* one = strip.findApp ("OpenMixAbsentOne.exe");
+        auto* two = strip.findApp ("OpenMixAbsentTwo.exe");
+        CHECK (strip.getApps().size() == 2 && one && two, "session lost an app");
+        if (! one || ! two) return;
+        CHECK (one->mute.load() && one->gainDb.load() == -8.5f && ! two->mute.load() && two->gainDb.load() == 2.0f,
+               "session lost app settings");
+        CHECK (! Session::recallAppMemory (*engine, 0), "group must not inherit one app's strip");
+        const auto scene = Session::captureScene (*engine);
+        one->gainDb.store (0.0f);
+        one->mute.store (false);
+        Session::applyScene (*scene, *engine, Session::RecallMutes);
+        CHECK (one->mute.load() && one->gainDb.load() == 0.0f, "mute recall changed volume");
+        Session::applyScene (*scene, *engine, Session::RecallFaders);
+        CHECK (one->gainDb.load() == -8.5f, "level recall missed app volume");
+        for (auto* x : session->getChildWithTagNameIterator ("Strip"))
+            x->deleteAllChildElementsWithTagName ("AppInput");
+        Session::apply (*session, *engine, false);
+        CHECK (strip.getApps().size() == 1 && strip.firstAppExe() == "OpenMixAbsentOne.exe"
+               && ! strip.getApps().front()->mute.load() && strip.getApps().front()->gainDb.load() == 0.0f,
+               "old session must restore a single unmuted app at unity");
+        engine->removeStripApp (0, "OpenMixAbsentOne.exe");
+        CHECK (strip.getApps().empty() && (SourceType) strip.sourceType.load() == SourceType::None, "last removal must clear input");
     });
 
     run ("Session history, loudness history and the floating meters", []
@@ -1523,13 +1643,15 @@ int main (int argc, char** argv)
             auto& app = engine.getStrip (2);
             app.active.store (true);
             app.sourceType.store ((int) SourceType::App);
-            app.sourceAppExe = "Spotify.exe";
+            app.addApp ("Spotify.exe");
             app.faderDb.store (-7.0f);
             Session::rememberApps (engine);
             app.faderDb.store (0.0f);
-            app.sourceAppExe = "spotify.EXE";
+            app.setExternalSource (nullptr);
+            app.addApp ("spotify.EXE");
             CHECK (Session::recallAppMemory (engine, 2) && app.faderDb.load() == -7.0f, "the app's fader should come back");
-            app.sourceAppExe = "other.exe";
+            app.setExternalSource (nullptr);
+            app.addApp ("other.exe");
             CHECK (! Session::recallAppMemory (engine, 2), "an app with no memory should leave the strip alone");
             app.active.store (false);
         }
@@ -4350,7 +4472,7 @@ int main (int argc, char** argv)
         s1.linkGroup.store (0);
         s0.linkGroup.store (0);
         s1.sourceType.store ((int) SourceType::App);
-        s1.sourceAppExe = "Spotify.exe";
+        s1.addApp ("Spotify.exe");
         s1.appOutputDeviceId.clear();
         CHECK (engine.isStripAppUnisolatedOnHardware (1), "unisolated App strip on A1 MainPair must be flagged");
         engine.setBusVirtualDriver (0);

@@ -52,7 +52,7 @@ jobs:
           New-Item -ItemType Directory -Force $renders | Out-Null
           $shot = Start-Process -FilePath build/OpenMix_artefacts/Release/OpenMix.exe -ArgumentList "--ui-snapshot", "`"$renders`"" -WindowStyle Hidden -PassThru
           if (!$shot.WaitForExit(60000) -or $shot.ExitCode) { throw "UI snapshot failed" }
-          foreach ($view in "desk", "chrome", "editors", "panels", "health", "routing", "recorder", "saturation", "controls", "folded") {
+          foreach ($view in "desk", "chrome", "editors", "panels", "health", "routing", "recorder", "saturation", "controls", "apps", "folded") {
             foreach ($theme in "dark", "light") {
               if (!(Get-Item "$renders/$view-$theme.png").Length) { throw "Missing $view-$theme" }
             }
@@ -68,6 +68,7 @@ jobs:
           retention-days: 7
           path: |
             ${{ runner.temp }}/openmix-snapshots/controls-*.png
+            ${{ runner.temp }}/openmix-snapshots/apps-*.png
             ${{ runner.temp }}/openmix-snapshots/desk-*.png
             ${{ runner.temp }}/openmix-snapshots/folded-*.png
             ${{ runner.temp }}/openmix-snapshots/recorder-*.png
