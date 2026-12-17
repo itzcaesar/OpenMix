@@ -339,9 +339,35 @@ int main()
                 CHECK (bridge.getDelayMs() < 23.0f, "steady app acquired unnecessary delay");
             if (block == 3450)
                 CHECK (bridge.getDelayMs() > 25.0f && bridge.getDelayMs() <= 32.1f, "missing or excessive jitter reserve");
+            if (block == 4099)
+                CHECK (std::abs (bridge.getFillMs() - bridge.getDelayMs()) < 1.0f,
+                       "app reserve overshot target: %.2f ms vs %.2f ms", bridge.getFillMs(), bridge.getDelayMs());
         }
         CHECK (missed == 0 && maxStep < 0.026f && bridge.underruns == 0 && bridge.overruns == 0,
                "app lost %d samples, worst step %.4f, underruns %d", missed, maxStep, bridge.underruns.load());
+    });
+
+    run ("ClockBridge: isolated browser bursts 30 seconds apart keep a temporary reserve", []
+    {
+        ClockBridge bridge (32768, true);
+        float input[480] {}, l[480], r[480];
+        const float* data[] { input, input };
+        bridge.write (data, 2, 192, 48000, true);
+        std::fill_n (input, 480, 0.2f);
+        int pending = 0, missed = 0;
+        for (int block = 0; block < 6300; ++block)
+        {
+            ++pending;
+            if (block != 3000 && block != 6000 && block != 6001)
+                while (pending > 0)
+                {
+                    bridge.write (data, 2, 480, 48000);
+                    --pending;
+                }
+            bridge.read (l, r, 480, 48000);
+            if (block > 5 && *std::min_element (l, l + 480) < 0.19f) ++missed;
+        }
+        CHECK (missed == 0 && bridge.underruns == 0, "late browser burst lost %d blocks", missed);
     });
 
     run ("ClockBridge: a missing interpolation guard does not restart a full browser block", []

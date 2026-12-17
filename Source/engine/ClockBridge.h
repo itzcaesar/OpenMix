@@ -259,9 +259,8 @@ public:
             return silence (outL, outR, numFrames);
         }
 
-        // Give back 64 frames only after eight seconds with enough spare
-        // samples. A near miss on a short producer is evidence of jitter even
-        // if the reader just managed to finish the block.
+        // A near miss on a short producer is evidence of jitter even if the
+        // reader just managed to finish the block.
         constexpr double marginStep = 64.0;
         if (shortWriter && fill - required < 2 * marginStep)
         {
@@ -272,7 +271,10 @@ public:
         else
             framesSinceUnderrun += numFrames;
         const double floor = std::max (minMargin, marginFloor);
-        if (framesSinceUnderrun > (int64_t) (rate * 8.0) && margin > floor)
+        // Browser bursts can be tens of seconds apart. Retire their extra
+        // reserve more slowly than the ordinary startup margin.
+        const double settleSeconds = appTimerSeen && activeLowLatency && margin > kLowLatInitMargin ? 45.0 : 8.0;
+        if (framesSinceUnderrun > (int64_t) (rate * settleSeconds) && margin > floor)
         {
             margin = std::max (floor, margin - marginStep);
             framesSinceUnderrun = 0;
@@ -287,10 +289,17 @@ public:
         // Slow, gentle correction: real clock drift is well under 0.1%, so a small, smoothed
         // nudge keeps the fill steady without audible pitch wobble. A clock too far off for it
         // (rateRatio, e.g. a timer-driven VAC cable) is scaled out first.
-        avgFill += 0.002 * (fill - avgFill);
         // A drifting VAC clock also wobbles: once locked, a wider and firmer nudge follows it.
         const double nudge = ratioLocked ? 0.01 : 0.003;
         const double gain = ratioLocked ? 2.0e-5 : 1.0e-5;
+        // With long callbacks a fixed 0.002 average lags behind the new app
+        // target and can drain the reserve it just built. For a correction
+        // gain g per block the critically damped average is 4g / (1+g)^2.
+        const double feedback = numFrames * step * gain;
+        const double alpha = appTimerSeen && activeLowLatency && ! ratioLocked
+                           ? std::clamp (4.0 * feedback / ((1.0 + feedback) * (1.0 + feedback)), 0.002, 0.04)
+                           : 0.002;
+        avgFill += alpha * (fill - avgFill);
         const double correction = rateRatio * std::clamp (1.0 + (avgFill - target) * gain, 1.0 - nudge, 1.0 + nudge);
         // Include the fine fill adjustment, excluding sample rate conversion.
         correctionPpm.store ((float) ((correction - 1.0) * 1.0e6), std::memory_order_relaxed);
