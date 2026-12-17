@@ -154,8 +154,16 @@ public:
         if (idle < w)
         {
             appLowWater = recoveringApp = false; // a pause is not evidence of jitter
-            if (process && activeLowLatency)
-                margin = std::min (margin, kLowLatInitMargin);
+            if (process)
+            {
+                margin = std::min (margin, activeLowLatency ? kLowLatInitMargin : kInitMargin);
+                if (ratioLocked)
+                {
+                    rateRatio = 1.0;
+                    ratioLocked = false;
+                    appliedRatio.store (1.0f, std::memory_order_relaxed);
+                }
+            }
         }
         if (idle < w && (idle == 0 || readPos >= (double) idle))
         {
@@ -314,13 +322,14 @@ public:
         // nudge keeps the fill steady without audible pitch wobble. A clock too far off for it
         // (rateRatio, e.g. a timer-driven VAC cable) is scaled out first.
         // A drifting VAC clock also wobbles: once locked, a wider and firmer nudge follows it.
-        const double nudge = ratioLocked ? 0.01 : 0.003;
-        const double gain = ratioLocked ? 2.0e-5 : 1.0e-5;
+        const bool followCable = ratioLocked && ! process;
+        const double nudge = followCable ? 0.01 : 0.003;
+        const double gain = followCable ? 2.0e-5 : 1.0e-5;
         // With long callbacks a fixed 0.002 average lags behind the new app
         // target and can drain the reserve it just built. For a correction
         // gain g per block the critically damped average is 4g / (1+g)^2.
         const double feedback = numFrames * step * gain;
-        const double alpha = appTimerSeen && activeLowLatency && ! ratioLocked
+        const double alpha = appTimerSeen && activeLowLatency && ! followCable
                            ? std::clamp (4.0 * feedback / ((1.0 + feedback) * (1.0 + feedback)), 0.002, 0.04)
                            : 0.002;
         avgFill += alpha * (fill - avgFill);
@@ -554,7 +563,7 @@ private:
     // second is skipped: startup bursts). Used only once it's past what the nudge covers, so
     // hardware links never see its measurement noise (about 0.25% on a 4 s window), and then
     // kept following it, since a timer-driven VAC cable's speed wanders while apps attach.
-    double rateRatio = 1.0;
+    double rateRatio = 1.0, previousAppRatio = 1.0;
     bool ratioAnchored = false, ratioLocked = false;
     uint64_t anchorWritten = 0, anchorRead = 0, lastObservedWrite = 0;
 
@@ -567,6 +576,7 @@ private:
             {
                 anchorWritten = w;
                 anchorRead = r;
+                previousAppRatio = 1.0;
                 ratioAnchored = true;
             }
             return;
@@ -577,7 +587,27 @@ private:
 
         const double measured = (double) (w - anchorWritten) / span / step;
         const double off = std::abs (measured - 1.0);
-        if (! ratioLocked)
+        if (processLoopback.load (std::memory_order_relaxed))
+        {
+            // Two packets crossing a 2 s measurement boundary look like a 1%
+            // clock error, then a 1% error in the opposite direction. Require
+            // two consecutive windows to agree before changing the base rate.
+            // Keep the jitter reserve and damped controller in either case.
+            const double delta = measured - 1.0, prior = previousAppRatio - 1.0;
+            if (off > 0.004 && off < 0.03 && std::abs (prior) > 0.004 && std::abs (prior) < 0.03
+                && delta * prior > 0.0)
+            {
+                rateRatio = (measured + previousAppRatio) * 0.5;
+                ratioLocked = true;
+            }
+            else if (ratioLocked && std::abs ((delta + prior) * 0.5) < 0.003)
+            {
+                rateRatio = 1.0;
+                ratioLocked = false;
+            }
+            previousAppRatio = measured;
+        }
+        else if (! ratioLocked)
         {
             // A big offset shows after 2 s; a small one needs a 4 s window to rise above the noise.
             const bool clearlyOff = off > 0.008 || (span >= rate * 4.0 && off > 0.004);

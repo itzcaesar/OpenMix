@@ -371,6 +371,31 @@ int main()
         CHECK (missed == 0 && bridge.underruns == 0, "late browser burst lost %d blocks", missed);
     });
 
+    run ("App capture: packet bunching across the clock window must not drain live Edge audio", []
+    {
+        ClockBridge bridge (32768, true);
+        AppPacketStream stream (bridge, true);
+        float a[480], b[480], l[480], r[480];
+        std::fill_n (a, 480, 0.25f);
+        std::fill_n (b, 480, -0.25f);
+        int missing = 0;
+        double worstRatioError = 0.0;
+        for (int block = 0; block < 1000; ++block)
+        {
+            // 202 packets arrive in one two-second window, 198 in the next.
+            // The true clock is still 48 kHz. One more packet is late at 5 s.
+            const int packets = block == 299 ? 3 : block == 501 ? 2
+                              : block == 300 || block == 301 || block == 500 ? 0 : 1;
+            if (packets == 0) stream.pollEmpty (block == 301 ? 0.020 : 0.010);
+            for (int k = 0; k < packets; ++k) stream.push (a, b, 480, false, false);
+            bridge.read (l, r, 480, 48000);
+            worstRatioError = std::max (worstRatioError, std::abs (bridge.getAppliedRatio() - 1.0));
+            if (block > 5 && *std::min_element (l, l + 480) < 0.24f) ++missing;
+        }
+        CHECK (worstRatioError < 0.00001 && missing == 0 && bridge.underruns == 0 && bridge.overruns == 0,
+               "packet jitter triggered clock lock %.5f, lost %d blocks", worstRatioError, missing);
+    });
+
     run ("App capture: a first late burst cannot queue timer silence or lose the restart", []
     {
         ClockBridge bridge (32768, true);
