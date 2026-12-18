@@ -26,6 +26,36 @@ buffer sizes or bypass a processor.
   counts. The graph and main device counters remain. Restarting audio starts
   a new timing history.
 
+### Find the cause of a silent strip
+
+Open **Signal paths** in Audio health. Each row shows a source, its connection
+state and the buses it feeds. A grouped strip has a row for each app.
+
+![Signal paths shows Spotify connected, Discord idle and Chrome disconnected on a muted strip.](../assets/signal-paths.png){ .desk-shot width="790" height="580" loading=lazy }
+
+- **Connected** means the connection is open. Check the row for muted apps,
+  a muted strip, a lowered fader or a missing send. A signal below the gate
+  threshold may be quiet even while the input is connected.
+- **Idle** can mean an app is paused, an input has no signal or a bus is
+  turned down. Play audio before changing your settings.
+- **Recovering** means a stream is starting or has stopped responding.
+- **Disconnected** means the device or capture is unavailable. Check the
+  named device, or start playback in the app.
+
+Check **Main device** first. If it is offline, select an output. A working
+app capture still needs a working output for you to hear it.
+
+### Recover one app
+
+If only Edge is clicking, open **Audio health > Restart capture** and choose
+the browser from the list. OpenMix tries to open a replacement before
+releasing the current capture. That app can pause briefly. Other apps on
+the strip retain their captures, volumes and mute settings.
+
+Click **Copy diagnostics** to copy the current device and buffer size, timing
+counters, connection states and routes. Review the device, app and strip
+names before sharing. Nothing is sent automatically.
+
 ### Adaptive buffering
 
 Open **Audio health** while you run a typical session. Repeated device dropouts,
@@ -83,9 +113,9 @@ Click a strip's **LATENCY** readout to see where its delay comes from, then:
   equivalent of VoiceMeeter's WDM driver. Shared mode
   adds Windows' mixer, the device's sound effects and a bigger sync buffer.
 
-## Known limits (v1.0.1)
+## Known limits (v1.0.2)
 
-These limits apply to the build at [`904c329`](https://github.com/itzcaesar/OpenMix/commit/904c3294b659cbd79fb27a455f31b81d01d06c92).
+These limits apply to the build at [`8c00b2b`](https://github.com/itzcaesar/OpenMix/commit/8c00b2be09256a76756c789881bfd8af436a4c91).
 
 - **No virtual audio driver of its own yet**, so apps that need a
   microphone input from OpenMix need a virtual cable (VB-Audio Virtual
@@ -117,6 +147,21 @@ These limits apply to the build at [`904c329`](https://github.com/itzcaesar/Open
 
 ## Common problems
 
+### An audio setting failed
+
+If a new device, channel selection, sample rate or buffer fails to open,
+click **Restore previous** in Audio settings to retry the last working
+setup. Reconnect the original interface first if necessary. Stop recording
+before restoring. This option lasts for the current run of OpenMix.
+
+### Audio stopped after sleep
+
+After Windows wakes, OpenMix gives the devices a moment to reconnect.
+It checks the app captures, inputs and outputs and can reopen the selected
+main device if it has stopped. It leaves a running main device alone and
+skips that restart during recording. If the device is still missing, reconnect
+it or click **Choose audio device**.
+
 ### The status bar counts xruns
 
 Hover the xruns count in the status bar. It splits the count into the main
@@ -125,6 +170,11 @@ output's sync buffer and block sizes. **Setup > Restart audio engine** resets
 the count. `%APPDATA%\OpenMix\openmix.log` records changes to the reported
 dropout count, with buffer timing and packet sizes. An unavailable main
 device count means the driver did not supply a measurement.
+
+A dropout notification names the main device or the affected app, input
+or bus. Repeat alerts for the same source are limited to one per minute.
+The notification waits for an active **Undo** action and expires if it
+becomes stale. A link dropout alone doesn't call for a larger main buffer.
 
 If the browser clicks, check its entry in **Audio Health** and note the time.
 A browser underrun means the mixer ran out of captured samples. A separate
@@ -188,6 +238,17 @@ and restarts the remaining inserts while using latency-matched dry audio
 during recovery. If the slot remains marked after the worker recovers,
 click **Try again** to reload it; if it faults again, leave it bypassed or
 remove it.
+
+### Restore a working mix
+
+Open **Setup > Restore working session** and select a date and time.
+OpenMix restarts to load that mix and keeps the current file as
+`session-backup.xml`. Finish recording first.
+
+OpenMix keeps up to five distinct snapshots from clean exits with the main
+device running. A safe-mode exit after a plugin crash skips this backup.
+**Setup > Session history** also keeps up to 20 timed autosaves while
+you edit. These copies are independent.
 
 ### OpenMix crashed while a session was loading
 

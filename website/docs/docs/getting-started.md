@@ -10,13 +10,13 @@
 
 Choose a download on the [latest release page](https://github.com/itzcaesar/OpenMix/releases/latest).
 
-- **Installer.** Run `OpenMix-1.0.1-setup.exe` for a standard installation. The installer can also register `OpenMixASIO.dll` for use in a DAW.
+- **Installer.** Run `OpenMix-1.0.2-setup.exe` for a standard installation. The installer can also register `OpenMixASIO.dll` for use in a DAW.
 - **Portable app.** Extract `OpenMix-windows-x64.zip` into a folder and run `OpenMix.exe`. Keep the DLLs in the same folder.
 - **Stream Deck plugin.** If you use a Stream Deck, open `OpenMix.streamDeckPlugin` with the Stream Deck app.
 
 The Windows build is unsigned. SmartScreen may show a warning.
 To verify a download, open PowerShell in the download folder and run
-`Get-FileHash .\OpenMix-1.0.1-setup.exe -Algorithm SHA256`.
+`Get-FileHash .\OpenMix-1.0.2-setup.exe -Algorithm SHA256`.
 For a different package, substitute its filename. Compare the result with
 the matching entry in `SHA256SUMS.txt` on the release page. If the hashes
 differ, discard the file.
@@ -83,6 +83,10 @@ OpenMix remembers your selection between sessions. Switching drivers clears
 the input and output choices. If the saved device disappears, OpenMix stays
 offline. Reconnect it and press **Ctrl+R** to restart audio, or click
 **Choose audio device** to select another device.
+
+If an audio change fails, click **Restore previous** to reopen your last
+working setup. To check the signal from a microphone or app to its outputs,
+click **CPU** in the bottom bar and open **Signal paths**.
 
 ## First mix
 
@@ -215,6 +219,8 @@ these settings across your **Playback** and **Recording** devices:
 | What | Where |
 |---|---|
 | Session (devices, theme, strips, collapsed sections, plugins and their settings, buses, soundboard, media player) | `%APPDATA%\OpenMix\session.xml`, every 10 seconds (plugin state at most once a minute) and on exit |
+| Working sessions | Up to five clean exits with audio running in `%APPDATA%\OpenMix\History\Working` |
+| Timed autosaves | Up to 20 copies in `%APPDATA%\OpenMix\History` |
 | Scenes | inside the session |
 | App settings (startup, tray, UI/fonts, phone/WebSocket, hotkeys, recording options) | `%APPDATA%\OpenMix\settings.xml` |
 | Soundboard & media peak caches | `%APPDATA%\OpenMix\SoundboardCache`, `%APPDATA%\OpenMix\MediaCache` |

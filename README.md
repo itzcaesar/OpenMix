@@ -65,7 +65,7 @@ If you capture Discord on another strip, leave its B1 send off to avoid echo. Se
 | [**Record and replay**](https://itzcaesar.github.io/OpenMix/docs/creator/) | Capture a mix or isolated tracks, drop markers with <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>M</kbd>, save replays and trigger soundboard pads. |
 | [**Customize the desk**](https://itzcaesar.github.io/OpenMix/docs/interface/) | Fold strips, hide individual processors and recall scenes. Use <kbd>Ctrl</kbd> + <kbd>K</kbd> to find an action. |
 | [**Control remotely**](https://itzcaesar.github.io/OpenMix/docs/remote/) | Adjust levels from your phone, bind Stream Deck buttons and dials, or automate through the WebSocket API. |
-| [**Diagnose dropouts**](https://itzcaesar.github.io/OpenMix/docs/troubleshooting/) | Open Audio Health from the CPU meter to inspect callback timing, latency, clock correction and buffer recommendations. |
+| [**Diagnose dropouts**](https://itzcaesar.github.io/OpenMix/docs/troubleshooting/) | Click the CPU meter to trace a silent strip, inspect timing and dropouts, restart one app capture or copy diagnostics. |
 
 [Complete guide](https://itzcaesar.github.io/OpenMix/docs/) · [Known limits](https://itzcaesar.github.io/OpenMix/docs/troubleshooting/) · [Changelog](https://itzcaesar.github.io/OpenMix/docs/changelog/)
 

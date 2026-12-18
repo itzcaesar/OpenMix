@@ -9,6 +9,11 @@ The full design direction lives in the repo at `docs/DESIGN.md`.
 
 ## The window
 
+OpenMix remembers the main window position, size, maximised state and scroll
+positions on the mixer and sidebar. Leave **Audio health** open when you quit
+to restore its position, view and scroll offset. If you start in the tray, it waits
+until you show the mixer.
+
 - **Header:** OpenMix, the **Mixer**, **View** and **Setup** menus, the
   scene stepper (**<**, the scene picker, **>**, **Store**, **New**),
   **Record** with its options, **Replay**, **Soundboard**, and the window

@@ -117,7 +117,10 @@ to see the device. The check leaves your routing unchanged.
 Each app uses its own Windows capture buffer. OpenMix combines the streams
 in the current audio block, so grouping adds no extra block of delay.
 Windows capture, device buffers and effects can still add latency. Check
-**Audio Health** for each app's buffer and dropouts.
+**Audio Health** for each app's buffer and dropouts. To reconnect just
+one source, open **Restart capture** and choose the app on that strip.
+[Signal paths](troubleshooting.md#find-the-cause-of-a-silent-strip)
+shows the connection state, mute settings and sends.
 
 ## 2. Processing
 
