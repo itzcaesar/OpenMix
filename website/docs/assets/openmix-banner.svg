@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="194" viewBox="0 0 1000 194" role="img" aria-labelledby="name">
+  <title id="name">OpenMix — audio mixer for Windows</title>
+  <defs>
+    <pattern id="led" width="12" height="6" patternUnits="userSpaceOnUse">
+      <rect width="9" height="4" rx="1" fill="#ffb347"/>
+    </pattern>
+    <g id="bank" fill="url(#led)">
+      <path opacity=".14" d="M0 60h12v72H0zM12 78h12v36H12zM24 66h12v60H24zM36 48h12v96H36zM48 30h12v132H48zM60 54h12v84H60z"/>
+      <path opacity=".38" d="M72 66h12v60H72zM84 72h12v48H84zM96 48h12v96H96zM108 36h12v120h-12zM120 54h12v84h-12zM132 78h12v36h-12z"/>
+      <path opacity=".64" d="M144 84h12v24h-12zM156 66h12v60h-12zM168 48h12v96h-12zM180 30h12v132h-12zM192 54h12v84h-12zM204 66h12v60h-12z"/>
+      <path d="M216 72h12v48h-12zM228 60h12v72h-12zM240 72h12v48h-12zM252 84h12v24h-12zM264 90h12v12h-12z"/>
+    </g>
+  </defs>
+  <rect width="1000" height="194" rx="16" fill="#121316"/>
+  <use href="#bank" x="0"/>
+  <use href="#bank" transform="translate(1000 0) scale(-1 1)"/>
+  <g transform="translate(318 46) scale(1.6)" fill="#ffb347">
+    <path d="M5 4h2v32H5zm14 0h2v32h-2zm14 0h2v32h-2z"/>
+    <g stroke="#121316" stroke-width="2">
+      <rect x="0" y="20" width="12" height="9" rx="2.5"/>
+      <rect x="14" y="8" width="12" height="9" rx="2.5"/>
+      <rect x="28" y="15" width="12" height="9" rx="2.5"/>
+    </g>
+  </g>
+  <text x="396" y="103" font-family="Segoe UI,Arial,sans-serif" font-size="72" font-weight="700" letter-spacing="-3" fill="#f6f5f1">OpenMix</text>
+  <text x="500" y="145" text-anchor="middle" font-family="Consolas,monospace" font-size="17" letter-spacing="3" fill="#d0d0d4">AUDIO MIXER FOR WINDOWS</text>
+</svg>

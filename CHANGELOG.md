@@ -1,6 +1,10 @@
 # Changelog
 
+For earlier changes, see the [development history by commit](https://itzcaesar.github.io/OpenMix/docs/history/).
+
 ## [1.0.0] - 2026-12-18
+
+Built from [`c273f6f`](https://github.com/itzcaesar/OpenMix/commit/c273f6fb9799b7db6e05c320c7f781786b20c122).
 
 ### First official release
 

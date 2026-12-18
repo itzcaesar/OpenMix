@@ -2,7 +2,7 @@
 
 The full roadmap lives in the repository at
 [`ROADMAP.md`](https://github.com/itzcaesar/OpenMix/blob/main/ROADMAP.md).
-This page is a summary of where OpenMix stands (as of 1.0.0) and what is still open.
+This page covers OpenMix 1.0.0 at [`c273f6f`](https://github.com/itzcaesar/OpenMix/commit/c273f6fb9799b7db6e05c320c7f781786b20c122) and the work ahead. For earlier changes, see the [development history](history.md).
 
 **Goal:** a VoiceMeeter-class virtual mixer for Windows: low-latency
 ASIO/WASAPI I/O, VST3 plugin hosting per strip, an XY voice/pan pad,
@@ -10,7 +10,7 @@ several physical and virtual devices at once, and eventually its own
 virtual audio driver so other apps see OpenMix as a speaker and a
 microphone.
 
-## Done (through 1.0.0)
+## Implemented
 
 - Strips and buses added/removed at runtime (up to 8 regular strips + pinned
   Virtual Cable strip, and up to 8 buses, A1–A4 / B1–B4); per-app routing;

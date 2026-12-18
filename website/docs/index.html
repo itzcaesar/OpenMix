@@ -1,396 +1,165 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
-<title>OpenMix: a free audio mixer for Windows</title>
-<meta name="description" content="OpenMix is a free, open-source audio mixer for Windows. Put your mic, games and apps on their own strips, clean up your voice with built-in DSP, Pitch Correction and Voice Changer, and send separate mixes to your headphones, stream and calls.">
-<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
-<style>
-  /*
-    Design notes (why, in one line each):
-    - Colours are the app's own tokens (Source/ui/Theme.h): the page should look like the desk it sells.
-    - Dark by default: OpenMix is a dark audio console, and the screenshot is dark.
-    - Amber is the one accent, used where the app uses it: things that are "on" (here: the main action).
-    - The coloured name plates are the app's channel colours; they appear only as plates (the motif).
-    - Inter and JetBrains Mono (with Segoe UI / Cascadia Mono fallbacks) match the OpenMix typography.
-  */
-  :root {
-    --window: #1d1d21;
-    --panel: #2b2b30;
-    --well: #18181b;
-    --line: #3d3d44;
-    --edge: #787884;
-    --ink: #ececf0;
-    --ink-2: #c4c4cc;
-    --ink-3: #a3a3ad;
-    --accent: #f0a23b;
-    --on-accent: #1a1a1a;
-    --meter: #43d13d;
-    --plate-teal: #13808a;
-    --plate-green: #267f3c;
-    --plate-blue: #2846c8;
-    --plate-olive: #7a7a1a;
-    --plate-red: #c42a2a;
-    --sans: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-    --display: "Inter", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
-    --mono: "JetBrains Mono", "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
-  }
-
-  * { box-sizing: border-box; }
-  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-  body { margin: 0; background: var(--window); color: var(--ink); font: 16px/1.6 var(--sans); overflow-x: clip; }
-  a { color: var(--accent); text-underline-offset: 3px; }
-  a, button, summary, label[for] { cursor: pointer; }
-  a:hover { color: #ffbf66; }
-  :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 4.5px; }
-  img { max-width: 100%; height: auto; display: block; }
-  code { font: 0.88em var(--mono); color: var(--ink); background: var(--well); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; overflow-wrap: anywhere; }
-  .wrap { width: 100%; max-width: 1120px; margin: 0 auto; padding: 0 20px; }
-
-  /* Header: the wordmark and primary destinations. */
-  .top { border-bottom: 1px solid var(--line); background: var(--window); }
-  .top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; }
-  .mark { display: inline-flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; font: 700 18px var(--display); min-height: 44px; }
-  .mark:hover { color: var(--ink); }
-  .mark i { display: inline-grid; grid-template-columns: repeat(3, 4px); gap: 2px; align-items: end; height: 16px; }
-  .mark i b { display: block; width: 4px; background: var(--ink-2); border-radius: 1px; }
-  .mark i b:nth-child(1) { height: 8px; } .mark i b:nth-child(2) { height: 14px; background: var(--accent); } .mark i b:nth-child(3) { height: 11px; }
-  .top nav { display: flex; gap: 2px; }
-  .top nav a { color: var(--ink-2); text-decoration: none; font-size: 14.5px; padding: 0 10px; min-height: 44px; display: inline-flex; align-items: center; border-radius: 4.5px; }
-  .top nav a:hover { color: var(--ink); background: var(--panel); }
-
-  /* Hero: one focal point, the desk itself. */
-  .hero { padding: 56px 0 0; }
-  .hero h1 { font: 700 clamp(32px, 5.2vw, 54px)/1.06 var(--display); letter-spacing: -0.02em; margin: 0; max-width: 16ch; }
-  .hero .lede { font-size: clamp(17px, 1.6vw, 19px); color: var(--ink-2); max-width: 64ch; margin: 18px 0 0; }
-  .facts { font: 13px/1.7 var(--mono); color: var(--ink-3); margin: 14px 0 0; }
-  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 26px 0 0; }
-  .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 18px; border-radius: 4.5px; font: 600 15px var(--sans); text-decoration: none; border: 1px solid var(--edge); color: var(--ink); background: var(--panel); }
-  .btn:hover { color: var(--ink); background: #35353b; border-color: var(--ink-3); }
-  .btn:active { transform: translateY(1px); }
-  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-  .btn.primary:hover { background: #ffb24f; border-color: #ffb24f; color: var(--on-accent); }
-
-  .shot { margin: 44px 0 0; }
-  .shot img { border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 24px 60px -30px rgba(0,0,0,.9); }
-  .shot figcaption { font-size: 14px; color: var(--ink-3); margin: 12px 0 0; max-width: 74ch; }
-
-  section { padding: 72px 0 0; }
-  h2 { font: 700 clamp(24px, 3vw, 32px)/1.15 var(--display); letter-spacing: -0.015em; margin: 0 0 12px; }
-  .intro { color: var(--ink-2); max-width: 66ch; margin: 0; }
-
-  /* One strip: drawn as a narrow console column, matching the mixer layout, with notes beside it. */
-  .chain { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; margin-top: 28px; }
-  @media (min-width: 820px) { .chain { grid-template-columns: 224px minmax(0, 1fr); gap: 48px; align-items: start; } }
-  .strip { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; display: grid; gap: 5px; }
-  .strip span { display: block; font: 600 12px var(--sans); text-align: center; padding: 4px 4px; border: 1px solid var(--edge); border-radius: 4.5px; background: #3a3a41; color: var(--ink); }
-  .strip span.on { background: var(--accent); border-color: #b97a26; color: var(--on-accent); }
-  .strip span.lbl { border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; color: var(--ink-3); font-size: 10.5px; letter-spacing: .05em; padding: 6px 0 1px; margin-top: 2px; }
-  .strip span.lbl:first-child { border-top: 0; margin-top: 0; padding-top: 2px; }
-  .strip .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-  .strip .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
-  .strip .meta { border: 0; background: none; color: var(--ink-3); font: 11px var(--mono); padding: 1px 0 0; text-align: center; }
-  .strip .fader { height: 74px; border: 1px solid var(--line); background: var(--well); border-radius: 4.5px; position: relative; }
-  .strip .fader::before { content: ""; position: absolute; left: 50%; top: 8px; bottom: 8px; width: 4px; margin-left: -2px; background: #0f0f12; border-radius: 2px; }
-  .strip .fader::after { content: ""; position: absolute; left: 50%; top: 24px; width: 34px; height: 14px; margin-left: -17px; background: #4b4b53; border: 1px solid var(--edge); border-radius: 4px; }
-  .strip .plate { background: var(--plate-teal); border-color: #0c565d; color: #fff; font-weight: 700; }
-  .notes { list-style: none; margin: 0; padding: 0; display: grid; gap: 20px; }
-  .notes li { max-width: 64ch; }
-  .notes b { display: block; font: 600 17px var(--sans); }
-  .notes p { margin: 4px 0 0; color: var(--ink-2); }
-
-  /* Three mixes: each named by its plate, as on the desk. */
-  .mixes { margin: 28px 0 0; border-top: 1px solid var(--line); }
-  .mix { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px 28px; padding: 22px 0; border-bottom: 1px solid var(--line); }
-  @media (min-width: 720px) { .mix { grid-template-columns: 150px minmax(0, 1fr) minmax(0, 0.9fr); align-items: baseline; } }
-  .plate { display: inline-block; font: 700 14px var(--sans); color: #fff; padding: 6px 12px; border-radius: 4.5px; text-align: center; min-width: 110px; justify-self: start; }
-  .plate.olive { background: var(--plate-olive); } .plate.red { background: var(--plate-red); } .plate.green { background: var(--plate-green); }
-  .mix p { margin: 0; color: var(--ink-2); }
-  .mix .route { font: 13.5px/1.6 var(--mono); color: var(--ink-3); }
-
-  /* Pitch Correction & Voice Polish highlight strip */
-  .dsp-grid { margin-top: 24px; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
-  @media (min-width: 820px) { .dsp-grid { grid-template-columns: 1fr 1fr; } }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 20px; }
-  .card h3 { font: 600 17px var(--sans); margin: 0 0 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .card .tag { font: 600 11px var(--mono); padding: 2px 7px; border-radius: 4px; background: var(--well); border: 1px solid var(--line); color: var(--accent); white-space: nowrap; }
-  .card p { margin: 0; color: var(--ink-2); }
-  .card p + p { margin-top: 8px; font: 13px/1.6 var(--mono); color: var(--ink-3); }
-
-  /* Everything else: a two-column definition list, matching the desk layout. */
-  .more { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 56px; margin: 24px 0 0; }
-  @media (min-width: 820px) { .more { grid-template-columns: 1fr 1fr; } }
-  .more div { padding: 18px 0; border-top: 1px solid var(--line); }
-  .more dt { font: 600 16.5px var(--sans); }
-  .more dd { margin: 4px 0 0; color: var(--ink-2); }
-
-  /* Guide directory links */
-  .guides { margin-top: 24px; display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
-  @media (min-width: 720px) { .guides { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (min-width: 980px) { .guides { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-  .guide-link { display: block; text-decoration: none; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; color: var(--ink); }
-  .guide-link:hover { border-color: var(--accent); color: var(--ink); background: #333339; }
-  .guide-link b { display: block; font: 600 15px var(--sans); color: var(--accent); margin-bottom: 3px; }
-  .guide-link span { display: block; font-size: 13.5px; color: var(--ink-2); line-height: 1.45; }
-
-  /* Limits: plain, before anyone relies on it live. */
-  .limits { margin: 24px 0 0; padding: 0 0 0 20px; color: var(--ink-2); max-width: 74ch; }
-  .limits li { margin: 0 0 10px; }
-  .limits b { color: var(--ink); }
-
-  .get { margin-top: 24px; display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
-  @media (min-width: 820px) { .get { grid-template-columns: 1.15fr 0.85fr; } }
-  .get .box { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 22px; }
-  .get h3 { font: 600 18px var(--sans); margin: 0 0 8px; }
-  .get p, .get ul { color: var(--ink-2); margin: 0 0 14px; }
-  .get ul { padding-left: 20px; }
-  .get li { margin-bottom: 6px; }
-  .get .btn-row { display: flex; flex-wrap: wrap; gap: 10px; }
-
-  footer { margin-top: 88px; border-top: 1px solid var(--line); }
-  footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; padding-top: 22px; padding-bottom: 40px; color: var(--ink-3); font-size: 14px; }
-  footer nav { display: flex; flex-wrap: wrap; gap: 0 4px; }
-  footer nav a { color: var(--ink-2); text-decoration: none; min-height: 44px; display: inline-flex; align-items: center; padding: 0 8px; }
-  footer nav a:hover { color: var(--ink); }
-  footer p { margin: 0; align-self: center; }
-
-  @media (max-width: 520px) {
-    .wrap { padding: 0 16px; }
-    .hero { padding-top: 36px; }
-    .actions .btn, .get .btn-row .btn { flex: 1 1 100%; }
-    .top nav a { padding: 0 7px; font-size: 14px; }
-  }
-  @media (max-width: 430px) {
-    .top .wrap { flex-wrap: wrap; gap: 0; justify-content: center; }
-    .top nav { width: 100%; justify-content: space-between; flex-wrap: wrap; }
-    .top nav a { padding: 0 5px; }
-  }
-  @media (prefers-reduced-motion: reduce) { .btn:active { transform: none; } }
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#121316">
+  <title>OpenMix — Free audio mixer for Windows</title>
+  <meta name="description" content="Route Windows apps and microphones to separate mixes for headphones, calls and streams. Free and open source, with noise removal, VST3 effects and multitrack recording.">
+  <link rel="canonical" href="https://itzcaesar.github.io/OpenMix/">
+  <meta property="og:title" content="OpenMix — Audio mixer for Windows">
+  <meta property="og:description" content="Give your headphones, stream and calls their own mixes.">
+  <meta property="og:image" content="https://itzcaesar.github.io/OpenMix/assets/openmix-desk.png">
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="stylesheets/home.css">
+  <script defer src="home.js"></script>
 </head>
-<body>
+<body id="top">
+  <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="download-icon" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+    <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M7 5h12v12"/></symbol>
+    <symbol id="windows" viewBox="0 0 24 24"><path stroke="none" fill="currentColor" d="M1 1h10v10H1zm12 0h10v10H13zM1 13h10v10H1zm12 0h10v10H13z"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></symbol>
+  </svg>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div class="wrap nav">
+      <a class="brand" href="#top"><img src="assets/mark.svg" width="34" height="34" alt="">OpenMix</a>
+      <nav aria-label="Main">
+        <a href="#routing">Routing</a>
+        <a href="#features">Features</a>
+        <a href="#download">Downloads</a>
+        <a href="docs/">Docs</a>
+      </nav>
+      <a class="github" href="https://github.com/itzcaesar/OpenMix">GitHub <svg aria-hidden="true"><use href="#external"/></svg></a>
+    </div>
+  </header>
+  <main id="main">
+    <div class="hero">
+      <div class="wrap split">
+        <div class="pitch">
+          <div class="eyebrow"><span class="signal" aria-hidden="true"></span>Free &amp; open source</div>
+          <h1>Mix Windows<br>audio <em>by app.</em></h1>
+          <p>Keep music in your headphones, send your mic to Discord and give OBS its own mix. Control it all from one desk.</p>
+          <div class="actions">
+            <a class="primary" href="https://github.com/itzcaesar/OpenMix/releases/download/v1.0.0/OpenMix-1.0.0-setup.exe">
+              <svg aria-hidden="true"><use href="#windows"/></svg>Download for Windows
+            </a>
+            <a class="secondary" href="https://github.com/itzcaesar/OpenMix/releases/download/v1.0.0/OpenMix-windows-x64.zip">Portable ZIP <svg aria-hidden="true"><use href="#download-icon"/></svg></a>
+          </div>
+          <div class="platform">v1.0.0 <span>·</span> Windows 10 &amp; 11 <span>·</span> x64</div>
+        </div>
+        <figure class="desk">
+          <a class="desk-image" href="assets/openmix-desk.png" aria-label="Open mixer screenshot full size">
+            <img id="mixer" src="assets/openmix-desk.png" width="2088" height="1832" alt="Four source strips feeding headphones, a stream and a call on the OpenMix desk" fetchpriority="high">
+          </a>
+          <figcaption>
+            <div class="toggle" role="group" aria-label="Mixer screenshot theme" hidden>
+              <button data-theme="dark" aria-pressed="true">Dark</button>
+              <button data-theme="light" aria-pressed="false">Light</button>
+            </div>
+            <a id="full" href="assets/openmix-desk.png"><svg aria-hidden="true"><use href="#expand"/></svg>Full size</a>
+          </figcaption>
+        </figure>
+      </div>
+    </div>
 
-<header class="top">
-  <div class="wrap">
-    <a class="mark" href="#top" aria-label="OpenMix, back to top"><i aria-hidden="true"><b></b><b></b><b></b></i>OpenMix</a>
-    <nav aria-label="Main">
-      <a href="docs/">Wiki</a>
-      <a href="https://github.com/itzcaesar/OpenMix/releases/latest">Download</a>
+    <section id="routing" class="band">
+      <div class="wrap split">
+        <div>
+          <div class="eyebrow">Routing</div>
+          <h2>Who hears what?</h2>
+          <p>Send your mic to the call and the stream. Keep game audio out of the call. Each output has its own set of sends.</p>
+          <p class="note">To send a mix to Discord or OBS, connect its bus to a virtual audio cable.</p>
+          <a class="link" href="docs/setups/">Set up your outputs <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+        </div>
+        <div class="routing-demo">
+          <div class="demo-head"><span>Try the routing matrix</span><button id="reset" hidden>Reset</button></div>
+          <table aria-label="Example sends by source and destination" aria-describedby="example">
+            <thead><tr><td></td><th scope="col">Phones</th><th scope="col">Stream</th><th scope="col">Call</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Mic</th><td>Off</td><td>On</td><td>On</td></tr>
+              <tr><th scope="row">Music</th><td>On</td><td>On</td><td>Off</td></tr>
+              <tr><th scope="row">Game</th><td>On</td><td>On</td><td>Off</td></tr>
+              <tr><th scope="row">Discord</th><td>On</td><td>Off</td><td>Off</td></tr>
+            </tbody>
+          </table>
+          <p class="note" id="example">Example only. Your Windows audio stays unchanged.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="wrap">
+      <div class="eyebrow">Inside OpenMix</div>
+      <h2>From the mic to the recording.</h2>
+      <div class="tour">
+        <div class="topics">
+          <details open name="features" data-image="editor-eq" data-alt="Parametric EQ with the spectrum analyzer open">
+            <summary>Shape your voice</summary>
+            <p>Reduce room noise, tame sharp consonants and adjust the 16-band EQ. Add compression or load a VST3 effect on a strip or bus.</p>
+            <a class="link" href="docs/strips/">Voice processing <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          </details>
+          <details name="features" data-image="command-palette" data-alt="Command search over the mixer strips">
+            <summary>Record and recall takes</summary>
+            <p>Record the full mix or separate tracks, mark a take with Ctrl+Shift+M and save recent audio with instant replay. Find actions and scenes with Ctrl+K.</p>
+            <a class="link" href="docs/creator/">Recording and scenes <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          </details>
+          <details name="features" data-image="soundboard" data-alt="The OpenMix soundboard with sample pads and a waveform">
+            <summary>Control a live show</summary>
+            <p>Trigger pads, switch scenes and ride faders with hotkeys, a phone or a Stream Deck. Use the phone remote on a trusted network.</p>
+            <a class="link" href="docs/remote/">Remote control <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          </details>
+          <details name="features" data-image="settings" data-alt="OpenMix settings and audio controls">
+            <summary>Track down dropouts</summary>
+            <p>Click the CPU meter to open Audio Health. Compare device latency, buffer recommendations and recent dropouts before your next session.</p>
+            <a class="link" href="docs/troubleshooting/">Troubleshooting <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          </details>
+        </div>
+        <a href="assets/editor-eq.png" class="tour-panel">
+          <img loading="lazy" src="assets/editor-eq.png" width="1680" height="1056" alt="Parametric EQ with the spectrum analyzer open">
+        </a>
+      </div>
+    </section>
+
+    <section id="download" class="band">
+      <div class="wrap split">
+        <div>
+          <div class="eyebrow">OpenMix 1.0.0</div>
+          <h2>Downloads</h2>
+          <p>For 64-bit Windows 10 (2004 or later) and Windows 11. Choose the installer for optional ASIO registration, or unzip the portable app anywhere.</p>
+          <p class="note">This build is unsigned. <a href="docs/getting-started/#install">Verify the checksum</a> before opening your download.</p>
+        </div>
+        <div class="packages">
+          <a href="https://github.com/itzcaesar/OpenMix/releases/download/v1.0.0/OpenMix-1.0.0-setup.exe">Windows installer <small>EXE</small><svg aria-hidden="true"><use href="#download-icon"/></svg></a>
+          <a href="https://github.com/itzcaesar/OpenMix/releases/download/v1.0.0/OpenMix-windows-x64.zip">Portable app <small>ZIP</small><svg aria-hidden="true"><use href="#download-icon"/></svg></a>
+          <a href="https://github.com/itzcaesar/OpenMix/releases/download/v1.0.0/OpenMix.streamDeckPlugin">Stream Deck plugin <svg aria-hidden="true"><use href="#download-icon"/></svg></a>
+          <a href="https://github.com/itzcaesar/OpenMix/releases/download/v1.0.0/SHA256SUMS.txt">SHA-256 checksums <small>TXT</small><svg aria-hidden="true"><use href="#download-icon"/></svg></a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <div>
+      <a class="brand" href="#top"><img src="assets/mark.svg" width="32" height="32" alt="">OpenMix</a>
+      <p>Free software under the <a href="https://github.com/itzcaesar/OpenMix/blob/main/LICENSE">GNU AGPLv3</a>.</p>
+    </div>
+    <nav aria-label="Documentation">
+      <strong>Learn</strong>
+      <a href="docs/getting-started/">Getting started</a>
+      <a href="docs/">User guide</a>
+      <a href="docs/plugins/">Plugins</a>
+      <a href="docs/troubleshooting/">Known limits</a>
+    </nav>
+    <nav aria-label="Development">
+      <strong>Project</strong>
       <a href="docs/changelog/">Changelog</a>
-      <a href="https://github.com/itzcaesar/OpenMix">GitHub</a>
+      <a href="docs/history/">Commit history</a>
+      <a href="docs/roadmap/">Roadmap</a>
+      <a href="https://github.com/itzcaesar/OpenMix#build-from-source">Build from source</a>
     </nav>
-  </div>
-</header>
-
-<main id="top">
-  <div class="wrap hero">
-    <h1>A mixing desk for your mic, music and calls.</h1>
-    <p class="lede">OpenMix is a free, open-source audio mixer for Windows. Every source gets its own strip with noise removal, gate, EQ, compression, reverb, pitch correction and limiting, and every bus is its own mix: one for your headphones, one for the stream, one for the call.</p>
-    <p class="facts">Version 1.0.0 &middot; Windows 10 &amp; 11 (x64) &middot; GNU AGPLv3 &middot; C++20 &amp; JUCE 9</p>
-    <div class="actions">
-      <a class="btn primary" href="https://github.com/itzcaesar/OpenMix/releases/latest">Download OpenMix 1.0.0</a>
-      <a class="btn" href="docs/getting-started/">Read the setup guide</a>
-      <a class="btn" href="https://github.com/itzcaesar/OpenMix/releases">All releases</a>
-    </div>
-
-    <figure class="shot">
-      <img src="assets/openmix-desk.png" width="1044" height="916" fetchpriority="high"
-           alt="The OpenMix desk: four input strips (Mic on an audio interface, Spotify, a game and Discord) and three buses (Phones, Stream, Call), with live meters, loudness readings and analysers.">
-      <figcaption>A mic on an ASIO interface, Spotify, a game and Discord on their own strips, mixed three ways: your headphones, the stream and the call. Hardware buses (A1&ndash;A4) sit next to virtual ones (B1&ndash;B4), and the status bar shows the driver, buffer and latency.</figcaption>
-    </figure>
-  </div>
-
-  <section aria-labelledby="strip-h">
-    <div class="wrap">
-      <h2 id="strip-h">One strip, top to bottom</h2>
-      <p class="intro">Every strip runs the same signal chain in the order shown on the desk. Click any section header (<code>INPUT</code>, <code>PROCESSING</code>, <code>INSERT</code>, <code>SENDS</code>) to collapse it (<code>Alt+click</code> toggles every column), and anything switched off is bypassed cleanly.</p>
-      <div class="chain">
-        <div class="strip" aria-hidden="true">
-          <span class="lbl">&dtri; INPUT 1</span>
-          <span>Microphone</span>
-          <span class="lbl">GAIN &middot; HPF &middot; LPF</span>
-          <div class="grid2">
-            <span>&Oslash;</span>
-            <span>MONO</span>
-          </div>
-          <span class="lbl">&dtri; PROCESSING</span>
-          <div class="grid2">
-            <span class="on">NR</span>
-            <span class="on">Gate</span>
-            <span>EQ</span>
-            <span class="on">Comp</span>
-            <span>DS</span>
-            <span>Duck</span>
-            <span>Rev</span>
-            <span>Lim</span>
-          </div>
-          <span class="lbl">&dtri; INSERT (6 SLOTS)</span>
-          <span class="on">Pitch Correction</span>
-          <span>+ Add plugin</span>
-          <span class="lbl">&dtri; SENDS</span>
-          <span class="on">Phones</span>
-          <span class="on">Stream</span>
-          <span>Voice pad</span>
-          <div class="fader"></div>
-          <div class="grid3">
-            <span>M</span>
-            <span>S</span>
-            <span>SAFE</span>
-          </div>
-          <span class="meta">LATENCY 26.7 ms</span>
-          <span class="plate">Mic</span>
-        </div>
-        <ul class="notes">
-          <li><b>Any source + Virtual Cable &amp; Per-App Isolation</b><p>Assign an ASIO or Windows Audio channel pair, another USB mic (drift-corrected automatically), an individual app such as Spotify or a game (with <b>App&rsquo;s own output</b> isolation), any device loopback, or the pinned <b>Virtual Cable</b> strip. Unplugged devices and restarted apps reconnect automatically.</p></li>
-          <li><b>8-processor Pro-Suite chain + 5-mode VoicePad</b><p>RNNoise or DeepFilterNet 3 neural noise removal, Pro-Suite Gate (hysteresis, SC HPF, lookahead), HPF/LPF, 16-band Pro-Q 4 dynamic &amp; Mid/Side EQ, 6-style Compressor (with Pro-C 3 style <code>TTM</code> multiband upward+downward mode &amp; 0&ndash;200% Mix), Split/Wideband De-esser, Ducker with Hold, Reverb with Brightness &amp; HPF, and True-Peak Strip Limiter&mdash;plus a header <code>Simple</code> UI toggle and stacked 5-mode Binaural XY pad.</p></li>
-          <li><b>Built-in Pitch Correction, Voice Changer &amp; 6 VST3 slots</b><p>All six insert slots stay visible without scrolling and save full plugin states in strip presets, with zero-IPC parallel in-process rendering, NaN/exception auto-bypass, wet/dry mix, A/B compare, and automatic latency alignment across strips.</p></li>
-          <li><b>Sends, PFL/AFL Solo &amp; Automix</b><p>A key and level knob per bus control exactly where each strip goes and how loud. Right-click any send for pre-fader routing, switch on <b>Automix</b> across multiple mics to prevent bleed buildup, or link strips into balanced fader groups (1&ndash;4).</p></li>
-        </ul>
-      </div>
-    </div>
-  </section>
-
-  <section aria-labelledby="mix-h">
-    <div class="wrap">
-      <h2 id="mix-h">Three mixes from one desk</h2>
-      <p class="intro">Buses are where strips meet. Up to eight buses split into <b>Hardware (A1&ndash;A4)</b> for physical headphones/speakers and <b>Virtual (B1&ndash;B4)</b> for virtual cables into Discord or OBS—plus a full <b>Routing Matrix</b> for bus-to-bus feeds with loop prevention and one-click caller <b>Mix-minus</b>.</p>
-      <div class="mixes">
-        <div class="mix">
-          <span class="plate olive">Phones</span>
-          <p>What you hear: your mic monitor, game and music, plus Solo (AFL/PFL), Dim, Mono check, Talkback and Alt speakers switching via the <code>MON</code> bus.</p>
-          <span class="route">A1 &rarr; your headphones</span>
-        </div>
-        <div class="mix">
-          <span class="plate red">Stream</span>
-          <p>What viewers hear: processed voice and music normalised toward <code>-14 LUFS</code> with a <code>-1 dBTP</code> true-peak limiter to prevent stream encoder clipping.</p>
-          <span class="route">B1 &rarr; CABLE Input, picked in OBS</span>
-        </div>
-        <div class="mix">
-          <span class="plate green">Call</span>
-          <p>What friends hear: just your cleaned-up voice (or a full podcast mix-minus excluding the caller) without desktop noise or music bleed.</p>
-          <span class="route">B2 &rarr; second cable, picked in Discord</span>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section aria-labelledby="dsp-h">
-    <div class="wrap">
-      <h2 id="dsp-h">Built-in Pitch Correction &amp; Studio DSP</h2>
-      <p class="intro">Use the built-in processors on their own or alongside VST3 plugins. Noise suppression can run on a background worker. Lookahead, noise suppression and some plugins add processing delay.</p>
-      <div class="dsp-grid">
-        <div class="card">
-          <h3>Pitch Correction &amp; Voice Changer <span class="tag">Built-in Inserts</span></h3>
-          <p>Zero-dependency vocal tuning (FFT-YIN + TD-PSOLA with phase-aligned Mix and octave-jump damping) plus a dedicated zero-latency radio, megaphone, walkie-talkie, telephone, intercom, and lo-fi Voice Changer.</p>
-          <p>9 scales + 12-note mask &middot; Retune 0&ndash;400 ms &middot; Formant Shift &middot; 6 Radio/Megaphone modes &middot; Full plugin state saved in strip presets</p>
-        </div>
-        <div class="card">
-          <h3>Stereo Room Reverb &amp; 4x Limiter <span class="tag">Strip Rev / Lim</span></h3>
-          <p>Two processing keys in the 2&times;4 strip rack: a stereo Freeverb-derived room reverb post-inserts (so pitch tracking hears dry vocals) and a 48-sample lookahead true-peak strip limiter with Drive and Ceiling.</p>
-          <p>Rev: Room, Damping, Pre-delay 0&ndash;100 ms, Width, Mix &middot; Lim: Drive 0&ndash;24 dB, Ceiling -24..-0.1 dBTP, GR meter &middot; Clickable -1 dBTP bus badge</p>
-        </div>
-        <div class="card">
-          <h3>3D 7.1 VoicePad, Snapshots &amp; Glide <span class="tag">Strips &amp; Buses</span></h3>
-          <p>Every strip and bus opens a <code>324&times;420</code> XY popover whose <code>Voice</code>, <code>Color</code>, <code>Space</code>, <code>Pan</code> and <code>3D 7.1</code> Binaural HRTF processors stack in series, with 4 snapshot slots (<code>S1&ndash;S4</code>), global hotkeys, and smooth glide automation.</p>
-          <p>Snap S1&ndash;S4 + Global Hotkeys &middot; Glide Instant..4s &middot; Voice / Pan / Color / Space / 3D 7.1 persistent state &middot; Reset &amp; Reset all</p>
-        </div>
-        <div class="card">
-          <h3>Collapsible Desk, Command Palette &amp; ASIO <span class="tag">UI &amp; Phase 7</span></h3>
-          <p>Collapsible headers keep all six insert slots visible without scrolling, paired with embedded <b>Inter</b> &amp; <b>JetBrains Mono</b>, a <code>Ctrl+K</code> <b>Command Palette</b> for scenes, pads, strips and actions, 6-tab Settings, ASIO interface inputs straight onto strips, and the user-mode <code>OpenMixASIO.dll</code> shared-memory DAW bridge.</p>
-          <p>Settings: General &middot; Console &amp; UI &middot; Audio &amp; Recording &middot; Plugins &middot; Remote &amp; Integrations &middot; Updates &amp; About</p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section aria-labelledby="more-h">
-    <div class="wrap">
-      <h2 id="more-h">Everything else inside 1.0.0</h2>
-      <dl class="more">
-        <div><dt>Bus Mastering &amp; Analyser</dt><dd>EQ, compressor, Voice pad and 6 inserts on every bus, plus a click-to-open analyser with live FFT spectrum, momentary/short-term/integrated LUFS, highest true peak (<code>dBTP</code>), phase correlation meter, optional loudness normalisation (<code>-14</code>, <code>-16</code> or <code>-23 LUFS</code>), and <code>-0.3 dBFS</code> safety limiting.</dd></div>
-        <div><dt>Multitrack Recorder &amp; Replay Buffer</dt><dd>Record every bus, every strip, or both into isolated <b>16/24/32-bit float WAV</b> (auto-split at <code>~3.8 GB</code>) or lossless <b>16/24-bit FLAC</b> files with low-disk protection, plus a wait-free 30/60/120-second RAM replay buffer on <code>Ctrl+Shift+S</code>.</dd></div>
-        <div><dt>Soundboard, Media Player &amp; Cinema</dt><dd>40 wait-free pads across 4 pages (<code>A&ndash;D</code>, keys <code>1&ndash;9</code> &amp; <code>0</code>) with Myinstants search and waveform trim/pitch editor, paired with a tabbed <b>Media Player</b> sidebar featuring hardware video playback, portrait rotation, pop-out <b>Cinema</b> window, DJ crossfades, WSOLA pitch/speed, Auto-LUFS, <b>DMCA Safe</b> stream muting, selectable Auto-Duck, A&ndash;B Loop &amp; Sections editor, and drag-to-pad slicing.</dd></div>
-        <div><dt>Auto-Scenes, Rig Bundles &amp; Hotkeys</dt><dd>Snapshot mix levels, sends and processing as scenes with crossfades and per-game/app foreground auto-switching, pack your whole setup + soundboard &amp; media files into a portable <code>.openmix</code> Rig Bundle, and trigger global hotkeys fullscreen.</dd></div>
-        <div><dt>Phone Remote 2.0 &amp; Stream Deck</dt><dd>Responsive phone/tablet dark console over Wi-Fi with scannable QR Pairing PIN auth, dual RMS+peak meters, 10-slot FX drawers, 5-mode 7.1 VoicePad with snapshot save/clear/glide, Hold-mode pads, a dedicated <b>Media</b> tab (artwork, scrub, playlists &amp; section cues), and WebSocket JSON API on port <code>8080</code>, plus an Elgato <b>Stream Deck</b> plugin for mutes, faders and dials, scenes, pads and recording.</dd></div>
-        <div><dt>Reliability, Tray &amp; In-App Updates</dt><dd>Background <code>session.xml</code> autosave, crash-safe plugin probing, optional separate audio worker isolation, configurable 10-second silence warning, 1000 ms per-strip camera sync delay, tray mode, safe startup, and one-click GitHub release updates.</dd></div>
-      </dl>
-    </div>
-  </section>
-
-  <section aria-labelledby="guide-h">
-    <div class="wrap">
-      <h2 id="guide-h">User guide &amp; documentation</h2>
-      <p class="intro">Everything is documented in the Wiki, built straight from this repository.</p>
-      <div class="guides">
-        <a class="guide-link" href="docs/setups/"><b>Setups &amp; best practices</b><span>How many virtual cables you need (often zero or one), cable setup, and ready-made routings for calls, OBS streaming and podcasts.</span></a>
-        <a class="guide-link" href="docs/getting-started/"><b>Getting started</b><span>First-run audio setup (WASAPI &amp; ASIO), Windows <code>mmsys.cpl</code> checklist, Settings tabs, file paths and keyboard shortcuts.</span></a>
-        <a class="guide-link" href="docs/strips/"><b>Strips &amp; voice processing</b><span>Sources, Virtual Cable strip, Pro-Suite processors (<code>NR</code> to <code>Lim</code> + <code>TTM</code>), 16-band Pro-Q 4 EQ, <code>Simple</code> mode toggle, and <code>VoicePad</code>.</span></a>
-        <a class="guide-link" href="docs/buses/"><b>Buses &amp; outputs</b><span>Hardware A1&ndash;A4 &amp; Virtual B1&ndash;B4 groups, monitor <code>MON</code> / Dim / Mono / Alt speakers, LUFS normalisation and Routing Matrix.</span></a>
-        <a class="guide-link" href="docs/plugins/"><b>Plugins, Pitch &amp; Voice Changer</b><span>Built-in Pitch Correction &amp; Radio/Megaphone Voice Changer DSP, 6-slot VST3 chains, crash-safe probing and worker isolation.</span></a>
-        <a class="guide-link" href="docs/creator/"><b>Scenes, hotkeys, soundboard &amp; media</b><span>Scene crossfades, hotkeys, multitrack WAV/FLAC recorder, replay buffer, 40-pad Soundboard and sidebar Media Player &amp; Cinema.</span></a>
-        <a class="guide-link" href="docs/remote/"><b>Phone remote</b><span>Phone/browser remote with QR code, strip FX pills, VoicePad snapshot glide, Media tab and HTTP/WebSocket JSON API.</span></a>
-        <a class="guide-link" href="docs/interface/"><b>Interface &amp; themes</b><span>Collapsible column sections, light/dark themes, typography, status bar chips and accessibility.</span></a>
-        <a class="guide-link" href="docs/troubleshooting/"><b>Troubleshooting &amp; known limits</b><span>Fixing clock drift crackling, skipped/faulty plugins, crash recovery logs and automated test coverage.</span></a>
-        <a class="guide-link" href="docs/changelog/"><b>Changelog</b><span>See what shipped in OpenMix <code>1.0.0</code> for Windows.</span></a>
-      </div>
-    </div>
-  </section>
-
-  <section aria-labelledby="limits-h">
-    <div class="wrap">
-      <h2 id="limits-h">Know this before you go live</h2>
-      <ul class="limits">
-        <li><b>No virtual driver of its own yet.</b> To feed Discord or OBS from a virtual <code>B</code> bus, point that bus at a virtual cable such as VB-Audio Virtual Cable (native multi-endpoint ACX driver is planned in Phase 7).</li>
-        <li><b>Plugin editors stay in the mixer process.</b> Optional worker isolation in Settings protects audio processing (at two device callback blocks of latency and extra memory for the render copy); by default plugins run zero-latency in-process with NaN/exception auto-bypass.</li>
-        <li><b>Phone remote uses unencrypted LAN HTTP.</b> Enable the optional 6-digit <b>Pairing PIN</b> in <b>Settings &gt; Phone Remote</b> (auto-embedded in the QR code) on shared Wi-Fi, and only run the remote on networks you trust (cross-origin browser requests are always blocked).</li>
-      </ul>
-    </div>
-  </section>
-
-  <section id="download" aria-labelledby="dl-h">
-    <div class="wrap">
-      <h2 id="dl-h">Download OpenMix 1.0.0</h2>
-      <p class="intro">Get OpenMix for 64-bit Windows 10 (2004 or later) or Windows 11 from the <a href="https://github.com/itzcaesar/OpenMix/releases/latest">GitHub Releases page</a>.</p>
-      <div class="get">
-        <div class="box">
-          <h3>Official Windows release</h3>
-          <ul>
-            <li><a href="https://github.com/itzcaesar/OpenMix/releases/download/v1.0.0/OpenMix-1.0.0-setup.exe"><code>OpenMix-1.0.0-setup.exe</code></a> &mdash; Inno Setup installer (desktop/startup shortcut &amp; optional ASIO driver registration).</li>
-            <li><a href="https://github.com/itzcaesar/OpenMix/releases/download/v1.0.0/OpenMix-windows-x64.zip"><code>OpenMix-windows-x64.zip</code></a> &mdash; Portable bundle (unzip and run <code>OpenMix.exe</code>).</li>
-            <li><a href="https://github.com/itzcaesar/OpenMix/releases/download/v1.0.0/OpenMix.streamDeckPlugin"><code>OpenMix.streamDeckPlugin</code></a> &mdash; Optional controls for Stream Deck.</li>
-            <li>The Windows build is unsigned. <a href="docs/getting-started/#install">Check the download</a> against <a href="https://github.com/itzcaesar/OpenMix/releases/download/v1.0.0/SHA256SUMS.txt"><code>SHA256SUMS.txt</code></a> before opening it.</li>
-          </ul>
-          <div class="btn-row">
-            <a class="btn primary" href="https://github.com/itzcaesar/OpenMix/releases/latest">Open Latest Release (v1.0.0)</a>
-            <a class="btn" href="docs/getting-started/#install">Installation guide</a>
-          </div>
-        </div>
-        <div class="box">
-          <h3>Build it yourself</h3>
-          <p>Requires Visual Studio 2026 with <b>Desktop development with C++</b> (includes CMake) and the stable Rust toolchain (for DeepFilterNet 3). Clone with submodules and run the <code>vs2026</code> + <code>release</code> presets.</p>
-          <div class="btn-row">
-            <a class="btn" href="https://github.com/itzcaesar/OpenMix#build-from-source">Build instructions</a>
-            <a class="btn" href="docs/getting-started/">Setup guide</a>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-</main>
-
-<footer>
-  <div class="wrap">
-    <p>OpenMix by Muhammad Caesar Rifqi. Free software under GNU AGPLv3, built on JUCE 9, RNNoise, DeepFilterNet, Inter and JetBrains Mono.</p>
-    <nav aria-label="Footer">
-      <a href="docs/">Wiki</a>
-      <a href="https://github.com/itzcaesar/OpenMix/releases/latest">Download (v1.0.0)</a>
-      <a href="https://github.com/itzcaesar/OpenMix/releases">Releases</a>
-      <a href="https://github.com/itzcaesar/OpenMix">Source code</a>
-    </nav>
-  </div>
-</footer>
-
+  </footer>
 </body>
 </html>

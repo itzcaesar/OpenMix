@@ -3,8 +3,8 @@
 ## Requirements
 
 - 64-bit Windows 10 (2004 or later) or Windows 11.
-- To build it yourself: Visual Studio 2026 with the **Desktop development
-  with C++** workload (it includes CMake).
+- For source builds, install Visual Studio 2026 with **Desktop development
+  with C++** (includes CMake) and the stable Rust toolchain for DeepFilterNet.
 
 ## Install
 

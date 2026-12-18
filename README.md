@@ -1,105 +1,73 @@
-# OpenMix
+<p align="center">
+  <a href="https://itzcaesar.github.io/OpenMix/"><img src="website/docs/assets/openmix-banner.svg" width="100%" alt="OpenMix — audio mixer for Windows"></a>
+</p>
 
-A free, open-source audio mixer for Windows. Put your mic, other devices, Windows apps
-(individually or grouped) or everything an output device plays on their own strips, clean
-them up, and send a separate mix to your headphones, the stream and the call.
+<p align="center">
+  <strong>Give your headphones, stream and calls their own mixes.</strong><br>
+  Mix individual apps, process your mic and record separate tracks. Free and open source.
+</p>
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="website/docs/assets/openmix-desk-light.png">
-  <img src="website/docs/assets/openmix-desk.png" alt="The OpenMix desk: four input strips (Mic on an audio interface, Spotify, a game and Discord) and three buses (Phones, Stream, Call), with live meters, loudness readings and analysers.">
-</picture>
+<p align="center">
+  <a href="https://github.com/itzcaesar/OpenMix/releases/latest"><strong>Download for Windows</strong></a> &nbsp; · &nbsp;
+  <a href="https://itzcaesar.github.io/OpenMix/">Website</a> &nbsp; · &nbsp;
+  <a href="https://itzcaesar.github.io/OpenMix/docs/">User guide</a> &nbsp; · &nbsp;
+  <a href="CHANGELOG.md">Changelog</a> &nbsp; · &nbsp;
+  <a href="ROADMAP.md">Roadmap</a>
+</p>
 
-**[Download](https://github.com/itzcaesar/OpenMix/releases/latest)** ·
-**[User guide](https://itzcaesar.github.io/OpenMix/docs/)** ·
-**[Changelog](CHANGELOG.md)** ·
-**[Roadmap](ROADMAP.md)**
-
-## Features
-
-- **Inputs:** up to 8 regular strips plus a dedicated **Virtual Cable** strip. Each strip takes a
-  channel of your audio interface (ASIO, WASAPI or DirectSound), any other Windows input, a mix
-  of Windows apps with individual volume and mute, or everything an output device plays.
-- **Voice processing on every strip & bus:** RNNoise and DeepFilterNet 3 noise removal,
-  per-strip direct monitoring, a click-for-breakdown latency readout,
-  Pro-Suite gate, filters, 16-band Pro-Q 4 dynamic/M-S parametric EQ (with slopes up to
-  96 dB/oct), 6-style compressor (including Pro-C 3 style `TTM` 3-band upward/downward
-  compression and 0–200% Mix), wideband/listen de-esser, ducking with Hold, bright/HPF stereo
-  room reverb, true-peak strip limiter, a header **`Simple`** UI toggle for classic knob view,
-  and a 5-mode voice pad (`Voice`, `Pan`, `Color`, `Space`, `3D 7.1` Binaural) on strips; EQ,
-  compressor, voice pad, inserts and limiter on buses.
-- **Built-in Pitch Correction, Voice Changer & VST3 plugins** on every strip and bus: studio-grade
-  built-in **Pitch Correction** (`openmix://pitch-correction`, FFT-YIN + TD-PSOLA with retune
-  speed, humanizer, formant preserve/shift, phase-aligned `Mix`, vibrato, robot mode and presets)
-  and **Voice Changer** (`openmix://voice-changer`, AM Radio, Megaphone, Walkie-Talkie, Telephone,
-  Intercom and Lo-Fi Bitcrush) alongside up to 6 VST3 slots with crash-safe scanning/probing,
-  full preset plugin-state recall, zero-IPC in-process rendering across parallel audio workers by
-  default, and optional worker-process audio isolation in Settings.
-- **Outputs:** up to 8 buses (A1-A4 hardware, B1-B4 virtual) to any output or the user-mode
-  `OpenMixASIO.dll` virtual bridge, each with EQ, compressor, 4-snapshot/glide voice pad, plugins
-  and clickable `-1 dBTP` / `-0.3 dBFS` limiters. A routing matrix shows every send in one grid,
-  plus mix-minus, automix, talkback and monitor controls. **Never send to** keeps a strip
-  out of a chosen bus across scenes, remote commands and indirect feeds.
-- **Audio health:** click the CPU meter for a 90-second history of load peaks and dropouts,
-  device latency, clock correction and per-link counters. Adaptive buffer recommendations
-  let you trade latency for stability between takes.
-- **Acoustic echo cancellation** uses a separate speaker bus to reduce playback leaking
-  into a mono mic. **Analog Saturation** adds Tube, Tape or Console colour to any strip or bus.
-- **Creator tools, Soundboard & Media Player:** multitrack 16/24/32-bit float WAV and lossless
-  16/24-bit FLAC recorder (with automatic ~3.8 GB WAV segment rollover and low-disk protection),
-  recording markers (**Ctrl+Shift+M**), multi-track replay buffer, 40-pad soundboard with waveform trim/fade/pitch editor, built-in
-  Myinstants browser and local cache, sidebar **Media Player** tab with playlists/queue, Cinema video
-  pop-out, DMCA-Safe stream muting, Auto-LUFS, selectable Auto-Duck, WSOLA pitch/speed, and non-destructive
-  Trim/Sections/A–B Loop editor, live post-EQ RTA spectrum overlay, true peak, correlation and LUFS on every bus.
-- **Collapsible desk, scenes, rig bundles & global hotkeys:** collapsible strip and bus sections
-  with individual controls you can hide under **View > Built-in controls**, instant scene recall with crossfades and
-  per-game/app foreground auto-switching, portable single-file `.openmix` Rig Bundles, one-click
-  `OpenMixASIO.dll` registration in Settings, global hotkeys that work while a game has focus, and
-  a `Ctrl+K` **Command Palette** to find any scene, track, pad, strip or action by typing.
-- **Phone remote 2.0, Stream Deck & updates:** responsive dark-console phone/tablet remote with QR PIN pairing,
-  dual RMS+peak meters, fine dB nudge, collapsible 10-slot FX drawers, 5-mode XY VoicePad with 7.1
-  ring and snapshot glides, Hold-mode soundboard pads, a full **Media** tab (artwork, scrub, playlists,
-  DMCA Safe, and section cue jumps), an Elgato **Stream Deck** plugin (mutes, faders and Stream Deck +
-  dials, scenes, soundboard pads, recording and the replay buffer), and in-app release updates.
+<p align="center">
+  <a href="https://itzcaesar.github.io/OpenMix/#routing">
+    <picture>
+      <source media="(prefers-color-scheme: light)" srcset="website/docs/assets/openmix-desk-light.png">
+      <img src="website/docs/assets/openmix-desk.png" width="760" alt="Mic, music, game and Discord strips routed to headphones, a stream and a call in OpenMix">
+    </picture>
+  </a>
+  <br>
+  <sub><a href="https://itzcaesar.github.io/OpenMix/#routing">Try the routing example</a> &nbsp; · &nbsp; <a href="website/docs/assets/openmix-desk.png">Dark desk</a> &nbsp; · &nbsp; <a href="website/docs/assets/openmix-desk-light.png">Light desk</a></sub>
+</p>
 
 ## Install
 
-Get the installer or portable ZIP from the
-[latest release](https://github.com/itzcaesar/OpenMix/releases/latest).
-OpenMix runs on 64-bit Windows 10 (2004 or later) and Windows 11.
+Choose a package from the **[latest release](https://github.com/itzcaesar/OpenMix/releases/latest)** for 64-bit Windows 10 (2004 or later) or Windows 11.
 
-The Windows build is unsigned. If SmartScreen shows a warning, check the
-download against `SHA256SUMS.txt` on the release page before opening it.
-See the [installation guide](https://itzcaesar.github.io/OpenMix/docs/getting-started/#install)
-for package details.
+| Package | How to use it |
+| --- | --- |
+| **Windows installer** | Run the setup executable. Select the optional ASIO bridge if you use a DAW. |
+| [Portable ZIP](https://github.com/itzcaesar/OpenMix/releases/latest/download/OpenMix-windows-x64.zip) | Extract the whole folder and launch `OpenMix.exe`. |
+| [Stream Deck plugin](https://github.com/itzcaesar/OpenMix/releases/latest/download/OpenMix.streamDeckPlugin) | Open the file with the Stream Deck app to control OpenMix from your hardware. |
 
-## Quick start: mic to Discord, music to your headphones
+Windows may warn about the unsigned build. [Check the SHA-256 checksum](https://itzcaesar.github.io/OpenMix/docs/getting-started/#install) before opening your download.
 
-1. **Setup > Audio device:** pick your audio device (ASIO for the lowest latency).
-2. **IN 1:** choose your mic as the source (on an ASIO interface its inputs are under
-   **Main device**) and switch on **NR** to remove background noise.
-3. On **Input 2**, choose **Mix Windows apps > Add app** to put Spotify and a game on one strip.
-4. **A1** is what you hear: set its output to your headphones.
-5. **B1** is for apps that need a microphone: set its output to a virtual cable such as
-   [VB-Cable](https://vb-audio.com/Cable/) ("CABLE Input"), then pick "CABLE Output" as the
-   mic in Discord or OBS.
-6. Use each strip's **SENDS** keys to choose where it goes: mic on A1 and B1, music on A1.
+## Your first mix
 
-Everything saves automatically. The [user guide](https://itzcaesar.github.io/OpenMix/docs/getting-started/)
-walks through the rest.
+Want to hear your game and music while Discord gets only your mic?
 
-## User guide
+1. Choose your audio device in **Setup → Audio device**. Select your mic on **Input 1**.
+2. On **Input 2**, choose **Mix Windows apps → Add app**. Add your game and music player, then set their volumes independently.
+3. Set **A1** to your headphones. Set **B1** to a virtual cable's playback device, such as **CABLE Input** from [VB-CABLE](https://vb-audio.com/Cable/).
+4. Choose the cable's recording device, **CABLE Output**, as the microphone in Discord. Set the strip **Sends** as shown below.
 
-| Page | What's in it |
-|---|---|
-| [Getting started](https://itzcaesar.github.io/OpenMix/docs/getting-started/) | First run, the window, keyboard shortcuts, where files are saved |
-| [Setups & best practices](https://itzcaesar.github.io/OpenMix/docs/setups/) | Virtual cables for Discord and OBS, common setups, latency |
-| [Strips & voice processing](https://itzcaesar.github.io/OpenMix/docs/strips/) | Sources, noise removal, EQ, dynamics, voice pad, copy/paste and multi-select |
-| [Buses & outputs](https://itzcaesar.github.io/OpenMix/docs/buses/) | Hardware and virtual buses, virtual cables, routing, loudness |
-| [Plugins](https://itzcaesar.github.io/OpenMix/docs/plugins/) | Built-in Pitch Correction & Voice Changer, VST3 hosting, presets, crash safety, VST2 |
-| [Remote control](https://itzcaesar.github.io/OpenMix/docs/remote/) | Phone/browser UI, QR code, strip FX & VoicePad glides, WebSocket JSON API, Stream Deck plugin |
-| [Scenes, hotkeys & creator tools](https://itzcaesar.github.io/OpenMix/docs/creator/) | Scenes, global hotkeys, recorder, replay, soundboard & Myinstants browser |
-| [Interface & themes](https://itzcaesar.github.io/OpenMix/docs/interface/) | The window, menus, command palette, light and dark themes |
-| [Troubleshooting](https://itzcaesar.github.io/OpenMix/docs/troubleshooting/) | Known limits, common problems, reliability |
+| Strip | A1 · Headphones | B1 · Discord microphone |
+| --- | :---: | :---: |
+| Microphone | Optional monitoring | **On** |
+| Game and music | **On** | Off |
+| Discord return | **On** | Off |
+
+If you capture Discord on another strip, leave its B1 send off to avoid echo. See [setup examples](https://itzcaesar.github.io/OpenMix/docs/setups/) for OBS, multiple cables and latency advice.
+
+## Features
+
+| Guide | What you can do |
+| --- | --- |
+| [**Mix and route**](https://itzcaesar.github.io/OpenMix/docs/buses/) | Use up to eight regular strips, a dedicated virtual cable strip and eight buses. Group apps, set per-app volume and mute, and protect a destination with **Never send to**. |
+| [**Process your mic**](https://itzcaesar.github.io/OpenMix/docs/strips/) | Reduce noise with RNNoise or DeepFilterNet. Apply echo cancellation, dynamic EQ, compression, de-essing, saturation and limiting. |
+| [**Host effects**](https://itzcaesar.github.io/OpenMix/docs/plugins/) | Use built-in pitch correction and voice effects or load VST3 plugins on strips and buses. Save presets and choose optional worker isolation. |
+| [**Record and replay**](https://itzcaesar.github.io/OpenMix/docs/creator/) | Capture a mix or isolated tracks, drop markers with <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>M</kbd>, save replays and trigger soundboard pads. |
+| [**Customize the desk**](https://itzcaesar.github.io/OpenMix/docs/interface/) | Fold strips, hide individual processors and recall scenes. Use <kbd>Ctrl</kbd> + <kbd>K</kbd> to find an action. |
+| [**Control remotely**](https://itzcaesar.github.io/OpenMix/docs/remote/) | Adjust levels from your phone, bind Stream Deck buttons and dials, or automate through the WebSocket API. |
+| [**Diagnose dropouts**](https://itzcaesar.github.io/OpenMix/docs/troubleshooting/) | Open Audio Health from the CPU meter to inspect callback timing, latency, clock correction and buffer recommendations. |
+
+[Complete guide](https://itzcaesar.github.io/OpenMix/docs/) · [Known limits](https://itzcaesar.github.io/OpenMix/docs/troubleshooting/) · [Development history by commit](https://itzcaesar.github.io/OpenMix/docs/history/)
 
 ## Build from source
 
@@ -117,6 +85,9 @@ ctest --test-dir build -C Release
 
 Or in Visual Studio: **File > Open > Folder**, pick the `vs2026` preset, set the startup item
 to `OpenMix.exe` and press F5.
+
+<details>
+<summary><strong>Repository layout and release workflow</strong></summary>
 
 | Folder | What's in it |
 |---|---|
@@ -139,15 +110,19 @@ the version number instead of `-Next`. Update both changelogs and the website
 release summary. Push the changes and wait for CI to pass. Tag the tested
 commit with `v` followed by the version from `CMakeLists.txt` and push that
 tag. GitHub Actions tests it again and publishes the installer, portable ZIP,
-Stream Deck plugin and SHA-256 checksums.
+Stream Deck plugin and SHA-256 checksums. After publication, link the tested
+commit in the changelogs, roadmap, guide and known limits. Use commit links
+for historical changes and the release page for downloads.
 
-**Docs screenshots:** `.\build\OpenMix_artefacts\Release\OpenMix.exe --doc-shots website\docs\assets`
+**Docs screenshots.** `.\build\OpenMix_artefacts\Release\OpenMix.exe --doc-shots website\docs\assets`
 renders the website's screenshots from a staged desk with real audio running. It opens no window
 or audio device and leaves your settings alone.
 
+</details>
+
 ## License
 
-GNU AGPLv3 (see `LICENSE`). Built on JUCE (AGPLv3 option), with RNNoise v0.1.1
+[GNU AGPLv3](LICENSE). Built on JUCE (AGPLv3 option), with RNNoise v0.1.1
 (BSD-3-Clause, `Source/third_party/rnnoise/COPYING`), DeepFilterNet `libDF` v0.5.6 (MIT or
 Apache-2.0, `external/DeepFilterNet/`), and embedded Inter and JetBrains Mono fonts
 (SIL Open Font License 1.1, `resources/fonts/`). DeepFilterNet model weights are downloaded
