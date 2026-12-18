@@ -12,7 +12,7 @@ Download the latest release straight from the
 [GitHub Releases page](https://github.com/itzcaesar/OpenMix/releases/latest)
 (or browse all versions on [Releases](https://github.com/itzcaesar/OpenMix/releases)):
 
-- `OpenMix-0.1.74-setup.exe`: the Windows 64-bit installer (Windows 10 2004 or later, with optional `OpenMixASIO.dll` DAW registration).
+- `OpenMix-1.0.0-setup.exe`: the Windows 64-bit installer (Windows 10 2004 or later, with optional `OpenMixASIO.dll` DAW registration).
 - `OpenMix-windows-x64.zip`: the portable app (`OpenMix.exe`, `df.dll`, `OpenMixASIO.dll`, `README.md`, and licences).
 
 Builds are not code-signed yet, so Windows SmartScreen may say "Windows
@@ -20,9 +20,9 @@ protected your PC"—click **More info**, then **Run anyway**. Once installed,
 future updates can also be checked and installed from **Settings > Updates &
 About**.
 
-If an older build reports that it is up to date, see
-[Returning to the 0.1 series](changelog.md#returning-to-the-01-series)
-for the one-time update instructions.
+You can update directly from a preview build. If your version has no
+update checker, use the installer or extract the portable ZIP into a new
+folder. OpenMix keeps your mixer settings.
 
 If you want an unreleased commit build from `main`, download the
 `OpenMix-windows-x64` artifact under

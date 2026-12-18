@@ -37,7 +37,7 @@ public:
     void checkInBackground (bool manual = false);
     bool isChecking() const noexcept { return isThreadRunning(); }
 
-    // Stable release order, including v0.2.73 -> v0.1.74. Missing parts count as 0.
+    // Compare stable versions numerically. Missing parts count as 0.
     static bool isNewer (const juce::String& candidate, const juce::String& current);
     static bool isTrustedReleaseUrl (const juce::String& url);
     static UpdateReleaseInfo parseReleaseJson (const juce::String& jsonText);

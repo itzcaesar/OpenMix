@@ -1,5 +1,5 @@
 ; Inno Setup script for OpenMix. Built by CI for version tags:
-;   iscc /DAppVersion=0.1.0 /DSourceDir=..\dist installer\OpenMix.iss
+;   iscc /DAppVersion=1.0.0 /DSourceDir=..\dist installer\OpenMix.iss
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"

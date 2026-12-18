@@ -1,6 +1,6 @@
 # Update the current version without changing historical releases or changelogs.
 #   ./tools/set-version.ps1 -Next [-Preview]
-#   ./tools/set-version.ps1 0.3.0
+#   ./tools/set-version.ps1 1.1.0
 [CmdletBinding()]
 param(
     [Parameter(Mandatory, Position=0, ParameterSetName='Explicit')] [string] $Version,
@@ -20,15 +20,10 @@ if ($Next) {
     $Version = $Version -creplace '^v', ''
 }
 if ($Version -cnotmatch '^(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}$') {
-    throw "Expected a stable version such as 0.1.74, got '$Version'."
+    throw "Expected a stable version such as 1.0.0, got '$Version'."
 }
-if ($old -ne $Version) {
-    $to = [version]$Version
-    # Legacy installations compare against the original embedded versions.
-    if ($to -lt [version]$old -or
-        ($to.Major -eq 0 -and $to.Minor -eq 2 -and $to.Build -le 73)) {
-        throw "Refusing to reuse an earlier release ($old -> $Version)."
-    }
+if ([version]$Version -lt [version]$old) {
+    throw "Refusing to reuse an earlier release ($old -> $Version)."
 }
 if ($Preview) { return $Version }
 if ($old -eq $Version) { Write-Host "Already $Version."; return }
@@ -46,4 +41,4 @@ foreach ($f in $files) {
     [IO.File]::WriteAllText($path, [regex]::Replace($text, $pattern, $Version), $utf8)
     Write-Host ("{0,-40} {1} replaced" -f $f, $count)
 }
-Write-Host "Now $Version. Still to write: CHANGELOG.md, website/docs/docs/changelog.md, the index.html 'New in' intro."
+Write-Host "Now $Version. Still to write: CHANGELOG.md, website/docs/docs/changelog.md, the website release summary."

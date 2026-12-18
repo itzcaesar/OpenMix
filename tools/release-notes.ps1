@@ -1,6 +1,6 @@
 # Writes the GitHub release description for one version from CHANGELOG.md:
 # the download list, the SmartScreen note (unsigned builds), that version's section, and a compare link.
-#   ./tools/release-notes.ps1 -Version 0.1.17 -Out release-notes.md [-Signed]
+#   ./tools/release-notes.ps1 -Version 1.0.0 -Out release-notes.md [-Signed]
 param(
     [Parameter(Mandatory)] [string] $Version,
     [Parameter(Mandatory)] [string] $Out,
@@ -14,9 +14,7 @@ $start = -1; $end = $lines.Count; $previous = $null
 for ($i = 0; $i -lt $lines.Count; $i++) {
     if ($lines[$i] -match '^## \[([^\]]+)\]') {
         if ($start -ge 0) {
-            if ($end -eq $lines.Count) { $end = $i }
-            # Compare published releases across the archived source-only snapshot.
-            if ($Matches[1].EndsWith('-unreleased')) { continue }
+            $end = $i
             $previous = $Matches[1]
             break
         }
@@ -29,11 +27,13 @@ if (-not $section) { throw "CHANGELOG.md section for $Version is empty." }
 
 $notes = @(
     '## Download', '',
-    "- **OpenMix-$Version-setup.exe**: the installer (Windows 10 2004 or later, 64-bit).",
-    '- **OpenMix-windows-x64.zip**: the portable app. Unzip and run `OpenMix.exe`.', ''
+    "- Run **OpenMix-$Version-setup.exe** to install OpenMix on 64-bit Windows 10 (2004 or later) or Windows 11.",
+    '- For a portable copy, extract **OpenMix-windows-x64.zip** and run `OpenMix.exe`.',
+    '- To control OpenMix from a Stream Deck, open **OpenMix.streamDeckPlugin** with the Stream Deck app.',
+    '- **SHA256SUMS.txt** lists the SHA-256 checksums for all three downloads.', ''
 )
 if (-not $Signed) {
-    $notes += 'This build is not code-signed yet, so Windows SmartScreen may say "Windows protected your PC". Click **More info**, then **Run anyway**.'
+    $notes += 'This build is unsigned. Windows SmartScreen may show a warning. Check the download against **SHA256SUMS.txt** before running it.'
     $notes += ''
 }
 $notes += $section

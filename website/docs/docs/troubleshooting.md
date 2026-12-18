@@ -83,7 +83,7 @@ Click a strip's **LATENCY** readout to see where its delay comes from, then:
   equivalent of VoiceMeeter's WDM driver. Shared mode
   adds Windows' mixer, the device's sound effects and a bigger sync buffer.
 
-## Known limits (v0.1.74)
+## Known limits (v1.0.0)
 
 Read these before using OpenMix live. They are honest limits, not bugs
 to work around silently.

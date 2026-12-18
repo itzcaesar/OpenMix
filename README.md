@@ -139,13 +139,10 @@ commit with `v` followed by the version from `CMakeLists.txt` and push that
 tag. GitHub Actions tests it again and publishes the installer, portable ZIP,
 Stream Deck plugin and SHA-256 checksums.
 
-The archive follows publication order from `v0.1.0` through `v0.1.73`.
-The source snapshot `v0.1.57-unreleased` had no installer and its changes
-shipped in `v0.1.57`. Archived binaries retain their original embedded
-versions. From `v0.1.74` onward the app, tag and package names agree.
-If an older installation misses an update, install the
-[latest release](https://github.com/itzcaesar/OpenMix/releases/latest)
-once to resume in-app updates.
+OpenMix 1.0.0 is the first official release. To update from a preview,
+use **Settings > Updates & About** or download the
+[latest release](https://github.com/itzcaesar/OpenMix/releases/latest).
+Your mixer settings carry over.
 
 **Docs screenshots:** `.\build\OpenMix_artefacts\Release\OpenMix.exe --doc-shots website\docs\assets`
 renders the website's screenshots from a staged desk with real audio running. It opens no window

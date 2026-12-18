@@ -69,12 +69,6 @@ bool UpdateChecker::isNewer (const juce::String& candidate, const juce::String& 
     const auto next = parse (candidate), installed = parse (current);
     if (! next || ! installed) return false;
 
-    // v0.2.73 shipped the updater for the return to v0.1.74. Reverse only
-    // the comparison between those two ranges, including stale feed entries.
-    const auto legacy = [] (const Version& v) { return v[0] == 0 && v[1] == 2 && v[2] <= 73; };
-    const auto resumed = [] (const Version& v) { return v[0] == 0 && v[1] == 1 && v[2] >= 74; };
-    if (legacy (*installed) && resumed (*next)) return true;
-    if (resumed (*installed) && legacy (*next)) return false;
     return *next > *installed;
 }
 
