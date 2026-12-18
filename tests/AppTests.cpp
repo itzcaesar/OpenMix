@@ -3952,11 +3952,25 @@ int main (int argc, char** argv)
         const auto bt = LatencyDetails::busTip (bus, 48000.0);
         CHECK (bt.contains ("True-peak limiter") && bt.contains ("Compressor lookahead  1.0 ms"), "bus tooltip");
         CHECK (LatencyDetails::busTip (bus, 0.0).contains ("offline"), "offline tooltip");
-        juce::Image image (juce::Image::ARGB, 80, 130, true);
-        juce::Graphics g (image);
-        DeskEvents::drawGlow (g, { 6.0f, 6.0f, 68.0f, 118.0f }, DeskEvents::Glow::Source);
-        CHECK (image.getPixelAt (5, 64).getAlpha() > 0 && image.getPixelAt (10, 64).getAlpha() == 0
-               && image.getPixelAt (40, 64).getAlpha() == 0, "highlight is outside the column");
+        // Finish rendering before reading pixels, including on Windows with deferred drawing.
+        for (const auto kind : { DeskEvents::Glow::Source, DeskEvents::Glow::Target, DeskEvents::Glow::Drop })
+        {
+            juce::Image image (juce::Image::ARGB, 80, 130, true, juce::SoftwareImageType {});
+            {
+                juce::Graphics g (image);
+                DeskEvents::drawGlow (g, { 6.0f, 6.0f, 68.0f, 118.0f }, kind);
+            }
+            int outside = 0, inside = 0;
+            for (int y = 20; y < 110; ++y)
+            {
+                for (int x = 3; x < 6; ++x)
+                    outside += image.getPixelAt (x, y).getAlpha();
+                for (int x = 7; x < 73; ++x)
+                    inside += image.getPixelAt (x, y).getAlpha();
+            }
+            CHECK (outside > 0 && inside == 0, "routing outline %d: gutter alpha %d, interior alpha %d",
+                   (int) kind, outside, inside);
+        }
     });
 
     run ("RoutingPanel: builds, syncs, resizes and paints without recursion on default names and reordered buses", []

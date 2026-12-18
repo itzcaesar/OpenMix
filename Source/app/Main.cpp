@@ -18,6 +18,7 @@
 #include "ui/AudioHealthPanel.h"
 #include "ui/BuiltInControlsPanel.h"
 #include "ui/RoutingPanel.h"
+#include "ui/DeskEvents.h"
 #include "app/DocShots.h"
 
 // Windows 11 rounded window corners (DWM). Declared here to keep <windows.h> out of this file.
@@ -335,7 +336,9 @@ private:
             buses[1]->setCollapsedMask (busMask | BusView::foldedBit);
             layoutDesk (false);
             ok = strips[1]->isFolded() && ! strips[0]->isFolded() && buses[1]->isFolded() && ! buses[0]->isFolded() && ok;
+            desk.highlight = true;
             ok = saveShot (desk, "mixed-fold", dark, 200) && ok;
+            desk.highlight = false;
             strips[1]->setCollapsedMask (stripMask);
             buses[1]->setCollapsedMask (busMask);
             layoutDesk (true);
@@ -408,7 +411,16 @@ private:
         return out.openedOk() && juce::PNGImageFormat().writeImageToStream (img, out);
     }
 
-    juce::Component desk;
+    struct PreviewDesk : juce::Component
+    {
+        bool highlight = false;
+        void paint (juce::Graphics& g) override
+        {
+            if (! highlight) return;
+            DeskEvents::drawGlow (g, getChildComponent (0)->getBounds().toFloat(), DeskEvents::Glow::Source);
+            DeskEvents::drawGlow (g, getChildComponent (3)->getBounds().toFloat(), DeskEvents::Glow::Target);
+        }
+    } desk;
     juce::OwnedArray<StripView> strips;
     juce::OwnedArray<BusView> buses;
     std::vector<int> stripIdx, busIdx;
