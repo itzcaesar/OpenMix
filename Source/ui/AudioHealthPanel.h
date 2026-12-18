@@ -11,6 +11,9 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void showSignalPaths (bool);
+    bool showingPaths() const { return links.showPaths; }
+    int scrollPosition() const { return viewport.getViewPositionY(); }
+    void restoreScroll (int y) { viewport.setViewPosition (0, y); }
 
 private:
     void timerCallback() override;

@@ -1,5 +1,6 @@
 #include "app/MainComponent.h"
 #include "ui/DeskEvents.h"
+#include "ui/AudioHealthPanel.h"
 #include <juce_opengl/juce_opengl.h>
 #include "ui/RoutingPanel.h"
 #include "ui/Panels.h"
@@ -196,6 +197,11 @@ MainComponent::MainComponent()
     };
     DeskEvents::toast = [this] (const juce::String& text, std::function<void()> undo)
     {
+        if (! undo && toast.hasUndo())
+        {
+            if (note != text || juce::Time::getMillisecondCounter() >= noteUntilMs) showNote (text);
+            return;
+        }
         toast.show (text, std::move (undo), { getWidth() / 2, statusBar.getY() - 10 });
     };
     DeskEvents::valueBubble = [this] (juce::Component&, const juce::String& text)
@@ -1549,7 +1555,15 @@ void MainComponent::saveWorkspace()
     prefs.setFloatingValue ("desk_y", juce::String (consoleView.getViewPositionY()));
     prefs.setFloatingValue ("sidebar_y", juce::String (sidebarView.scrollPosition()));
     prefs.setFloatingValue ("health_open", restoreHealth || (healthWindow && healthWindow->isVisible()) ? "1" : "0");
-    if (healthWindow) prefs.setFloatingValue ("health_bounds", healthWindow->getWindowStateAsString());
+    if (healthWindow)
+    {
+        prefs.setFloatingValue ("health_bounds", healthWindow->getWindowStateAsString());
+        if (auto* panel = dynamic_cast<AudioHealthPanel*> (healthWindow->getContentComponent()))
+        {
+            prefs.setFloatingValue ("health_paths", panel->showingPaths() ? "1" : "0");
+            prefs.setFloatingValue ("health_y", juce::String (panel->scrollPosition()));
+        }
+    }
 }
 
 void MainComponent::restoreWorkspace()

@@ -2017,6 +2017,7 @@ std::vector<MixerEngine::SignalPath> MixerEngine::getSignalPaths() const
     const bool online = main != nullptr && main->isPlaying() && ! mainCallbackStalled();
     const auto inputs = getActiveInputNames().size();
     const auto outputs = getActiveOutputPairNames().size();
+    const auto routing = busRoutes();
     result.push_back ({ "Main device", online ? "Connected" : "Disconnected",
                         main == nullptr ? juce::String ("Choose an audio device") : main->getName() });
 
@@ -2045,10 +2046,10 @@ std::vector<MixerEngine::SignalPath> MixerEngine::getSignalPaths() const
             const bool solo = bus.monitor.load() && s.solo.load();
             if (! s.busOn[b].load() && ! solo) continue;
             auto issue = busIssue (bus);
-            if (s.protects (b)) issue = "Protected";
+            if ((routing.reach[b] & s.protectedBuses.load()) != 0) issue = "Protected";
             else if (bus.monitor.load() && isStripMutedBySolo (i)) issue = "Excluded by solo";
             else if (! solo && s.sendDb[b].load() <= -60.0f) issue = "Send down";
-            else if (! (solo ? soloPreFader.load() : s.sendPre[b].load())
+            else if (((bus.monitor.load() && s.directMonitor.load()) || ! (solo ? soloPreFader.load() : s.sendPre[b].load()))
                      && s.faderDb.load() + s.groupDb.load() <= -60.0f) issue = "Fader down or group muted";
             auto route = getBusName (b);
             if (issue.isNotEmpty()) route << " (" << issue << ")";
@@ -2091,7 +2092,7 @@ std::vector<MixerEngine::SignalPath> MixerEngine::getSignalPaths() const
             }
             if (app != nullptr && (app->mute.load() || app->gainDb.load() <= -60.0f)) details.add ("App muted or turned down");
             if (s.mute.load()) details.add ("Strip muted");
-            if (s.fx.gateOn.load() && s.fx.gateInDb.load() < s.fx.gateThresholdDb.load())
+            if (row.state == "Connected" && s.fx.gateOn.load() && s.fx.gateInDb.load() < s.fx.gateThresholdDb.load())
                 details.add ("Below gate threshold");
             if (row.state == "Connected" && app == nullptr && s.isPreOutputSilent()) row.state = "Idle";
             details.add (routes.isEmpty() ? juce::String ("No active sends") : routes.joinIntoString (", "));

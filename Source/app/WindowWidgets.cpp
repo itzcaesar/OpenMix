@@ -499,6 +499,8 @@ void StatusBar::mouseUp (const juce::MouseEvent& e)
 void DeskToast::show (const juce::String& t, std::function<void()> undo, juce::Point<int> bottomCentre,
                       const juce::String& actionLabel, bool deviceNotice)
 {
+    // Repeated warnings must not extend a toast forever or replace an Undo.
+    if (isVisible() && ! undo && (hasUndo() || text == t)) return;
     text = t;
     undoFn = std::move (undo);
     isDeviceNotice = deviceNotice;

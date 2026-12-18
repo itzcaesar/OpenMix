@@ -81,6 +81,13 @@ public:
             auto& music = engine.getStrip (stripIdx[1]);
             music.setAppCapture (*music.addApp ("Spotify.exe", -6.0f), std::make_unique<PreviewSource>());
             music.setAppCapture (*music.addApp ("Discord.exe", -2.5f, true), std::make_unique<PreviewSource>());
+            // Illustrate active, idle and waiting captures without opening Windows audio.
+            std::array<float, 480> block {};
+            const float* channels[] { block.data(), block.data() };
+            block.fill (0.125f);
+            music.findApp ("Spotify.exe")->capture()->bridge.write (channels, 2, 480, 48000);
+            block.fill (0.0f);
+            music.findApp ("Discord.exe")->capture()->bridge.write (channels, 2, 480, 48000, true);
             music.addApp ("chrome.exe");  // waiting for the app
             music.appOutputDeviceId = "preview";
             music.appOutputDeviceName = "Virtual Cable";
@@ -281,8 +288,9 @@ private:
                 notice.dismissDeviceNotice();
                 ok = ! notice.isVisible() && ok;
                 notice.show ("Undo test", [] {}, { 350, 76 });
+                notice.show ("Repeated warning", {}, { 350, 76 });
                 notice.dismissDeviceNotice();
-                ok = notice.isVisible() && ok;
+                ok = notice.hasUndo() && ok;
             }
             if (scaleMatrix)
                 for (int percent : { 100, 125, 150 })

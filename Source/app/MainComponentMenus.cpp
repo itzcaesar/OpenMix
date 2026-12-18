@@ -223,7 +223,8 @@ void MainComponent::showAudioHealth()
     if (healthWindow == nullptr)
     {
         juce::DialogWindow::LaunchOptions o;
-        o.content.setOwned (new AudioHealthPanel (engine, [this] { showAudioSettings(); }));
+        auto* panel = new AudioHealthPanel (engine, [this] { showAudioSettings(); });
+        o.content.setOwned (panel);
         o.dialogTitle = "Audio health";
         o.dialogBackgroundColour = Theme::p().window;
         o.componentToCentreAround = this;
@@ -233,7 +234,13 @@ void MainComponent::showAudioHealth()
         // Keep the mixer usable while watching the effects of a change.
         healthWindow.reset (o.create());
         healthWindow->setResizeLimits (650, 540, 1800, 1200);
-        healthWindow->restoreWindowStateFromString (AppSettings::get().floatingValue ("health_bounds"));
+        const auto& prefs = AppSettings::get();
+        healthWindow->restoreWindowStateFromString (prefs.floatingValue ("health_bounds"));
+        if (prefs.floatingValue ("health_open") == "1")
+        {
+            panel->showSignalPaths (prefs.floatingValue ("health_paths") == "1");
+            panel->restoreScroll (prefs.floatingValue ("health_y").getIntValue());
+        }
     }
     healthWindow->setVisible (true);
     healthWindow->toFront (true);

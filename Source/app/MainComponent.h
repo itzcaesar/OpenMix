@@ -124,6 +124,7 @@ public:
     void show (const juce::String& text, std::function<void()> action, juce::Point<int> bottomCentre,
                const juce::String& actionLabel = "Undo", bool deviceNotice = false);
     void showDeviceNotice (bool missing, std::function<void()> openSettings, juce::Point<int> bottomCentre);
+    bool hasUndo() const { return isVisible() && undoFn && undoButton.getButtonText() == "Undo"; }
     void dismissDeviceNotice() { if (isDeviceNotice) timerCallback(); }
     void positionAbove (juce::Point<int> bottomCentre);
     void paint (juce::Graphics&) override;
