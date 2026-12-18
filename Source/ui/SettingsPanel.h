@@ -136,7 +136,6 @@ private:
     juce::TextButton modernFontBtn { "Inter + JB Mono" }, systemFontBtn { "System" };
     juce::TextButton smoothAaBtn { "Smooth AA" }, hintedFontBtn { "Grid-fitted" };
     juce::ToggleButton showSoundboard { "Show Soundboard in the sidebar" };
-    juce::ToggleButton creamFaderCaps { "Cream fader caps (like the app icon) instead of graphite" };
     juce::ComboBox meterHoldBox;
     juce::ToggleButton silenceAlert { "Warn when an unmuted hardware input sends digital silence for 10 s" };
     juce::ComboBox sceneFadeBox;

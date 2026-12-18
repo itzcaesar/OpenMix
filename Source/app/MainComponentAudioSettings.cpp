@@ -46,7 +46,7 @@ public:
         outputBox.onChange = [this]
         {
             if (rebuilding) return;
-            auto setup = dm.getAudioDeviceSetup();
+            auto setup = currentSelection();
             const int id = outputBox.getSelectedId();
             setup.outputDeviceName = (id <= 1 || ! juce::isPositiveAndBelow (id - 2, outputNames.size()))
                                        ? juce::String() : outputNames[id - 2];
@@ -59,7 +59,7 @@ public:
         inputBox.onChange = [this]
         {
             if (rebuilding) return;
-            auto setup = dm.getAudioDeviceSetup();
+            auto setup = currentSelection();
             const int id = inputBox.getSelectedId();
             setup.inputDeviceName = (id <= 1 || ! juce::isPositiveAndBelow (id - 2, inputNames.size()))
                                       ? juce::String() : inputNames[id - 2];
@@ -138,6 +138,15 @@ private:
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override { rebuildFromDevice(); }
 
+    juce::AudioDeviceManager::AudioDeviceSetup currentSelection() const
+    {
+        // A closed device can still have a remembered name and channel mask.
+        // A fresh choice starts with the new driver's format and no other device.
+        if (dm.getCurrentAudioDevice() == nullptr)
+            return {};
+        return dm.getAudioDeviceSetup();
+    }
+
     void applySetup (juce::AudioDeviceManager::AudioDeviceSetup setup)
     {
         MixerEngine::pairInputWithOutput (dm, setup);
@@ -161,27 +170,17 @@ private:
             btn->setToggleState (typeName == currentType, juce::dontSendNotification);
             btn->onClick = [this, typeName]
             {
-                lastError.clear();
-                const auto prevOut = dm.getAudioDeviceSetup().outputDeviceName;
-                dm.setCurrentAudioDeviceType (typeName, false);
-                juce::StringArray newOutputs;
-                if (auto* dt = dm.getCurrentDeviceTypeObject())
-                {
-                    dt->scanForDevices();
-                    newOutputs = dt->getDeviceNames (false);
-                }
-                auto s = dm.getAudioDeviceSetup();
-                s.outputDeviceName = newOutputs.contains (prevOut) ? prevOut : juce::String();
-                s.inputDeviceName.clear();
-                s.bufferSize = 0;   // let the newly selected driver pick its native default/low-latency buffer
-                applySetup (s);
+                if (typeName == dm.getCurrentAudioDeviceType())
+                    return;
+                lastError = MixerEngine::selectAudioDriver (dm, typeName);
+                rebuildFromDevice();
             };
             content.addAndMakeVisible (*btn);
             driverButtons.push_back (std::move (btn));
         }
 
         auto* type = dm.getCurrentDeviceTypeObject();
-        const auto setup = dm.getAudioDeviceSetup();
+        const auto setup = currentSelection();
         hasSeparateInput = (type != nullptr && type->hasSeparateInputsAndOutputs());
 
         outputNames.clear();
@@ -323,7 +322,7 @@ private:
             bufferBox.setEnabled (false);
             testButton.setEnabled (false);
             controlPanelButton.setVisible (false);
-            statusSummary = "No audio device is currently active.";
+            statusSummary = "Choose an output device to start audio.";
         }
 
         if (getWidth() > 0 && getHeight() > 0)
@@ -364,9 +363,12 @@ private:
         g.fillRect (tipCard.getX() + 1, tipCard.getY() + 6, 3, tipCard.getHeight() - 12);
         g.setFont (Theme::ui (12.5f));
         g.setColour (t.textDim);
-        g.drawFittedText ("Use ASIO, WASAPI Low-Lat, or WASAPI Excl for sub-10 ms latency (standard WASAPI Shared "
-                          "has a 10 ms Windows floor). Pick mics per strip under Input -> Windows input device.",
-                          tipCard.reduced (14, 8), juce::Justification::centredLeft, 3);
+        const auto tip = ! hasSeparateInput
+            ? "Select your interface under Output. Its inputs and outputs share one driver. Choose each microphone or instrument on its own strip."
+            : dm.getCurrentAudioDevice() == nullptr
+                ? "Choose a driver, then select your headphones or speakers under Output. For a separate USB mic, leave Input at <none> and choose the mic on a strip."
+                : "For separate Windows devices, set Input to <none> and choose the mic on a strip under Windows input device. This avoids clicks from drifting device clocks.";
+        g.drawFittedText (tip, tipCard.reduced (14, 8), juce::Justification::centredLeft, 3);
 
         if (! errorCard.isEmpty())
         {
@@ -566,6 +568,7 @@ private:
 
 void MainComponent::showAudioSettings()
 {
+    toast.dismissDeviceNotice();
     const auto display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
     const int maxH = display != nullptr ? juce::jmax (460, (int) display->userBounds.getHeight() - 60) : 640;
     auto* panel = new AudioSettingsPanel (engine);

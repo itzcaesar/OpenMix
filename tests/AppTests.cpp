@@ -2754,12 +2754,13 @@ int main (int argc, char** argv)
         // Fresh startup with no saved device state leaves output and input set to <none> (empty).
         engine.start (nullptr);
         const auto setup = engine.getDeviceManager().getAudioDeviceSetup();
-        CHECK (setup.outputDeviceName.isEmpty() && setup.inputDeviceName.isEmpty(),
+        CHECK (engine.getDeviceManager().getCurrentAudioDevice() == nullptr
+               && setup.outputDeviceName.isEmpty() && setup.inputDeviceName.isEmpty(),
                "fresh start should keep output and input at <none>, got out='%s' in='%s'",
                setup.outputDeviceName.toRawUTF8(), setup.inputDeviceName.toRawUTF8());
     });
 
-    run ("ASIO: the interface's inputs open, also from a setup saved before v0.2.58", []
+    run ("Audio devices: restore the selected ASIO interface and never open a replacement", []
     {
         // Like JUCE's ASIO: one device for both directions, so its inputs open only when the input name matches the output.
         struct Interface : juce::AudioIODevice
@@ -2795,27 +2796,49 @@ int main (int argc, char** argv)
         };
         struct InterfaceType : juce::AudioIODeviceType
         {
-            InterfaceType() : juce::AudioIODeviceType ("Test ASIO") {}
+            explicit InterfaceType (const juce::String& name) : juce::AudioIODeviceType (name) {}
+            int creations = 0;
+            bool connected = true;
+            void unplug() { connected = false; callDeviceChangeListeners(); }
             void scanForDevices() override                                     {}
-            juce::StringArray getDeviceNames (bool) const override             { return { "Test Interface" }; }
+            juce::StringArray getDeviceNames (bool) const override             { return { connected ? "Test Interface" : "Other Interface" }; }
             int getDefaultDeviceIndex (bool) const override                    { return 0; }
             int getIndexOfDevice (juce::AudioIODevice* d, bool) const override { return d != nullptr ? 0 : -1; }
             bool hasSeparateInputsAndOutputs() const override                  { return false; }
             juce::AudioIODevice* createDevice (const juce::String& out, const juce::String& in) override
             {
-                return out == "Test Interface" || in == "Test Interface" ? new Interface() : nullptr;
+                ++creations;
+                return out.isNotEmpty() || in.isNotEmpty() ? new Interface() : nullptr;
             }
         };
 
-        MixerEngine engine;
-        auto& dm = engine.getDeviceManager();
-        dm.addAudioDeviceType (std::make_unique<InterfaceType>());
-
-        // What v0.2.57 saved after picking ASIO: the interface as output and no input name.
+        // A saved interface with output only must reopen both ASIO directions.
         juce::XmlElement saved ("DEVICESETUP");
         saved.setAttribute ("deviceType", "Test ASIO");
         saved.setAttribute ("audioOutputDeviceName", "Test Interface");
         saved.setAttribute ("audioInputDeviceName", "");
+        {
+            MixerEngine missing;
+            auto* other = new InterfaceType ("Other driver");
+            missing.getDeviceManager().addAudioDeviceType (std::unique_ptr<InterfaceType> (other));
+            missing.start (&saved);
+            CHECK (missing.getDeviceManager().getCurrentAudioDevice() == nullptr && other->creations == 0,
+                   "a missing driver must not open the same device name on a different driver");
+        }
+
+        MixerEngine engine;
+        auto& dm = engine.getDeviceManager();
+        auto* driver = new InterfaceType ("Test ASIO");
+        auto* alternate = new InterfaceType ("Other driver");
+        {
+            // Install the same hotplug listeners as the native device types.
+            juce::OwnedArray<juce::AudioIODeviceType> types;
+            types.add (driver);
+            types.add (alternate);
+            dm.createAudioDeviceTypes (types);
+            dm.addAudioDeviceType (std::unique_ptr<juce::AudioIODeviceType> (types.removeAndReturn (0)));
+            dm.addAudioDeviceType (std::unique_ptr<juce::AudioIODeviceType> (types.removeAndReturn (0)));
+        }
         engine.start (&saved);
         CHECK (engine.getActiveInputNames().size() == 4, "the interface's inputs should open on startup, got '%s'",
                engine.getActiveInputNames().joinIntoString (",").toRawUTF8());
@@ -2827,11 +2850,27 @@ int main (int argc, char** argv)
         setup.inputChannels.clear();
         setup.inputChannels.setRange (0, 2, true);
         CHECK (dm.setAudioDeviceSetup (setup, true).isEmpty() && engine.getActiveInputNames().isEmpty(),
-               "with no input name JUCE should open no inputs (what v0.2.57 users got)");
+               "with no input name JUCE should open no inputs");
         MixerEngine::pairInputWithOutput (dm, setup);
         CHECK (dm.setAudioDeviceSetup (setup, true).isEmpty(), "reopening the interface failed");
         CHECK (engine.getActiveInputNames() == juce::StringArray ({ "Mic 1", "Mic 2" }), "expected the first pair on, got '%s'",
                engine.getActiveInputNames().joinIntoString (",").toRawUTF8());
+
+        CHECK (MixerEngine::selectAudioDriver (dm, "Other driver").isEmpty()
+               && dm.getCurrentAudioDeviceType() == "Other driver" && dm.getCurrentAudioDevice() == nullptr
+               && alternate->creations == 0, "changing drivers must not briefly open a default or same-named device");
+        const auto xml = dm.createStateXml();
+        CHECK (xml != nullptr && xml->getStringAttribute ("deviceType") == "Other driver"
+               && xml->getStringAttribute ("audioOutputDeviceName").isEmpty()
+               && xml->getStringAttribute ("audioInputDeviceName").isEmpty(), "save both choices as unassigned");
+        CHECK (MixerEngine::selectAudioDriver (dm, "Test ASIO").isEmpty() && dm.getCurrentAudioDevice() == nullptr,
+               "switching back must wait for a new selection");
+        CHECK (dm.setAudioDeviceSetup (setup, true).isEmpty() && dm.getCurrentAudioDevice() != nullptr,
+               "the chosen interface should still open");
+        const int opened = driver->creations;
+        driver->unplug();
+        CHECK (dm.getCurrentAudioDevice() == nullptr && driver->creations == opened && alternate->creations == 0,
+               "losing an interface must not open another device");
     });
 
     run ("Direct monitoring tap skips processing delay but follows mute", []

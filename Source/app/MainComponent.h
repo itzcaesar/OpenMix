@@ -122,12 +122,17 @@ class DeskToast : public juce::Component, private juce::Timer
 public:
     DeskToast();
     void show (const juce::String& text, std::function<void()> action, juce::Point<int> bottomCentre,
-               const juce::String& actionLabel = "Undo");
+               const juce::String& actionLabel = "Undo", bool deviceNotice = false);
+    void showDeviceNotice (bool missing, std::function<void()> openSettings, juce::Point<int> bottomCentre);
+    void dismissDeviceNotice() { if (isDeviceNotice) timerCallback(); }
+    void positionAbove (juce::Point<int> bottomCentre);
     void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
-    void timerCallback() override { stopTimer(); setVisible (false); undoFn = nullptr; }
+    void timerCallback() override { stopTimer(); setVisible (false); undoFn = nullptr; isDeviceNotice = false; }
+    bool isDeviceNotice = false;
+    int actionWidth = 0;
     juce::String text;
     std::function<void()> undoFn;
     juce::TextButton undoButton { "Undo" };
@@ -305,7 +310,6 @@ private:
     juce::TooltipWindow tooltips { this, 600 };
     StatusDisplay statusDisplay;
     StatusBar statusBar;
-    juce::TextButton fixButton { "Open audio settings" };
     StripKey talkButton { "Talk" };   // talkback while held; shown once a talkback mic is picked
     StripKey recordButton { "Record" };
     MenuDotsButton recordMenuButton;
@@ -357,9 +361,10 @@ private:
 
     juce::StringArray statusSegments;
     int lastLoggedDropouts = 0;
-    juce::Rectangle<int> headerArea, bannerArea;
+    juce::Rectangle<int> headerArea;
     int transportDividerX = 0;
-    bool showBanner = false;
+    enum class AudioNotice { none, missing, split };
+    AudioNotice shownAudioNotice = AudioNotice::none;
     int ticks = 0;
     uint64_t lastMixHash = 0;
     bool hasMixHash = false;

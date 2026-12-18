@@ -87,16 +87,8 @@ MainComponent::MainComponent()
         });
 
     if (firstRun)
-    {
-        const int numInputs = engine.getActiveInputNames().size();
         for (int s = 0; s < kNumUserStrips; ++s)
-        {
-            if (s < numInputs)
-                engine.getStrip (s).inputChannel.store (s);
-            else
-                engine.setStripSourceNone (s);
-        }
-    }
+            engine.setStripSourceNone (s);
 
     setFocusContainerType (FocusContainerType::keyboardFocusContainer);
 
@@ -184,10 +176,6 @@ MainComponent::MainComponent()
 
     // Bottom status bar: device / rate / buffer / engine CPU / LIVE.
     addAndMakeVisible (statusBar);
-
-    fixButton.onClick = [this] { showAudioSettings(); };
-    makeButtonVariant (fixButton, "primary");
-    addChildComponent (fixButton);
 
     console = std::make_unique<ConsoleContent> (engine);
     console->onSizeChanged = [this] { if (! getBounds().isEmpty()) resized(); };
@@ -738,7 +726,7 @@ void MainComponent::updateStatus()
     auto& dm = engine.getDeviceManager();
     StatusDisplay::State audioState;
 
-    if (auto* device = dm.getCurrentAudioDevice())
+    if (auto* device = dm.getCurrentAudioDevice(); device != nullptr && device->isOpen())
     {
         const double sr = device->getCurrentSampleRate();
         const int bs = device->getCurrentBufferSizeSamples();
@@ -794,19 +782,29 @@ void MainComponent::updateStatus()
         statusSegments.add ("No audio device. Click to open Audio settings.");
     }
 
-    const bool split = engine.mainDeviceHasSplitClocks();
-    if (split != showBanner)
+    const auto notice = ! audioState.active ? AudioNotice::missing
+                       : engine.mainDeviceHasSplitClocks() ? AudioNotice::split : AudioNotice::none;
+    if (notice == AudioNotice::split)
+        statusSegments.add ("Separate input and output clocks can cause clicks. Select the mic on a strip instead.");
+
+    // Startup can be hidden in the tray. Wait for the desk and leave any Undo action intact.
+    if (notice != shownAudioNotice)
     {
-        showBanner = split;
-        fixButton.setVisible (split);
-        resized();
+        toast.dismissDeviceNotice();
+        shownAudioNotice = AudioNotice::none;
+        if (notice != AudioNotice::none && ! toast.isVisible() && isShowing() && ! statusBar.getBounds().isEmpty()
+            && juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0)
+        {
+            toast.showDeviceNotice (notice == AudioNotice::missing, [this] { showAudioSettings(); },
+                                    { getWidth() / 2, statusBar.getY() - 10 });
+            shownAudioNotice = notice;
+        }
     }
 
     statusDisplay.setAudioState (audioState);
     statusDisplay.setTitle ("Audio settings. " + statusSegments.joinIntoString (", "));
     statusDisplay.setTooltip ("Click to configure audio driver, device, sample rate and buffer.\n"
                               + statusSegments.joinIntoString (juce::String::fromUTF8 ("  \xc2\xb7  ")));
-    repaint (bannerArea);
 
     auto& settings = AppSettings::get();
     StatusBar::Telemetry tel;
@@ -1357,23 +1355,6 @@ void MainComponent::paint (juce::Graphics& g)
     {
         g.setColour (t.line);
         g.fillRect (transportDividerX, headerArea.getCentreY() - 12, 1, 24);
-    }
-
-    // Clock-drift warning (text first, the edge is secondary)
-    if (showBanner)
-    {
-        const auto b = bannerArea.toFloat();
-        g.setColour (t.panel);
-        g.fillRoundedRectangle (b, Theme::panelRadius);
-        g.setColour (t.meterMid);
-        g.drawRoundedRectangle (b.reduced (0.75f), Theme::panelRadius, 1.5f);
-        g.setColour (t.text);
-        g.setFont (Theme::ui (13.0f));
-        g.drawFittedText ("Your mic and your output are two different devices in Audio settings. Their clocks drift apart, "
-                          "which causes crackling. Set Input to <none> there, then choose the mic with a strip's "
-                          "\"Windows input device\".",
-                          bannerArea.reduced (Theme::s4, 0).withTrimmedRight (fixButton.getWidth() + Theme::s4),
-                          juce::Justification::centredLeft, 2);
     }
 }
 
@@ -2084,22 +2065,13 @@ void MainComponent::resized()
     }
     r.removeFromTop (Theme::s2);
 
-    if (showBanner)
-    {
-        bannerArea = r.removeFromTop (52).reduced (consolePad(), 0);
-        fixButton.setBounds (bannerArea.withTrimmedLeft (bannerArea.getWidth() - 176).reduced (Theme::s3, 11));
-        r.removeFromTop (Theme::s2);
-    }
-    else
-    {
-        bannerArea = {};
-    }
-
     // Bottom status bar: LIVE pill, CPU load meter, status badges, clickable remote service chips,
     // and the right-aligned audio device capsule (opens Audio settings).
     {
         auto bar = r.removeFromBottom (40);
         statusBar.setBounds (bar);
+        if (toast.isVisible())
+            toast.positionAbove ({ getWidth() / 2, bar.getY() - 10 });
         const int maxRight = juce::jmin (580, bar.getWidth() * 50 / 100);
         const int pillW = statusDisplay.idealWidth (maxRight);
         const bool showAudioPill = bar.getWidth() > 380;

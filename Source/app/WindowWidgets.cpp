@@ -41,6 +41,8 @@ void StatusDisplay::setAudioState (const State& s)
     repaint();
 }
 
+static constexpr auto chooseDeviceLabel = "Choose audio device";
+
 int StatusDisplay::idealWidth (int maxWidth) const
 {
     const auto badgeFont = Theme::ui (10.0f, true).withExtraKerningFactor (0.04f);
@@ -49,8 +51,7 @@ int StatusDisplay::idealWidth (int maxWidth) const
 
     if (! audio.active)
     {
-        const auto label = juce::String::fromUTF8 ("No audio device \xc2\xb7 Setup");
-        const int w = 42 + textWidthPx (nameFont, label);
+        const int w = 44 + textWidthPx (nameFont, chooseDeviceLabel);
         return juce::jmin (maxWidth, juce::jmax (170, w));
     }
 
@@ -83,10 +84,12 @@ void StatusDisplay::paintButton (juce::Graphics& g, bool highlighted, bool down)
     auto fill = down ? t.selBg.darker (0.08f)
               : highlighted ? (t.dark ? t.raised : t.selBg.darker (0.04f))
                             : t.selBg;
+    if (! audio.active)
+        fill = down ? t.accent.darker (0.1f) : highlighted ? t.accent.brighter (0.1f) : t.accent;
     g.setColour (fill);
     g.fillRoundedRectangle (bounds, radius);
 
-    const auto edge = ! audio.active ? t.meterMid.withAlpha (0.65f)
+    const auto edge = ! audio.active ? t.accentEdge
                                      : t.line.interpolatedWith (t.controlEdge, highlighted ? 0.78f : 0.35f);
     g.setColour (edge);
     g.drawRoundedRectangle (bounds, radius, 1.0f);
@@ -101,14 +104,12 @@ void StatusDisplay::paintButton (juce::Graphics& g, bool highlighted, bool down)
 
     if (! audio.active)
     {
-        const auto label = juce::String::fromUTF8 ("No audio device \xc2\xb7 Setup");
-        const int naturalW = textWidthPx (nameFont, label);
-        g.setColour (t.meterMid);
-        g.fillEllipse (area.removeFromLeft (9).withSizeKeepingCentre (6, 6).toFloat());
-        area.removeFromLeft (7);
+        g.setColour (t.onAccent);
         g.setFont (nameFont);
-        g.setColour (t.text);
-        g.drawText (label, area, juce::Justification::centredLeft, area.getWidth() < naturalW);
+        const auto icon = area.removeFromRight (14).toFloat().getCentre();
+        g.drawLine (icon.x - 3, icon.y - 4, icon.x + 1, icon.y, 1.6f);
+        g.drawLine (icon.x + 1, icon.y, icon.x - 3, icon.y + 4, 1.6f);
+        g.drawFittedText (chooseDeviceLabel, area, juce::Justification::centred, 1);
         return;
     }
 
@@ -495,17 +496,37 @@ void StatusBar::mouseUp (const juce::MouseEvent& e)
         onServiceClicked (services[(size_t) idx].id, serviceBounds[(size_t) idx]);
 }
 
-void DeskToast::show (const juce::String& t, std::function<void()> undo, juce::Point<int> bottomCentre, const juce::String& actionLabel)
+void DeskToast::show (const juce::String& t, std::function<void()> undo, juce::Point<int> bottomCentre,
+                      const juce::String& actionLabel, bool deviceNotice)
 {
     text = t;
     undoFn = std::move (undo);
+    isDeviceNotice = deviceNotice;
+    actionWidth = undoFn ? juce::jmax (78, textWidthPx (Theme::ui (13.0f, true), actionLabel) + 44) : 0;
     undoButton.setButtonText (actionLabel);
     undoButton.setVisible (undoFn != nullptr);
-    const int w = juce::jmin (520, textWidthPx (Theme::ui (13.0f), text) + 40 + (undoFn ? 80 : 0));
-    setBounds (juce::Rectangle<int> (w, 36).withCentre (bottomCentre.translated (0, -18)));
+    positionAbove (bottomCentre);
+    resized();
     setVisible (true);
     toFront (false);
-    startTimer (6000);
+    repaint();
+    startTimer (isDeviceNotice ? 9000 : 6000);
+}
+
+void DeskToast::showDeviceNotice (bool missing, std::function<void()> openSettings, juce::Point<int> bottomCentre)
+{
+    const auto message = missing
+        ? "No audio device selected. Choose your output in Audio settings."
+        : "Separate mic and output clocks can cause clicks. Set Input to <none> and choose the mic on a strip.";
+    show (message, std::move (openSettings), bottomCentre, "Audio settings", true);
+}
+
+void DeskToast::positionAbove (juce::Point<int> bottomCentre)
+{
+    const int maxWidth = juce::jmin (560, juce::jmax (1, getParentWidth() - 24));
+    const int natural = textWidthPx (Theme::ui (13.0f), text) + 36 + actionWidth;
+    const int h = natural <= maxWidth ? 38 : (maxWidth < 440 ? 70 : 54);
+    setBounds (juce::Rectangle<int> (juce::jmin (maxWidth, natural), h).withCentre (bottomCentre.translated (0, -h / 2)));
 }
 
 DeskToast::DeskToast()
@@ -531,14 +552,14 @@ void DeskToast::paint (juce::Graphics& g)
     g.setColour (t.text);
     g.setFont (Theme::ui (13.0f));
     auto r = getLocalBounds().reduced (14, 0);
-    if (undoButton.isVisible())
-        r.removeFromRight (78);
-    g.drawText (text, r, juce::Justification::centredLeft, true);
+    r.removeFromRight (actionWidth);
+    g.drawFittedText (text, r, juce::Justification::centredLeft, (getHeight() - 10) / 18, 0.95f);
 }
 
 void DeskToast::resized()
 {
-    undoButton.setBounds (getLocalBounds().removeFromRight (78).reduced (8, 6));
+    if (actionWidth > 0)
+        undoButton.setBounds (getLocalBounds().removeFromRight (actionWidth).withSizeKeepingCentre (actionWidth - 16, 26));
 }
 
 void ValueBubble::show (const juce::String& v, juce::Point<int> at)

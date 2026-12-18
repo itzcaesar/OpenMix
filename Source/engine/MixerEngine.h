@@ -109,8 +109,9 @@ public:
     MixerEngine();
     ~MixerEngine() override;
 
-    // Opens the main audio device (restoring saved settings if given).
+    // Restore a saved device only. Changing driver clears both device selections.
     void start (const juce::XmlElement* savedDeviceState);
+    static juce::String selectAudioDriver (juce::AudioDeviceManager&, const juce::String& driver);
 
     // ASIO is one device for both directions: JUCE opens its inputs only when the input name matches the output.
     static void pairInputWithOutput (juce::AudioDeviceManager&, juce::AudioDeviceManager::AudioDeviceSetup&);
@@ -421,7 +422,12 @@ private:
     juce::AudioIODeviceType* getWindowsLowLatencyAudioType();
     juce::AudioIODeviceType* getWindowsExclusiveAudioType();
 
-    juce::AudioDeviceManager deviceManager;
+    struct MainDeviceManager final : juce::AudioDeviceManager, private juce::AudioIODeviceType::Listener
+    {
+        void createAudioDeviceTypes (juce::OwnedArray<juce::AudioIODeviceType>&) override;
+        void audioDeviceListChanged() override;
+    };
+    MainDeviceManager deviceManager;
     juce::AudioPluginFormatManager formatManager;
     std::unique_ptr<PluginScanner> scanner;   // after formatManager: stops before it goes away
     std::unique_ptr<juce::AudioIODeviceType> windowsType;         // shared WASAPI fallback for extra devices

@@ -278,28 +278,66 @@ void MixerEngine::setLowLatencyExternalIo (bool enabled)
         reopenExternalDevices();
 }
 
+void MixerEngine::MainDeviceManager::createAudioDeviceTypes (juce::OwnedArray<juce::AudioIODeviceType>& types)
+{
+    juce::AudioDeviceManager::createAudioDeviceTypes (types);
+    // Listen before JUCE registers its own hotplug handler. Otherwise a removed
+    // device can cause the manager to open the Windows default automatically.
+    for (auto* type : types)
+        type->addListener (this);
+}
+
+void MixerEngine::MainDeviceManager::audioDeviceListChanged()
+{
+    if (getCurrentAudioDevice() == nullptr)
+        return;
+
+    auto* type = getCurrentDeviceTypeObject();
+    const auto setup = getAudioDeviceSetup();
+    if (type == nullptr
+        || (setup.outputDeviceName.isNotEmpty() && ! type->getDeviceNames (false).contains (setup.outputDeviceName))
+        || (setup.inputDeviceName.isNotEmpty() && ! type->getDeviceNames (true).contains (setup.inputDeviceName)))
+    {
+        // Keep the exact names for an explicit restart or same-device reconnect.
+        closeAudioDevice();
+    }
+}
+
+juce::String MixerEngine::selectAudioDriver (juce::AudioDeviceManager& dm, const juce::String& driver)
+{
+    // setCurrentAudioDeviceType opens defaults before the UI can clear them.
+    // A non-null DEVICESETUP selects the driver without opening anything.
+    juce::XmlElement empty ("DEVICESETUP");
+    empty.setAttribute ("deviceType", driver);
+    empty.setAttribute ("audioOutputDeviceName", "");
+    empty.setAttribute ("audioInputDeviceName", "");
+    dm.closeAudioDevice();
+    const auto error = dm.initialise (8, 8, &empty, false);
+    dm.sendChangeMessage();
+    return error;
+}
+
 void MixerEngine::start (const juce::XmlElement* savedDeviceState)
 {
-    juce::String error;
-    if (savedDeviceState != nullptr)
+    // JUCE treats null or unrecognised XML as permission to choose defaults.
+    bool restore = false;
+    if (savedDeviceState != nullptr && savedDeviceState->hasTagName ("DEVICESETUP"))
     {
-        error = deviceManager.initialise (8, 8, savedDeviceState, false);
+        // JUCE searches other drivers by endpoint name if the saved driver is missing.
+        const auto driver = savedDeviceState->getStringAttribute ("deviceType");
+        for (auto* type : deviceManager.getAvailableDeviceTypes())
+            if (type->getTypeName() == driver)
+            {
+                restore = true;
+                break;
+            }
     }
-    else
-    {
-        // Start with Output and Input set to <none> instead of auto-opening Windows default devices.
-        juce::XmlElement emptySetup ("DEVICESETUP");
-        emptySetup.setAttribute ("deviceType", "Windows Audio");
-        emptySetup.setAttribute ("audioOutputDeviceName", "");
-        emptySetup.setAttribute ("audioInputDeviceName", "");
-        error = deviceManager.initialise (8, 8, &emptySetup, false);
-    }
+    const auto error = restore ? deviceManager.initialise (8, 8, savedDeviceState, false)
+                               : selectAudioDriver (deviceManager, "Windows Audio");
     if (error.isNotEmpty())
-    {
         juce::Logger::writeToLog ("Audio device error: " + error);
-    }
 
-    // Up to v0.1.57 OpenMix saved ASIO with no input name, so an interface's inputs never opened.
+    // ASIO exposes both directions on the one interface the user selected.
     if (auto setup = deviceManager.getAudioDeviceSetup(); setup.inputDeviceName.isEmpty() && setup.outputDeviceName.isNotEmpty())
     {
         pairInputWithOutput (deviceManager, setup);

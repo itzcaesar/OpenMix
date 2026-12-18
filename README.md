@@ -42,7 +42,7 @@ Windows may warn about the unsigned build. [Check the SHA-256 checksum](https://
 
 Want to hear your game and music while Discord gets only your mic?
 
-1. Choose your audio device in **Setup → Audio device**. Select your mic on **Input 1**.
+1. Click **Choose audio device** at the bottom right (or **Setup → Audio device**) and select your output. Select your mic on **Input 1**.
 2. On **Input 2**, choose **Mix Windows apps → Add app**. Add your game and music player, then set their volumes independently.
 3. Set **A1** to your headphones. Set **B1** to a virtual cable's playback device, such as **CABLE Input** from [VB-CABLE](https://vb-audio.com/Cable/).
 4. Choose the cable's recording device, **CABLE Output**, as the microphone in Discord. Set the strip **Sends** as shown below.

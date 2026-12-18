@@ -259,6 +259,29 @@ private:
             {
                 ok = saveShot (*shot, name, dark, 200) && ok;
             }
+            ok = saveShot (*settings[0], "settings", dark, 200) && ok;
+            {
+                juce::Component setup;
+                setup.setSize (700, 126);
+                StatusDisplay selector;
+                setup.addAndMakeVisible (selector);
+                const auto w = selector.idealWidth (350);
+                selector.setBounds (setup.getWidth() - w - 12, 90, w, 26);
+                DeskToast notice;
+                setup.addChildComponent (notice);
+                notice.showDeviceNotice (true, [] {}, { 350, 76 });
+                ok = saveShot (setup, "device-setup", dark, 200) && ok;
+                selector.setAudioState ({ true, "WASAPI", "Headphones", "48 kHz / 480", "10.0 ms", 0 });
+                const auto activeWidth = selector.idealWidth (440);
+                selector.setBounds (setup.getWidth() - activeWidth - 12, 90, activeWidth, 26);
+                notice.showDeviceNotice (false, [] {}, { 350, 76 });
+                ok = saveShot (setup, "split-clocks", dark, 200) && ok;
+                notice.dismissDeviceNotice();
+                ok = ! notice.isVisible() && ok;
+                notice.show ("Undo test", [] {}, { 350, 76 });
+                notice.dismissDeviceNotice();
+                ok = notice.isVisible() && ok;
+            }
             if (scaleMatrix)
                 for (int percent : { 100, 125, 150 })
                     ok = saveShot (desk, "desk", dark, percent) && ok;
