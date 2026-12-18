@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(OpenMix VERSION 1.0.3 LANGUAGES C CXX)
+project(OpenMix VERSION 1.0.4 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -195,6 +195,7 @@ add_library(OpenMixShared STATIC
     Source/app/RemoteServer.cpp
     Source/app/UpdateChecker.cpp
     Source/engine/MixerEngine.cpp
+    Source/engine/DeviceRecovery.cpp
     Source/engine/ChannelStrip.cpp
     Source/engine/VoicePad.cpp
     Source/engine/ExternalIO.cpp

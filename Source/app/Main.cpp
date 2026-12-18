@@ -270,6 +270,8 @@ private:
             ok = saveShot (health, "signal-paths", dark, 200) && ok;
             engine.getStrip (stripIdx.at (1)).findApp ("Spotify.exe")->capture()->bridge.underruns.fetch_add (1);
             engine.sampleHealthTimeline();
+            health.inspect (stripIdx.at (1), -1);
+            ok = saveShot (health, "silence", dark, 200) && ok;
             health.showEvents (true);
             ok = saveShot (health, "events", dark, 200) && ok;
             // Show a live send and a protected bus without opening real endpoints.
@@ -304,6 +306,9 @@ private:
                 ok = saveShot (setup, "split-clocks", dark, 200) && ok;
                 notice.dismissDeviceNotice();
                 ok = ! notice.isVisible() && ok;
+                notice.show ("1 dropout on Music", [] {}, { 350, 76 }, "View events");
+                notice.updateMessage ("3 dropouts on Music and 1 more", { 350, 76 });
+                ok = notice.showingDropouts() && ok;
                 notice.show ("Undo test", [] {}, { 350, 76 });
                 notice.show ("Repeated warning", {}, { 350, 76 });
                 notice.dismissDeviceNotice();

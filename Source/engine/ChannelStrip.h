@@ -414,7 +414,22 @@ public:
     AppInput* addApp (const juce::String& exe, float db = 0.0f, bool muted = false);
     void removeApp (AppInput&);
     void setAppCapture (AppInput&, std::unique_ptr<ExternalSource>);
+    std::unique_ptr<ExternalSource> detachDevice()
+    {
+        const juce::ScopedLock lock (sourceLock);
+        sourceDelaySamples.store (0);
+        return std::move (external);
+    }
     void setExternalSource (std::unique_ptr<ExternalSource>);  // also clears any app inputs
+    void setBridgeRunning (bool start)
+    {
+        const juce::ScopedLock lock (sourceLock);
+        forEachExternalSource ([start] (ExternalSource& input, const auto&)
+        {
+            if (start) input.bridge.deviceStarting();
+            else input.bridge.deviceStopped();
+        });
+    }
     ExternalSource* getExternalSource() const noexcept;        // first connected input
     template <typename Fn> void forEachExternalSource (Fn visit) const
     {
@@ -541,6 +556,7 @@ private:
     std::vector<std::unique_ptr<AppInput>> apps;
     juce::AudioBuffer<float> appScratch;
     std::unique_ptr<ExternalSource> external;
+    friend struct RecoveryHarness;
     juce::CriticalSection sourceLock;
 
     VoicePadProcessor padProcessor { pad };

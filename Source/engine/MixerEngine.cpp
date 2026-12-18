@@ -278,15 +278,6 @@ void MixerEngine::setLowLatencyExternalIo (bool enabled)
         reopenExternalDevices();
 }
 
-void MixerEngine::MainDeviceManager::createAudioDeviceTypes (juce::OwnedArray<juce::AudioIODeviceType>& types)
-{
-    juce::AudioDeviceManager::createAudioDeviceTypes (types);
-    // Listen before JUCE registers its own hotplug handler. Otherwise a removed
-    // device can cause the manager to open the Windows default automatically.
-    for (auto* type : types)
-        type->addListener (this);
-}
-
 void MixerEngine::MainDeviceManager::audioDeviceListChanged()
 {
     if (getCurrentAudioDevice() == nullptr)
@@ -1478,7 +1469,7 @@ juce::String MixerEngine::recoverExclusiveOutput()
     return {};
 }
 
-void MixerEngine::maintainSources()
+void MixerEngine::maintainSources (bool background)
 {
     // Device lists are only scanned if something actually needs reconnecting.
     std::optional<juce::StringArray> inputNames, outputNames;
@@ -1490,8 +1481,14 @@ void MixerEngine::maintainSources()
         if (! s.active.load())
             continue;
         auto* current = s.getExternalSource();
+        const auto type = (SourceType) s.sourceType.load();
+        if (background && (type == SourceType::Device || type == SourceType::Loopback || type == SourceType::Desktop))
+        {
+            if (! current || ! current->isHealthy()) queueDevice (i, type);
+            continue;
+        }
 
-        switch ((SourceType) s.sourceType.load())
+        switch (type)
         {
             case SourceType::Device:
             {
@@ -1620,6 +1617,11 @@ void MixerEngine::maintainSources()
 
         if (bus.sink != nullptr && bus.sink->isHealthy())
             continue;
+        if (background)
+        {
+            if (bus.active.load()) queueDevice (b, SourceType::None);
+            continue;
+        }
 
         if (bus.sink != nullptr)
         {
@@ -1644,6 +1646,7 @@ void MixerEngine::maintainSources()
 
 void MixerEngine::reopenExternalDevices()
 {
+    pollDeviceRecovery (true);
     for (auto& s : strips)
     {
         if (! s->getApps().empty())
@@ -1874,6 +1877,8 @@ void MixerEngine::resetDropoutCounters()
     for (auto& s : strips)
         s->forEachExternalSource ([] (ExternalSource& src, const auto&)
         {
+            src.bridge.firstUnder.take();
+            src.bridge.firstOver.take();
             src.bridge.underruns.store (0);
             src.bridge.overruns.store (0);
             src.bridge.pendingDiscontinuities.store (0);
@@ -1882,6 +1887,8 @@ void MixerEngine::resetDropoutCounters()
     for (auto& bus : buses)
         if (bus.sink != nullptr)
         {
+            bus.sink->bridge.firstUnder.take();
+            bus.sink->bridge.firstOver.take();
             bus.sink->bridge.underruns.store (0);
             bus.sink->bridge.overruns.store (0);
         }
@@ -1953,18 +1960,101 @@ juce::String MixerEngine::applySuggestedBuffer (int frames)
     return error.isNotEmpty() ? error : juce::String ("The driver did not accept that buffer size.");
 }
 
-void MixerEngine::addEvent (const juce::String& name, const juce::String& details)
+namespace
 {
-    if (events.size() >= 100) events.erase (events.begin());
-    events.push_back ({ juce::Time::getCurrentTime().formatted ("%H:%M:%S"), name, details });
+    juce::String eventTime (juce::int64 ms)
+    {
+        const juce::Time time (ms);
+        return time.formatted ("%Y-%m-%d %H:%M:%S") + "." + juce::String (time.getMilliseconds()).paddedLeft ('0', 3);
+    }
+}
+
+void MixerEngine::trimEvents()
+{
+    const auto cutoff = juce::Time::currentTimeMillis() - 7LL * 86400000;
+    const auto oldSize = events.size();
+    std::erase_if (events, [cutoff] (const auto& e) { return e.timestamp < cutoff; });
+    if (events.size() > 100) events.erase (events.begin(), events.end() - 100);
+    if (events.size() != oldSize) historyDirty = true;
+}
+
+void MixerEngine::addEvent (const juce::String& name, const juce::String& details, double ageMs)
+{
+    const auto ms = juce::Time::currentTimeMillis() - (juce::int64) ageMs;
+    auto pos = std::upper_bound (events.begin(), events.end(), ms,
+                                 [] (auto stamp, const AudioEvent& e) { return stamp < e.timestamp; });
+    events.insert (pos, AudioEvent { eventTime (ms), name, details, ms });
+    historyDirty = true;
+    trimEvents();
+}
+
+void MixerEngine::openEventHistory (const juce::File& file)
+{
+    saveEventHistory (true);
+    events.clear();
+    historyFile = file;
+    historyDirty = false;
+    if (! file.existsAsFile()) return;
+    if (file.getSize() > 1024 * 1024) { historyDirty = true; return; }
+    auto xml = juce::XmlDocument::parse (file);
+    if (! xml || ! xml->hasTagName ("AudioEvents")) { historyDirty = true; return; }
+    const auto now = juce::Time::currentTimeMillis();
+    for (auto* child : xml->getChildWithTagNameIterator ("Event"))
+    {
+        const auto ms = child->getStringAttribute ("ms").getLargeIntValue();
+        if (ms <= 0 || ms > now) { historyDirty = true; continue; }
+        events.push_back ({ eventTime (ms), child->getStringAttribute ("source"), child->getStringAttribute ("detail"), ms });
+    }
+    std::stable_sort (events.begin(), events.end(), [] (const auto& a, const auto& b) { return a.timestamp < b.timestamp; });
+    trimEvents();
+}
+
+void MixerEngine::clearAudioEvents()
+{
+    events.clear();
+    historyDirty = true;
+    saveEventHistory();
+}
+
+void MixerEngine::saveEventHistory (bool flush)
+{
+    if (historyFile == juce::File()) return;
+    trimEvents();
+    if (historyWrite.valid())
+    {
+        if (! flush && historyWrite.wait_for (std::chrono::seconds (0)) != std::future_status::ready) return;
+        try { if (! historyWrite.get()) historyDirty = true; }
+        catch (const std::exception&) { historyDirty = true; }
+    }
+    if (! historyDirty) return;
+    auto write = [file = historyFile, entries = events]
+    {
+        if (entries.empty()) return ! file.existsAsFile() || file.deleteFile();
+        juce::XmlElement root ("AudioEvents");
+        for (const auto& e : entries)
+        {
+            auto* item = root.createNewChildElement ("Event");
+            item->setAttribute ("ms", juce::String (e.timestamp));
+            item->setAttribute ("source", e.source);
+            item->setAttribute ("detail", e.details);
+        }
+        return file.getParentDirectory().createDirectory().wasOk() && root.writeTo (file);
+    };
+    if (flush) { historyDirty = ! write(); return; }
+    try
+    {
+        historyWrite = std::async (std::launch::async, std::move (write));
+        historyDirty = false;
+    }
+    catch (const std::system_error&) { /* retry on the next health tick */ }
 }
 
 MixerEngine::DropoutReport MixerEngine::sampleHealthTimeline()
 {
     DropoutReport report;
-    auto rows = getBridgeHealthRows();
+    auto rows = getBridgeHealthRows (true);
     auto* device = deviceManager.getCurrentAudioDevice();
-    const int deviceDrops = device != nullptr ? juce::jmax (0, device->getXRunCount()) : 0;
+    const int deviceDrops = juce::jmax (0, deviceDropouts());
     const juce::ScopedLock sl (healthLock);
     const auto generation = audioGeneration.load();
     if (generation != sampledGeneration)
@@ -2004,11 +2094,21 @@ MixerEngine::DropoutReport MixerEngine::sampleHealthTimeline()
                   + juce::String (device->getCurrentSampleRate(), 0) + " Hz");
     for (const auto& row : report.links)
     {
-        juce::String detail;
-        detail << row.underruns << " under, " << row.overruns << " over  /  fill " << juce::String (row.fillMs, 1)
-               << " ms, target " << juce::String (row.delayMs, 1) << " ms  /  blocks "
-               << row.writerBlock << " in, " << row.readerBlock << " out";
-        addEvent (row.name, detail);
+        const auto describe = [&] (int count, const char* kind, const ClockBridge::Fault& fault)
+        {
+            if (count == 0) return;
+            const bool exact = fault.atMs > 0;
+            juce::String detail;
+            detail << count << " " << kind << (count == 1 ? "" : "s")
+                   << (exact ? (count == 1 ? "  /  " : "  /  first gap: ") : "  /  sampled ")
+                   << "fill " << juce::String (exact ? fault.fill : row.fillMs, 2)
+                   << " ms, target " << juce::String (exact ? fault.target : row.delayMs, 2)
+                   << " ms  /  blocks " << (exact ? fault.in : row.writerBlock) << " in, "
+                   << (exact ? fault.out : row.readerBlock) << " out";
+            addEvent (row.name, detail, exact ? fault.ageMs() : 0);
+        };
+        describe (row.underruns, "underrun", row.under);
+        describe (row.overruns, "overrun", row.over);
     }
     healthTimeline.push_back (pt);
     while (healthTimeline.size() > 90 || pt.timeMs - healthTimeline.front().timeMs > 90000u)
@@ -2022,10 +2122,10 @@ std::vector<MixerEngine::HealthPoint> MixerEngine::getHealthTimeline() const
     return healthTimeline;
 }
 
-std::vector<MixerEngine::BridgeHealthRow> MixerEngine::getBridgeHealthRows() const
+std::vector<MixerEngine::BridgeHealthRow> MixerEngine::getBridgeHealthRows (bool collectFaults) const
 {
     std::vector<BridgeHealthRow> rows;
-    auto pushBridge = [&rows] (const juce::String& name, bool isInput, const ClockBridge& br)
+    auto pushBridge = [&rows, collectFaults] (const juce::String& name, bool isInput, ClockBridge& br)
     {
         BridgeHealthRow r;
         r.connectionId = br.connectionId;
@@ -2033,8 +2133,13 @@ std::vector<MixerEngine::BridgeHealthRow> MixerEngine::getBridgeHealthRows() con
         r.isInput = isInput;
         r.delayMs = br.getDelayMs();
         r.fillMs = br.getFillMs();
-        r.underruns = br.underruns.load (std::memory_order_relaxed);
-        r.overruns = br.overruns.load (std::memory_order_relaxed);
+        r.underruns = br.underruns.load (std::memory_order_acquire);
+        r.overruns = br.overruns.load (std::memory_order_acquire);
+        if (collectFaults)
+        {
+            r.under = br.firstUnder.take();
+            r.over = br.firstOver.take();
+        }
         r.ratioPpm = br.getCorrectionPpm();
         r.writerBlock = br.getWriterBlock();
         r.readerBlock = br.getReaderBlock();
@@ -2074,16 +2179,17 @@ juce::String MixerEngine::restartCapture (int index, const juce::String& exe)
     return "Restarted capture for " + exe + ".";
 }
 
-juce::String MixerEngine::checkAfterWake()
+juce::String MixerEngine::checkAfterWake (bool background)
 {
     // The regular source check replaces only failed links. Never open a default
     // device, interrupt a recording or restart an already healthy master.
-    maintainSources();
+    maintainSources (background);
     auto* main = deviceManager.getCurrentAudioDevice();
     if (main != nullptr && main->isPlaying() && ! mainCallbackStalled()) return {};
     if (recorder.isRecording()) return "Audio stopped after wake. Check Audio health after recording.";
     const auto setup = deviceManager.getAudioDeviceSetup();
     if (setup.inputDeviceName.isEmpty() && setup.outputDeviceName.isEmpty()) return {};
+    if (background && beginMainRecovery()) return {};
     auto* type = deviceManager.getCurrentDeviceTypeObject();
     if (type == nullptr) return "Audio driver unavailable after wake.";
     type->scanForDevices();
@@ -2095,7 +2201,53 @@ juce::String MixerEngine::checkAfterWake()
     return error.isEmpty() ? juce::String ("Reconnected your audio device after wake.") : error;
 }
 
-std::vector<MixerEngine::SignalPath> MixerEngine::getSignalPaths() const
+MixerEngine::Highlights MixerEngine::traceRoutes (int strip, int bus) const noexcept
+{
+    Highlights result;
+    const bool fromStrip = juce::isPositiveAndBelow (strip, kNumStrips);
+    if (! fromStrip && ! juce::isPositiveAndBelow (bus, kNumBuses)) return result;
+    const auto routes = busRoutes();
+    const bool solo = isSoloActive();
+    unsigned reach[kNumBuses] {};
+    // Follow enabled sends even on quiet inputs, so the path remains inspectable
+    // while an app is paused. Suppressed monitor feeds cannot carry a signal.
+    for (int b = 0; b < kNumBuses; ++b)
+        reach[b] = routes.feeds[b] | (1u << b);
+    for (int d = 0; d < kNumBuses; ++d)
+    {
+        if (solo && getBus (d).monitor.load())
+            for (int i = 0; i < kNumBuses; ++i)
+                if (i != d) reach[i] &= ~(1u << d);
+    }
+    for (int d = 0; d < kNumBuses; ++d)
+        for (int b = 0; b < kNumBuses; ++b)
+            if (reach[b] & (1u << d)) reach[b] |= reach[d];
+
+    if (! fromStrip)
+    {
+        result.buses = reach[bus];
+        for (int b = 0; b < kNumBuses; ++b)
+            if (reach[b] & (1u << bus)) result.buses |= 1u << b;
+    }
+    for (int s = 0; s < kNumStrips; ++s)
+    {
+        const auto& input = *strips[(size_t) s];
+        if (! input.active.load() || (fromStrip && s != strip)) continue;
+        for (int b = 0; b < kNumBuses; ++b)
+        {
+            const auto& dst = getBus (b);
+            if (! dst.active.load() || (routes.reach[b] & input.protectedBuses.load())) continue;
+            const bool on = input.busOn[b].load();
+            if (solo && dst.monitor.load() ? ! omx::stripAudibleOnMonitorBus (input.solo.load(), input.soloSafe.load(), on) : ! on)
+                continue;
+            if (fromStrip) result.buses |= reach[b];
+            else if (reach[b] & (1u << bus)) result.strips |= 1u << s;
+        }
+    }
+    return result;
+}
+
+std::vector<MixerEngine::SignalPath> MixerEngine::getSignalPaths (int onlyStrip, int onlyBus) const
 {
     std::vector<SignalPath> result;
     auto* main = deviceManager.getCurrentAudioDevice();
@@ -2106,6 +2258,12 @@ std::vector<MixerEngine::SignalPath> MixerEngine::getSignalPaths() const
     result.push_back ({ "Main device", online ? "Connected" : "Disconnected",
                         main == nullptr ? juce::String ("Choose an audio device") : main->getName() });
 
+    const auto pairMissing = [&] (const Bus& bus)
+    {
+        const auto alt = monitorAltPair.load();
+        const int pair = bus.monitor.load() && monitorAlt.load() && alt >= 0 ? alt : bus.outputPair.load();
+        return ! online || ! juce::isPositiveAndBelow (pair, outputs);
+    };
     const auto busIssue = [&] (const Bus& bus) -> juce::String
     {
         if (bus.mute.load()) return "Bus muted";
@@ -2113,14 +2271,14 @@ std::vector<MixerEngine::SignalPath> MixerEngine::getSignalPaths() const
         const auto target = (BusTarget) bus.target.load();
         if (target == BusTarget::Off) return "Output off";
         if (target == BusTarget::Device && (! bus.sink || ! bus.sink->isHealthy())) return "Output disconnected";
-        if (target == BusTarget::MainPair && ! juce::isPositiveAndBelow (bus.outputPair.load(), outputs))
+        if (target == BusTarget::MainPair && pairMissing (bus))
             return "Main output unavailable";
         return {};
     };
     for (int i = 0; i < kNumStrips; ++i)
     {
         const auto& s = *strips[(size_t) i];
-        if (! s.active.load()) continue;
+        if (! s.active.load() || (onlyStrip >= 0 && onlyStrip != i)) continue;
         const auto source = (SourceType) s.sourceType.load();
         const auto name = getStripName (i);
         juce::StringArray routes;
@@ -2129,6 +2287,7 @@ std::vector<MixerEngine::SignalPath> MixerEngine::getSignalPaths() const
             const auto& bus = getBus (b);
             if (! bus.active.load()) continue;
             const bool solo = bus.monitor.load() && s.solo.load();
+            if (onlyBus >= 0 && (routing.reach[b] & (1u << onlyBus)) == 0) continue;
             if (! s.busOn[b].load() && ! solo) continue;
             auto issue = busIssue (bus);
             if ((routing.reach[b] & s.protectedBuses.load()) != 0) issue = "Protected";
@@ -2136,11 +2295,14 @@ std::vector<MixerEngine::SignalPath> MixerEngine::getSignalPaths() const
             else if (! solo && s.sendDb[b].load() <= -60.0f) issue = "Send down";
             else if (((bus.monitor.load() && s.directMonitor.load()) || ! (solo ? soloPreFader.load() : s.sendPre[b].load()))
                      && s.faderDb.load() + s.groupDb.load() <= -60.0f) issue = "Fader down or group muted";
+            if (onlyBus >= 0 && b != onlyBus && (issue == "Output off" || issue == "Output disconnected"
+                                               || issue == "Main output unavailable")) issue.clear();
             auto route = getBusName (b);
             if (issue.isNotEmpty()) route << " (" << issue << ")";
             routes.add (route);
         }
 
+        if (onlyBus >= 0 && routes.isEmpty()) continue;
         const auto describe = [&] (const ChannelStrip::AppInput* app)
         {
             SignalPath row { name, "Connected", {}, {}, i };
@@ -2180,6 +2342,8 @@ std::vector<MixerEngine::SignalPath> MixerEngine::getSignalPaths() const
             if (row.state == "Connected" && s.fx.gateOn.load() && s.fx.gateInDb.load() < s.fx.gateThresholdDb.load())
                 details.add ("Below gate threshold");
             if (row.state == "Connected" && app == nullptr && s.isPreOutputSilent()) row.state = "Idle";
+            if (row.state == "Idle" && details.isEmpty())
+                details.add (app ? "No packets. Check app playback" : "No signal before the fader");
             details.add (routes.isEmpty() ? juce::String ("No active sends") : routes.joinIntoString (", "));
             row.detail = details.joinIntoString ("  /  ");
             result.push_back (std::move (row));
@@ -2193,15 +2357,33 @@ std::vector<MixerEngine::SignalPath> MixerEngine::getSignalPaths() const
     for (int b = 0; b < kNumBuses; ++b)
     {
         const auto& bus = getBus (b);
-        if (! bus.active.load()) continue;
+        if (! bus.active.load() || onlyStrip >= 0 || (onlyBus >= 0 && b != onlyBus)) continue;
         const auto target = (BusTarget) bus.target.load();
         const auto issue = busIssue (bus);
         const bool missing = (target == BusTarget::Device && (! bus.sink || ! bus.sink->isHealthy()))
-                          || (target == BusTarget::MainPair && ! juce::isPositiveAndBelow (bus.outputPair.load(), outputs));
+                          || (target == BusTarget::MainPair && pairMissing (bus));
         const auto label = target == BusTarget::Device ? bus.deviceName
                          : target == BusTarget::VirtualDriver ? juce::String ("Virtual driver") : juce::String ("Main device");
-        result.push_back ({ "Bus / " + getBusName (b), missing ? "Disconnected" : issue.isEmpty() ? "Connected" : "Idle",
-                            issue.isNotEmpty() ? issue : label });
+        SignalPath output { "Bus / " + getBusName (b), missing ? "Disconnected" : issue.isEmpty() ? "Connected" : "Idle",
+                            issue.isNotEmpty() ? issue : label };
+        if (onlyBus < 0) { result.push_back (output); continue; }
+        const bool hasStrips = result.size() > 1;
+        result.insert (result.begin() + 1, output);
+        bool hasFeed = false;
+        for (int f = 0; f < kNumBuses; ++f)
+            for (int d = 0; d < kNumBuses; ++d)
+            {
+                if (! routing.feedsBus (f, d) || ! (routing.reach[d] & (1u << b))) continue;
+                hasFeed = true;
+                const auto& from = getBus (f);
+                const auto reason = isSoloActive() && getBus (d).monitor.load() ? "Feed paused by solo"
+                                  : from.mute.load() ? "Source bus muted"
+                                  : from.faderDb.load() + from.groupDb.load() <= -60.0f ? "Source fader down or group muted"
+                                  : from.feedDb[(size_t) d].load() <= -60.0f ? "Feed level down" : "Post-fader bus feed enabled";
+                result.push_back ({ getBusName (f) + " -> " + getBusName (d), "Bus feed", reason });
+            }
+        if (! hasStrips && ! hasFeed)
+            result.push_back ({ "No strip sends or bus feeds", "Check sends", "Enable a send to this bus in the routing matrix." });
     }
     return result;
 }
@@ -2213,7 +2395,7 @@ juce::String MixerEngine::diagnostics() const
     if (auto* dev = deviceManager.getCurrentAudioDevice())
         text << dev->getTypeName() << "  " << dev->getCurrentSampleRate() << " Hz  "
              << dev->getCurrentBufferSizeSamples() << " frames  device xruns "
-             << (dev->getXRunCount() < 0 ? juce::String ("unavailable") : juce::String (dev->getXRunCount())) << "\n";
+             << (deviceDropouts() < 0 ? juce::String ("unavailable") : juce::String (deviceDropouts())) << "\n";
     text << "CPU " << juce::String (getCpuUsagePercent(), 1) << "%  p99.9 " << callbackP999Us()
          << " us  late blocks " << (juce::int64) callbackOverruns() << "\n";
     for (const auto& path : getSignalPaths())
@@ -2260,6 +2442,26 @@ void MixerEngine::processOfflineBlock (const float* const* inputs, int numInputs
     const juce::ScopedValueSetter<bool> policy (workerPool->referenceDispatch, referenceDispatch);
     const juce::AudioIODeviceCallbackContext ctx {};
     audioDeviceIOCallbackWithContext (inputs, numInputs, outputs, numOutputs, numSamples, ctx);
+}
+
+int MixerEngine::deviceDropouts() const noexcept
+{
+    const auto* device = deviceManager.getCurrentAudioDevice();
+    const int raw = device ? device->getXRunCount() : -1;
+    const auto baseline = initialXruns.load();
+    return raw < baseline ? raw : raw - baseline;
+}
+
+void MixerEngine::setBridgeRunning (bool start)
+{
+    for (auto& strip : strips) strip->setBridgeRunning (start);
+    for (auto& bus : buses)
+    {
+        const juce::ScopedLock lock (bus.sinkLock);
+        if (! bus.sink) continue;
+        if (start) bus.sink->bridge.deviceStarting();
+        else bus.sink->bridge.deviceStopped();
+    }
 }
 
 void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
@@ -2362,11 +2564,14 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
             g.setCurrentAndTargetValue (0.0f);   // sends fade in on start
         }
     }
+    initialXruns.store (device ? juce::jmax (0, device->getXRunCount()) : 0);
+    if (device) setBridgeRunning (true);
     mainCallback.beat();
 }
 
 void MixerEngine::audioDeviceStopped()
 {
+    setBridgeRunning (false);
     for (auto& s : strips)
         s->release();
     for (auto& b : buses)

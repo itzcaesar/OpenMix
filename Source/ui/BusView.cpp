@@ -288,8 +288,6 @@ int BusView::requiredBayTop() const
 
 void BusView::mouseMove (const juce::MouseEvent& e)
 {
-    if (! reordering && (e.eventComponent == &tape || tape.isParentOf (e.eventComponent)))
-        DeskEvents::setHover (-1, index, &tape);   // this bus and the strips feeding it light up
     const int s = e.eventComponent == this && ! isFolded() ? sectionAt (e.getPosition()) : 0;
     if (s != hoveredSection)
     {
@@ -301,7 +299,7 @@ void BusView::mouseMove (const juce::MouseEvent& e)
 
 void BusView::mouseExit (const juce::MouseEvent&)
 {
-    if (DeskEvents::hoverBus == index && ! tape.isMouseOver (true))
+    if (DeskEvents::hoverBus == index && ! isMouseOver (true))
         DeskEvents::setHover (-1, -1);
     if (hoveredSection != 0)
     {
@@ -372,7 +370,7 @@ void BusView::paintOverChildren (juce::Graphics& g)
             DeskEvents::drawGlow (g, getLocalBounds().toFloat(), DeskEvents::Glow::Drop);   // a dragged strip is over it
         else if (DeskEvents::hoverBus == index)
             DeskEvents::drawGlow (g, getLocalBounds().toFloat(), DeskEvents::Glow::Source);
-        else if (const int s = DeskEvents::hoverStrip; s >= 0 && engine.getStrip (s).busOn[index].load() && engine.blockedDestination (s, index) < 0)
+        else if ((DeskEvents::litBuses & (1u << index)) != 0)
             DeskEvents::drawGlow (g, getLocalBounds().toFloat(), DeskEvents::Glow::Target);   // the hovered strip feeds it
         return;
     }
@@ -642,6 +640,8 @@ void BusView::openAnalyser()
 
 void BusView::tick()
 {
+    if (! reordering && isMouseOver (true) && ! juce::ModifierKeys::getCurrentModifiers().isAnyMouseButtonDown())
+        DeskEvents::setHover (-1, index, this);
     faderSection.tick();
     inserts.tick();
 
@@ -758,6 +758,11 @@ juce::PopupMenu BusView::builtInMenu()
 void BusView::showBusMenu()
 {
     juce::PopupMenu menu;
+    if (DeskEvents::inspect)
+        menu.addItem ("Why is this silent?", [id = index]
+        {
+            if (DeskEvents::inspect) DeskEvents::inspect (-1, id);
+        });
     menu.addSectionHeader ("Identity");
     menu.addItem ("Rename bus...", [this] { renameBus(); });
 

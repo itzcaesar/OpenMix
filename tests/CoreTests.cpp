@@ -559,6 +559,38 @@ int main()
                "a real late batch must count once and resume without another silent callback");
     });
 
+    run ("ClockBridge: intentional device switches discard old audio and preserve real fault evidence", []
+    {
+        ClockBridge bridge (4096, true);
+        float left[128] {}, right[128] {}, in[128];
+        std::fill_n (in, 128, 0.4f);
+        const float* samples[] { in, in };
+        for (int i = 0; i < 15; ++i) bridge.write (samples, 2, 128, 48000);
+        bridge.read (left, right, 128, 48000);
+        bridge.deviceStopped();
+        for (int i = 0; i < 100; ++i)
+        {
+            bridge.write (samples, 2, 128, 48000);
+            bridge.read (left, right, 128, 48000);
+        }
+        bridge.deviceStarting();
+        std::fill_n (in, 128, 0.0f);
+        for (int i = 0; i < 100; ++i)
+        {
+            bridge.write (samples, 2, 128, 44100);
+            bridge.read (left, right, 128, 44100);
+            CHECK (std::abs (left[100]) < 1.0e-6f, "old device samples leaked after switching");
+        }
+        CHECK (bridge.underruns.load() == 0 && bridge.overruns.load() == 0, "switch counted as a dropout");
+        for (int i = 0; i < 20; ++i) bridge.read (left, right, 128, 44100);
+        for (int i = 0; i < 60; ++i) bridge.write (samples, 2, 128, 44100);
+        auto under = bridge.firstUnder.take();
+        auto over = bridge.firstOver.take();
+        CHECK (under.atMs > 0 && under.out == 128 && under.fill < under.target, "lost first underrun evidence");
+        CHECK (over.atMs >= under.atMs && over.in == 128 && over.fill > over.target, "lost overrun evidence");
+        CHECK (bridge.firstOver.take().atMs == 0 && bridge.firstUnder.take().atMs == 0, "reported old fault twice");
+    });
+
     run ("ClockBridge: two hours of playback with drift, reconnects and changing sample rates", []
     {
         // Re-open at each device change, as the engine does. Keep only counters for this long run.

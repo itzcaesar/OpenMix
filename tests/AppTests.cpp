@@ -52,6 +52,49 @@
 #include <cstdio>
 #include <functional>
 
+#include <cstdlib>
+#include <new>
+#include <future>
+
+// Only the test process replaces ordinary C++ allocation. Count on the
+// calling audio thread inside a warmed callback, never during setup or IO.
+static thread_local int* callbackAllocations = nullptr;
+void* operator new (size_t bytes)
+{
+    if (callbackAllocations) ++*callbackAllocations;
+    if (auto* p = std::malloc (bytes ? bytes : 1)) return p;
+    throw std::bad_alloc();
+}
+void* operator new[] (size_t n) { return ::operator new (n); }
+void operator delete (void* p) noexcept { std::free (p); }
+void operator delete[] (void* p) noexcept { std::free (p); }
+void operator delete (void* p, size_t) noexcept { std::free (p); }
+void operator delete[] (void* p, size_t) noexcept { std::free (p); }
+
+struct RecoveryHarness
+{
+    struct Input : ExternalSource { bool isHealthy() const override { return true; } };
+    static auto& lock (ChannelStrip& s) { return s.sourceLock; }
+    static auto request (MixerEngine& e, int i)
+    {
+        MixerEngine::DeviceJob job;
+        job.slot = i;
+        job.rate = e.getSampleRate();
+        job.generation = e.reconnectGeneration;
+        job.type = SourceType::Device;
+        job.low = e.isLowLatencyExternalIo();
+        job.resolved = job.name = e.getStrip (i).sourceDeviceName;
+        job.input = std::make_unique<Input>();
+        return job;
+    }
+    static void complete (MixerEngine& e, MixerEngine::DeviceJob job)
+    {
+        std::promise<MixerEngine::DeviceJob> promise;
+        e.reconnects[(size_t) job.slot] = promise.get_future();
+        promise.set_value (std::move (job));
+    }
+};
+
 static int failures = 0;
 
 #define CHECK(cond, ...)                                                    \
@@ -1585,6 +1628,146 @@ int main (int argc, char** argv)
             CHECK (strip.pullExternal (l, r, n, 48000, mono), "larger callback dropped both inputs");
         }
         CHECK (*std::min_element (l, l + n) > 0.49f && r[n - 1] > 0.49f, "partial mix omitted the second app");
+    });
+
+    run ("Route highlights trace bus feeds, protection and solo and silence checks isolate the selection", []
+    {
+        auto mixer = std::make_unique<MixerEngine>();
+        auto& e = *mixer;
+        e.getBus (3).active.store (true);
+        e.getBus (1).active.store (true);
+        e.setMonitorBus (0);
+        auto& strip = e.getStrip (0);
+        strip.sourceType.store ((int) SourceType::App);
+        strip.addApp ("Muted.exe", 0, true);
+        strip.mute.store (true);
+        strip.busOn[0].store (false);
+        strip.busOn[1].store (true);
+        strip.busOn[3].store (false);
+        e.setBusFeed (1, 3, true);
+        e.setBusFeed (3, 0, true);
+        CHECK ((e.traceRoutes (0, -1).buses & 11u) == 11u && (e.traceRoutes (-1, 0).strips & 1u), "indirect route missing");
+        e.getStrip (1).active.store (true);
+        e.getStrip (1).solo.store (true);
+        CHECK (!(e.traceRoutes (0, -1).buses & 1u), "solo must pause the monitor feed");
+        e.setRouteProtected (0, 3, true);
+        CHECK (!(e.traceRoutes (0, -1).buses & 10u), "protected route highlighted");
+        const auto rows = e.getSignalPaths (0, -1);
+        CHECK (rows.size() == 2 && rows.back().detail.contains ("App muted") && rows.back().detail.contains ("Protected"),
+               "missing silence reasons or unrelated strips included");
+        const auto bus = e.getSignalPaths (-1, 0);
+        CHECK (std::any_of (bus.begin(), bus.end(), [] (const auto& r) { return r.detail.contains ("paused by solo"); }),
+               "silent bus omitted paused feed");
+    });
+
+    run ("Audio history persists, expires and clears without resurrecting pending writes", []
+    {
+        auto mixer = std::make_unique<MixerEngine>();
+        auto& e = *mixer;
+        auto file = AppSettings::getLogFolder().getChildFile ("events-" + juce::Uuid().toString() + ".xml");
+        file.replaceWithText (R"(<AudioEvents><Event ms="1" source="expired"/></AudioEvents>)");
+        e.openEventHistory (file);
+        CHECK (e.getAudioEvents().empty(), "old event retained");
+        auto& strip = e.getStrip (0);
+        strip.sourceType.store ((int) SourceType::Device);
+        strip.setExternalSource (std::make_unique<RecoveryHarness::Input>());
+        auto& bridge = strip.getExternalSource()->bridge;
+        bridge.underruns.store (1);
+        e.sampleHealthTimeline();
+        e.saveEventHistory();
+        e.openEventHistory (file);
+        CHECK (e.getAudioEvents().size() == 1 && e.getAudioEvents().front().details.contains ("underrun"), "history lost on reopen");
+        bridge.underruns.fetch_add (1);
+        e.sampleHealthTimeline();
+        e.saveEventHistory();
+        e.clearAudioEvents();
+        e.saveEventHistory (true);
+        CHECK (! file.existsAsFile() && bridge.underruns.load() == 2, "clear did not remove pending file independently");
+    });
+
+    run ("Callback avoids heap allocation and returns under simultaneous input and output lock contention", []
+    {
+        auto mixer = std::make_unique<MixerEngine>();
+        auto& e = *mixer;
+        e.setStripSourceMain (0, 0);
+        e.setBusMainPair (0, 0);
+        e.getBus (3).active.store (true);
+        e.getBus (3).target.store ((int) BusTarget::Device);
+        e.getStrip (0).setSend (0, true);
+        e.getStrip (0).setSend (3, true);
+        auto& second = e.getStrip (1);
+        second.active.store (true);
+        second.sourceType.store ((int) SourceType::Device);
+        second.setExternalSource (std::make_unique<RecoveryHarness::Input>());
+        e.prepareOffline (48000, 128);
+        float in[128], left[128], right[128];
+        const float* inputs[] { in };
+        float* outputs[] { left, right };
+        for (int i = 0; i < 128; ++i) in[i] = 0.2f * std::sin ((float) i * 0.25f);
+        auto render = [&] { e.processOfflineBlock (inputs, 1, outputs, 2, 128); };
+        for (int n = 0; n < 128; ++n) render();
+        int allocations = 0;
+        callbackAllocations = &allocations;
+        for (int n = 0; n < 128; ++n) render();
+        callbackAllocations = nullptr;
+        CHECK (allocations == 0, "%d allocations in steady-state callback", allocations);
+
+        juce::WaitableEvent locked, done;
+        auto hold = std::async (std::launch::async, [&]
+        {
+            const juce::ScopedLock a (RecoveryHarness::lock (second));
+            const juce::ScopedLock b (e.getBus (3).sinkLock);
+            locked.signal();
+            return done.wait (3000);
+        });
+        const bool acquired = locked.wait (3000);
+        render();
+        done.signal();
+        CHECK (acquired && hold.get(), "callback waited for a control-thread lock");
+        CHECK (std::any_of (left, left + 128, [] (float x) { return std::abs (x) > 0.001f; }), "unrelated output went silent");
+    });
+
+    run ("Concurrent device arrivals, app restarts, wake cancellation and scene changes", []
+    {
+        auto mixer = std::make_unique<MixerEngine>();
+        auto& e = *mixer;
+        auto& browser = e.getStrip (2);
+        browser.active.store (true);
+        browser.sourceType.store ((int) SourceType::App);
+        auto* edge = browser.addApp ("Edge.exe");
+        auto* music = browser.addApp ("Music.exe");
+        for (int i : { 0, 1 })
+        {
+            auto& s = e.getStrip (i);
+            s.active.store (true);
+            s.sourceType.store ((int) SourceType::Device);
+            s.sourceDeviceName = "Input " + juce::String (i);
+        }
+        e.prepareOffline (48000, 128);
+        e.setRouteProtected (2, 3, true);
+        auto scene = Session::captureScene (e);
+        for (int n = 0; n < 64; ++n)
+        {
+            for (int i : { 0, 1 }) e.getStrip (i).setExternalSource (nullptr);
+            auto a = RecoveryHarness::request (e, 0), b = RecoveryHarness::request (e, 1);
+            browser.setAppCapture (*edge, std::make_unique<RecoveryHarness::Input>());
+            browser.setAppCapture (*music, std::make_unique<RecoveryHarness::Input>());
+            Session::applyScene (*scene, e, Session::RecallSends | Session::RecallMutes);
+            if (n % 4 == 0) e.pollDeviceRecovery (true);
+            if (n % 4 == 1) e.getStrip (1).sourceDeviceName = "Changed";
+            if (n % 4 == 2) e.prepareOffline (n % 8 == 2 ? 44100 : 48000, 128);
+            RecoveryHarness::complete (e, std::move (b));
+            RecoveryHarness::complete (e, std::move (a));
+            e.pollDeviceRecovery();
+            CHECK ((e.getStrip (0).getExternalSource() != nullptr) == (n % 4 == 1 || n % 4 == 3), "stale reconnect %d", n);
+            CHECK ((e.getStrip (1).getExternalSource() != nullptr) == (n % 4 == 3), "wrong input attached %d", n);
+            e.getStrip (1).sourceDeviceName = "Input 1";
+            CHECK (browser.protects (3) && edge->capture() && music->capture(), "scene lost app or protection");
+            float l[128], r[128];
+            float* outputs[] { l, r };
+            e.processOfflineBlock (nullptr, 0, outputs, 2, 128);
+            CHECK (std::isfinite (l[127]) && std::isfinite (r[127]), "invalid output during recovery");
+        }
     });
 
     run ("App recovery requires three fresh scans without packet progress and observes cooldown", []

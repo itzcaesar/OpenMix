@@ -12,6 +12,8 @@ namespace DeskEvents
     inline int dropBus    = -1;   // bus under a dragged strip: letting go there routes the strip to it
 
     inline std::function<void()> repaintDesk;
+    inline std::function<void (int, int)> inspect;
+    inline unsigned litStrips = 0, litBuses = 0;
     // A note with an Undo button for a few seconds (undo may be empty).
     inline std::function<void (const juce::String&, std::function<void()> undo)> toast;
     // A value bubble beside a control while it is dragged; empty text hides it.
@@ -90,7 +92,7 @@ namespace DeskEvents
     };
 
     // Routing highlights, in the signal green so they never read as a selection (amber):
-    //   Source - the column whose name plate is hovered
+    //   Source - the hovered column
     //   Target - a column it is routed to / from
     //   Drop   - the bus a dragged strip would be sent to
     enum class Glow { Source, Target, Drop };

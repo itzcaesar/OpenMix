@@ -49,10 +49,48 @@ public:
         return lowLatencyRequested.load (std::memory_order_relaxed);
     }
 
+    // One producer per direction. Keep the first fault until the health sampler
+    // consumes it. Further faults increment the usual counters without waiting.
+    struct Fault
+    {
+        double atMs = 0;
+        float fill = 0, target = 0;
+        int in = 0, out = 0;
+        double ageMs() const noexcept { return std::max (0.0, nowMs() - atMs); }
+    };
+    struct FaultSlot
+    {
+        void publish (Fault f) noexcept
+        {
+            if (ready.load (std::memory_order_acquire)) return;
+            value = f;
+            ready.store (true, std::memory_order_release);
+        }
+        Fault take() noexcept
+        {
+            if (! ready.load (std::memory_order_acquire)) return {};
+            const auto result = value;
+            ready.store (false, std::memory_order_release);
+            return result;
+        }
+    private:
+        Fault value;
+        std::atomic<bool> ready { false };
+    };
+    FaultSlot firstUnder, firstOver;
+
+    // The main clock can intentionally disappear during device changes. Stop
+    // accounting immediately and let the reader discard only the old generation.
+    void deviceStopped() noexcept { boundary.store (stopped, std::memory_order_release); }
+    void deviceStarting() noexcept
+    {
+        boundary.store (written.load (std::memory_order_acquire), std::memory_order_release);
+    }
+
     // Writer thread. numChannels 1 (duplicated to both sides) or 2+ (first two used).
     void write (const float* const* data, int numChannels, int numFrames, double rate, bool synthetic = false) noexcept
     {
-        if (numChannels <= 0 || numFrames <= 0)
+        if (numChannels <= 0 || numFrames <= 0 || boundary.load (std::memory_order_acquire) == stopped)
             return;
 
         writerRate.store (rate, std::memory_order_relaxed);
@@ -84,7 +122,10 @@ public:
         const uint64_t used = w - readFloor.load (std::memory_order_acquire);
         if (used + (uint64_t) numFrames + 8 > capacity)
         {
-            overruns.fetch_add (1, std::memory_order_relaxed);
+            if (boundary.load (std::memory_order_acquire) != running) return;
+            firstOver.publish ({ nowMs(), rate > 0 ? (float) (1000.0 * used / rate) : 0.0f, getDelayMs(),
+                                 numFrames, getReaderBlock() });
+            overruns.fetch_add (1, std::memory_order_release);
             return;   // reader stalled or gone; drop this block
         }
 
@@ -116,6 +157,19 @@ public:
     // Reader thread. Always fills both outputs (with silence if there's nothing to play).
     void read (float* outL, float* outR, int numFrames, double rate) noexcept
     {
+        auto mark = boundary.load (std::memory_order_acquire);
+        if (mark != running)
+        {
+            if (mark == stopped || ! boundary.compare_exchange_strong (mark, running, std::memory_order_acq_rel))
+                return silence (outL, outR, numFrames);
+            readPos = (double) mark;
+            publishReadPosition();
+            primed = recoveringApp = ratioAnchored = cableGap = appLowWater = false;
+            readerBlock = primeWait = gapFrames = releaseLeft = 0;
+            lastL = lastR = 0.0f;
+            margin = activeLowLatency ? kLowLatInitMargin : kInitMargin;
+            marginFloor = 0.0;
+        }
         const double wr = writerRate.load (std::memory_order_relaxed);
         const uint64_t w = written.load (std::memory_order_acquire);
         if (readerT0.load (std::memory_order_relaxed) == 0.0)
@@ -161,7 +215,7 @@ public:
             }
             if (idle != gapAt || w == gapAt)
             {
-                recordUnderrun (step);
+                recordUnderrun (step, gapFault);
                 caughtUp = w > gapAt && idle >= w;
                 recoveringApp = process;
             }
@@ -298,12 +352,13 @@ public:
             primed = false;
             if (appTimerSeen && idle >= w)
             {
+                gapFault = readFault (numFrames);
                 gapAt = w;
                 gapFrames = numFrames;
                 ratioAnchored = false;
                 return drainTail (outL, outR, numFrames, step, w, process);
             }
-            recordUnderrun (step);
+            recordUnderrun (step, readFault (numFrames));
             return silence (outL, outR, numFrames);
         }
 
@@ -458,9 +513,16 @@ private:
         std::fill (r + i, r + n, 0.0f);
     }
 
-    void recordUnderrun (double step) noexcept
+    Fault readFault (int frames) const noexcept
     {
-        underruns.fetch_add (1, std::memory_order_relaxed);
+        return { nowMs(), getFillMs(), getDelayMs(), getWriterBlock(), frames };
+    }
+    Fault gapFault;
+    void recordUnderrun (double step, Fault fault) noexcept
+    {
+        if (boundary.load (std::memory_order_acquire) != running) return;
+        firstUnder.publish (fault);
+        underruns.fetch_add (1, std::memory_order_release);
         if (processLoopback.load (std::memory_order_relaxed))
         {
             // Repeated late packets must not permanently train a browser up
@@ -562,10 +624,11 @@ private:
         {
             // Count a continuous starvation episode once. A missing filter
             // guard alone has not cost the listener any samples.
-            if (i < n && ! cableGap)
+            if (i < n && ! cableGap && boundary.load (std::memory_order_acquire) == running)
             {
                 missingFrames.store (n - i, std::memory_order_relaxed);
-                underruns.fetch_add (1, std::memory_order_relaxed);
+                firstUnder.publish (readFault (n));
+                underruns.fetch_add (1, std::memory_order_release);
             }
             cableGap = i < n;
         }
@@ -589,6 +652,8 @@ private:
     const uint64_t capacity, mask;
     std::vector<float> buf[2];
 
+    static constexpr uint64_t running = UINT64_MAX, stopped = running - 1;
+    std::atomic<uint64_t> boundary { running };
     std::atomic<uint64_t> written { 0 }, silenceFrom { UINT64_MAX }, resumeAt { 0 };
     bool writingSilence = false;
     std::atomic<uint64_t> readFloor { 0 };

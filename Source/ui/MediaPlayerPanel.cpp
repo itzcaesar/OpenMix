@@ -3150,6 +3150,7 @@ void MiniNowPlayingBar::mouseUp (const juce::MouseEvent& e)
 
 void MiniNowPlayingBar::timerCallback()
 {
+    if (! isShowing()) return;
     const auto& mp = engine.getMediaPlayer();
     const bool p = mp.isPlaying();
     const auto tr = mp.getActiveTrack();

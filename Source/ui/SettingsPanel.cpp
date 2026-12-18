@@ -1644,7 +1644,7 @@ void SettingsPanel::updateAudioSummary()
         const double latMs = sr > 0.0
             ? 1000.0 * (reportedLatSamples > 0 ? reportedLatSamples : bs) / sr
             : 0.0;
-        const int xruns = juce::jmax (0, dev->getXRunCount()) + engine.getLinkDropouts();
+        const int xruns = juce::jmax (0, engine.deviceDropouts()) + engine.getLinkDropouts();
         audioDeviceSpecs = juce::String (sr / 1000.0, 1) + " kHz   |   "
                          + juce::String (bs) + " samples   |   "
                          + juce::String (latMs, 1) + " ms round-trip   |   "

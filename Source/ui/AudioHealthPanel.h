@@ -11,6 +11,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void showSignalPaths (bool);
+    void inspect (int strip, int bus);
     void showEvents (bool);
     bool showingEvents() const { return eventsVisible; }
     bool showingPaths() const { return links.showPaths; }
@@ -35,6 +36,8 @@ private:
     juce::TextButton view { "Signal paths" }, retry { "Restart capture..." }, copy { "Copy diagnostics" };
     juce::TextButton applyBuffer;
     juce::TextButton history { "Events" };
+    int focusStrip = -1, focusBus = -1;
+    bool focused() const { return focusStrip >= 0 || focusBus >= 0; }
     bool eventsVisible = false;
     void setView (bool paths, bool events);
     int suggested = 0;

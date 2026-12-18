@@ -508,8 +508,6 @@ int StripView::requiredBayTop() const
 
 void StripView::mouseMove (const juce::MouseEvent& e)
 {
-    if (! reordering && (e.eventComponent == &tape || tape.isParentOf (e.eventComponent)))
-        DeskEvents::setHover (index, -1, &tape);   // this strip and the buses it feeds light up
     const int s = e.eventComponent == this && ! isFolded() ? sectionAt (e.getPosition()) : 0;
     if (s != hoveredSection)
     {
@@ -521,7 +519,7 @@ void StripView::mouseMove (const juce::MouseEvent& e)
 
 void StripView::mouseExit (const juce::MouseEvent&)
 {
-    if (DeskEvents::hoverStrip == index && ! tape.isMouseOver (true))
+    if (DeskEvents::hoverStrip == index && ! isMouseOver (true))
         DeskEvents::setHover (-1, -1);
     if (hoveredSection != 0)
     {
@@ -755,7 +753,7 @@ void StripView::paintOverChildren (juce::Graphics& g)
     }
     if (DeskEvents::hoverStrip == index)
         DeskEvents::drawGlow (g, getLocalBounds().toFloat(), DeskEvents::Glow::Source);
-    else if (const int b = DeskEvents::hoverBus; b >= 0 && strip.busOn[b].load() && engine.blockedDestination (index, b) < 0)
+    else if ((DeskEvents::litStrips & (1u << index)) != 0)
         DeskEvents::drawGlow (g, getLocalBounds().toFloat(), DeskEvents::Glow::Target);   // feeds the hovered bus
 }
 
@@ -850,6 +848,8 @@ void StripView::refreshDevice()
 
 void StripView::tick()
 {
+    if (! reordering && isMouseOver (true) && ! juce::ModifierKeys::getCurrentModifiers().isAnyMouseButtonDown())
+        DeskEvents::setHover (index, -1, this);
     faderSection.tick();
     inserts.tick();
 
@@ -1135,6 +1135,11 @@ juce::PopupMenu StripView::builtInMenu()
 void StripView::showStripMenu()
 {
     juce::PopupMenu menu;
+    if (DeskEvents::inspect)
+        menu.addItem ("Why is this silent?", [id = index]
+        {
+            if (DeskEvents::inspect) DeskEvents::inspect (id, -1);
+        });
     menu.addSectionHeader ("Identity");
     menu.addItem ("Rename", [this] { tape.showInlineEditor(); });
 

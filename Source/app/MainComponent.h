@@ -124,6 +124,8 @@ public:
     void show (const juce::String& text, std::function<void()> action, juce::Point<int> bottomCentre,
                const juce::String& actionLabel = "Undo", bool deviceNotice = false);
     void showDeviceNotice (bool missing, std::function<void()> openSettings, juce::Point<int> bottomCentre);
+    bool showingDropouts() const { return isVisible() && undoButton.getButtonText() == "View events"; }
+    void updateMessage (const juce::String&, juce::Point<int>);
     bool hasUndo() const { return isVisible() && undoFn && undoButton.getButtonText() == "Undo"; }
     void dismissDeviceNotice() { if (isDeviceNotice) timerCallback(); }
     void positionAbove (juce::Point<int> bottomCentre);
@@ -132,6 +134,8 @@ public:
 
 private:
     void timerCallback() override { stopTimer(); setVisible (false); undoFn = nullptr; isDeviceNotice = false; }
+    juce::String original;
+    int repeats = 0;
     bool isDeviceNotice = false;
     int actionWidth = 0;
     juce::String text;
@@ -231,10 +235,12 @@ private:
     void setGpuRendering (bool on);
     void parentHierarchyChanged() override;
     void reportDropouts (const MixerEngine::DropoutReport&);
-    struct RecentAlert { juce::String key; juce::uint32 time; };
+    struct RecentAlert { juce::String key, source; juce::uint32 time; int count; bool pending, shown = false; };
     std::vector<RecentAlert> recentAlerts;
-    juce::String pendingDropouts;
-    juce::uint32 pendingSince = 0, resumedAt = 0;
+    bool deskVisible = false;
+    unsigned alertGeneration = 0;
+    juce::uint32 resumedAt = 0;
+    void audioWarning (const juce::String&, const juce::String&, std::function<void()>);
     bool wakePending = false, restoreHealth = false, restoredSafely = true;
     bool stepStripSelection (int direction);   // keyboard mixing: Left / Right
     bool forSelectedStrips (const std::function<void (ChannelStrip&)>&);

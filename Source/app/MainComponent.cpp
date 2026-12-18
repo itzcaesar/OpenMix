@@ -58,6 +58,7 @@ MainComponent::MainComponent()
     // Crash guard: this marker exists only while plugins are being restored. If it's still
     // there at startup, a plugin crashed OpenMix last time, so start without plugins.
     const auto sessionFile = Session::getFile();
+    engine.openEventHistory (sessionFile.getSiblingFile ("audio-events.xml"));
     const auto restoreMarker = sessionFile.getSiblingFile ("restoring-plugins.lock");
     bool safeMode = false;
 
@@ -194,6 +195,12 @@ MainComponent::MainComponent()
     {
         for (auto& s : console->strips) if (s->isVisible()) s->repaint();
         for (auto& b : console->buses)  if (b->isVisible()) b->repaint();
+    };
+    DeskEvents::inspect = [this] (int strip, int bus)
+    {
+        showAudioHealth();
+        if (auto* panel = dynamic_cast<AudioHealthPanel*> (healthWindow->getContentComponent()))
+            panel->inspect (strip, bus);
     };
     DeskEvents::toast = [this] (const juce::String& text, std::function<void()> undo)
     {
@@ -509,6 +516,9 @@ MainComponent::~MainComponent()
     StripView::onPasteStep = nullptr;
     DeskEvents::repaintDesk = nullptr;
     DeskEvents::toast = nullptr;
+    DeskEvents::inspect = nullptr;
+    DeskEvents::setHover (-1, -1);
+    DeskEvents::litStrips = DeskEvents::litBuses = 0;
     DeskEvents::valueBubble = nullptr;
     engine.getRecorder().stop();
     stopTimer();
@@ -516,6 +526,7 @@ MainComponent::~MainComponent()
     engine.getDeviceManager().removeChangeListener (this);
     Session::save (engine);
     Session::flush();
+    engine.saveEventHistory (true);
     auto* device = engine.getDeviceManager().getCurrentAudioDevice();
     if (restoredSafely && device != nullptr && device->isPlaying() && ! engine.mainCallbackStalled()
         && Session::takeError().isEmpty()
@@ -744,7 +755,7 @@ void MainComponent::updateStatus()
         const int bs = device->getCurrentBufferSizeSamples();
         const int reportedLatSamples = device->getInputLatencyInSamples() + device->getOutputLatencyInSamples();
         const double latencyMs = sr > 0.0 ? 1000.0 * (reportedLatSamples > 0 ? reportedLatSamples : bs) / sr : 0.0;
-        const int reportedDropouts = device->getXRunCount();
+        const int reportedDropouts = engine.deviceDropouts();
         const int devDropouts = juce::jmax (0, reportedDropouts);
         const auto deviceCount = reportedDropouts < 0 ? juce::String ("unavailable") : juce::String (devDropouts);
         const int linkDropouts = engine.getLinkDropouts();
@@ -1092,47 +1103,69 @@ uint64_t fastMixHash (const MixerEngine& engine) noexcept
 }
 } // namespace
 
+void MainComponent::audioWarning (const juce::String& text, const juce::String& action, std::function<void()> fn)
+{
+    if (toast.isVisible() || ! isShowing() || juce::ModalComponentManager::getInstance()->getNumModalComponents() != 0)
+    {
+        showNote (text);
+        return;
+    }
+    toast.show (text, std::move (fn), { getWidth() / 2, statusBar.getY() - 10 }, action);
+}
+
 void MainComponent::reportDropouts (const MixerEngine::DropoutReport& report)
 {
     const auto now = juce::Time::getMillisecondCounter();
-    std::erase_if (recentAlerts, [now] (const RecentAlert& a) { return now - a.time >= 60000u; });
-    juce::StringArray messages;
-    auto add = [&] (const juce::String& key, const juce::String& text)
+    if (alertGeneration != engine.deviceGeneration())
     {
-        for (const auto& alert : recentAlerts)
-            if (alert.key == key) return;
-        messages.add (text);
-        recentAlerts.push_back ({ key, now });
-    };
-    if (report.device > 0)
-        add ("main", "Main device dropped audio. Check the device buffer and CPU load.");
-    for (const auto& row : report.links)
-    {
-        juce::String message = row.name;
-        if (row.underruns > 0) message << "  " << row.underruns << (row.underruns == 1 ? " underrun" : " underruns");
-        if (row.overruns > 0) message << "  " << row.overruns << (row.overruns == 1 ? " overrun" : " overruns");
-        add ((row.isInput ? "input " : "output ") + row.name, message);
+        alertGeneration = engine.deviceGeneration();
+        recentAlerts.clear();
+        if (toast.showingDropouts()) toast.setVisible (false);
     }
+    const bool updating = toast.showingDropouts();
+    for (auto& a : recentAlerts)
+        if (! updating && a.pending && (a.shown || now - a.time > 15000u)) a.pending = false;
+    std::erase_if (recentAlerts, [now] (const auto& a) { return now - a.time >= 60000u; });
+    const auto add = [&] (const juce::String& key, const juce::String& source, int count)
+    {
+        for (auto& a : recentAlerts)
+            if (a.key == key)
+            {
+                a.count += count;
+                return;
+            }
+        recentAlerts.push_back ({ key, source, now, count, true });
+    };
+    if (report.device > 0) add ("main", "Main device", report.device);
+    for (const auto& row : report.links)
+        add (juce::String (row.connectionId), row.name, row.underruns + row.overruns);
     if (report.device > 0 || ! report.links.empty())
         juce::Logger::writeToLog (juce::Time::getCurrentTime().toString (false, true, true, true)
             + " new device dropouts " + juce::String (report.device) + " (link totals: " + engine.getDropoutBreakdown (true) + ")");
 
-    if (! messages.isEmpty())
+    if (! updating && (toast.isVisible() || ! isShowing()
+        || juce::ModalComponentManager::getInstance()->getNumModalComponents() != 0
+        || engine.getDeviceManager().getCurrentAudioDevice() == nullptr)) return;
+    int total = 0, sources = 0;
+    juce::String first;
+    for (auto& a : recentAlerts)
+        if (a.pending)
+        {
+            if (++sources == 1) first = a.source;
+            total += a.count;
+            a.shown = true;
+        }
+    if (! total) return;
+    auto message = juce::String (total) + (total == 1 ? " dropout on " : " dropouts on ") + first;
+    if (sources > 1) message << " and " << (sources - 1) << " more";
+    const juce::Point<int> anchor { getWidth() / 2, statusBar.getY() - 10 };
+    if (updating) toast.updateMessage (message, anchor);
+    else toast.show (message, [this]
     {
-        pendingSince = now;
-        pendingDropouts = messages[0];
-        if (messages.size() > 1) pendingDropouts << "  (+" << (messages.size() - 1) << " more)";
-    }
-    // Hold the notice while Undo or a setup prompt owns the toast. Discard stale events.
-    if (now - pendingSince > 15000u) pendingDropouts.clear();
-    if (pendingDropouts.isNotEmpty() && ! toast.isVisible() && isShowing()
-        && juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0
-        && engine.getDeviceManager().getCurrentAudioDevice() != nullptr)
-    {
-        toast.show (pendingDropouts, [this] { showAudioHealth(); },
-                    { getWidth() / 2, statusBar.getY() - 10 }, "Audio health");
-        pendingDropouts.clear();
-    }
+        showAudioHealth();
+        if (auto* panel = dynamic_cast<AudioHealthPanel*> (healthWindow->getContentComponent()))
+            panel->showEvents (true);
+    }, anchor, "View events");
 }
 
 void MainComponent::audioResumed()
@@ -1143,18 +1176,40 @@ void MainComponent::audioResumed()
     resumedAt = juce::Time::getMillisecondCounter();
     playbackScanExpired = true;
     engine.pollCaptureRecovery (true);
+    engine.pollDeviceRecovery (true);
+    engine.pollMainRecovery (true);
     engine.updateAppPlayback ({});
-    pendingDropouts.clear();
+    recentAlerts.clear();
 }
 
 void MainComponent::timerCallback()
 {
     stepSceneGlide();
-    DeskEvents::checkHover();
-    for (auto& s : console->strips) if (s->isVisible()) s->tick();
-    for (auto& b : console->buses)  if (b->isVisible()) b->tick();
+    const auto* peer = getPeer();
+    const bool visible = isShowing() && (! peer || ! peer->isMinimised());
+    const bool restored = visible && ! deskVisible;
+    deskVisible = visible;
+    if (visible)
+    {
+        DeskEvents::checkHover();
+        for (auto& s : console->strips) if (s->isVisible()) s->tick();
+        for (auto& b : console->buses)  if (b->isVisible()) b->tick();
+        const auto route = engine.traceRoutes (DeskEvents::hoverStrip, DeskEvents::hoverBus);
+        if (route.strips != DeskEvents::litStrips || route.buses != DeskEvents::litBuses)
+        {
+            DeskEvents::litStrips = route.strips;
+            DeskEvents::litBuses = route.buses;
+            if (DeskEvents::repaintDesk) DeskEvents::repaintDesk();
+        }
+        if (restored)
+        {
+            for (auto& s : console->strips) if (s->isVisible()) s->refreshDevice();
+            for (auto& b : console->buses) if (b->isVisible()) b->refreshDevice();
+        }
+    }
 
-    if (++ticks % 15 == 0)
+    ++ticks;
+    if (restored || (visible && ticks % 15 == 0))
     {
         updateStatus();
         updateRecordButton();
@@ -1163,6 +1218,7 @@ void MainComponent::timerCallback()
     if (ticks % 30 == 0)
     {
         const auto report = engine.sampleHealthTimeline();
+        engine.saveEventHistory();
         if (! wakePending) reportDropouts (report);
         if (restoreHealth && isShowing())
         {
@@ -1207,7 +1263,7 @@ void MainComponent::timerCallback()
     }
 
     // Changes made remotely (phone, WebSocket, hotkeys): refresh what's on screen.
-    if (const int ext = engine.externalChanges.load(); ext != lastExternalChanges)
+    if (const int ext = engine.externalChanges.load(); visible && ext != lastExternalChanges)
     {
         lastExternalChanges = ext;
         for (auto& s : console->strips) if (s->isVisible()) s->refreshFromStrip();
@@ -1224,7 +1280,7 @@ void MainComponent::timerCallback()
         talkButton.setToggleState (engine.talkbackOn.load(), juce::dontSendNotification);
     }
 
-    sidebarView.setShowMiniBar (engine.getMediaPlayer().getActiveTrack().has_value() || engine.getMediaPlayer().isPlaying());
+    if (visible) sidebarView.setShowMiniBar (engine.getMediaPlayer().getActiveTrack().has_value() || engine.getMediaPlayer().isPlaying());
 
     if (AppSettings::get().mediaKeysEnabled() && mediaKeys.isAttached())
     {
@@ -1263,9 +1319,8 @@ void MainComponent::timerCallback()
                 continue;
             }
             if (++silent == 300)
-                showNote (engine.getStripName (s)
-                          + " has had no signal for 10 seconds. Check the cable, the device's mute switch"
-                            " or Windows microphone privacy.");
+                audioWarning (engine.getStripName (s) + " has had no signal for 10 seconds.",
+                              "Check signal", [s] { if (DeskEvents::inspect) DeskEvents::inspect (s, -1); });
         }
     }
 
@@ -1290,6 +1345,8 @@ void MainComponent::timerCallback()
 
     // Windows session enumeration may stall inside a device driver. Poll a single
     // read-only worker for all app strips, without waiting in the UI or audio callback.
+    engine.pollDeviceRecovery();
+    if (const auto outcome = engine.pollMainRecovery(); outcome.isNotEmpty()) showNote (outcome);
     engine.pollCaptureRecovery();
     if (playbackScan.valid() && ticks % 6 == 0
         && playbackScan.wait_for (std::chrono::milliseconds (0)) == std::future_status::ready)
@@ -1298,14 +1355,14 @@ void MainComponent::timerCallback()
         if (! playbackScanExpired)
         {
             engine.updateAppPlayback (playback);
-            for (auto& strip : console->strips) strip->refreshDevice();
+            if (visible) for (auto& strip : console->strips) strip->refreshDevice();
         }
     }
 
     if (wakePending && juce::Time::getMillisecondCounter() - resumedAt >= 2500u)
     {
         wakePending = false;
-        const auto outcome = engine.checkAfterWake();
+        const auto outcome = engine.checkAfterWake (true);
         if (outcome.isNotEmpty()) showNote (outcome);
         updateStatus();
     }
@@ -1316,7 +1373,7 @@ void MainComponent::timerCallback()
             juce::Logger::writeToLog (recovery);
             showNote (recovery);
         }
-        engine.maintainSources();
+        engine.maintainSources (true);
 
         if (playbackScan.valid())
         {
@@ -1341,7 +1398,8 @@ void MainComponent::timerCallback()
         {
             juce::Logger::writeToLog ("Main device is playing but no audio callbacks arrived for 1.5 seconds.");
             if (mode == 0 || engine.getRecorder().isRecording())
-                showNote ("Main audio callbacks stopped. Press Ctrl+R to restart audio.");
+                audioWarning ("Main audio callbacks stopped. Press Ctrl+R to restart audio.",
+                              "Audio settings", [this] { showAudioSettings(); });
         }
         reportedCallbackStall = stalled;
         if (mode > 0)
@@ -1353,7 +1411,7 @@ void MainComponent::timerCallback()
                                   || (stalled && ! engine.getRecorder().isRecording()));
             if (restart && ! engine.getRecorder().isRecording())
             {
-                restartAudioEngine (false);
+                if (! engine.beginMainRecovery()) restartAudioEngine (false);
             }
             else if (mode == 2 && ! deviceScanInFlight.exchange (true))
             {
@@ -1378,14 +1436,17 @@ void MainComponent::timerCallback()
                             const bool changed = safe->lastDeviceList.isNotEmpty() && list != safe->lastDeviceList;
                             safe->lastDeviceList = list;
                             if (changed && ! safe->wakePending && ! safe->engine.getRecorder().isRecording())
-                                safe->restartAudioEngine (false);
+                                if (! safe->engine.beginMainRecovery (true)) safe->restartAudioEngine (false);
                         }
                     });
                 }).detach();
             }
         }
-        for (auto& s : console->strips) s->refreshDevice();
-        for (auto& b : console->buses)  b->refreshDevice();
+        if (visible)
+        {
+            for (auto& s : console->strips) s->refreshDevice();
+            for (auto& b : console->buses) b->refreshDevice();
+        }
     }
 
     if (ticks % 300 == 0)

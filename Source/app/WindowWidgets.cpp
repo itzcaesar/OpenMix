@@ -500,8 +500,14 @@ void DeskToast::show (const juce::String& t, std::function<void()> undo, juce::P
                       const juce::String& actionLabel, bool deviceNotice)
 {
     // Repeated warnings must not extend a toast forever or replace an Undo.
-    if (isVisible() && ! undo && (hasUndo() || text == t)) return;
-    text = t;
+    if (isVisible() && ! undo && undoFn) return;
+    if (isVisible() && ! undo && original == t)
+    {
+        updateMessage (t + "  (x" + juce::String (++repeats) + ")", bottomCentre);
+        return;
+    }
+    repeats = 1;
+    original = text = t;
     undoFn = std::move (undo);
     isDeviceNotice = deviceNotice;
     actionWidth = undoFn ? juce::jmax (78, textWidthPx (Theme::ui (13.0f, true), actionLabel) + 44) : 0;
@@ -513,6 +519,14 @@ void DeskToast::show (const juce::String& t, std::function<void()> undo, juce::P
     toFront (false);
     repaint();
     startTimer (isDeviceNotice ? 9000 : 6000);
+}
+
+void DeskToast::updateMessage (const juce::String& message, juce::Point<int> anchor)
+{
+    if (text == message) return;
+    text = message;
+    positionAbove (anchor);
+    repaint();
 }
 
 void DeskToast::showDeviceNotice (bool missing, std::function<void()> openSettings, juce::Point<int> bottomCentre)

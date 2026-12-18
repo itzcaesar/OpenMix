@@ -41,11 +41,11 @@ AudioHealthPanel::AudioHealthPanel (MixerEngine& e, std::function<void()> openSe
         lastSuggestionTime = 0;
         timerCallback();
     };
-    view.onClick = [this] { showSignalPaths (! links.showPaths || eventsVisible); };
+    view.onClick = [this] { showSignalPaths (focused() || ! links.showPaths || eventsVisible); };
     history.onClick = [this] { showEvents (! eventsVisible); };
     retry.onClick = [this] { chooseCapture(); };
     retry.setTooltip ("Reopen one Windows app capture. Only that app may pause briefly.");
-    copy.setTooltip ("Copy device, strip and app names, routes and timing counters to the clipboard.");
+    copy.setTooltip ("Copy device and app names, routes, timing counters and saved events to the clipboard.");
     copy.onClick = [this]
     {
         juce::SystemClipboard::copyTextToClipboard (engine.diagnostics());
@@ -65,6 +65,16 @@ AudioHealthPanel::AudioHealthPanel (MixerEngine& e, std::function<void()> openSe
     startTimerHz (4);
 }
 
+void AudioHealthPanel::inspect (int strip, int bus)
+{
+    setView (true, false);
+    focusStrip = strip;
+    focusBus = bus;
+    view.setButtonText ("All signal paths");
+    bufferMessage.clear();
+    refreshRows();
+}
+
 void AudioHealthPanel::showSignalPaths (bool show)
 {
     setView (show, false);
@@ -77,13 +87,14 @@ void AudioHealthPanel::showEvents (bool show)
 
 void AudioHealthPanel::setView (bool paths, bool events)
 {
+    focusStrip = focusBus = -1;
     eventsVisible = events;
     const bool show = paths || events;
     links.showPaths = show;
     view.setButtonText (paths ? "Audio overview" : "Signal paths");
     history.setButtonText (events ? "Overview" : "Events");
     reset.setButtonText (events ? "Clear history" : "Reset link counters");
-    reset.setTooltip (events ? "Clear this session's event list. Counters are kept."
+    reset.setTooltip (events ? "Clear saved events on this computer. Counters are kept."
                              : "Clear link underruns and overruns. Device counters and the timeline are kept.");
     reset.setVisible (! paths);
     applyBuffer.setVisible (! show && suggested > 0);
@@ -96,7 +107,7 @@ void AudioHealthPanel::chooseCapture()
 {
     juce::PopupMenu menu;
     juce::Component::SafePointer<AudioHealthPanel> safe (this);
-    for (const auto& row : engine.getSignalPaths())
+    for (const auto& row : engine.getSignalPaths (focusStrip, focusBus))
         if (row.exe.isNotEmpty())
             menu.addItem (row.name, [safe, index = row.strip, exe = row.exe]
             {
@@ -131,15 +142,21 @@ void AudioHealthPanel::refreshRows()
         const auto& events = engine.getAudioEvents();
         links.paths.clear();
         for (auto it = events.rbegin(); it != events.rend(); ++it)
-            links.paths.push_back ({ it->source, it->time, it->details, {} });
+            links.paths.push_back ({ it->source, it->time.replaceCharacter (' ', '\n'), it->details, {} });
         if (events.empty())
             links.paths.push_back ({ "No events yet", {}, "Dropouts and capture recovery attempts will appear here.", {} });
     }
-    else if (links.showPaths) links.paths = engine.getSignalPaths();
+    else if (links.showPaths)
+    {
+        links.paths = engine.getSignalPaths (focusStrip, focusBus);
+        if (focused() && links.paths.size() == 1)
+            links.paths.push_back ({ "Channel no longer active", "Unavailable", "Choose All signal paths to see the current mix." });
+    }
     else links.rows = engine.getBridgeHealthRows();
     bool hasApps = false;
     for (int i = 0; i < kNumStrips; ++i)
         if (engine.getStrip (i).active.load() && ! engine.getStrip (i).getApps().empty()) hasApps = true;
+    if (focused()) hasApps = std::any_of (links.paths.begin(), links.paths.end(), [] (const auto& p) { return p.exe.isNotEmpty(); });
     retry.setEnabled (hasApps);
     links.setSize (viewport.getWidth() - viewport.getScrollBarThickness(),
                    links.showPaths ? pathHeight * (int) links.paths.size() : rowHeight * juce::jmax (1, (int) links.rows.size()));
@@ -181,7 +198,7 @@ void AudioHealthPanel::Links::paint (juce::Graphics& g)
             g.setFont (Theme::ui (12.0f, true));
             g.setColour (path.state == "Disconnected" ? t.mute : path.state == "Recovering" ? t.accent
                          : path.state == "Idle" ? t.textDim : t.text);
-            g.drawText (path.state, state, juce::Justification::centredLeft);
+            g.drawFittedText (path.state, state, juce::Justification::centredLeft, 2);
             g.setColour (t.text);
             g.setFont (Theme::ui (13.0f, true));
             g.drawText (path.name, row.removeFromTop (23), juce::Justification::centredLeft, true);
@@ -216,7 +233,7 @@ void AudioHealthPanel::paint (juce::Graphics& g)
     const bool stalled = engine.mainCallbackStalled();
     const double rate = live ? device->getCurrentSampleRate() : 0.0;
     const int frames = live ? device->getCurrentBufferSizeSamples() : 0;
-    const int xruns = live ? device->getXRunCount() : -1;
+    const int xruns = live ? engine.deviceDropouts() : -1;
     const auto history = engine.getHealthTimeline();
     const auto now = juce::Time::getMillisecondCounter();
     float peak = 0.0f;
@@ -243,12 +260,14 @@ void AudioHealthPanel::paint (juce::Graphics& g)
     const auto disconnected = engine.getDisconnectedDevices();
     juce::String advice;
     if (bufferMessage.isNotEmpty()) advice = bufferMessage;
+    else if (eventsVisible) advice = "Last 7 days, up to 100 events. Times are local. Clear history also removes the saved file.";
+    else if (focused()) advice = "Why is " + (focusStrip >= 0 ? engine.getStripName (focusStrip) : engine.getBusName (focusBus))
+                               + " silent? Check the device, source and sends below.";
     else if (! live) advice = disconnected.isEmpty() ? juce::String ("Choose an audio device to start monitoring.")
                                                : "Reconnect " + disconnected[0] + " or choose another audio device.";
     else if (stalled) advice = "Audio callbacks have stopped. Check your device, then restart audio with Ctrl+R.";
     else if (! disconnected.isEmpty()) advice = "Reconnect " + disconnected.joinIntoString (", ") + ". OpenMix retries automatically.";
     else if (engine.mainDeviceHasSplitClocks()) advice = "Use one main device for both directions. Add the other as a separate input or bus to avoid clock drift.";
-    else if (eventsVisible) advice = "Up to 100 events this session, newest first. Times are local.";
     else if (links.showPaths) advice = "Check each source and its sends below. Restart capture reopens just the selected Windows app.";
     else if (suggested > 0)
     {

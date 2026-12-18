@@ -333,11 +333,16 @@ public:
     // Message thread, call every couple of seconds. Drops sources/outputs that died
     // (device unplugged or stalled, app closed, capture stream invalidated) and reconnects
     // them as soon as the device or app is back.
-    void maintainSources();
+    void maintainSources (bool background = false);
+    void pollDeviceRecovery (bool cancel = false);
+    bool beginMainRecovery (bool force = false);
+    juce::String pollMainRecovery (bool cancel = false);
     // Message thread. Retry an unusable small exclusive period at the device default.
     juce::String recoverExclusiveOutput();
     // Some inactive WASAPI sessions still report that their thread is playing.
     bool mainCallbackStalled() const noexcept;
+    int deviceDropouts() const noexcept;
+    unsigned deviceGeneration() const noexcept { return audioGeneration.load(); }
     juce::String restartAudioDevices();
     void reopenExternalDevices();   // closes every extra device, app and loopback stream, then reopens them
 
@@ -380,11 +385,14 @@ public:
         float ratioPpm = 0.0f;
         int writerBlock = 0;
         int readerBlock = 0;
+        ClockBridge::Fault under, over;
         uint64_t connectionId = 0;
     };
-    struct AudioEvent { juce::String time, source, details; };
+    struct AudioEvent { juce::String time, source, details; juce::int64 timestamp = 0; };
+    void openEventHistory (const juce::File&);
+    void saveEventHistory (bool flush = false);
     const std::vector<AudioEvent>& getAudioEvents() const { return events; }
-    void clearAudioEvents() { events.clear(); }
+    void clearAudioEvents();
     struct DropoutReport
     {
         int device = 0;
@@ -395,10 +403,16 @@ public:
         juce::String name, state, detail, exe;
         int strip = -1;
     };
-    std::vector<SignalPath> getSignalPaths() const;
+    std::vector<SignalPath> getSignalPaths (int onlyStrip = -1, int onlyBus = -1) const;
+    struct Highlights
+    {
+        unsigned strips = 0, buses = 0;
+        bool operator== (const Highlights&) const = default;
+    };
+    Highlights traceRoutes (int strip, int bus) const noexcept;
     juce::String diagnostics() const;
     juce::String restartCapture (int strip, const juce::String& exe);
-    juce::String checkAfterWake();
+    juce::String checkAfterWake (bool background = false);
     struct PreviousLink
     {
         uint64_t id;
@@ -410,7 +424,7 @@ public:
     juce::String applySuggestedBuffer (int frames);
     DropoutReport sampleHealthTimeline();
     std::vector<HealthPoint> getHealthTimeline() const;
-    std::vector<BridgeHealthRow> getBridgeHealthRows() const;
+    std::vector<BridgeHealthRow> getBridgeHealthRows (bool collectFaults = false) const;
 
     // True when the main device takes input and output from two different Windows devices.
     // JUCE doesn't correct clock drift between those, which causes periodic crackles.
@@ -456,6 +470,33 @@ private:
         void audioDeviceListChanged() override;
     };
     MainDeviceManager deviceManager;
+    friend struct RecoveryHarness;
+    struct DeviceJob
+    {
+        int slot = -1;
+        unsigned generation = 0;
+        double rate = 0, seed = 1;
+        bool low = false, exclusive = false, retryDefault = false;
+        SourceType type = SourceType::None; // None identifies an output
+        juce::String name, id, resolved;
+        std::unique_ptr<ExternalSource> input;
+        std::unique_ptr<DeviceOutputSink> output;
+        bool stillWanted (MixerEngine&) const;
+        void open();
+    };
+    std::array<std::future<DeviceJob>, kNumStrips + kNumBuses> reconnects;
+    unsigned reconnectGeneration = 0;
+    void queueDevice (int slot, SourceType, bool retryDefault = false);
+    struct MainJob
+    {
+        juce::AudioDeviceManager::AudioDeviceSetup setup;
+        juce::String driver;
+        std::unique_ptr<juce::AudioIODevice> opened;
+        unsigned generation = 0;
+        bool force = false;
+    };
+    std::future<MainJob> mainJob;
+    bool mainCancelled = false;
     juce::String previousDriver;
     juce::AudioDeviceManager::AudioDeviceSetup previousAudio;
     juce::AudioPluginFormatManager formatManager;
@@ -524,12 +565,18 @@ private:
     std::array<std::atomic<unsigned>, 128> callbackTimes {};
     std::atomic<float> cpuUsagePercent { 0.0f }, intervalPeakPct { 0.0f };
     std::atomic<unsigned> audioGeneration { 0 };
+    std::atomic<int> initialXruns { 0 };
+    void setBridgeRunning (bool);
 
     mutable juce::CriticalSection healthLock;
     std::vector<HealthPoint> healthTimeline;
     // Only the message thread reads or updates history and pending recovery.
     std::vector<AudioEvent> events;
-    void addEvent (const juce::String&, const juce::String&);
+    void addEvent (const juce::String&, const juce::String&, double ageMs = 0);
+    void trimEvents();
+    juce::File historyFile;
+    std::future<bool> historyWrite;
+    bool historyDirty = false;
     struct Recovery
     {
         std::future<std::unique_ptr<AppLoopbackSource>> pending;
