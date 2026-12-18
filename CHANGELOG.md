@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.0.7] - 2026-12-19
+
+### Check all routing outlines after rendering and preview mixed column widths · [`125fcdd`](https://github.com/itzcaesar/OpenMix/commit/125fcddaf3d96760fb73e577df91d21c0a337ffa)
+
+The desktop preview shows the solid and dashed borders beside individually folded channels. Pixel checks cover the surrounding gap and the entire central control area.
+
+### Mixer changes
+
+- **Preview routing presets, restore app isolation and fold individual channels.** Choose Gaming, Streaming, Podcast or Voice Call in the routing matrix. Review each strip's role and the proposed sends before applying a preset. Locked sends, protected routes, levels and device assignments stay untouched. [`b97163e`](https://github.com/itzcaesar/OpenMix/commit/b97163e6d1513d31ec2bcb1597673d488ecebbac)
+- OpenMix checks for active apps playing on a different Windows output and offers to restore the assigned isolation device.
+- Fold a single strip or bus from its menu. Unfolding the desk brings back your individual choices.
+- Hover over LATENCY or BUS FX to see which processors and plug-ins add delay.
+- Routing highlights now follow the outside of the channel without tinting the controls.
+
+### Documentation
+
+- **Show how to separate headphone, call and recording mixes.** A shared routing matrix covers presentations, streams, gaming and calls. The guide explains how to verify private audio stays off external mixes and how to record with OpenMix or OBS. NVIDIA remains a worked example. [`5b51d4a`](https://github.com/itzcaesar/OpenMix/commit/5b51d4a52337055b52e42e33f7c542265e122de6)
+- **Document NVIDIA clips with separate game and microphone tracks.** Show how to share an isolation cable, include Discord on demand and leave music and browsing out of clips. Walk through the Windows and NVIDIA settings, check both tracks and diagnose duplicate game audio. [`c1cc4e9`](https://github.com/itzcaesar/OpenMix/commit/c1cc4e94aad9d91288d4fe6cc9dfaf2292bc1562)
+- **Show how to protect mixer controls and run a preflight check.** The guide explains which edits each lock prevents, how the remote follows the desk and how to review devices, sends and recording storage before going live. [`6b612f9`](https://github.com/itzcaesar/OpenMix/commit/6b612f9ddb06d877145130b96d053e73d9eac3ac)
+
+### Release tools
+
+- **Keep both theme previews of routing presets and individually folded channels in CI.** [`9a7f3c0`](https://github.com/itzcaesar/OpenMix/commit/9a7f3c07ed499ecb55a9803a1568319986f1cc66)
+
 ## [1.0.6] - 2026-12-18
 
 ### Lock individual mixer controls and check the mix before going live · [`4d2e87c`](https://github.com/itzcaesar/OpenMix/commit/4d2e87cfb845332bca03fdcf04f7e0cb97594cdb)
