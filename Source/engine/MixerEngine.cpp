@@ -8,6 +8,7 @@
 #endif
 #include <windows.h>
 #include <avrt.h>
+#include <psapi.h>
 #include <emmintrin.h>
 #include <bit>
 #include <chrono>
@@ -1558,7 +1559,7 @@ void MixerEngine::maintainSources (bool background)
                         const int breaks = input->bridge.pendingDiscontinuities.exchange (0, std::memory_order_relaxed);
                         if (breaks > 0)
                         {
-                            addEvent (getStripName (i) + " / " + app->exe, juce::String (breaks) + " Windows packet discontinuities");
+                            addEvent (getStripName (i) + " / " + app->exe, juce::String (breaks) + " Windows packet discontinuities", 0, AudioEvent::discontinuity, breaks);
                             juce::Logger::writeToLog (juce::Time::getCurrentTime().toString (false, true, true, true)
                                 + " Windows capture discontinuities since last check " + juce::String (breaks)
                                 + " (" + getStripName (i) + " / " + app->exe + ")");
@@ -1978,12 +1979,49 @@ void MixerEngine::trimEvents()
     if (events.size() != oldSize) historyDirty = true;
 }
 
-void MixerEngine::addEvent (const juce::String& name, const juce::String& details, double ageMs)
+bool MixerEngine::MemoryTrend::push (int mib)
+{
+    if (size == (int) samples.size())
+    {
+        std::move (samples.begin() + 1, samples.end(), samples.begin());
+        --size;
+    }
+    samples[(size_t) size++] = mib;
+    const bool previous = growing;
+    growing = size == (int) samples.size() && change() >= 128 && change() >= samples[0] / 4
+           && samples[5] > samples[0] && samples[10] > samples[5] && samples[15] > samples[10];
+    return growing && ! previous;
+}
+
+void MixerEngine::sampleMemory()
+{
+    const auto now = juce::Time::getMillisecondCounter();
+    if (memory.size && now - lastMemoryMs < 60000u) return;
+    PROCESS_MEMORY_COUNTERS_EX info {};
+    if (! GetProcessMemoryInfo (GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*> (&info), sizeof (info))) return;
+    if (now - lastMemoryMs >= 120000u) memory = {}; // don't count sleep time
+    lastMemoryMs = now;
+    if (memory.push ((int) (info.PrivateUsage / 1048576)))
+        addEvent ("OpenMix memory", "Private memory grew by " + juce::String (memory.change())
+                  + " MiB over 15 min. Check recent media and plug-in loads.", 0, AudioEvent::memoryGrowth, memory.change());
+}
+
+void MixerEngine::addEvent (const juce::String& name, const juce::String& details, double ageMs,
+                            int kind, int count, uint64_t link, double atMs)
 {
     const auto ms = juce::Time::currentTimeMillis() - (juce::int64) ageMs;
     auto pos = std::upper_bound (events.begin(), events.end(), ms,
                                  [] (auto stamp, const AudioEvent& e) { return stamp < e.timestamp; });
-    events.insert (pos, AudioEvent { eventTime (ms), name, details, ms });
+    AudioEvent event { eventTime (ms), name, details, ms, kind, count, false, link, atMs };
+    // Compare first-fault times even across the one-second sampling boundary.
+    // Driver counters and sampled estimates do not have accurate event times.
+    if (link && atMs > 0)
+        for (auto& prev : events)
+            if (prev.link && prev.link != link && prev.atMs > 0 && std::abs (prev.atMs - atMs) <= 50.0)
+            {
+                prev.coincident = event.coincident = true;
+            }
+    events.insert (pos, std::move (event));
     historyDirty = true;
     trimEvents();
 }
@@ -2003,7 +2041,8 @@ void MixerEngine::openEventHistory (const juce::File& file)
     {
         const auto ms = child->getStringAttribute ("ms").getLargeIntValue();
         if (ms <= 0 || ms > now) { historyDirty = true; continue; }
-        events.push_back ({ eventTime (ms), child->getStringAttribute ("source"), child->getStringAttribute ("detail"), ms });
+        events.push_back ({ eventTime (ms), child->getStringAttribute ("source"), child->getStringAttribute ("detail"), ms,
+                            child->getIntAttribute ("kind"), child->getIntAttribute ("count"), child->getBoolAttribute ("coincident") });
     }
     std::stable_sort (events.begin(), events.end(), [] (const auto& a, const auto& b) { return a.timestamp < b.timestamp; });
     trimEvents();
@@ -2037,6 +2076,9 @@ void MixerEngine::saveEventHistory (bool flush)
             item->setAttribute ("ms", juce::String (e.timestamp));
             item->setAttribute ("source", e.source);
             item->setAttribute ("detail", e.details);
+            item->setAttribute ("kind", e.kind);
+            item->setAttribute ("count", e.count);
+            item->setAttribute ("coincident", e.coincident);
         }
         return file.getParentDirectory().createDirectory().wasOk() && root.writeTo (file);
     };
@@ -2051,6 +2093,7 @@ void MixerEngine::saveEventHistory (bool flush)
 
 MixerEngine::DropoutReport MixerEngine::sampleHealthTimeline()
 {
+    sampleMemory();
     DropoutReport report;
     auto rows = getBridgeHealthRows (true);
     auto* device = deviceManager.getCurrentAudioDevice();
@@ -2061,6 +2104,7 @@ MixerEngine::DropoutReport MixerEngine::sampleHealthTimeline()
     {
         lastDeviceDropouts = 0;
         sampledGeneration = generation;
+        for (auto& e : events) e.link = 0;
         healthTimeline.clear();
     }
     // A disconnect or counter reset on one connection must not hide a gap on another.
@@ -2091,10 +2135,10 @@ MixerEngine::DropoutReport MixerEngine::sampleHealthTimeline()
     if (report.device > 0 && device != nullptr)
         addEvent (device->getName(), juce::String (report.device) + " device xruns  /  "
                   + juce::String (device->getCurrentBufferSizeSamples()) + " frames  /  "
-                  + juce::String (device->getCurrentSampleRate(), 0) + " Hz");
+                  + juce::String (device->getCurrentSampleRate(), 0) + " Hz", 0, AudioEvent::deviceXrun, report.device);
     for (const auto& row : report.links)
     {
-        const auto describe = [&] (int count, const char* kind, const ClockBridge::Fault& fault)
+        const auto describe = [&] (int count, const char* kind, int type, const ClockBridge::Fault& fault)
         {
             if (count == 0) return;
             const bool exact = fault.atMs > 0;
@@ -2105,10 +2149,10 @@ MixerEngine::DropoutReport MixerEngine::sampleHealthTimeline()
                    << " ms, target " << juce::String (exact ? fault.target : row.delayMs, 2)
                    << " ms  /  blocks " << (exact ? fault.in : row.writerBlock) << " in, "
                    << (exact ? fault.out : row.readerBlock) << " out";
-            addEvent (row.name, detail, exact ? fault.ageMs() : 0);
+            addEvent (row.name, detail, exact ? fault.ageMs() : 0, type, count, row.connectionId, fault.atMs);
         };
-        describe (row.underruns, "underrun", row.under);
-        describe (row.overruns, "overrun", row.over);
+        describe (row.underruns, "underrun", AudioEvent::underrun, row.under);
+        describe (row.overruns, "overrun", AudioEvent::overrun, row.over);
     }
     healthTimeline.push_back (pt);
     while (healthTimeline.size() > 90 || pt.timeMs - healthTimeline.front().timeMs > 90000u)
@@ -2388,6 +2432,41 @@ std::vector<MixerEngine::SignalPath> MixerEngine::getSignalPaths (int onlyStrip,
     return result;
 }
 
+juce::String MixerEngine::privateReport() const
+{
+    // Allow-list only. Even saved event labels and details may contain names.
+    juce::String text;
+    text << "OpenMix " << JUCE_APPLICATION_VERSION_STRING << " | Anonymous audio diagnostics\n";
+    if (auto* dev = deviceManager.getCurrentAudioDevice())
+        text << (dev->getTypeName().containsIgnoreCase ("ASIO") ? "ASIO" : "Windows audio")
+             << " | " << dev->getCurrentSampleRate() << " Hz | " << dev->getCurrentBufferSizeSamples()
+             << " frames | input/output latency in frames " << dev->getInputLatencyInSamples()
+             << "/" << dev->getOutputLatencyInSamples() << " | device xruns " << deviceDropouts() << "\n";
+    else text << "Main device offline\n";
+    text << "Mixer CPU " << juce::String (getCpuUsagePercent(), 1) << "% | p99.9 " << callbackP999Us()
+         << " us | late blocks " << (juce::int64) callbackOverruns() << "\n";
+    if (memory.size)
+        text << "Private memory " << memory.current() << " MiB | change " << memory.change()
+             << " MiB over " << memory.size - 1 << " min\n";
+    int index = 0;
+    for (const auto& row : getBridgeHealthRows())
+        text << (row.isInput ? "Input " : "Output ") << ++index << " | " << row.writerBlock << "/" << row.readerBlock
+             << " frames | target " << juce::String (row.delayMs, 2) << " ms | fill " << juce::String (row.fillMs, 2)
+             << " ms | " << juce::String (row.ratioPpm, 1) << " ppm | underruns " << row.underruns
+             << " overruns " << row.overruns << "\n";
+    const auto now = juce::Time::currentTimeMillis();
+    constexpr const char* types[] { "other", "device xruns", "underruns", "overruns", "memory growth (MiB)", "packet breaks" };
+    for (const auto& e : events)
+    {
+        const int kind = juce::isPositiveAndBelow (e.kind, (int) std::size (types)) ? e.kind : 0;
+        text << (now - e.timestamp) / 1000 << " s ago | " << types[kind];
+        if (kind) text << " " << e.count;
+        if (e.coincident) text << " | multiple links within 50 ms";
+        text << "\n";
+    }
+    return text;
+}
+
 juce::String MixerEngine::diagnostics() const
 {
     juce::String text;
@@ -2405,7 +2484,7 @@ juce::String MixerEngine::diagnostics() const
              << r.writerBlock << "/" << r.readerBlock << " frames | " << juce::String (r.delayMs, 2)
              << " ms | " << juce::String (r.ratioPpm, 1) << " ppm\n";
     for (const auto& event : events)
-        text << event.time << " | " << event.source << " | " << event.details << "\n";
+        text << event.time << " | " << event.source << " | " << (event.coincident ? "Multiple links within 50 ms | " : "") << event.details << "\n";
     return text;
 }
 

@@ -388,7 +388,28 @@ public:
         ClockBridge::Fault under, over;
         uint64_t connectionId = 0;
     };
-    struct AudioEvent { juce::String time, source, details; juce::int64 timestamp = 0; };
+    struct AudioEvent
+    {
+        juce::String time, source, details;
+        juce::int64 timestamp = 0;
+        enum Kind { other, deviceXrun, underrun, overrun, memoryGrowth, discontinuity };
+        int kind = other, count = 0;
+        bool coincident = false;
+        // Runtime-only identity. Never correlate across restarts or clock switches.
+        uint64_t link = 0;
+        double atMs = 0;
+    };
+    struct MemoryTrend
+    {
+        std::array<int, 16> samples {};
+        int size = 0;
+        bool growing = false;
+        bool push (int mib);
+        int current() const { return size ? samples[(size_t) size - 1] : 0; }
+        int change() const { return current() - samples[0]; }
+    };
+    const MemoryTrend& memoryTrend() const { return memory; }
+    juce::String privateReport() const;
     void openEventHistory (const juce::File&);
     void saveEventHistory (bool flush = false);
     const std::vector<AudioEvent>& getAudioEvents() const { return events; }
@@ -573,7 +594,11 @@ private:
     std::vector<HealthPoint> healthTimeline;
     // Only the message thread reads or updates history and pending recovery.
     std::vector<AudioEvent> events;
-    void addEvent (const juce::String&, const juce::String&, double ageMs = 0);
+    MemoryTrend memory;
+    juce::uint32 lastMemoryMs = 0;
+    void sampleMemory();
+    void addEvent (const juce::String&, const juce::String&, double ageMs = 0,
+                   int kind = AudioEvent::other, int count = 0, uint64_t link = 0, double atMs = 0);
     void trimEvents();
     juce::File historyFile;
     std::future<bool> historyWrite;

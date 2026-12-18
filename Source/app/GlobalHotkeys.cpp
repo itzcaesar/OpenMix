@@ -59,6 +59,42 @@ namespace
     }
 }
 
+juce::String GlobalHotkeys::shortcutWarning (const Keys& k, const std::vector<Binding>& all, int self)
+{
+    if (k.vk <= 0 || k.vk > 254 || isModifier (k.vk)) return "Choose a key as well as any modifiers.";
+    for (int i = 0; i < (int) all.size(); ++i)
+        if (i != self && all[(size_t) i].keys == k)
+            return "Also assigned to shortcut " + juce::String (i + 1) + " in OpenMix. Change one of the bindings.";
+
+    if (! k.alt && ! k.win)
+    {
+        if (k.ctrl && (k.vk == 'Z' || k.vk == 'Y' || k.vk == 'R'
+                       || (k.shift ? k.vk == 'M' || k.vk == 'F' || k.vk == 'S'
+                                   : k.vk == 'B' || k.vk == 'K')))
+            return "This overrides a built-in OpenMix shortcut when the mixer has focus.";
+        if (! k.ctrl && ((k.vk >= VK_LEFT && k.vk <= VK_DOWN)
+                         || (! k.shift && (k.vk == 'M' || k.vk == 'S' || (k.vk >= '0' && k.vk <= '9')))))
+            return "This can override mixer or soundboard keys in OpenMix.";
+    }
+    if (k.vk == VK_F12 || k.win || (k.alt && (k.vk == VK_TAB || k.vk == VK_F4))
+        || (k.ctrl && k.alt && k.vk == VK_DELETE) || (k.ctrl && k.vk == VK_ESCAPE))
+        return "Windows may reserve this shortcut or run a system action too.";
+
+    // Only probe while editing. Do not replace the hook, consume normal
+    // shortcuts or interfere with key-up delivery for push-to-talk.
+    if (! AppSettings::hasTemporaryProfile())
+    {
+        const UINT mods = (k.ctrl ? MOD_CONTROL : 0) | (k.alt ? MOD_ALT : 0) | (k.shift ? MOD_SHIFT : 0);
+        constexpr int probe = 0x4f4d;
+        if (! RegisterHotKey (nullptr, probe, mods, (UINT) k.vk))
+            return GetLastError() == ERROR_HOTKEY_ALREADY_REGISTERED
+                 ? "Another app or Windows has registered this shortcut. Both actions may run."
+                 : "Windows refused this shortcut. The keyboard hook may still receive it.";
+        UnregisterHotKey (nullptr, probe);
+    }
+    return {};
+}
+
 GlobalHotkeys::GlobalHotkeys()
 {
     instance = this;

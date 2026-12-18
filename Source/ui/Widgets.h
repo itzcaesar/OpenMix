@@ -59,8 +59,7 @@ private:
     Channel left, right;
     bool clipped = false;
     juce::uint32 clipAtMs = 0;   // when the lamp latched: it flashes for a moment
-    float lastLevelL = -1.0f, lastLevelR = -1.0f, lastRmsL = -1.0f, lastRmsR = -1.0f, lastHoldL = -1.0f, lastHoldR = -1.0f;
-    bool lastClipped = false;
+    bool lastClipped = false, lastFlashing = false;
 };
 
 //==============================================================================

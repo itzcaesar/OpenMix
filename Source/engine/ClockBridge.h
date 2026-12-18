@@ -166,6 +166,9 @@ public:
             publishReadPosition();
             primed = recoveringApp = ratioAnchored = cableGap = appLowWater = false;
             readerBlock = primeWait = gapFrames = releaseLeft = 0;
+            ratioLocked = false;
+            rateRatio = 1.0;
+            appliedRatio.store (1.0f, std::memory_order_relaxed);
             lastL = lastR = 0.0f;
             margin = activeLowLatency ? kLowLatInitMargin : kInitMargin;
             marginFloor = 0.0;
@@ -321,6 +324,7 @@ public:
                 readPos = appTimerSeen && readPos <= (double) resume ? std::min (start, (double) resume) : start;
             recoveringApp = false;
             avgFill = target;
+            previousFill = target;
             fill = (double) w - readPos;
             cableGap = false;
             fadeFromL = fadeFromR = 0.0f;
@@ -404,7 +408,19 @@ public:
                            ? std::clamp (4.0 * feedback / ((1.0 + feedback) * (1.0 + feedback)), 0.002, 0.04)
                            : 0.002;
         avgFill += alpha * (fill - avgFill);
-        const double correction = rateRatio * std::clamp (1.0 + (avgFill - target) * gain, 1.0 - nudge, 1.0 + nudge);
+        // A matched virtual output can wake twice before another mixer
+        // packet arrives. When two readings both lack that reserve, use
+        // the smaller deficit as an early brake while the average catches
+        // up. One out-of-order packet alone never changes this term.
+        double brake = 0.0;
+        if (matchedCable && activeLowLatency && ! ratioLocked && ! cableGap)
+        {
+            const double reserve = std::min (target, 2.0 * outputBlock + omx::SincTable::taps / 2);
+            const double deficit = reserve - std::max (fill, previousFill);
+            brake = std::clamp (deficit * gain, 0.0, 0.001);
+        }
+        previousFill = fill;
+        const double correction = rateRatio * std::clamp (1.0 + (avgFill - target) * gain - brake, 1.0 - nudge, 1.0 + nudge);
         // Include the fine fill adjustment, excluding sample rate conversion.
         correctionPpm.store ((float) ((correction - 1.0) * 1.0e6), std::memory_order_relaxed);
         const double s = step * correction;
@@ -680,6 +696,7 @@ private:
     static constexpr double kLowLatMinMargin  = 96.0;    //  ~2.0 ms @ 48 kHz
     bool activeLowLatency = false;
     double margin = kInitMargin;
+    double previousFill = 0.0;
     double marginFloor = 0.0;   // the margin after the last underrun: shrinking stops here
     // Writer-vs-reader clock ratio, measured over windows of samples each side moved (the first
     // second is skipped: startup bursts). Used only once it's past what the nudge covers, so

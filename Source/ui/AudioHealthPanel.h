@@ -34,6 +34,8 @@ private:
     Links links;
     juce::Viewport viewport;
     juce::TextButton view { "Signal paths" }, retry { "Restart capture..." }, copy { "Copy diagnostics" };
+    juce::TextButton exportButton { "Export report" };
+    std::unique_ptr<juce::FileChooser> reportChooser;
     juce::TextButton applyBuffer;
     juce::TextButton historyButton { "Events" };
     int focusStrip = -1, focusBus = -1;

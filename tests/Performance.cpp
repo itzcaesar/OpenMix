@@ -66,6 +66,16 @@ struct AudioPacer
     }
 };
 
+// Process time includes worker threads. Divide by rendered audio duration
+// for CPU cost in single-core equivalents, independent of wall clock pacing.
+static double cpuUs()
+{
+    FILETIME created {}, ended {}, kernel {}, user {};
+    if (! GetProcessTimes (GetCurrentProcess(), &created, &ended, &kernel, &user)) return 0;
+    auto micros = [] (FILETIME t) { return (t.dwHighDateTime * 4294967296.0 + t.dwLowDateTime) / 10.0; };
+    return micros (kernel) + micros (user);
+}
+
 static void timing (int n, int strips, int heavy, int buses, int iterations, bool paced,
                     int rate = 48000, bool reference = false, bool audioThread = false)
 {
@@ -113,6 +123,7 @@ static void timing (int n, int strips, int heavy, int buses, int iterations, boo
     const double period = 1e6 * n / rate;
     const auto tick = std::chrono::duration_cast<Clock::duration> (std::chrono::duration<double> ((double) n / rate));
     int skipped = 0;
+    const double beforeCpu = cpuUs();
     {
         AudioPacer pacer (audioThread);
         auto next = Clock::now();
@@ -144,6 +155,7 @@ static void timing (int n, int strips, int heavy, int buses, int iterations, boo
         }
     }
 
+    const double cpu = 100.0 * (cpuUs() - beforeCpu) / (iterations * period);
     std::vector<double> work, wait, slip;
     std::vector<ULONG64> cycles;
     int over = 0, late = 0, parks = 0, workers = 0;
@@ -169,12 +181,12 @@ static void timing (int n, int strips, int heavy, int buses, int iterations, boo
     std::sort (cycles.begin(), cycles.end());
     printf ("%s frames=%d strips=%d processed=%d buses=%d iters=%d p50=%.2f p99=%.2f p999=%.2f max=%.2f over=%d "
             "magnitude=%.5f rate=%d reference=%d workers=%d parks=%d wait99=%.2f waitMax=%.2f cycles50=%llu "
-            "slip99=%.2f slipMax=%.2f late=%d skipped=%d mmcss=%d cyclesAtMax=%llu waitAtMax=%.2f\n",
+            "slip99=%.2f slipMax=%.2f late=%d skipped=%d mmcss=%d cyclesAtMax=%llu waitAtMax=%.2f cpuPct=%.3f\n",
             paced ? "paced" : "burst", n, strips, heavy, buses, iterations, work[iterations / 2],
             work[iterations * 99 / 100], work[iterations * 999 / 1000], work.back(), over,
             outputs.getMagnitude (0, 0, n), rate, (int) reference, workers, parks, wait[iterations * 99 / 100],
             wait.back(), cycles[iterations / 2], slip[iterations * 99 / 100], slip.back(), late, skipped, (int) audioThread,
-            worst->cycles, worst->pool.waitUs);
+            worst->cycles, worst->pool.waitUs, cpu);
     fflush (stdout);
 }
 
@@ -368,6 +380,34 @@ int main (int argc, char **argv)
     const juce::StringArray args (argv, argc);
     if (mode == "--device") return deviceStability (args);
     const bool mmcss = args.contains ("--audio-thread");
+    if (mode == "--regression")
+    {
+        // Repeat on the same worker so an isolated scheduler stall does not
+        // dominate the comparison. The app suite also checks this impulse.
+        for (int i = 0; i < 3; ++i)
+            timing (128, 4, 2, 3, 4096, false);
+        auto e = std::make_unique<MixerEngine>();
+        e->setBusMainPair (0, 0);
+        e->setStripSourceMain (0, 0);
+        e->getStrip (0).busOn[0].store (true);
+        auto& bus = e->getBus (0);
+        bus.fx.compOn.store (true);
+        bus.fx.compLookaheadMs.store (5.0f);
+        bus.tpLimitOn.store (true);
+        e->prepareOffline (48000, 128);
+        juce::AudioBuffer<float> in (1, 128), out (2, 128);
+        int first = -1;
+        for (int block = -90; block < 4; ++block)
+        {
+            in.clear();
+            if (block == 0) in.setSample (0, 0, 0.05f);
+            e->processOfflineBlock (in.getArrayOfReadPointers(), 1, out.getArrayOfWritePointers(), 2, 128);
+            for (int i = 0; block >= 0 && first < 0 && i < 128; ++i)
+                if (std::abs (out.getSample (0, i)) > 1.0e-6f) first = block * 128 + i;
+        }
+        printf ("impulseFrames=%d\n", first);
+        return first == bus.processingDelaySamples (48000) ? 0 : 1;
+    }
     if (mode == "--soak")
     {
         // 30 minutes of signal per mix, rendered as fast as possible.

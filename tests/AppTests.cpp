@@ -504,10 +504,19 @@ int main (int argc, char** argv)
         const auto file = Session::getFile();
         const auto pending = file.getSiblingFile ("session-pending.xml");
         file.replaceWithText ("<OpenMixSession name='old'/>");
+        pending.replaceWithText ({});
+        CHECK (Session::load() != nullptr && Session::takeError().isNotEmpty() && file.exists(), "empty restore reset the mix");
         pending.replaceWithText ("<invalid/>");
         auto xml = Session::load();
         CHECK (xml && xml->getStringAttribute ("name") == "old" && pending.existsAsFile()
                && Session::takeError().isNotEmpty(), "malformed session was not preserved");
+        const auto duplicate = juce::parseXML ("<OpenMixSession><Strip index='1'/><Strip index='1'/></OpenMixSession>");
+        CHECK (duplicate && ! Session::queueForNextStart (duplicate.get()) && pending.loadFileAsString() == "<invalid/>",
+               "duplicate strip replaced pending restore");
+        pending.replaceWithText ("<OpenMixSession version='2'><Bus name='invalid'/></OpenMixSession>");
+        xml = Session::load();
+        CHECK (xml && xml->getStringAttribute ("name") == "old" && Session::takeError().isNotEmpty(),
+               "unknown bus overwrote current session");
         pending.replaceWithText ("<OpenMixSession name='new'/>");
         const auto backup = file.getSiblingFile ("session-backup.xml");
         backup.createDirectory();
@@ -1212,6 +1221,16 @@ int main (int argc, char** argv)
         CHECK (! bus.exclusive, "a session without the choice kept exclusive mode on");
     });
 
+    run ("GlobalHotkeys: imported duplicates, mixer keys and reserved chords are flagged", []
+    {
+        GlobalHotkeys::Binding b;
+        b.keys = { 'G', true, true };
+        CHECK (GlobalHotkeys::shortcutWarning (b.keys, { b }, 0).isEmpty(), "self conflict");
+        CHECK (GlobalHotkeys::shortcutWarning (b.keys, { b, b }, 0).contains ("shortcut 2"), "duplicate missed");
+        CHECK (GlobalHotkeys::shortcutWarning ({ 'R', true }, {}, -1).contains ("OpenMix"), "restart key missed");
+        CHECK (GlobalHotkeys::shortcutWarning ({ 'L', false, false, false, true }, {}, -1).contains ("Windows"), "Win+L missed");
+    });
+
     run ("GlobalHotkeys: bindings can start and stop in the isolated profile", []
     {
         GlobalHotkeys hotkeys;
@@ -1661,6 +1680,57 @@ int main (int argc, char** argv)
                "silent bus omitted paused feed");
     });
 
+    run ("Memory trend rejects single loads and emits one warning for sustained growth", []
+    {
+        MixerEngine::MemoryTrend steady, rise;
+        int warnings = 0;
+        for (int i = 0; i < 32; ++i)
+        {
+            CHECK (! steady.push (i < 3 ? 300 : 650), "one library load flagged as sustained growth");
+            if (rise.push (300 + 10 * i)) ++warnings;
+        }
+        CHECK (warnings == 1 && rise.change() == 150 && rise.size == 16, "unbounded or repeated memory warning");
+        rise.push (320);
+        CHECK (! rise.growing, "growth indicator did not clear");
+    });
+
+    run ("Audio events correlate separate links across polls without exporting names", []
+    {
+        auto e = std::make_unique<MixerEngine>();
+        for (int i : { 0, 1 })
+        {
+            auto& strip = e->getStrip (i);
+            strip.active.store (true);
+            strip.sourceType.store ((int) SourceType::Device);
+            strip.setExternalSource (std::make_unique<RecoveryHarness::Input>());
+        }
+        auto& a = e->getStrip (0).getExternalSource()->bridge;
+        auto& b = e->getStrip (1).getExternalSource()->bridge;
+        const double now = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now().time_since_epoch()).count();
+        auto gap = [&] (ClockBridge& bridge, double when)
+        {
+            bridge.firstUnder.publish ({ when, 4, 22, 480, 480 });
+            ++bridge.underruns;
+            e->sampleHealthTimeline();
+        };
+        gap (a, now - 300);
+        gap (a, now - 280);
+        gap (b, now - 100);
+        const auto& history = e->getAudioEvents();
+        CHECK (history.size() == 3 && ! history[0].coincident && ! history[1].coincident
+               && ! history[2].coincident, "same link or distant fault grouped");
+        gap (a, now - 75);
+        CHECK (history.size() == 4 && history[2].coincident && history[3].coincident
+               && e->privateReport().contains ("multiple links within 50 ms"), "missed cross-poll coincidence");
+        auto file = AppSettings::getLogFolder().getChildFile ("private-" + juce::Uuid().toString() + ".xml");
+        file.replaceWithText ("<AudioEvents><Event ms='" + juce::String (juce::Time::currentTimeMillis())
+                              + "' source='PrivateName' detail='PrivatePath' kind='900'/></AudioEvents>");
+        e->openEventHistory (file);
+        CHECK (e->diagnostics().contains ("PrivateName") && ! e->privateReport().contains ("PrivateName")
+               && ! e->privateReport().contains ("PrivatePath"), "free text leaked into export");
+        e->clearAudioEvents();
+    });
+
     run ("Audio history persists, expires and clears without resurrecting pending writes", []
     {
         auto mixer = std::make_unique<MixerEngine>();
@@ -1942,6 +2012,8 @@ int main (int argc, char** argv)
         const auto text = engine->diagnostics();
         CHECK (text.contains (a->exe) && text.contains ("overruns 3") && text.contains ("Waiting for app capture"),
                "missing app diagnostics");
+        CHECK (! engine->privateReport().contains (a->exe) && ! engine->privateReport().contains (b->exe),
+               "report contained app names");
         const auto& events = engine->getAudioEvents();
         CHECK (events.size() == 3 && events.back().source.contains (b->exe) && events.back().time.isNotEmpty()
                && events.back().details.contains ("fill") && text.contains (events.back().details), "missing event detail");

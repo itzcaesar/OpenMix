@@ -69,7 +69,7 @@ void FloatingMetersView::setPicked (const std::vector<int>& p)
     for (int c : picked)
         ids.add (juce::String (c));
     AppSettings::get().setFloatingValue (keyFor (kind) + "_channels", ids.joinIntoString (","));
-    lastShape = -1;
+    lastChannels.clear();
     timerCallback();
 }
 
@@ -95,20 +95,43 @@ float FloatingMetersView::peakDb (int c) const
 void FloatingMetersView::timerCallback()
 {
     const auto ch = channels();
-    int shape = (int) ch.size();
-    for (int c : ch)
-        shape = shape * 31 + c;
-    if (shape != lastShape)
+    if (ch != lastChannels || heldDb.size() != ch.size())
     {
-        lastShape = shape;
+        lastChannels = ch;
+        drawn.assign (ch.size(), Column {});
+        repaint();
         heldDb.assign (ch.size(), -100.0f);
         const auto size = preferredSize();
         if (auto* w = findParentComponentOfClass<juce::DocumentWindow>())
             w->setContentComponentSize (size.x, kind == Kind::Mini ? size.y : juce::jmax (size.y / 2, getHeight()));
     }
+    const bool mini = kind == Kind::Mini;
+    const int width = mini ? miniColW : bigColW;
     for (size_t i = 0; i < ch.size(); ++i)
-        heldDb[i] = juce::jmax (peakDb (ch[i]), heldDb[i] - 0.8f);   // about 24 dB/s fall
-    repaint();
+    {
+        const int c = ch[i];
+        heldDb[i] = juce::jmax (peakDb (c), heldDb[i] - 0.8f);
+        Column state;
+        state.db = heldDb[i];
+        state.name = mini ? engine.getStripName (c) : engine.getBusName (c);
+        state.plate = mini ? Theme::tapeColour (engine.getStrip (c).colour) : Theme::busBarColour (c, engine.getBus (c).colour);
+        if (mini)
+        {
+            state.muted = engine.getStrip (c).mute.load();
+            state.locked = engine.getStrip (c).locked.load();
+        }
+        else if (analysisFor)
+            if (auto a = analysisFor (c))
+            {
+                const double st = a->loudness.shortTerm();
+                state.loudness = std::isfinite (st) ? juce::roundToInt (st * 10) : -10000;
+            }
+        if (state != drawn[i])
+        {
+            drawn[i] = state;
+            repaint (pad + (int) i * width, 0, width, getHeight());
+        }
+    }
 }
 
 void FloatingMetersView::paint (juce::Graphics& g)
@@ -123,6 +146,7 @@ void FloatingMetersView::paint (juce::Graphics& g)
     {
         const int c = ch[i];
         auto col = juce::Rectangle<int> (pad + (int) i * colW, pad, colW, getHeight() - pad * 2).reduced (4, 0);
+        if (! g.clipRegionIntersects (col)) continue;
         const auto plate = mini ? Theme::tapeColour (engine.getStrip (c).colour) : Theme::busBarColour (c, engine.getBus (c).colour);
         const auto name = mini ? engine.getStripName (c) : engine.getBusName (c);
 

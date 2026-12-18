@@ -41,7 +41,17 @@ private:
     AnalysisFor analysisFor;
     std::vector<int> picked;
     std::vector<float> heldDb;   // falling display level per column
-    int lastShape = -1;
+    struct Column
+    {
+        juce::String name;
+        juce::Colour plate;
+        float db = -100.0f;
+        int loudness = 0;
+        bool muted = false, locked = false;
+        bool operator== (const Column&) const = default;
+    };
+    std::vector<Column> drawn;
+    std::vector<int> lastChannels;
 };
 
 class FloatingMetersWindow : public juce::DocumentWindow

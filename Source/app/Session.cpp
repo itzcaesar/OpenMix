@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <condition_variable>
+#include <cstring>
 #include <map>
 #include <mutex>
 #include <set>
@@ -28,6 +29,54 @@ static juce::File pendingFile() { return Session::getFile().getSiblingFile ("ses
 
 namespace
 {
+    // Partial sessions and version 1 positional buses remain supported.
+    bool validSession (const juce::XmlElement* root)
+    {
+        if (! root || ! root->hasTagName ("OpenMixSession")) return false;
+        const auto version = root->getStringAttribute ("version", "1");
+        if (version != "1" && version != juce::String (sessionVersion)) return false;
+        std::set<int> strips, buses;
+        for (auto* strip : root->getChildWithTagNameIterator ("Strip"))
+        {
+            const int slot = strip->getIntAttribute ("index", -1);
+            if (! juce::isPositiveAndBelow (slot, kNumStrips)
+                || strip->getStringAttribute ("index") != juce::String (slot)
+                || ! strips.insert (slot).second) return false;
+        }
+        for (auto* bus : root->getChildWithTagNameIterator ("Bus"))
+        {
+            int slot = -1;
+            if (bus->hasAttribute ("name"))
+            {
+                for (int b = 0; b < kNumBuses; ++b)
+                    if (bus->getStringAttribute ("name") == kBusNames[b]) slot = b;
+            }
+            else
+            {
+                slot = bus->getIntAttribute ("index", -1);
+                if (bus->getStringAttribute ("index") != juce::String (slot)) return false;
+                if (version == "1" && slot == 2) slot = 3;
+                else if (version == "1" && slot > 2) return false;
+            }
+            if (! juce::isPositiveAndBelow (slot, kNumBuses) || ! buses.insert (slot).second) return false;
+        }
+        return true;
+    }
+
+    bool writeCheckedSession (const juce::File& target, const juce::String& text)
+    {
+        juce::TemporaryFile staged (target);
+        const auto& f = staged.getFile();
+        // Verify the bytes actually written before the atomic replacement.
+        if (! f.replaceWithData (text.toRawUTF8(), text.getNumBytesAsUTF8())) return false;
+        juce::MemoryBlock bytes;
+        if (! f.loadFileAsData (bytes) || bytes.getSize() != text.getNumBytesAsUTF8()
+            || std::memcmp (bytes.getData(), text.toRawUTF8(), bytes.getSize()) != 0
+            || ! validSession (juce::parseXML (text).get())) return false;
+        return staged.overwriteTargetFileWithTemporary();
+    }
+
+    std::atomic<bool> keepDamagedSession { false };
     std::mutex sessionErrorLock;
     juce::String sessionError;
 
@@ -53,16 +102,18 @@ juce::String Session::takeError()
 std::unique_ptr<juce::XmlElement> Session::load()
 {
     const auto file = getFile();
+    keepDamagedSession = false;
     if (const auto pending = pendingFile(); pending.existsAsFile())
     {
-        const bool reset = pending.getSize() == 0;
-        const auto staged = reset ? nullptr : juce::parseXML (pending);
+        const auto staged = juce::parseXML (pending);
+        // A truncated restore must never be interpreted as a factory reset.
+        const bool reset = staged && staged->hasTagName ("OpenMixResetSession");
         const auto backup = file.getSiblingFile ("session-backup.xml");
-        if (! reset && (staged == nullptr || ! staged->hasTagName ("OpenMixSession")))
+        if (! reset && ! validSession (staged.get()))
             reportSessionError ("Invalid pending session. Your current session is unchanged.");
         else if (file.existsAsFile() && ! backupSession (file, backup))
             reportSessionError ("Could not back up the current session. Restore is still pending.");
-        else if (reset ? (file.existsAsFile() && ! file.deleteFile()) : ! staged->writeTo (file))
+        else if (reset ? (file.existsAsFile() && ! file.deleteFile()) : ! writeCheckedSession (file, staged->toString()))
             reportSessionError ("Could not apply the pending session. It will be retried on restart.");
         else if (! pending.deleteFile())
             reportSessionError ("Session applied, but the pending file could not be cleared.");
@@ -71,7 +122,18 @@ std::unique_ptr<juce::XmlElement> Session::load()
     {
         return juce::parseXML (startup);
     }
-    return file.existsAsFile() ? juce::parseXML (file) : nullptr;
+    if (! file.existsAsFile()) return nullptr;
+    auto current = juce::parseXML (file);
+    if (validSession (current.get())) return current;
+    const auto damaged = file.getParentDirectory().getNonexistentChildFile ("session-unreadable", ".xml");
+    if (! backupSession (file, damaged))
+    {
+        keepDamagedSession = true;
+        reportSessionError ("Cannot copy unreadable session. Autosave paused to protect it. Check disk space and restart.");
+    }
+    else
+        reportSessionError ("Unreadable session saved as " + damaged.getFileName() + ". Restore a session from History.");
+    return nullptr;
 }
 
 bool Session::isSessionFile (const juce::File& f)
@@ -79,7 +141,7 @@ bool Session::isSessionFile (const juce::File& f)
     if (! f.existsAsFile())
         return false;
     const auto xml = juce::parseXML (f);
-    return xml != nullptr && xml->hasTagName ("OpenMixSession");
+    return validSession (xml.get());
 }
 
 bool Session::queueForNextStart (const juce::XmlElement* session)
@@ -87,8 +149,8 @@ bool Session::queueForNextStart (const juce::XmlElement* session)
     const auto pending = pendingFile();
     pending.getParentDirectory().createDirectory();
     if (session == nullptr)
-        return pending.replaceWithText ({});
-    return session->writeTo (pending);
+        return pending.replaceWithText ("<OpenMixResetSession/>");
+    return validSession (session) && writeCheckedSession (pending, session->toString());
 }
 
 static void writePadXml (juce::XmlElement& e, const VoicePadParams& pad)
@@ -1328,14 +1390,14 @@ private:
                 if (text != lastWritten || ! file.existsAsFile())
                 {
                     file.getParentDirectory().createDirectory();
-                    if (file.replaceWithText (text))
+                    if (writeCheckedSession (file, text))
                     {
                         lastWritten = text;
                         if (file == Session::getFile())
                             Session::writeHistorySnapshot (Session::getHistoryFolder(), text, juce::Time::getCurrentTime());
                     }
                     else
-                        reportSessionError ("Session save failed. Check disk space and write access to " + file.getFullPathName());
+                        reportSessionError ("Session verification or save failed. Previous file kept. Check disk space and write access to " + file.getFullPathName());
                 }
             }
 
@@ -1415,7 +1477,7 @@ bool Session::writeHistorySnapshot (const juce::File& folder, const juce::String
     }
     folder.createDirectory();
     const auto file = folder.getChildFile ("session-" + now.formatted ("%Y%m%d-%H%M%S") + ".xml");
-    if (! file.replaceWithText (sessionText))
+    if (! writeCheckedSession (file, sessionText))
         return false;
     auto all = getHistory (folder);
     for (int i = keep; i < all.size(); ++i)
@@ -1735,6 +1797,7 @@ std::unique_ptr<juce::XmlElement> Session::createSessionXml (MixerEngine& engine
 
 void Session::save (MixerEngine& engine, bool reusePluginState)
 {
+    if (keepDamagedSession.load()) return;
     DeferredSessionData rows;
     auto xml = captureSession (engine, reusePluginState, &rows);
     SessionWriter::instance().enqueue (getFile(), std::move (xml), std::move (rows));
@@ -2161,7 +2224,7 @@ bool Session::importRigBundle (const juce::File& sourceBundle, MixerEngine& engi
 
     std::unique_ptr<juce::InputStream> sIn (zip.createStreamForEntry (sessionIdx));
     const auto sessionXml = sIn != nullptr ? juce::parseXML (sIn->readEntireStreamAsString()) : nullptr;
-    if (sessionXml == nullptr || ! sessionXml->hasTagName ("OpenMixSession"))
+    if (! validSession (sessionXml.get()))
     {
         error = "Corrupted session.xml inside " + sourceBundle.getFileName();
         return false;

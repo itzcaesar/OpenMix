@@ -34,6 +34,7 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
+      actions: read
 
     steps:
       - name: Check out (with JUCE submodule)
@@ -91,6 +92,19 @@ jobs:
           cmake --build build --config Release --target OpenMixPerformance --parallel
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./build/OpenMixPerformance_artefacts/Release/OpenMixPerformance.exe --quick
+
+      - name: Compare callback time, CPU and signal delay
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/check_performance.py build/OpenMixPerformance_artefacts/Release/OpenMixPerformance.exe
+
+      - name: Save audio performance baseline
+        uses: actions/upload-artifact@v7
+        with:
+          name: Audio-performance
+          path: performance.json
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Save desk and control previews
         uses: actions/upload-artifact@v7

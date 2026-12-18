@@ -763,6 +763,25 @@ int main()
         }
     });
 
+    run ("Virtual mic: repeated shallow pulls correct earlier without increasing the target", []
+    {
+        ClockBridge bridge (32768, true);
+        bridge.prepareCableOutput();
+        float input[480], l[480], r[480];
+        std::fill_n (input, 480, 0.25f);
+        const float* data[] { input, input };
+        for (int i = 0; i < 3; ++i) bridge.write (data, 2, 480, 48000);
+        bridge.read (l, r, 480, 48000);
+        bridge.read (l, r, 480, 48000);
+        CHECK (bridge.getCorrectionPpm() > -250, "one late packet caused a large correction");
+        bridge.write (data, 2, 480, 48000);
+        bridge.read (l, r, 480, 48000);
+        CHECK (bridge.getCorrectionPpm() < -900 && bridge.getCorrectionPpm() >= -3001,
+               "sustained shortage needs bounded correction");
+        CHECK (bridge.getDelayFrames() == 1200 && ! bridge.underruns.load() && l[479] > 0.24f,
+               "added pre-roll or dropped audio");
+    });
+
     run ("Virtual mic: a complete 480-frame block plays even without filter look-ahead", []
     {
         ClockBridge bridge (32768, true);

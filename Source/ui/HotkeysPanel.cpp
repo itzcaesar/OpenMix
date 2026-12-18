@@ -78,11 +78,22 @@ juce::String HotkeysPanel::actionText (const GlobalHotkeys::Binding& b) const
 void HotkeysPanel::rebuild()
 {
     rows.clear();
+    juce::String firstWarning;
     const auto& bindings = hotkeys.getBindings();
     for (int i = 0; i < (int) bindings.size(); ++i)
     {
         const auto b = bindings[(size_t) i];
         auto row = std::make_unique<Row> (actionText (b), GlobalHotkeys::describe (b.keys));
+        const auto warning = GlobalHotkeys::shortcutWarning (b.keys, bindings, i);
+        if (warning.isNotEmpty())
+        {
+            const auto key = GlobalHotkeys::describe (b.keys);
+            if (firstWarning.isEmpty()) firstWarning = key + " — " + warning;
+            row->keys.setButtonText ("!  " + key);
+            row->keys.setTitle (actionText (b) + " — " + key + ". " + warning);
+            row->keys.setTooltip (warning + " Click to change.");
+            row->keys.setColour (juce::TextButton::textColourOffId, Theme::p().accent);
+        }
         row->keys.onClick = [this, b, i] { capture (b, i); };
         row->remove.onClick = [this, i]
         {
@@ -113,6 +124,7 @@ void HotkeysPanel::rebuild()
         list.addAndMakeVisible (*row);
         rows.push_back (std::move (row));
     }
+    if (firstWarning.isNotEmpty()) setNote (firstWarning, true);
     resized();
     repaint();
 }

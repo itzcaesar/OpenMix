@@ -53,7 +53,24 @@ AudioHealthPanel::AudioHealthPanel (MixerEngine& e, std::function<void()> openSe
         messageTime = juce::Time::getMillisecondCounter();
         repaint();
     };
-    for (auto* button : { &view, &historyButton, &retry, &copy }) addAndMakeVisible (*button);
+    exportButton.setTooltip ("Save a local text report without device names, app names, paths, audio or event text.");
+    exportButton.onClick = [this]
+    {
+        reportChooser = std::make_unique<juce::FileChooser> ("Save anonymous audio report",
+            juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("OpenMix-diagnostics.txt"), "*.txt");
+        reportChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                  | juce::FileBrowserComponent::warnAboutOverwriting,
+            [safe = juce::Component::SafePointer<AudioHealthPanel> (this)] (const juce::FileChooser& fc)
+            {
+                const auto file = fc.getResult();
+                if (safe == nullptr || file == juce::File()) return;
+                safe->bufferMessage = file.replaceWithText (safe->engine.privateReport())
+                    ? "Report saved without names, paths or audio." : "Could not save the report. Try another folder.";
+                safe->messageTime = juce::Time::getMillisecondCounter();
+                safe->repaint();
+            });
+    };
+    for (auto* button : { &view, &historyButton, &retry, &copy, &exportButton }) addAndMakeVisible (*button);
     addChildComponent (applyBuffer);
     addAndMakeVisible (settings);
     addAndMakeVisible (reset);
@@ -142,7 +159,7 @@ void AudioHealthPanel::refreshRows()
         const auto& events = engine.getAudioEvents();
         links.paths.clear();
         for (auto it = events.rbegin(); it != events.rend(); ++it)
-            links.paths.push_back ({ it->source, it->time.replaceCharacter (' ', '\n'), it->details, {} });
+            links.paths.push_back ({ it->source, it->time.replaceCharacter (' ', '\n'), (it->coincident ? "Multiple links within 50 ms  /  " : "") + it->details, {} });
         if (events.empty())
             links.paths.push_back ({ "No events yet", {}, "Dropouts and capture recovery attempts will appear here.", {} });
     }
@@ -177,6 +194,8 @@ void AudioHealthPanel::resized()
     historyButton.setBounds (tools.removeFromLeft (100));
     tools.removeFromLeft (8);
     retry.setBounds (tools.removeFromLeft (166));
+    exportButton.setBounds (tools.removeFromRight (130));
+    tools.removeFromRight (8);
     copy.setBounds (tools.removeFromRight (158));
     viewport.setBounds (area.withTop (links.showPaths ? pathTop : tableTop).withTrimmedBottom (10));
     links.setSize (viewport.getWidth() - viewport.getScrollBarThickness(),
@@ -269,6 +288,8 @@ void AudioHealthPanel::paint (juce::Graphics& g)
     else if (! disconnected.isEmpty()) advice = "Reconnect " + disconnected.joinIntoString (", ") + ". OpenMix retries automatically.";
     else if (engine.mainDeviceHasSplitClocks()) advice = "Use one main device for both directions. Add the other as a separate input or bus to avoid clock drift.";
     else if (links.showPaths) advice = "Check each source and its sends below. Restart capture reopens just the selected Windows app.";
+    else if (engine.memoryTrend().growing)
+        advice = "Private memory has risen for 15 minutes. Check recent media or plug-in loads in your session.";
     else if (suggested > 0)
     {
         advice = suggested > frames ? "For more processing time, try " : "Stable timing with spare capacity. For lower latency, try ";
@@ -323,7 +344,17 @@ void AudioHealthPanel::paint (juce::Graphics& g)
     g.setColour (t.meterHigh.brighter (0.3f));
     g.drawText ("Dropout", legend, juce::Justification::centredLeft);
     g.setColour (juce::Colours::lightgrey);
-    g.drawText ("100% = block deadline", legend, juce::Justification::centredRight);
+    const auto& memory = engine.memoryTrend();
+    if (memory.size)
+    {
+        juce::String reading;
+        reading << "Memory " << memory.current() << " MiB";
+        if (memory.size > 1)
+            reading << " (" << (memory.change() >= 0 ? "+" : "") << memory.change() << " / " << memory.size - 1 << " min)";
+        if (memory.growing) g.setColour (t.accent);
+        g.drawText (reading, legend.removeFromRight (195), juce::Justification::centredRight);
+    }
+    g.drawText ("100% = deadline", legend, juce::Justification::centredRight);
     auto plot = chart.reduced (0, 3).toFloat();
     auto y = [plot] (float pct) { return plot.getBottom() - plot.getHeight() * juce::jlimit (0.0f, 1.0f, pct / 125.0f); };
     g.setColour (juce::Colours::white.withAlpha (0.32f));

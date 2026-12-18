@@ -104,6 +104,8 @@ public:
     // When a binding fired last (ms counter): lets in-window shortcuts skip a duplicate.
     juce::uint32 getLastFireMs() const noexcept { return lastFireMs.load(); }
 
+    // Advisory only. The keyboard hook deliberately shares keys with other apps.
+    static juce::String shortcutWarning (const Keys&, const std::vector<Binding>&, int self);
     static juce::String describe (const Keys&);
     static juce::String describeAction (Action, int index, const juce::StringArray& stripNames,
                                         const juce::StringArray& sceneNames,

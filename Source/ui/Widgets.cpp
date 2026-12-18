@@ -594,22 +594,39 @@ void LevelMeter::update (Channel& c, float peak, float rms)
 
 void LevelMeter::tick()
 {
+    const auto oldLeft = left, oldRight = right;
     update (left, peakL.exchange (0.0f), rmsL.load());
     update (right, peakR.exchange (0.0f), rmsR.load());
 
-    auto changed = [] (float a, float b) noexcept { return (a == 0.0f) != (b == 0.0f) || std::abs (a - b) > 5.0e-4f; };
     const bool flashing = clipped && juce::Time::getMillisecondCounter() - clipAtMs < 900;
-    if (clipped != lastClipped || flashing
-        || changed (left.level, lastLevelL) || changed (right.level, lastLevelR)
-        || changed (left.rms, lastRmsL)     || changed (right.rms, lastRmsR)
-        || changed (left.hold, lastHoldL)   || changed (right.hold, lastHoldR))
+    if (clipped != lastClipped || flashing || lastFlashing)
+        repaint (0, 0, getWidth(), juce::jmax (10, getHeight() / 4 + 1));
+    lastFlashing = flashing;
+    lastClipped = clipped;
+
+    // Include both ends of moving peak/hold/RMS bars, padded for LED
+    // rounding. A clip flash only invalidates the top of the meter.
+    const auto dirty = [this] (int x, const Channel& was, const Channel& now)
     {
-        lastClipped = clipped;
-        lastLevelL = left.level; lastLevelR = right.level;
-        lastRmsL = left.rms;     lastRmsR = right.rms;
-        lastHoldL = left.hold;   lastHoldR = right.hold;
-        repaint();
-    }
+        int top = getHeight(), bottom = 0;
+        auto mark = [&] (float a, float b)
+        {
+            if (a == b) return;
+            for (auto value : { a, b })
+            {
+                const auto p = meterProportion (juce::Decibels::gainToDecibels (value, -60.0f));
+                const int y = getHeight() - 2 - juce::roundToInt (p * (getHeight() - 13));
+                top = juce::jmin (top, y - 8);
+                bottom = juce::jmax (bottom, y + 8);
+            }
+        };
+        mark (was.level, now.level);
+        mark (was.hold, now.hold);
+        mark (was.rms, now.rms);
+        if (top < bottom) repaint (x, top, (getWidth() + 1) / 2, bottom - top);
+    };
+    dirty (0, oldLeft, left);
+    dirty (getWidth() / 2, oldRight, right);
 }
 
 float LevelMeter::getPeakHoldDb() const
@@ -657,13 +674,16 @@ void LevelMeter::drawLadder (juce::Graphics& g, juce::Rectangle<float> r, const 
         }
     }
 
+    const auto clip = g.getClipBounds();
     for (int i = 0; i < numSegs; ++i)
     {
+        const float y = r.getBottom() - (float) (i + 1) * (segH + gap) + gap;
+        if (y > clip.getBottom()) continue;
+        if (y + segH < clip.getY()) break;
         const auto& seg = cachedSegs[(size_t) i];
         const auto colour = seg.zone == 2 ? t.meterHigh : seg.zone == 1 ? t.meterMid : t.meterLow;
         const bool lit = seg.prop <= litProp || i == holdSeg;
 
-        const float y = r.getBottom() - (float) (i + 1) * (segH + gap) + gap;
         g.setColour (lit ? colour : colour.withAlpha (0.06f));   // unlit LEDs stay a faint ghost so the level reads first
         g.fillRect (r.getX(), y, r.getWidth(), segH);
     }
