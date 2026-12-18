@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.0.3] - 2026-12-18
+
+### Follow the active monitor path and keep app recovery safe · [`85d41cd`](https://github.com/itzcaesar/OpenMix/commit/85d41cd91e355c87223b993f4043bfd54042af28)
+
+Trace routes shows bus IDs alongside custom names, follows the alternate monitor pair and marks feeds paused by solo. A capture recovery now rechecks mute, stream activity and device timing before switching streams.
+
+### Mixer changes
+
+- **Recover stalled app captures and trace audio routes.** OpenMix checks Windows playback before restarting an individual app capture. You can follow a signal from its strip to an output, review recent dropouts and jump directly to a setting. [`8533451`](https://github.com/itzcaesar/OpenMix/commit/853345148ec45d11002bb7449ee2ee5629a007fc)
+- Recovery requires three consecutive checks with Windows signal and no new packets. OpenMix keeps the original stream if it resumes or the replacement fails, and leaves the other apps on the strip alone.
+- Audio health keeps the latest 100 events for the session, including the affected source, time and buffer details.
+- Choose Trace routes in the routing matrix to inspect sends, protection, bus feeds and output devices without changing the mix.
+- Search Settings by keyword and select a result to highlight its section. Right-click a built-in processor, voice pad or Processing header to reset it with Undo.
+- The Windows test suite now simulates two hours of playback across sample-rate changes and reconnects, and checks recovery, event history and reset behavior.
+
+### Documentation
+
+- **Bring the launch layout back to the changelog.** Group the published changes by topic and keep each commit link next to the change it explains. [`8e9ed29`](https://github.com/itzcaesar/OpenMix/commit/8e9ed291c577ff6e73e13deb40f8c07aa21c9e14)
+- **Document signal paths and audio recovery in the Windows guide.** The guide walks through a silent strip, restarting individual app captures, restoring settings and finding a working session backup. The download page links to the new packages. [`4c015df`](https://github.com/itzcaesar/OpenMix/commit/4c015df32f4896a6c2581b35ab7f6e6c105d58f8)
+
+### Release tools
+
+- **Group release notes under one headline.** The changelog uses a short introduction and linked bullets. Mixer changes appear first, with separate sections for testing, documentation and release tools. [`b55f69f`](https://github.com/itzcaesar/OpenMix/commit/b55f69f505d9944a64d1827478637a6575a40949)
+
 ## [1.0.2] - 2026-12-18
 
 ### Find audio dropouts and recover the mix · [`ce8f727`](https://github.com/itzcaesar/OpenMix/commit/ce8f7275c45ec9c394d35f3cce801f84af2e29be)
