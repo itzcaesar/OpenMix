@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.0.2] - 2026-12-18
+
+### Keep Undo available during warnings and restore the Audio Health view · [`8c00b2b`](https://github.com/itzcaesar/OpenMix/commit/8c00b2be09256a76756c789881bfd8af436a4c91)
+
+Routing warnings move to the status bar while Undo is visible. Signal paths account for protected bus feeds and direct monitoring. OpenMix also remembers the selected Audio Health view and its scroll position.
+
+### Trace dropouts to their source and recover audio without resetting the whole mix · [`ce8f727`](https://github.com/itzcaesar/OpenMix/commit/ce8f7275c45ec9c394d35f3cce801f84af2e29be)
+
+Audio health now shows signal paths, connection states and reasons a strip may be silent. Restart one Windows app capture or copy diagnostics from the same window. Dropout notifications identify the affected link, group repeated warnings and wait for Undo.
+
+Restore the previous audio setup after a failed change. After Windows wakes, OpenMix checks the selected devices and app captures. The mixer remembers window positions and scrolling, and keeps five recent working sessions alongside timed autosaves.
+
+A five-minute simulated playback test checks that silence, drift and reconnects on one app leave the other app aligned with its single-source reference. Audio buffer targets and processing delays are unchanged.
+
+### Illustrate manual audio setup and update the Windows downloads · [`3b6df84`](https://github.com/itzcaesar/OpenMix/commit/3b6df842904f66cf50ad84ee2bd75c98dc236b6d)
+
+The guide shows how to choose an output, connect a separate USB microphone and recover after unplugging a device. New screenshots show the device prompt, the clock warning and the updated Console &amp; UI settings.
+
 ## [1.0.1] - 2026-12-18
 
 ### Let users choose their audio devices and move setup warnings into toasts · [`904c329`](https://github.com/itzcaesar/OpenMix/commit/904c3294b659cbd79fb27a455f31b81d01d06c92)
