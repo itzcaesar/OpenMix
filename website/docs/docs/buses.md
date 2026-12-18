@@ -143,6 +143,31 @@ the level.
 
 Feeds are saved with the session and in scenes.
 
+### Trace a route
+
+In **Mixer > Routing matrix**, click **Trace routes**. Pick a strip in the
+top-left list. Follow each line to a bus and then to its assigned device.
+The diagram shows the current settings. Use **Audio health > Signal paths**
+to check whether the source is connected.
+
+For example, to check that your browser reaches your headphones only,
+select its strip. Look for **A1** and the name of your headphone output.
+If **B1** feeds your microphone cable, check that its send is off or protected.
+Click **A1** to check if it also feeds **B1**. The IDs remain visible even
+when you rename a bus.
+
+![Music feeds A1, B1 is protected and B2 is held because it feeds B1.](../assets/diagram.png){ .desk-shot width="660" height="402" loading=lazy }
+
+In this example the main device is offline. The send to A1 is still enabled,
+but you need to choose an output device before you can hear it.
+
+- **Protected** blocks a direct send. **Held** means another bus in the path
+  would reach a protected destination.
+- **Paused by solo** means solo has temporarily stopped a feed to the monitor.
+  **ALT** identifies an alternate output pair.
+- Selecting a bus follows its own output and downstream feeds. Click
+  **Edit matrix** when you want to change a send.
+
 ## Routing protection
 
 To keep callers from hearing themselves, open the Discord strip's three-dot menu,

@@ -26,6 +26,24 @@ buffer sizes or bypass a processor.
   counts. The graph and main device counters remain. Restarting audio starts
   a new timing history.
 
+### Check recent dropouts
+
+Open **Audio health > Events** after a click or gap. The newest entry is
+first, with the local time and the name of the device or app. OpenMix keeps
+up to 100 events in memory while the app is running, even with the window closed.
+
+![A simulated Spotify underrun in the Events view while the main device is offline.](../assets/events.png){ .desk-shot width="790" height="580" loading=lazy }
+
+- A device xrun concerns the main audio device. The entry lists its buffer
+  size and sample rate.
+- A link event names a particular app or device. Compare the buffer fill
+  with its target and check the incoming and outgoing block sizes. These
+  readings are sampled, so the buffer may already have recovered.
+- A Windows packet discontinuity means Windows reported a break in the
+  captured stream. It can happen even when the main device has no xruns.
+
+**Clear history** removes the event list and leaves the counters intact.
+
 ### Find the cause of a silent strip
 
 Open **Signal paths** in Audio health. Each row shows a source, its connection
@@ -47,13 +65,22 @@ app capture still needs a working output for you to hear it.
 
 ### Recover one app
 
+When Windows reports sound from an app but its capture stops delivering
+packets, OpenMix checks for three consecutive stalls, about six seconds
+in normal use. It opens a replacement in the background and keeps the
+original if packets resume or the new capture fails. It waits at least a
+minute before trying that app again. Other apps on the strip keep playing.
+
+A paused app, a muted session, silent packets or a missing Windows level
+meter cannot trigger this check on their own. See **Events** for the result.
+
 If only Edge is clicking, open **Audio health > Restart capture** and choose
 the browser from the list. OpenMix tries to open a replacement before
 releasing the current capture. That app can pause briefly. Other apps on
 the strip retain their captures, volumes and mute settings.
 
 Click **Copy diagnostics** to copy the current device and buffer size, timing
-counters, connection states and routes. Review the device, app and strip
+counters, connection states, routes and recent events. Review the device, app and strip
 names before sharing. Nothing is sent automatically.
 
 ### Adaptive buffering
@@ -113,9 +140,9 @@ Click a strip's **LATENCY** readout to see where its delay comes from, then:
   equivalent of VoiceMeeter's WDM driver. Shared mode
   adds Windows' mixer, the device's sound effects and a bigger sync buffer.
 
-## Known limits (v1.0.2)
+## Known limits (v1.0.3)
 
-These limits apply to the build at [`8c00b2b`](https://github.com/itzcaesar/OpenMix/commit/8c00b2be09256a76756c789881bfd8af436a4c91).
+These limits apply to the build at [`85d41cd`](https://github.com/itzcaesar/OpenMix/commit/85d41cd91e355c87223b993f4043bfd54042af28).
 
 - **No virtual audio driver of its own yet**, so apps that need a
   microphone input from OpenMix need a virtual cable (VB-Audio Virtual

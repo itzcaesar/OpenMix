@@ -10,13 +10,13 @@
 
 Choose a download on the [latest release page](https://github.com/itzcaesar/OpenMix/releases/latest).
 
-- **Installer.** Run `OpenMix-1.0.2-setup.exe` for a standard installation. The installer can also register `OpenMixASIO.dll` for use in a DAW.
+- **Installer.** Run `OpenMix-1.0.3-setup.exe` for a standard installation. The installer can also register `OpenMixASIO.dll` for use in a DAW.
 - **Portable app.** Extract `OpenMix-windows-x64.zip` into a folder and run `OpenMix.exe`. Keep the DLLs in the same folder.
 - **Stream Deck plugin.** If you use a Stream Deck, open `OpenMix.streamDeckPlugin` with the Stream Deck app.
 
 The Windows build is unsigned. SmartScreen may show a warning.
 To verify a download, open PowerShell in the download folder and run
-`Get-FileHash .\OpenMix-1.0.2-setup.exe -Algorithm SHA256`.
+`Get-FileHash .\OpenMix-1.0.3-setup.exe -Algorithm SHA256`.
 For a different package, substitute its filename. Compare the result with
 the matching entry in `SHA256SUMS.txt` on the release page. If the hashes
 differ, discard the file.
@@ -180,7 +180,14 @@ these settings across your **Playback** and **Recording** devices:
 
 ## Settings
 
-**Setup > Settings** is organized into six sidebar tabs:
+Open **Setup > Settings** and type a few words in **Search settings**.
+Try "instant replay" or "meter peak". Click a result or press **Enter** for the
+first match. OpenMix highlights the section and scrolls it into view.
+Press **Esc** in the search box to return to the six tabs.
+
+![A search for instant replay highlights the replay buffer in Audio & Recording.](../assets/search.png){ .desk-shot width="900" height="660" loading=lazy }
+
+### Settings tabs
 
 ![The Console & UI tab shows colour theme, font and smoothing, soundboard in the sidebar, meter peak hold, scene crossfade time, solo mode and monitor dim.](../assets/settings.png){ .desk-shot width="900" height="660" loading=lazy }
 

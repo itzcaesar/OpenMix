@@ -124,6 +124,19 @@ shows the connection state, mute settings and sends.
 
 ## 2. Processing
 
+### Reset a processor
+
+Right-click an effect key and choose **Reset** followed by the effect name.
+For example, **Reset EQ** restores that equalizer and its on/off state.
+The high-pass and low-pass controls above the strip keep their values.
+Right-click **Voice pad** to reset the pad independently.
+
+Right-click the **Processing** header to reset the built-in effects on
+just that strip, or the EQ and compressor on just that bus. This includes
+hidden effects in the section. Faders, sends, the ducking source and insert
+plugins stay in place. Click **Undo** on the notification to restore the
+previous settings.
+
 Eight keys in two columns (`NR`, `Gate`, `EQ`, `Comp`, `DS`, `Duck`, `Rev`,
 `Lim`), amber while on. Click a key for its **Pro-Suite** panel (with presets,
 A/B compare, Undo/Redo and clickable/wheelable/type-editable parameter pills),
