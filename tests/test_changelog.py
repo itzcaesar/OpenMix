@@ -65,7 +65,9 @@ class ChangelogTests(unittest.TestCase):
         self.assertNotIn("Later change", before)
         self.assertNotIn("Original launch", before)
         self.assertLess(before.index("Add meters"), before.index("Fix playback"))
-        self.assertIn("Keep late buffers.\n\nResume café audio.", before)
+        self.assertIn("### Add meters · ", before)
+        self.assertIn("### Mixer changes\n\n- **Fix playback.** Keep late buffers.", before)
+        self.assertIn("\n- Resume café audio.", before)
         self.assertNotIn("Signed-off-by", before)
         for sha in (first, second):
             self.assertEqual(before.count("/commit/" + sha), 1)
@@ -88,6 +90,28 @@ class ChangelogTests(unittest.TestCase):
         for excluded in ("Fix playback", "Update the published changelog", "unsigned"):
             self.assertNotIn(excluded, release)
         self.assertEqual(self.log.read_text(encoding="utf-8").count("Fix playback"), 1)
+
+    def test_one_headline_and_grouped_bullets(self):
+        previous = self.commit("Fix feedback", "Keep the microphone out of the call.")
+        main = self.commit("Restore audio", "Reconnect the selected\noutput.\n\n- Keep sends.\n- Keep levels.")
+        for path, title in (("README.md", "Explain setup"), ("tools/release.py", "Prepare downloads"),
+                            ("tests/audio.py", "Test reconnects")):
+            target = self.repo / path
+            target.parent.mkdir(exist_ok=True)
+            target.write_text("example", encoding="utf-8")
+            self.commit(title)
+        self.git("tag", "v1.0.1")
+        self.generate("v1.0.1")
+        notes = self.notes("v1.0.1")
+        self.assertEqual(notes.count(" · ["), 1)
+        self.assertIn("### Restore audio · ", notes)
+        self.assertIn("Reconnect the selected output.\n\n- Keep sends.\n- Keep levels.", notes)
+        self.assertIn("### Testing\n\n- **Test reconnects.**", notes)
+        self.assertIn("### Documentation\n\n- **Explain setup.**", notes)
+        self.assertIn("### Release tools\n\n- **Prepare downloads.**", notes)
+        self.assertIn("### Mixer changes\n\n- **Fix feedback.** Keep the microphone out of the call.", notes)
+        for sha in (previous, main):
+            self.assertEqual(notes.count("/commit/" + sha), 1)
 
     def test_existing_docs_and_message_boundaries(self):
         sha = self.commit("Already documented")

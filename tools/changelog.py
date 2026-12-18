@@ -24,6 +24,7 @@ def plain_text(text):
 
 
 def description(body):
+    """Keep paragraphs and list items, joining wrapped lines within each."""
     lines = []
     for line in body.splitlines():
         line = line.strip()
@@ -31,8 +32,22 @@ def description(body):
             continue
         if re.match(r"^(Co-authored-by|Signed-off-by|Reviewed-by|skip-checks):", line, re.I):
             continue
+        if re.match(r"^[-*+]\s+", line):
+            lines.append("")
+            line = line[2:].strip()
         lines.append(plain_text(line))
-    return "\n".join(lines).strip()
+    return [" ".join(part.splitlines()) for part in re.split(r"\n{2,}", "\n".join(lines).strip()) if part]
+
+
+def category(sha):
+    paths = git("diff-tree", "--no-commit-id", "--name-only", "-r", "-z", sha).strip("\0").split("\0")
+    if all(p.startswith(("website/", "docs/")) or p.endswith(".md") or p == "mkdocs.yml" for p in paths):
+        return "Documentation"
+    if all(p.startswith("tests/") for p in paths):
+        return "Testing"
+    if all(p.startswith(("tools/", ".github/", "tests/")) for p in paths):
+        return "Release tools"
+    return "Mixer changes"
 
 
 def entries(previous, tag, documented):
@@ -45,9 +60,38 @@ def entries(previous, tag, documented):
         if sha in documented or re.search(rf"^OpenMix-Changelog: v{VERSION}$", body, re.M):
             continue
         title = plain_text(subject) or "Untitled change"
-        heading = f"### {title} · [`{sha[:7]}`]({COMMIT_URL}{sha})"
-        details = description(body)
-        yield f"{heading}\n\n{details}" if details else heading
+        link = f"[`{sha[:7]}`]({COMMIT_URL}{sha})"
+        yield category(sha), title, link, description(body)
+
+
+def format_sections(changes):
+    # Lead with one linked headline. Keep maintenance and guide updates
+    # separate, even when the latest commit before the tag only changed docs.
+    groups = {}
+    for group, title, link, paragraphs in changes:
+        groups.setdefault(group, []).append((title, link, paragraphs))
+    sections = []
+    for group in ("Mixer changes", "Testing", "Documentation", "Release tools"):
+        if group not in groups:
+            continue
+        items = groups[group]
+        if not sections:
+            title, link, paragraphs = items.pop(0)
+            sections.append(f"### {title} · {link}")
+            if paragraphs:
+                sections.append(paragraphs[0])
+            if len(paragraphs) > 1:
+                sections.append("\n".join(f"- {line}" for line in paragraphs[1:]))
+        if items:
+            sections.append(f"### {group}")
+            bullets = []
+            for title, link, paragraphs in items:
+                label = title if title.endswith((".", "!", "?")) else title + "."
+                detail = paragraphs[0] + " " if paragraphs else ""
+                bullets.append(f"- **{label}** {detail}{link}")
+                bullets.extend(f"- {line}" for line in paragraphs[1:])
+            sections.append("\n".join(bullets))
+    return sections
 
 
 def prepare(tag, expected_sha=None):
@@ -76,7 +120,7 @@ def prepare(tag, expected_sha=None):
     # once, retaining their descriptions instead of listing those commits twice.
     pending = original[len("# Changelog\n"):first.start()].strip()
     documented = set(re.findall(re.escape(COMMIT_URL) + r"([0-9a-f]{40})", pending))
-    sections = list(entries(previous, tag, documented))
+    sections = format_sections(entries(previous, tag, documented))
     if pending:
         sections.append(re.sub(r"^##", "###", pending, flags=re.M))
     if not sections:
