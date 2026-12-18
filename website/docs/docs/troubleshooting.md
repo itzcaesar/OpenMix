@@ -1,5 +1,27 @@
 # Troubleshooting & known limits
 
+## Preflight check
+
+Choose **Setup > Preflight check**, use the recording menu, or press
+**Ctrl+K** and search for **Preflight**. You can also click **Preflight**
+in Audio health. Each run takes a snapshot of the current mix.
+
+![Preflight flags an offline output, an active solo and missing inputs while it checks recording storage.](../assets/preflight.png){ .desk-shot width="790" height="580" loading=lazy }
+
+- **Blocked** means the main audio device is unavailable or a recording
+  requirement failed. The recording folder check runs in the background.
+  It checks write access and free space without creating a test file.
+- **Review** points to something that might be intentional, such as a muted
+  mic, solo, an app waiting for playback, a missing send or a bus turned down.
+  A duplicate app warning requires evidence that Windows and OpenMix are
+  sending the same app to the same live output.
+- **OK** means the check found no issue. Confirm the intended destinations in
+  **Signal paths** and check your meters before going live.
+
+Nothing is reassigned or unmuted. Preflight leaves recording and playback
+alone. Click **Run again** after a change, or **Audio overview** to return
+to the graph.
+
 ## Audio health
 
 Click **CPU** in the status bar, choose **Setup > Audio health**, or search
@@ -184,9 +206,9 @@ Click a strip's **LATENCY** readout to see where its delay comes from, then:
   equivalent of VoiceMeeter's WDM driver. Shared mode
   adds Windows' mixer, the device's sound effects and a bigger sync buffer.
 
-## Known limits (v1.0.5)
+## Known limits (v1.0.6)
 
-These limits apply to the build at [`71d938f`](https://github.com/itzcaesar/OpenMix/commit/71d938f250f9007112fc219454b52682f141b391).
+These limits apply to the build at [`4d2e87c`](https://github.com/itzcaesar/OpenMix/commit/4d2e87cfb845332bca03fdcf04f7e0cb97594cdb).
 
 - **No virtual audio driver of its own yet**, so apps that need a
   microphone input from OpenMix need a virtual cable (VB-Audio Virtual

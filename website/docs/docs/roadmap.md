@@ -2,7 +2,7 @@
 
 The full roadmap lives in the repository at
 [`ROADMAP.md`](https://github.com/itzcaesar/OpenMix/blob/main/ROADMAP.md).
-This page covers OpenMix 1.0.5 at [`71d938f`](https://github.com/itzcaesar/OpenMix/commit/71d938f250f9007112fc219454b52682f141b391) and the work ahead.
+This page covers OpenMix 1.0.6 at [`4d2e87c`](https://github.com/itzcaesar/OpenMix/commit/4d2e87cfb845332bca03fdcf04f7e0cb97594cdb) and the work ahead.
 
 **Goal:** a VoiceMeeter-class virtual mixer for Windows: low-latency
 ASIO/WASAPI I/O, VST3 plugin hosting per strip, an XY voice/pan pad,
@@ -12,6 +12,8 @@ microphone.
 
 ## Implemented
 
+- Individual strip and bus locks for the desk and phone remote.
+- Preflight checks for device availability, routing, muted inputs and recording storage.
 - Read-only route tracing, searchable settings and processor resets with Undo.
 - Background WASAPI recovery, individual app recovery and seven days of local
   dropout history with buffer readings from the first gap in a group.

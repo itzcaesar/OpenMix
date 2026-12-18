@@ -75,6 +75,15 @@ to learn whether the files were saved.
 Clients using `/ws?compact=1` receive a full initial state. Preserve the
 previous track names and durations when a later message omits them. Use the new full state on reconnect. The default WebSocket and HTTP state include them.
 
+## Locked controls
+
+The remote follows [individual control locks](interface.md#lock-individual-controls)
+on each channel. The server rejects commands for locked controls, even if
+the remote has an older view of the desk. Other controls remain usable.
+The `controlLocks` bitmask uses 1 for fader, 2 for mute, 4 for routing,
+8 for processing, 16 for device assignment, 32 for strip gain and 64 for
+solo and solo-safe. A strip with `locked` set also blocks every strip command.
+
 ## Command paths
 
 | Path | Value |

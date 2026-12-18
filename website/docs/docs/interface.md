@@ -79,6 +79,29 @@ plugins, and sources and devices, are not undone.
   top and **Lock controls** (the desk ignores the mouse and keyboard; menus,
   scenes and hotkeys still work).
 
+## Lock individual controls
+
+Right-click a strip or bus name, or open its three-dot menu. Choose
+**Control locks** and tick the controls you want to protect. A padlock
+replaces the dots while a lock is active. Click it to change the locks.
+
+- Lock **Fader** to keep a level fixed while leaving **Mute** available.
+  The fader also stays put when you move a linked or selected channel.
+- On a strip, **Sends and routing** protects send switches, levels and
+  routing rules. On a bus, **Bus feeds and monitor** protects outgoing
+  feeds and monitor selection. To keep a particular source off a bus
+  during scene changes, use [routing protection](buses.md#routing-protection).
+- **Processing, inserts and voice pad** covers the processor controls,
+  plug-in rack and pad. **Source and app assignments** or **Output device**
+  protects the device selector. Input strips also offer **Input gain**
+  and **Solo and solo-safe**.
+
+These settings stay with the channel in your saved session. They prevent
+accidental desk and remote edits. Scene recall, undo, group masters, global
+hotkeys and automatic reconnection still work. Choose **Clear individual
+locks** to clear the ticks for one channel. **Lock this strip** and the
+global **Lock controls** switch are independent.
+
 ## Columns
 
 - **The same collapsible grid on every column.** Small-caps section headers
