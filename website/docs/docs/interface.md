@@ -11,10 +11,25 @@ The full design direction lives in the repo at `docs/DESIGN.md`.
 
 Hover over a strip to highlight the buses it feeds. Hover over a bus to
 see the strips and other buses feeding it, along with its own downstream
-feeds. The highlights follow enabled sends, including quiet sources.
+feeds. A solid green outline follows the outside of the channel under
+the pointer. Dashed outlines mark its connections. The highlights follow
+enabled sends, including quiet sources.
 A protected send or a monitor feed paused by solo stays dark. To check
 mute, input activity or the output device, right-click the name and select
 [Why is this silent?](troubleshooting.md#find-the-cause-of-a-silent-strip).
+
+## Fold one strip or bus
+
+Open the channel's three-dot menu or right-click its name. Choose **Fold
+this strip** or **Fold this bus**. The fader and meter stay available.
+Use the same menu to unfold it. This saves space without changing any
+sends or processing.
+
+**Ctrl+Shift+F** folds the whole desk. Press it again to return to your
+individual choices. If the whole desk is folded, unfold it first to
+change just one column. OpenMix saves those choices with the session.
+
+![The Music strip and B1 bus folded beside full-width channels. A solid green outline around Mic and a dashed one around A1 show the route.](../assets/mixed-fold.png){ .desk-shot width="720" height="916" loading=lazy }
 
 ## The window
 

@@ -164,7 +164,11 @@ change, it checks again before switching.
 
 ## Lowering latency
 
-Click a strip's **LATENCY** readout to see where its delay comes from, then:
+Hover over **LATENCY** on a strip or **BUS FX** on a bus. The tooltip
+lists the processing stages that add delay, including plug-ins and their
+sandbox buffer. Strip alignment and sync appear separately. Click a strip's
+readout for the source buffer, output paths and main device timing.
+The processing total alone doesn't measure the full trip to your headphones.
 
 - **Noise removal** is usually the biggest part. RNNoise adds 20 ms.
   DeepFilterNet 3 adds a constant 33 ms at 48 kHz with 128-sample buffers
@@ -206,9 +210,9 @@ Click a strip's **LATENCY** readout to see where its delay comes from, then:
   equivalent of VoiceMeeter's WDM driver. Shared mode
   adds Windows' mixer, the device's sound effects and a bigger sync buffer.
 
-## Known limits (v1.0.6)
+## Known limits (v1.0.7)
 
-These limits apply to the build at [`4d2e87c`](https://github.com/itzcaesar/OpenMix/commit/4d2e87cfb845332bca03fdcf04f7e0cb97594cdb).
+These limits apply to the build at [`9a7f3c0`](https://github.com/itzcaesar/OpenMix/commit/9a7f3c07ed499ecb55a9803a1568319986f1cc66).
 
 - **No virtual audio driver of its own yet**, so apps that need a
   microphone input from OpenMix need a virtual cable (VB-Audio Virtual

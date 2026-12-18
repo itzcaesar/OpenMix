@@ -107,6 +107,20 @@ of input. Each executable appears once, including its child processes.
   for matching apps. If one app closes, the others keep playing. OpenMix
   reconnects the missing app automatically.
 
+### Restore app isolation
+
+If an app starts playing on a different Windows output, OpenMix checks
+again before offering **Restore**. The button requests the saved output
+for that app only. The other apps on the strip keep playing. If you
+missed the notification, open **Mix Windows apps > Isolate** and choose
+**Restore** for the affected app. **Isolate** is at the bottom right,
+below **Remove**.
+
+The check needs a saved isolation device and sound from the app. OpenMix
+leaves split playback alone when a session is still active on the assigned
+device. If the app keeps overriding Windows, check its own speaker and
+voice chat settings. A locked source must be unlocked before restoring it.
+
 If you hear an app twice or still hear it after muting, Windows may also
 be playing it directly. Click **Isolate** and choose an unused output for
 the whole group. OpenMix picks a free virtual cable when one is available.

@@ -143,6 +143,32 @@ the level.
 
 Feeds are saved with the session and in scenes.
 
+### Routing presets
+
+Open **Mixer > Routing matrix > Presets**. Match **Listen**, **Call** and
+**Capture** to your buses. Use **Skip** to leave a bus alone. If you need
+another output, close the preview and use **+ Bus** on the desk.
+
+![Gaming preview with three proposed send changes and a protected Music send to B1.](../assets/routing-presets.png){ .desk-shot width="660" height="402" loading=lazy }
+
+| Preset | Listen | Call | Capture |
+|---|---|---|---|
+| Gaming | Apps, callers and private audio | Mic | Game or app |
+| Streaming | Apps, callers and private audio | Mic | Mic, apps and callers |
+| Podcast | Apps, callers and private audio | Mic | Mic and callers |
+| Voice Call | Apps, callers and private audio | Mic | Off for assigned strips |
+
+Check each strip's suggested role. **Private** goes only to Listen among
+the selected buses. **Keep sends** leaves that row alone. Review the
+highlighted changes, then click **Apply sends** or **Cancel**. Use
+**Ctrl+Z** to undo the mix change.
+
+Presets keep your devices, send levels, processing, locks and protected
+routes. They leave other buses, the soundboard and media player alone.
+If a selected bus feeds another bus or receives a feed, review the feed
+in the matrix or skip that bus before applying. Use [Trace routes](#trace-a-route)
+to check the final paths.
+
 ### Trace a route
 
 In **Mixer > Routing matrix**, click **Trace routes**. Pick a strip in the

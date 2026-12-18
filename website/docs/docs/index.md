@@ -6,11 +6,11 @@ your stream and your call.
 
 ![The OpenMix desk: four input strips (Mic on an audio interface, Spotify, a game and Discord) and three buses (Phones, Stream, Call), with live meters, loudness readings and analysers.](../assets/openmix-desk.png){ .desk-shot width="1044" height="916" }
 
-This guide covers **OpenMix 1.0.6**, built from [`4d2e87c`](https://github.com/itzcaesar/OpenMix/commit/4d2e87cfb845332bca03fdcf04f7e0cb97594cdb). OpenMix is
+This guide covers **OpenMix 1.0.7**, built from [`9a7f3c0`](https://github.com/itzcaesar/OpenMix/commit/9a7f3c07ed499ecb55a9803a1568319986f1cc66). OpenMix is
 written in C++20 with JUCE 9 and licensed under the GNU AGPLv3.
 
-- **Latest release:** [`v1.0.6` on GitHub Releases](https://github.com/itzcaesar/OpenMix/releases/latest)
-  (`OpenMix-1.0.6-setup.exe` installer and `OpenMix-windows-x64.zip` portable bundle)
+- **Latest release:** [`v1.0.7` on GitHub Releases](https://github.com/itzcaesar/OpenMix/releases/latest)
+  (`OpenMix-1.0.7-setup.exe` installer and `OpenMix-windows-x64.zip` portable bundle)
 
 ## Quick start: mic to Discord, music to your headphones
 
@@ -41,6 +41,9 @@ Everything is saved automatically.
 | Install it, build it, make a first mix | [Getting started](getting-started.md) |
 | Know how many virtual cables you need, set up Discord, OBS or a podcast | [Setups & best practices](setups.md) |
 | Choose what you, callers and recordings hear | [Separate mixes](routing.md) |
+| Preview a starting mix for gaming, streaming, podcasts or calls | [Routing presets](buses.md#routing-presets) |
+| Save space on the desk | [Fold one strip or bus](interface.md#fold-one-strip-or-bus) |
+| Restore an app that switched Windows outputs | [Restore app isolation](strips.md#restore-app-isolation) |
 | Protect a fader, send or device assignment | [Control locks](interface.md#lock-individual-controls) |
 | Check your mic, routes and recording setup before going live | [Preflight check](troubleshooting.md#preflight-check) |
 | Pick sources, clean up a voice, set sends | [Strips & voice processing](strips.md) |
@@ -50,11 +53,11 @@ Everything is saved automatically.
 | Switch mixes, use hotkeys, record, play sounds | [Scenes, hotkeys & creator tools](creator.md) |
 | Understand the layout, collapsible sections and themes | [Interface & themes](interface.md) |
 | Check the limits before going live | [Troubleshooting & known limits](troubleshooting.md) |
-| See what changed in 1.0.6 or what's planned next | [Changelog](changelog.md) · [Roadmap](roadmap.md) |
+| See what changed in 1.0.7 or what's planned next | [Changelog](changelog.md) · [Roadmap](roadmap.md) |
 
 ## Download
 
-Get `OpenMix-1.0.6-setup.exe` or `OpenMix-windows-x64.zip` from the
+Get `OpenMix-1.0.7-setup.exe` or `OpenMix-windows-x64.zip` from the
 [latest release](https://github.com/itzcaesar/OpenMix/releases/latest).
 The [installation guide](getting-started.md#install) explains how to check the
 download and install the optional Stream Deck plugin.

@@ -57,6 +57,10 @@ Use a different app for private audio if you share the browser.
 Open **Mixer > Routing matrix**. Turn on the sends marked **On** and
 leave the bus-to-bus rows at the bottom off.
 
+For a starting point, choose [Presets > Gaming](buses.md#routing-presets).
+Assign your browser and music strips the **Private** role. After applying,
+turn on the call strip's B2 send if you want to include callers.
+
 | Strip | A1 · Headphones | B1 · Call | B2 · Capture |
 |---|:---:|:---:|:---:|
 | Master (desktop) | **On** | Off | Off |
