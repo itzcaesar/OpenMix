@@ -259,6 +259,8 @@ private:
             {
                 ok = saveShot (*shot, name, dark, 200) && ok;
             }
+            health.showSignalPaths (true);
+            ok = saveShot (health, "signal-paths", dark, 200) && ok;
             ok = saveShot (*settings[0], "settings", dark, 200) && ok;
             {
                 juce::Component setup;
@@ -521,6 +523,9 @@ public:
         }
         uiSnapshot.reset();
         docShots.reset();
+        if (mainWindow != nullptr)
+            if (auto* desk = dynamic_cast<MainComponent*> (mainWindow->getContentComponent()))
+                desk->saveWorkspace();
         mainWindow.reset();
         tray.reset();
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
@@ -529,6 +534,13 @@ public:
     }
 
     void systemRequestedQuit() override { quit(); }
+
+    void resumed() override
+    {
+        if (mainWindow != nullptr)
+            if (auto* desk = dynamic_cast<MainComponent*> (mainWindow->getContentComponent()))
+                desk->audioResumed();
+    }
 
     // A second launch (e.g. from the Start menu while OpenMix sits in the tray) brings it up.
     void anotherInstanceStarted (const juce::String&) override { showWindow(); }
@@ -545,7 +557,8 @@ public:
             setUsingNativeTitleBar (false);
             setTitleBarHeight (0);
             setIcon (TrayIcon::makeIcon (32));
-            setContentOwned (new MainComponent(), true);
+            auto* desk = new MainComponent();
+            setContentOwned (desk, true);
             setResizable (true, false);
 
             // Smallest size that still fits a 1366x768 laptop (taskbar and title bar included).
@@ -554,6 +567,7 @@ public:
             const auto display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
             const auto area = display != nullptr ? display->userBounds.toNearestInt() : juce::Rectangle<int> (1600, 1000);
             centreWithSize (juce::jmin (1520, area.getWidth() - 24), juce::jmin (968, area.getHeight() - 24));
+            desk->restoreWorkspace();
             setVisible (visible);
 
             if (auto* peer = getPeer())

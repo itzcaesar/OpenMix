@@ -317,6 +317,34 @@ juce::String MixerEngine::selectAudioDriver (juce::AudioDeviceManager& dm, const
     return error;
 }
 
+void MixerEngine::rememberWorkingAudio()
+{
+    auto* device = deviceManager.getCurrentAudioDevice();
+    if (device == nullptr || ! device->isPlaying() || mainCallbackStalled()) return;
+    previousDriver = deviceManager.getCurrentAudioDeviceType();
+    previousAudio = deviceManager.getAudioDeviceSetup();
+}
+
+juce::String MixerEngine::restoreWorkingAudio()
+{
+    if (recorder.isRecording()) return "Stop recording before restoring audio.";
+    if (! canRestoreAudio()) return "No earlier device is available.";
+    for (auto* type : deviceManager.getAvailableDeviceTypes())
+    {
+        if (type->getTypeName() != previousDriver) continue;
+        type->scanForDevices();
+        if ((previousAudio.inputDeviceName.isNotEmpty() && ! type->getDeviceNames (true).contains (previousAudio.inputDeviceName))
+            || (previousAudio.outputDeviceName.isNotEmpty() && ! type->getDeviceNames (false).contains (previousAudio.outputDeviceName)))
+            return "Reconnect the previous device and try again.";
+        if (deviceManager.getCurrentAudioDeviceType() != previousDriver)
+            if (auto error = selectAudioDriver (deviceManager, previousDriver); error.isNotEmpty()) return error;
+        const auto error = deviceManager.setAudioDeviceSetup (previousAudio, true);
+        if (error.isEmpty()) previousDriver.clear();
+        return error;
+    }
+    return "Previous driver unavailable.";
+}
+
 void MixerEngine::start (const juce::XmlElement* savedDeviceState)
 {
     // JUCE treats null or unrecognised XML as permission to choose defaults.
@@ -1793,7 +1821,7 @@ void MixerEngine::resetDropoutCounters()
         }
 
     const juce::ScopedLock sl (healthLock);
-    lastHealthDropouts = 0;
+    previousLinks.clear();
 }
 
 int MixerEngine::recommendBuffer (const std::vector<HealthPoint>& history, int current, const juce::Array<int>& sizes)
@@ -1859,16 +1887,10 @@ juce::String MixerEngine::applySuggestedBuffer (int frames)
     return error.isNotEmpty() ? error : juce::String ("The driver did not accept that buffer size.");
 }
 
-void MixerEngine::sampleHealthTimeline()
+MixerEngine::DropoutReport MixerEngine::sampleHealthTimeline()
 {
-    int drops = 0;
-    float worstMs = 0.0f;
-    for (const auto& r : getBridgeHealthRows())
-    {
-        drops += r.underruns + r.overruns;
-        worstMs = juce::jmax (worstMs, r.delayMs);
-    }
-
+    DropoutReport report;
+    auto rows = getBridgeHealthRows();
     const auto* device = deviceManager.getCurrentAudioDevice();
     const int deviceDrops = device != nullptr ? juce::jmax (0, device->getXRunCount()) : 0;
     const juce::ScopedLock sl (healthLock);
@@ -1879,19 +1901,35 @@ void MixerEngine::sampleHealthTimeline()
         sampledGeneration = generation;
         healthTimeline.clear();
     }
-    const int delta = juce::jmax (0, drops - lastHealthDropouts);
-    lastHealthDropouts = drops;
+    // A disconnect or counter reset on one connection must not hide a gap on another.
     HealthPoint pt;
+    std::vector<PreviousLink> current;
+    current.reserve (rows.size());
+    for (auto& row : rows)
+    {
+        pt.maxBridgeMs = juce::jmax (pt.maxBridgeMs, row.delayMs);
+        current.push_back ({ row.connectionId, row.underruns, row.overruns });
+        for (const auto& prev : previousLinks)
+            if (prev.id == row.connectionId)
+            {
+                if (row.underruns >= prev.underruns) row.underruns -= prev.underruns;
+                if (row.overruns >= prev.overruns) row.overruns -= prev.overruns;
+                break;
+            }
+        pt.dropoutDelta += row.underruns + row.overruns;
+        if (row.underruns + row.overruns > 0) report.links.push_back (row);
+    }
+    previousLinks = std::move (current);
     pt.timeMs = juce::Time::getMillisecondCounter();
     pt.cpuPct = cpuUsagePercent.load (std::memory_order_relaxed);
     pt.peakPct = intervalPeakPct.exchange (0.0f, std::memory_order_relaxed);
     pt.deviceDropoutDelta = juce::jmax (0, deviceDrops - lastDeviceDropouts);
     lastDeviceDropouts = deviceDrops;
-    pt.maxBridgeMs = worstMs;
-    pt.dropoutDelta = delta;
+    report.device = pt.deviceDropoutDelta;
     healthTimeline.push_back (pt);
     while (healthTimeline.size() > 90 || pt.timeMs - healthTimeline.front().timeMs > 90000u)
         healthTimeline.erase (healthTimeline.begin());
+    return report;
 }
 
 std::vector<MixerEngine::HealthPoint> MixerEngine::getHealthTimeline() const
@@ -1906,6 +1944,7 @@ std::vector<MixerEngine::BridgeHealthRow> MixerEngine::getBridgeHealthRows() con
     auto pushBridge = [&rows] (const juce::String& name, bool isInput, const ClockBridge& br)
     {
         BridgeHealthRow r;
+        r.connectionId = br.connectionId;
         r.name = name;
         r.isInput = isInput;
         r.delayMs = br.getDelayMs();
@@ -1928,6 +1967,176 @@ std::vector<MixerEngine::BridgeHealthRow> MixerEngine::getBridgeHealthRows() con
             pushBridge (getBusName (b), false, buses[(size_t) b].sink->bridge);
 
     return rows;
+}
+
+juce::String MixerEngine::restartCapture (int index, const juce::String& exe)
+{
+    if (! juce::isPositiveAndBelow (index, kNumStrips)) return "Strip unavailable.";
+    auto& strip = getStrip (index);
+    auto* app = strip.findApp (exe);
+    if (! strip.active.load() || (SourceType) strip.sourceType.load() != SourceType::App || app == nullptr)
+        return "This app is no longer on the strip.";
+
+    // Prepare the new stream first, outside the source lock. If Windows refuses
+    // the request the existing stream and every other app stay connected.
+    AudioAppSnapshot snapshot;
+    const auto pid = snapshot.rootPid (app->exe.toWideCharPointer());
+    if (pid == 0) return "Waiting for " + exe + " to start playback.";
+    juce::String error;
+    auto replacement = AppLoopbackSource::open (pid, isLowLatencyExternalIo(), error);
+    if (! replacement) return error.isNotEmpty() ? error : juce::String ("Capture could not start.");
+    strip.setAppCapture (*app, std::move (replacement));
+    return "Restarted capture for " + exe + ".";
+}
+
+juce::String MixerEngine::checkAfterWake()
+{
+    // The regular source check replaces only failed links. Never open a default
+    // device, interrupt a recording or restart an already healthy master.
+    maintainSources();
+    auto* main = deviceManager.getCurrentAudioDevice();
+    if (main != nullptr && main->isPlaying() && ! mainCallbackStalled()) return {};
+    if (recorder.isRecording()) return "Audio stopped after wake. Check Audio health after recording.";
+    const auto setup = deviceManager.getAudioDeviceSetup();
+    if (setup.inputDeviceName.isEmpty() && setup.outputDeviceName.isEmpty()) return {};
+    auto* type = deviceManager.getCurrentDeviceTypeObject();
+    if (type == nullptr) return "Audio driver unavailable after wake.";
+    type->scanForDevices();
+    if ((setup.inputDeviceName.isNotEmpty() && ! type->getDeviceNames (true).contains (setup.inputDeviceName))
+        || (setup.outputDeviceName.isNotEmpty() && ! type->getDeviceNames (false).contains (setup.outputDeviceName)))
+        return "Saved device unavailable after wake. Reconnect it or choose another device.";
+    deviceManager.closeAudioDevice();
+    const auto error = deviceManager.setAudioDeviceSetup (setup, true);
+    return error.isEmpty() ? juce::String ("Reconnected your audio device after wake.") : error;
+}
+
+std::vector<MixerEngine::SignalPath> MixerEngine::getSignalPaths() const
+{
+    std::vector<SignalPath> result;
+    auto* main = deviceManager.getCurrentAudioDevice();
+    const bool online = main != nullptr && main->isPlaying() && ! mainCallbackStalled();
+    const auto inputs = getActiveInputNames().size();
+    const auto outputs = getActiveOutputPairNames().size();
+    result.push_back ({ "Main device", online ? "Connected" : "Disconnected",
+                        main == nullptr ? juce::String ("Choose an audio device") : main->getName() });
+
+    const auto busIssue = [&] (const Bus& bus) -> juce::String
+    {
+        if (bus.mute.load()) return "Bus muted";
+        if (bus.faderDb.load() + bus.groupDb.load() <= -60.0f) return "Bus fader down or group muted";
+        const auto target = (BusTarget) bus.target.load();
+        if (target == BusTarget::Off) return "Output off";
+        if (target == BusTarget::Device && (! bus.sink || ! bus.sink->isHealthy())) return "Output disconnected";
+        if (target == BusTarget::MainPair && ! juce::isPositiveAndBelow (bus.outputPair.load(), outputs))
+            return "Main output unavailable";
+        return {};
+    };
+    for (int i = 0; i < kNumStrips; ++i)
+    {
+        const auto& s = *strips[(size_t) i];
+        if (! s.active.load()) continue;
+        const auto source = (SourceType) s.sourceType.load();
+        const auto name = getStripName (i);
+        juce::StringArray routes;
+        for (int b = 0; b < kNumBuses; ++b)
+        {
+            const auto& bus = getBus (b);
+            if (! bus.active.load()) continue;
+            const bool solo = bus.monitor.load() && s.solo.load();
+            if (! s.busOn[b].load() && ! solo) continue;
+            auto issue = busIssue (bus);
+            if (s.protects (b)) issue = "Protected";
+            else if (bus.monitor.load() && isStripMutedBySolo (i)) issue = "Excluded by solo";
+            else if (! solo && s.sendDb[b].load() <= -60.0f) issue = "Send down";
+            else if (! (solo ? soloPreFader.load() : s.sendPre[b].load())
+                     && s.faderDb.load() + s.groupDb.load() <= -60.0f) issue = "Fader down or group muted";
+            auto route = getBusName (b);
+            if (issue.isNotEmpty()) route << " (" << issue << ")";
+            routes.add (route);
+        }
+
+        const auto describe = [&] (const ChannelStrip::AppInput* app)
+        {
+            SignalPath row { name, "Connected", {}, {}, i };
+            auto* capture = app != nullptr ? app->capture() : s.getExternalSource();
+            if (app != nullptr)
+            {
+                row.exe = app->exe;
+                row.name << " / " << app->exe;
+            }
+            juce::StringArray details;
+            if (source == SourceType::None || (source == SourceType::App && app == nullptr))
+            {
+                row.state = "Idle";
+                details.add ("No input selected");
+            }
+            else if (source == SourceType::Main)
+            {
+                if (! juce::isPositiveAndBelow (s.inputChannel.load(), inputs)
+                    || s.inputChannelRight.load() >= inputs)
+                {
+                    row.state = "Disconnected";
+                    details.add ("Main input unavailable");
+                }
+            }
+            else if (source != SourceType::AsioReturn)
+            {
+                if (capture == nullptr || ! capture->isHealthy())
+                {
+                    row.state = capture == nullptr ? "Disconnected" : "Recovering";
+                    details.add (app != nullptr ? "Waiting for app capture" : "Waiting for device");
+                }
+                else if (capture->bridge.isIdle()) row.state = "Idle";
+                else if (capture->bridge.getWriterBlock() == 0) row.state = "Recovering";
+            }
+            if (app != nullptr && (app->mute.load() || app->gainDb.load() <= -60.0f)) details.add ("App muted or turned down");
+            if (s.mute.load()) details.add ("Strip muted");
+            if (s.fx.gateOn.load() && s.fx.gateInDb.load() < s.fx.gateThresholdDb.load())
+                details.add ("Below gate threshold");
+            if (row.state == "Connected" && app == nullptr && s.isPreOutputSilent()) row.state = "Idle";
+            details.add (routes.isEmpty() ? juce::String ("No active sends") : routes.joinIntoString (", "));
+            row.detail = details.joinIntoString ("  /  ");
+            result.push_back (std::move (row));
+        };
+        if (source == SourceType::App && ! s.getApps().empty())
+        {
+            for (const auto& app : s.getApps()) describe (app.get());
+        }
+        else describe (nullptr);
+    }
+    for (int b = 0; b < kNumBuses; ++b)
+    {
+        const auto& bus = getBus (b);
+        if (! bus.active.load()) continue;
+        const auto target = (BusTarget) bus.target.load();
+        const auto issue = busIssue (bus);
+        const bool missing = (target == BusTarget::Device && (! bus.sink || ! bus.sink->isHealthy()))
+                          || (target == BusTarget::MainPair && ! juce::isPositiveAndBelow (bus.outputPair.load(), outputs));
+        const auto label = target == BusTarget::Device ? bus.deviceName
+                         : target == BusTarget::VirtualDriver ? juce::String ("Virtual driver") : juce::String ("Main device");
+        result.push_back ({ "Bus / " + getBusName (b), missing ? "Disconnected" : issue.isEmpty() ? "Connected" : "Idle",
+                            issue.isNotEmpty() ? issue : label });
+    }
+    return result;
+}
+
+juce::String MixerEngine::diagnostics() const
+{
+    juce::String text;
+    text << "OpenMix audio health  " << juce::Time::getCurrentTime().toISO8601 (true) << "\n";
+    if (auto* dev = deviceManager.getCurrentAudioDevice())
+        text << dev->getTypeName() << "  " << dev->getCurrentSampleRate() << " Hz  "
+             << dev->getCurrentBufferSizeSamples() << " frames  device xruns "
+             << (dev->getXRunCount() < 0 ? juce::String ("unavailable") : juce::String (dev->getXRunCount())) << "\n";
+    text << "CPU " << juce::String (getCpuUsagePercent(), 1) << "%  p99.9 " << callbackP999Us()
+         << " us  late blocks " << (juce::int64) callbackOverruns() << "\n";
+    for (const auto& path : getSignalPaths())
+        text << path.name << " | " << path.state << " | " << path.detail << "\n";
+    for (const auto& r : getBridgeHealthRows())
+        text << r.name << " | underruns " << r.underruns << " overruns " << r.overruns << " | "
+             << r.writerBlock << "/" << r.readerBlock << " frames | " << juce::String (r.delayMs, 2)
+             << " ms | " << juce::String (r.ratioPpm, 1) << " ppm\n";
+    return text;
 }
 
 bool MixerEngine::mainDeviceHasSplitClocks() const

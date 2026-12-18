@@ -3,7 +3,7 @@
 
 namespace
 {
-    constexpr int margin = 18, rowHeight = 25, tableTop = 358;
+    constexpr int margin = 18, rowHeight = 25, tableTop = 396, pathTop = 137, pathHeight = 58;
 
     void drawRow (juce::Graphics& g, juce::Rectangle<int> area, const MixerEngine::BridgeHealthRow* link)
     {
@@ -41,15 +41,54 @@ AudioHealthPanel::AudioHealthPanel (MixerEngine& e, std::function<void()> openSe
         lastSuggestionTime = 0;
         timerCallback();
     };
+    view.onClick = [this] { showSignalPaths (! links.showPaths); };
+    retry.onClick = [this] { chooseCapture(); };
+    retry.setTooltip ("Reopen one Windows app capture. Only that app may pause briefly.");
+    copy.setTooltip ("Copy device, strip and app names, routes and timing counters to the clipboard.");
+    copy.onClick = [this]
+    {
+        juce::SystemClipboard::copyTextToClipboard (engine.diagnostics());
+        bufferMessage = "Copied audio diagnostics. Review app and device names before sharing.";
+        messageTime = juce::Time::getMillisecondCounter();
+        repaint();
+    };
+    for (auto* button : { &view, &retry, &copy }) addAndMakeVisible (*button);
     addChildComponent (applyBuffer);
     addAndMakeVisible (settings);
     addAndMakeVisible (reset);
     viewport.setScrollBarsShown (true, false);
     viewport.setViewedComponent (&links, false);
     addAndMakeVisible (viewport);
-    links.rows = engine.getBridgeHealthRows();
-    setSize (770, 536);
+    setSize (790, 580);
+    refreshRows();
     startTimerHz (4);
+}
+
+void AudioHealthPanel::showSignalPaths (bool show)
+{
+    links.showPaths = show;
+    view.setButtonText (show ? "Audio overview" : "Signal paths");
+    reset.setVisible (! show);
+    applyBuffer.setVisible (! show && suggested > 0);
+    viewport.setViewPosition (0, 0);
+    resized();
+    refreshRows();
+}
+
+void AudioHealthPanel::chooseCapture()
+{
+    juce::PopupMenu menu;
+    juce::Component::SafePointer<AudioHealthPanel> safe (this);
+    for (const auto& row : engine.getSignalPaths())
+        if (row.exe.isNotEmpty())
+            menu.addItem (row.name, [safe, index = row.strip, exe = row.exe]
+            {
+                if (safe == nullptr) return;
+                safe->bufferMessage = safe->engine.restartCapture (index, exe);
+                safe->messageTime = juce::Time::getMillisecondCounter();
+                safe->refreshRows();
+            });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&retry));
 }
 
 void AudioHealthPanel::timerCallback()
@@ -60,14 +99,24 @@ void AudioHealthPanel::timerCallback()
     {
         suggested = engine.suggestedBuffer();
         lastSuggestionTime = now;
-        applyBuffer.setVisible (suggested > 0);
+        applyBuffer.setVisible (! links.showPaths && suggested > 0);
         applyBuffer.setButtonText ("Use " + juce::String (suggested) + " frames");
     }
     applyBuffer.setEnabled (! engine.getRecorder().isRecording());
     if (now - messageTime > 6000u) bufferMessage.clear();
-    links.rows = engine.getBridgeHealthRows();
+    refreshRows();
+}
+
+void AudioHealthPanel::refreshRows()
+{
+    if (links.showPaths) links.paths = engine.getSignalPaths();
+    else links.rows = engine.getBridgeHealthRows();
+    bool hasApps = false;
+    for (int i = 0; i < kNumStrips; ++i)
+        if (engine.getStrip (i).active.load() && ! engine.getStrip (i).getApps().empty()) hasApps = true;
+    retry.setEnabled (hasApps);
     links.setSize (viewport.getWidth() - viewport.getScrollBarThickness(),
-                   rowHeight * juce::jmax (1, (int) links.rows.size()));
+                   links.showPaths ? pathHeight * (int) links.paths.size() : rowHeight * juce::jmax (1, (int) links.rows.size()));
     links.repaint();
     repaint();
 }
@@ -79,15 +128,41 @@ void AudioHealthPanel::resized()
     settings.setBounds (buttons.removeFromRight (130));
     reset.setBounds (buttons.removeFromLeft (156));
     applyBuffer.setBounds (buttons.withSizeKeepingCentre (170, buttons.getHeight()));
-    viewport.setBounds (area.withTop (tableTop).withTrimmedBottom (10));
+    auto tools = area.withY (94).withHeight (28);
+    view.setBounds (tools.removeFromLeft (146));
+    tools.removeFromLeft (8);
+    retry.setBounds (tools.removeFromLeft (166));
+    copy.setBounds (tools.removeFromRight (158));
+    viewport.setBounds (area.withTop (links.showPaths ? pathTop : tableTop).withTrimmedBottom (10));
     links.setSize (viewport.getWidth() - viewport.getScrollBarThickness(),
-                   rowHeight * juce::jmax (1, (int) links.rows.size()));
+                   links.showPaths ? pathHeight * (int) links.paths.size() : rowHeight * juce::jmax (1, (int) links.rows.size()));
 }
 
 void AudioHealthPanel::Links::paint (juce::Graphics& g)
 {
     const auto& t = Theme::p();
     auto area = getLocalBounds();
+    if (showPaths)
+    {
+        for (const auto& path : paths)
+        {
+            auto row = area.removeFromTop (pathHeight);
+            g.setColour (t.line);
+            g.fillRect (row.removeFromTop (1));
+            auto state = row.removeFromLeft (114);
+            g.setFont (Theme::ui (12.0f, true));
+            g.setColour (path.state == "Disconnected" ? t.mute : path.state == "Recovering" ? t.accent
+                         : path.state == "Idle" ? t.textDim : t.text);
+            g.drawText (path.state, state, juce::Justification::centredLeft);
+            g.setColour (t.text);
+            g.setFont (Theme::ui (13.0f, true));
+            g.drawText (path.name, row.removeFromTop (23), juce::Justification::centredLeft, true);
+            g.setColour (t.textDim);
+            g.setFont (Theme::ui (12.0f));
+            g.drawFittedText (path.detail, row, juce::Justification::topLeft, 2);
+        }
+        return;
+    }
     if (rows.empty())
     {
         g.setColour (t.textDim);
@@ -139,12 +214,13 @@ void AudioHealthPanel::paint (juce::Graphics& g)
 
     const auto disconnected = engine.getDisconnectedDevices();
     juce::String advice;
-    if (! live) advice = disconnected.isEmpty() ? juce::String ("Choose an audio device to start monitoring.")
+    if (bufferMessage.isNotEmpty()) advice = bufferMessage;
+    else if (! live) advice = disconnected.isEmpty() ? juce::String ("Choose an audio device to start monitoring.")
                                                : "Reconnect " + disconnected[0] + " or choose another audio device.";
     else if (stalled) advice = "Audio callbacks have stopped. Check your device, then restart audio with Ctrl+R.";
     else if (! disconnected.isEmpty()) advice = "Reconnect " + disconnected.joinIntoString (", ") + ". OpenMix retries automatically.";
     else if (engine.mainDeviceHasSplitClocks()) advice = "Use one main device for both directions. Add the other as a separate input or bus to avoid clock drift.";
-    else if (bufferMessage.isNotEmpty()) advice = bufferMessage;
+    else if (links.showPaths) advice = "Check each source and its sends below. Restart capture reopens just the selected Windows app.";
     else if (suggested > 0)
     {
         advice = suggested > frames ? "For more processing time, try " : "Stable timing with spare capacity. For lower latency, try ";
@@ -152,7 +228,7 @@ void AudioHealthPanel::paint (juce::Graphics& g)
                << (engine.getRecorder().isRecording() ? "Available after recording." : "Applying this briefly interrupts audio.");
     }
     else if (deviceDrops > 0 || peak >= 100.0f) advice = "Recent dropouts or late blocks. Keep watching for a buffer recommendation or bypass a demanding insert.";
-    else if (linkDrops > 0) advice = "A link dropped audio recently. Check the counters below and try disabling low-latency mode for extra devices.";
+    else if (linkDrops > 0) advice = "A connection dropped audio. Check its counters below or open Signal paths to inspect the route.";
     else if (engine.getCpuUsagePercent() >= 80.0) advice = "The mixer is close to its processing limit. Increase the buffer size or reduce processing.";
     else if (history.empty() || history.back().peakPct == 0.0f) advice = "Collecting callback timing and dropout counts...";
     else advice = "No recent dropouts or late blocks detected.";
@@ -163,7 +239,8 @@ void AudioHealthPanel::paint (juce::Graphics& g)
     g.setFont (Theme::ui (13.0f));
     g.drawFittedText (advice, note.reduced (10, 3), juce::Justification::centredLeft, 2);
 
-    area.removeFromTop (10);
+    if (links.showPaths) return;
+    area.removeFromTop (48);
     auto values = area.removeFromTop (57);
     const int width = values.getWidth() / 4;
     auto metric = [&] (const juce::String& label, const juce::String& value)

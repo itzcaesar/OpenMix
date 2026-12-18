@@ -1579,6 +1579,76 @@ int main (int argc, char** argv)
         CHECK (*std::min_element (l, l + n) > 0.49f && r[n - 1] > 0.49f, "partial mix omitted the second app");
     });
 
+    run ("Long app playback stays aligned across silence, drift, disconnects and reconnects", []
+    {
+        struct Input final : ExternalSource { bool isHealthy() const override { return true; } };
+        auto engine = std::make_unique<MixerEngine>();
+        auto& s = engine->getStrip (0);
+        s.active.store (true);
+        s.sourceType.store ((int) SourceType::App);
+        constexpr int n = 128;
+        s.prepare (48000.0, n);
+        auto* music = s.addApp ("Music.exe");
+        auto* browser = s.addApp ("Browser.exe");
+        CHECK (music && browser, "app fixtures missing");
+        if (! music || ! browser) return;
+        s.setAppCapture (*music, std::make_unique<Input>());
+        auto& stable = music->capture()->bridge;
+        stable.setLowLatency (true);
+        stable.processLoopback.store (true);
+        ClockBridge reference (32768, true);
+        reference.processLoopback.store (true);
+        std::array<float, n> left {}, right {}, zero {}, l {}, r {}, refL {}, refR {};
+        left.fill (0.18f);
+        right.fill (0.23f);
+        const float* playing[] { left.data(), zero.data() };
+        const float* speech[] { zero.data(), right.data() };
+        const float* idle[] { zero.data(), zero.data() };
+        int drift = 0, audible = 0;
+        bool aligned = true, mono = false, idleSeen = false;
+        // Five minutes at 48 kHz. Disconnect one source every ten seconds,
+        // alternate idle/active packets and vary its writer clock by +/- 200 ppm.
+        for (int block = 0; block < 112500; ++block)
+        {
+            const int phase = block % 3750;
+            if (phase == 0)
+            {
+                s.setAppCapture (*browser, std::make_unique<Input>());
+                browser->capture()->bridge.processLoopback.store (true);
+                browser->capture()->bridge.setLowLatency (true);
+            }
+            if (phase == 3600) s.setAppCapture (*browser, nullptr);
+            stable.write (playing, 2, n, 48000);
+            reference.write (playing, 2, n, 48000);
+            if (auto* capture = browser->capture())
+            {
+                const bool quiet = (phase / 375) % 2 != 0;
+                drift += block < 56250 ? 200 * n : -200 * n;
+                const int extra = drift / 1000000;
+                drift -= extra * 1000000;
+                capture->bridge.write (quiet ? idle : speech, 2, n + juce::jmin (0, extra), 48000, quiet);
+                if (extra > 0) capture->bridge.write (quiet ? idle : speech, 2, 1, 48000, quiet);
+                idleSeen |= capture->bridge.isIdle();
+            }
+            if (block % 375 == 0) engine->sampleHealthTimeline();
+            reference.read (refL.data(), refR.data(), n, 48000);
+            if (! s.pullExternal (l.data(), r.data(), n, 48000, mono)) aligned = false;
+            for (int j = 0; j < n; ++j)
+                if (! std::isfinite (r[j]) || ! std::isfinite (l[j]) || std::abs (refL[j] - l[j]) > 0.00001f) aligned = false;
+            if (r[64] > 0.1f) ++audible;
+        }
+        CHECK (aligned && idleSeen && audible > 30000 && stable.underruns.load() == 0
+               && stable.overruns.load() == 0 && stable.getDelayFrames() == reference.getDelayFrames(),
+               "app recovery changed the uninterrupted channel or its latency");
+        s.fx.gateOn.store (true);
+        s.fx.gateInDb.store (-90);
+        s.mute.store (true);
+        for (int bus = 0; bus < kNumBuses; ++bus) s.setSend (bus, false);
+        const auto report = engine->diagnostics();
+        CHECK (report.contains ("Strip muted") && report.contains ("Below gate threshold")
+               && report.contains ("No active sends"), "signal path failed to explain a silent strip");
+    });
+
     run ("App inputs sum in the current block, stay live while muted and reconnect independently", []
     {
         struct TestInput final : ExternalSource { bool isHealthy() const override { return true; } };
@@ -1647,8 +1717,22 @@ int main (int argc, char** argv)
                && engine->getDropoutBreakdown (false).contains (b->exe), "each connected app needs diagnostics");
         CHECK (engine->getDropoutBreakdown (true).contains ("blocks 128 in / 128 out, fill")
                && ! engine->getDropoutBreakdown (false).contains ("blocks"), "app timing details belong in the log");
+        const auto drops = engine->sampleHealthTimeline();
+        CHECK (drops.device == 0 && drops.links.size() == 2 && engine->sampleHealthTimeline().links.empty(),
+               "one notification per new gap, no repeats");
+        first.underruns.store (0);
+        second.overruns.store (3);
+        const auto next = engine->sampleHealthTimeline();
+        CHECK (next.links.size() == 1 && next.links[0].overruns == 1 && next.links[0].name.contains (b->exe),
+               "counter reset hid a dropout on another link");
+        const auto text = engine->diagnostics();
+        CHECK (text.contains (a->exe) && text.contains ("overruns 3") && text.contains ("Waiting for app capture"),
+               "missing app diagnostics");
+        const auto* retained = b->capture();
+        CHECK (engine->restartCapture (0, "Missing.exe").isNotEmpty() && b->capture() == retained,
+               "a stale app selection must leave other captures alone");
         engine->resetDropoutCounters();
-        CHECK (engine->getLinkDropouts() == 0, "dropouts not reset on all inputs");
+        CHECK (engine->getLinkDropouts() == 0 && engine->sampleHealthTimeline().links.empty(), "dropouts not reset on all inputs");
 
         strip.setAppCapture (*a, nullptr);
         feed (second, 0.0f, -0.5f);
@@ -1716,6 +1800,17 @@ int main (int argc, char** argv)
         CHECK (hist.size() == 20, "history should keep 20 copies (has %d)", hist.size());
         CHECK (Session::historyTime (hist[0]) == t0 + juce::RelativeTime::minutes (10 + 6 * 24)
                && hist[0].loadFileAsString().contains ("a=\"34\""), "newest copy should come first");
+        const auto working = folder.getChildFile ("Working");
+        for (int i = 0; i < 7; ++i)
+            CHECK (Session::saveWorkingSession (hist[i], working, t0 + juce::RelativeTime::seconds (i)),
+                   "valid working session could not be saved");
+        const auto invalid = folder.getChildFile ("bad.xml");
+        invalid.replaceWithText ("<invalid/>");
+        CHECK (! Session::saveWorkingSession (invalid, working, t0 + juce::RelativeTime::seconds (8)),
+               "invalid session must never evict a good backup");
+        const auto copies = Session::getHistory (working);
+        CHECK (copies.size() == 5 && copies[0].hasIdenticalContentTo (hist[6]) && copies[4].hasIdenticalContentTo (hist[2])
+               && Session::getHistory (folder).size() == 20, "working backups must rotate independently");
         folder.deleteRecursively();
 
         // Loudness history: one value every 5 s, an hour at most, silence as -100.
@@ -2867,8 +2962,25 @@ int main (int argc, char** argv)
                "switching back must wait for a new selection");
         CHECK (dm.setAudioDeviceSetup (setup, true).isEmpty() && dm.getCurrentAudioDevice() != nullptr,
                "the chosen interface should still open");
+        // This fake driver does not deliver real-time callbacks. Prime its watchdog.
+        engine.prepareOffline (48000, 128);
+        const int beforeWake = driver->creations;
+        CHECK (engine.checkAfterWake().isEmpty() && beforeWake == driver->creations,
+               "wake must leave a healthy device alone");
+        engine.rememberWorkingAudio();
+        auto broken = dm.getAudioDeviceSetup();
+        broken.outputDeviceName = "Missing interface";
+        CHECK (dm.setAudioDeviceSetup (broken, true).isNotEmpty() && engine.canRestoreAudio(),
+               "failed manual change should retain a restore point");
+        CHECK (engine.restoreWorkingAudio().isEmpty() && dm.getCurrentAudioDevice() != nullptr
+               && dm.getAudioDeviceSetup().outputDeviceName == "Test Interface"
+               && dm.getAudioDeviceSetup().inputChannels == setup.inputChannels, "restore lost channel selection");
+        dm.closeAudioDevice();
+        CHECK (engine.checkAfterWake().isNotEmpty() && dm.getCurrentAudioDevice() != nullptr,
+               "wake did not reopen the remembered device");
         const int opened = driver->creations;
         driver->unplug();
+        engine.checkAfterWake();
         CHECK (dm.getCurrentAudioDevice() == nullptr && driver->creations == opened && alternate->creations == 0,
                "losing an interface must not open another device");
     });

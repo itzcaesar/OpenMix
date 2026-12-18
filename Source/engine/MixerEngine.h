@@ -112,6 +112,9 @@ public:
     // Restore a saved device only. Changing driver clears both device selections.
     void start (const juce::XmlElement* savedDeviceState);
     static juce::String selectAudioDriver (juce::AudioDeviceManager&, const juce::String& driver);
+    void rememberWorkingAudio();
+    bool canRestoreAudio() const { return previousDriver.isNotEmpty(); }
+    juce::String restoreWorkingAudio();
 
     // ASIO is one device for both directions: JUCE opens its inputs only when the input name matches the output.
     static void pairInputWithOutput (juce::AudioDeviceManager&, juce::AudioDeviceManager::AudioDeviceSetup&);
@@ -375,12 +378,32 @@ public:
         float ratioPpm = 0.0f;
         int writerBlock = 0;
         int readerBlock = 0;
+        uint64_t connectionId = 0;
+    };
+    struct DropoutReport
+    {
+        int device = 0;
+        std::vector<BridgeHealthRow> links;  // changes during this sample, not lifetime totals
+    };
+    struct SignalPath
+    {
+        juce::String name, state, detail, exe;
+        int strip = -1;
+    };
+    std::vector<SignalPath> getSignalPaths() const;
+    juce::String diagnostics() const;
+    juce::String restartCapture (int strip, const juce::String& exe);
+    juce::String checkAfterWake();
+    struct PreviousLink
+    {
+        uint64_t id;
+        int underruns, overruns;
     };
     // Zero means keep the current size. Only offer sizes advertised by this driver.
     static int recommendBuffer (const std::vector<HealthPoint>&, int current, const juce::Array<int>& sizes);
     int suggestedBuffer() const;
     juce::String applySuggestedBuffer (int frames);
-    void sampleHealthTimeline();
+    DropoutReport sampleHealthTimeline();
     std::vector<HealthPoint> getHealthTimeline() const;
     std::vector<BridgeHealthRow> getBridgeHealthRows() const;
 
@@ -428,6 +451,8 @@ private:
         void audioDeviceListChanged() override;
     };
     MainDeviceManager deviceManager;
+    juce::String previousDriver;
+    juce::AudioDeviceManager::AudioDeviceSetup previousAudio;
     juce::AudioPluginFormatManager formatManager;
     std::unique_ptr<PluginScanner> scanner;   // after formatManager: stops before it goes away
     std::unique_ptr<juce::AudioIODeviceType> windowsType;         // shared WASAPI fallback for extra devices
@@ -497,7 +522,8 @@ private:
 
     mutable juce::CriticalSection healthLock;
     std::vector<HealthPoint> healthTimeline;
-    int lastHealthDropouts = 0, lastDeviceDropouts = 0;
+    std::vector<PreviousLink> previousLinks;
+    int lastDeviceDropouts = 0;
     unsigned sampledGeneration = 0;
 
     int maxBlock = 512;

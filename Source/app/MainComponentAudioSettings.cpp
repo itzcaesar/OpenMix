@@ -23,7 +23,7 @@ class AudioSettingsPanel : public juce::Component, private juce::ChangeListener
 {
 public:
     explicit AudioSettingsPanel (MixerEngine& e)
-        : dm (e.getDeviceManager())
+        : engine (e), dm (e.getDeviceManager())
     {
         setFocusContainerType (FocusContainerType::keyboardFocusContainer);
         content.setFocusContainerType (FocusContainerType::keyboardFocusContainer);
@@ -31,6 +31,15 @@ public:
         viewport.setScrollBarsShown (false, false, true, false);
         viewport.setScrollBarThickness (0);
         addAndMakeVisible (viewport);
+
+        restoreButton.setTooltip ("Reopen the previous driver, devices, sample rate, channels and buffer.");
+        restoreButton.onClick = [this]
+        {
+            lastError = engine.restoreWorkingAudio();
+            rebuildFromDevice();
+        };
+        makeClickable (restoreButton);
+        content.addChildComponent (restoreButton);
 
         rescanButton.setTooltip ("Rescan for newly connected audio interfaces or USB devices.");
         rescanButton.onClick = [this]
@@ -150,6 +159,7 @@ private:
     void applySetup (juce::AudioDeviceManager::AudioDeviceSetup setup)
     {
         MixerEngine::pairInputWithOutput (dm, setup);
+        engine.rememberWorkingAudio();
         lastError = dm.setAudioDeviceSetup (setup, true);
         rebuildFromDevice();
     }
@@ -172,6 +182,7 @@ private:
             {
                 if (typeName == dm.getCurrentAudioDeviceType())
                     return;
+                engine.rememberWorkingAudio();
                 lastError = MixerEngine::selectAudioDriver (dm, typeName);
                 rebuildFromDevice();
             };
@@ -325,6 +336,7 @@ private:
             statusSummary = "Choose an output device to start audio.";
         }
 
+        restoreButton.setVisible (lastError.isNotEmpty() && engine.canRestoreAudio());
         if (getWidth() > 0 && getHeight() > 0)
             resized();
         content.repaint();
@@ -379,7 +391,8 @@ private:
             g.fillRect (errorCard.getX() + 1, errorCard.getY() + 6, 3, errorCard.getHeight() - 12);
             g.setFont (Theme::ui (12.5f));
             g.setColour (t.text);
-            g.drawFittedText (lastError, errorCard.reduced (14, 6), juce::Justification::centredLeft, 2);
+            const auto message = errorCard.reduced (14, 6).withTrimmedRight (restoreButton.isVisible() ? 148 : 0);
+            g.drawFittedText (lastError, message, juce::Justification::centredLeft, 2);
         }
 
         Theme::drawFaceplate (g, driverCard.toFloat());
@@ -423,6 +436,7 @@ private:
         if (lastError.isNotEmpty())
         {
             errorCard = r.removeFromTop (44);
+            restoreButton.setBounds (errorCard.reduced (10, 8).removeFromRight (142));
             r.removeFromTop (10);
         }
         else
@@ -547,6 +561,8 @@ private:
         }
     }
 
+    MixerEngine& engine;
+    juce::TextButton restoreButton { "Restore previous" };
     juce::AudioDeviceManager& dm;
     juce::Viewport viewport;
     Content content { *this };

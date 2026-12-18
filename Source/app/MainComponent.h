@@ -196,6 +196,9 @@ class MainComponent : public juce::Component,
 public:
     MainComponent();
     ~MainComponent() override;
+    void audioResumed();
+    void restoreWorkspace();
+    void saveWorkspace();
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -226,8 +229,12 @@ private:
     std::unique_ptr<juce::OpenGLContext> gl;   // GPU rendering (Setup > GPU rendering)
     void setGpuRendering (bool on);
     void parentHierarchyChanged() override;
-    int toastedDropouts = 0;
-    juce::uint32 lastDropoutToastMs = 0;
+    void reportDropouts (const MixerEngine::DropoutReport&);
+    struct RecentAlert { juce::String key; juce::uint32 time; };
+    std::vector<RecentAlert> recentAlerts;
+    juce::String pendingDropouts;
+    juce::uint32 pendingSince = 0, resumedAt = 0;
+    bool wakePending = false, restoreHealth = false, restoredSafely = true;
     bool stepStripSelection (int direction);   // keyboard mixing: Left / Right
     bool forSelectedStrips (const std::function<void (ChannelStrip&)>&);
     SidebarFrame sidebarView;   // tabbed container (Soundboard + utilities on Tab 0, Media Player on Tab 1)
@@ -360,7 +367,6 @@ private:
     juce::Component::SafePointer<juce::DialogWindow> soundboardBrowserWindow;
 
     juce::StringArray statusSegments;
-    int lastLoggedDropouts = 0;
     juce::Rectangle<int> headerArea;
     int transportDividerX = 0;
     enum class AudioNotice { none, missing, split };

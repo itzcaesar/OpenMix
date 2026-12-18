@@ -371,6 +371,8 @@ public:
     void setScrollBarsShown (bool v, bool h, bool wheelV = true, bool wheelH = false) { viewport.setScrollBarsShown (v, h, wheelV, wheelH); }
     void setScrollBarThickness (int t) { viewport.setScrollBarThickness (t); }
     int getScrollBarThickness() const { return viewport.getScrollBarThickness(); }
+    int scrollPosition() const { return viewport.getViewPositionY(); }
+    void restoreScroll (int y) { viewport.setViewPosition (0, y); }
 
     void setMediaContent (juce::Component* media, juce::Component* mini)
     {

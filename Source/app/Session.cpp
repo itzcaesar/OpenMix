@@ -1365,6 +1365,25 @@ juce::File Session::getHistoryFolder()
     return getFile().getSiblingFile ("History");
 }
 
+juce::File Session::getWorkingFolder()
+{
+    return getHistoryFolder().getChildFile ("Working");
+}
+
+bool Session::saveWorkingSession (const juce::File& source, const juce::File& folder, juce::Time now)
+{
+    // Called only on a clean exit, after the final session write has completed.
+    if (! isSessionFile (source) || folder.createDirectory().failed()) return false;
+    const auto history = getHistory (folder);
+    if (! history.isEmpty() && source.hasIdenticalContentTo (history[0])) return true;
+    auto file = folder.getChildFile ("session-" + now.formatted ("%Y%m%d-%H%M%S") + ".xml");
+    if (file.existsAsFile() || ! backupSession (source, file)) return false;
+    const auto saved = getHistory (folder);
+    for (int i = 5; i < saved.size(); ++i)
+        if (! saved[i].deleteFile()) return false;
+    return true;
+}
+
 juce::Time Session::historyTime (const juce::File& f)
 {
     // session-YYYYMMDD-HHMMSS.xml, local time

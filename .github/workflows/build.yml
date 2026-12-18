@@ -83,7 +83,7 @@ jobs:
           New-Item -ItemType Directory -Force $renders | Out-Null
           $shot = Start-Process -FilePath build/OpenMix_artefacts/Release/OpenMix.exe -ArgumentList "--ui-snapshot", "`"$renders`"" -WindowStyle Hidden -PassThru
           if (!$shot.WaitForExit(60000) -or $shot.ExitCode) { throw "UI snapshot failed" }
-          foreach ($view in "desk", "chrome", "editors", "panels", "health", "routing", "recorder", "saturation", "controls", "apps", "folded", "device-setup", "split-clocks", "settings") {
+          foreach ($view in "desk", "chrome", "editors", "panels", "health", "signal-paths", "routing", "recorder", "saturation", "controls", "apps", "folded", "device-setup", "split-clocks", "settings") {
             foreach ($theme in "dark", "light") {
               if (!(Get-Item "$renders/$view-$theme.png").Length) { throw "Missing $view-$theme" }
             }
@@ -103,6 +103,8 @@ jobs:
             ${{ runner.temp }}/openmix-snapshots/device-setup-*.png
             ${{ runner.temp }}/openmix-snapshots/split-clocks-*.png
             ${{ runner.temp }}/openmix-snapshots/settings-*.png
+            ${{ runner.temp }}/openmix-snapshots/health-*.png
+            ${{ runner.temp }}/openmix-snapshots/signal-paths-*.png
             ${{ runner.temp }}/openmix-snapshots/desk-*.png
             ${{ runner.temp }}/openmix-snapshots/folded-*.png
             ${{ runner.temp }}/openmix-snapshots/recorder-*.png

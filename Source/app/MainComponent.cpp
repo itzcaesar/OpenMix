@@ -63,6 +63,7 @@ MainComponent::MainComponent()
     if (session != nullptr)
     {
         safeMode = restoreMarker.existsAsFile();
+        restoredSafely = ! safeMode;
         if (safeMode)
             sessionFile.copyFileTo (sessionFile.getSiblingFile ("session-before-crash.xml"));
 
@@ -509,6 +510,11 @@ MainComponent::~MainComponent()
     engine.getDeviceManager().removeChangeListener (this);
     Session::save (engine);
     Session::flush();
+    auto* device = engine.getDeviceManager().getCurrentAudioDevice();
+    if (restoredSafely && device != nullptr && device->isPlaying() && ! engine.mainCallbackStalled()
+        && Session::takeError().isEmpty()
+        && ! Session::saveWorkingSession (Session::getFile(), Session::getWorkingFolder(), juce::Time::getCurrentTime()))
+        juce::Logger::writeToLog ("Could not save the working session backup.");
 
     // Close plugin editors and floating dialogs before the engine (and the plugins) go away.
     if (soundboardBrowserWindow != nullptr)
@@ -754,19 +760,6 @@ void MainComponent::updateStatus()
         if (dropouts > 0)
         {
             const auto bridgeInfo = engine.getDropoutBreakdown();
-            if (dropouts != lastLoggedDropouts)   // a timestamped trail for diagnosing link dropouts
-                juce::Logger::writeToLog (juce::Time::getCurrentTime().toString (false, true, true, true) + " dropouts "
-                                          + juce::String (dropouts) + " (device: " + deviceCount
-                                          + ", links: " + engine.getDropoutBreakdown (true) + ")");
-            lastLoggedDropouts = dropouts;
-            // Crackles: say what usually fixes it, at most once a minute.
-            if (dropouts > toastedDropouts && juce::Time::getMillisecondCounter() - lastDropoutToastMs > 60000)
-            {
-                toastedDropouts = dropouts;
-                lastDropoutToastMs = juce::Time::getMillisecondCounter();
-                toast.show ("Audio dropouts (crackles). A bigger buffer in Audio settings usually stops them.",
-                            [this] { showAudioSettings(); }, { getWidth() / 2, statusBar.getY() - 10 }, "Audio settings");
-            }
             statusSegments.add (juce::String (dropouts) + (dropouts == 1 ? " xrun" : " xruns")
                                 + " (device: " + deviceCount
                                 + (bridgeInfo.isNotEmpty() ? ", links: " + bridgeInfo : juce::String()) + ")");
@@ -1093,6 +1086,59 @@ uint64_t fastMixHash (const MixerEngine& engine) noexcept
 }
 } // namespace
 
+void MainComponent::reportDropouts (const MixerEngine::DropoutReport& report)
+{
+    const auto now = juce::Time::getMillisecondCounter();
+    std::erase_if (recentAlerts, [now] (const RecentAlert& a) { return now - a.time >= 60000u; });
+    juce::StringArray messages;
+    auto add = [&] (const juce::String& key, const juce::String& text)
+    {
+        for (const auto& alert : recentAlerts)
+            if (alert.key == key) return;
+        messages.add (text);
+        recentAlerts.push_back ({ key, now });
+    };
+    if (report.device > 0)
+        add ("main", "Main device dropped audio. Check the device buffer and CPU load.");
+    for (const auto& row : report.links)
+    {
+        juce::String message = row.name;
+        if (row.underruns > 0) message << "  " << row.underruns << (row.underruns == 1 ? " underrun" : " underruns");
+        if (row.overruns > 0) message << "  " << row.overruns << (row.overruns == 1 ? " overrun" : " overruns");
+        add ((row.isInput ? "input " : "output ") + row.name, message);
+    }
+    if (report.device > 0 || ! report.links.empty())
+        juce::Logger::writeToLog (juce::Time::getCurrentTime().toString (false, true, true, true)
+            + " new device dropouts " + juce::String (report.device) + " (link totals: " + engine.getDropoutBreakdown (true) + ")");
+
+    if (! messages.isEmpty())
+    {
+        pendingSince = now;
+        pendingDropouts = messages[0];
+        if (messages.size() > 1) pendingDropouts << "  (+" << (messages.size() - 1) << " more)";
+    }
+    // Hold the notice while Undo or a setup prompt owns the toast. Discard stale events.
+    if (now - pendingSince > 15000u) pendingDropouts.clear();
+    if (pendingDropouts.isNotEmpty() && ! toast.isVisible() && isShowing()
+        && juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0
+        && engine.getDeviceManager().getCurrentAudioDevice() != nullptr)
+    {
+        toast.show (pendingDropouts, [this] { showAudioHealth(); },
+                    { getWidth() / 2, statusBar.getY() - 10 }, "Audio health");
+        pendingDropouts.clear();
+    }
+}
+
+void MainComponent::audioResumed()
+{
+    // Windows broadcasts resume to multiple top-level windows. Coalesce them
+    // and give endpoint enumeration and regular callbacks time to recover.
+    wakePending = true;
+    resumedAt = juce::Time::getMillisecondCounter();
+    playbackScanExpired = true;
+    pendingDropouts.clear();
+}
+
 void MainComponent::timerCallback()
 {
     stepSceneGlide();
@@ -1108,7 +1154,13 @@ void MainComponent::timerCallback()
 
     if (ticks % 30 == 0)
     {
-        engine.sampleHealthTimeline();
+        const auto report = engine.sampleHealthTimeline();
+        if (! wakePending) reportDropouts (report);
+        if (restoreHealth && isShowing())
+        {
+            restoreHealth = false;
+            showAudioHealth();
+        }
         if (const auto error = Session::takeError(); error.isNotEmpty())
             showNote (error);
         if (engine.getReplay().takeRestartNotice())
@@ -1241,7 +1293,14 @@ void MainComponent::timerCallback()
         }
     }
 
-    if (ticks % 60 == 0)
+    if (wakePending && juce::Time::getMillisecondCounter() - resumedAt >= 2500u)
+    {
+        wakePending = false;
+        const auto outcome = engine.checkAfterWake();
+        if (outcome.isNotEmpty()) showNote (outcome);
+        updateStatus();
+    }
+    else if (! wakePending && ticks % 60 == 0)
     {
         if (const auto recovery = engine.recoverExclusiveOutput(); recovery.isNotEmpty())
         {
@@ -1283,7 +1342,7 @@ void MainComponent::timerCallback()
             const bool restart = (setup.outputDeviceName.isNotEmpty() || setup.inputDeviceName.isNotEmpty())
                               && (device == nullptr || ! device->isPlaying()
                                   || (stalled && ! engine.getRecorder().isRecording()));
-            if (restart)
+            if (restart && ! engine.getRecorder().isRecording())
             {
                 restartAudioEngine (false);
             }
@@ -1309,7 +1368,7 @@ void MainComponent::timerCallback()
                         {
                             const bool changed = safe->lastDeviceList.isNotEmpty() && list != safe->lastDeviceList;
                             safe->lastDeviceList = list;
-                            if (changed)
+                            if (changed && ! safe->wakePending && ! safe->engine.getRecorder().isRecording())
                                 safe->restartAudioEngine (false);
                         }
                     });
@@ -1477,6 +1536,34 @@ void MainComponent::mouseDoubleClick (const juce::MouseEvent& e)
 {
     if (headerArea.contains (e.getPosition()))
         toggleMaximised();
+}
+
+void MainComponent::saveWorkspace()
+{
+    auto& prefs = AppSettings::get();
+    if (auto* desk = window())
+        prefs.setFloatingValue ("desk_bounds", restoreBounds.isEmpty() ? desk->getWindowStateAsString()
+                                                                       : restoreBounds.toString());
+    prefs.setFloatingValue ("desk_max", restoreBounds.isEmpty() ? "0" : "1");
+    prefs.setFloatingValue ("desk_x", juce::String (consoleView.getViewPositionX()));
+    prefs.setFloatingValue ("desk_y", juce::String (consoleView.getViewPositionY()));
+    prefs.setFloatingValue ("sidebar_y", juce::String (sidebarView.scrollPosition()));
+    prefs.setFloatingValue ("health_open", restoreHealth || (healthWindow && healthWindow->isVisible()) ? "1" : "0");
+    if (healthWindow) prefs.setFloatingValue ("health_bounds", healthWindow->getWindowStateAsString());
+}
+
+void MainComponent::restoreWorkspace()
+{
+    const auto& prefs = AppSettings::get();
+    if (auto* desk = window())
+    {
+        desk->restoreWindowStateFromString (prefs.floatingValue ("desk_bounds"));
+        if (prefs.floatingValue ("desk_max") == "1") toggleMaximised();
+    }
+    consoleView.setViewPosition (prefs.floatingValue ("desk_x").getIntValue(),
+                                 prefs.floatingValue ("desk_y").getIntValue());
+    sidebarView.restoreScroll (prefs.floatingValue ("sidebar_y").getIntValue());
+    restoreHealth = prefs.floatingValue ("health_open") == "1";
 }
 
 void MainComponent::toggleMaximised()
@@ -1678,6 +1765,13 @@ void MainComponent::loadSessionFile (const juce::File& file, const juce::String&
     {
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Not an OpenMix settings file",
                                                 file.getFileName() + " isn't a file saved by OpenMix.");
+        return;
+    }
+    if (file.getParentDirectory() == Session::getWorkingFolder()
+        && ! AppSettings::get().confirmDestructiveActions() && ! engine.getRecorder().isRecording())
+    {
+        if (Session::queueForNextStart (xml.get())) restartApp();
+        else showNote ("Could not prepare the backup. Your current mix is unchanged.");
         return;
     }
     juce::Component::SafePointer<MainComponent> safe (this);

@@ -29,6 +29,8 @@ namespace Session
     // Session history: autosave also keeps a copy at most every 5 minutes, the newest 20, in
     // %APPDATA%\OpenMix\History (Setup > Session history restores one). Newest first.
     juce::File getHistoryFolder();
+    juce::File getWorkingFolder();
+    bool saveWorkingSession (const juce::File& source, const juce::File& folder, juce::Time now);
     bool writeHistorySnapshot (const juce::File& folder, const juce::String& sessionText, juce::Time now);
     juce::Array<juce::File> getHistory (const juce::File& folder);
     juce::Time historyTime (const juce::File&);

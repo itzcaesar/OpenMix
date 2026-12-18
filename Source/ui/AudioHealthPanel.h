@@ -10,11 +10,16 @@ public:
     AudioHealthPanel (MixerEngine&, std::function<void()> openSettings);
     void paint (juce::Graphics&) override;
     void resized() override;
+    void showSignalPaths (bool);
 
 private:
     void timerCallback() override;
+    void refreshRows();
+    void chooseCapture();
     struct Links final : juce::Component
     {
+        bool showPaths = false;
+        std::vector<MixerEngine::SignalPath> paths;
         std::vector<MixerEngine::BridgeHealthRow> rows;
         void paint (juce::Graphics&) override;
     };
@@ -22,6 +27,7 @@ private:
     MixerEngine& engine;
     Links links;
     juce::Viewport viewport;
+    juce::TextButton view { "Signal paths" }, retry { "Restart capture..." }, copy { "Copy diagnostics" };
     juce::TextButton applyBuffer;
     int suggested = 0;
     juce::String bufferMessage;

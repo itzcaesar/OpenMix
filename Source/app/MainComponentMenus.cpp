@@ -232,7 +232,8 @@ void MainComponent::showAudioHealth()
         o.escapeKeyTriggersCloseButton = true;
         // Keep the mixer usable while watching the effects of a change.
         healthWindow.reset (o.create());
-        healthWindow->setResizeLimits (650, 490, 1800, 1200);
+        healthWindow->setResizeLimits (650, 540, 1800, 1200);
+        healthWindow->restoreWindowStateFromString (AppSettings::get().floatingValue ("health_bounds"));
     }
     healthWindow->setVisible (true);
     healthWindow->toFront (true);
@@ -509,6 +510,17 @@ void MainComponent::showSetupMenu()
 
     menu.addSectionHeader ("Session & Backups");
     menu.addItem ("Load settings...", [this] { loadSettings(); });
+    {
+        juce::PopupMenu working;
+        for (const auto& file : Session::getHistory (Session::getWorkingFolder()))
+        {
+            const auto label = Session::historyTime (file).formatted ("%d %b %Y  %H:%M:%S");
+            working.addItem (label, [this, file, label] { loadSessionFile (file, "the working session from " + label); });
+        }
+        if (working.getNumItems() == 0)
+            working.addItem ("Saved on exit when audio is running", false, false, [] {});
+        menu.addSubMenu ("Restore working session", working);
+    }
     {
         // Session history: autosaved copies, newest first.
         juce::PopupMenu historyMenu;
