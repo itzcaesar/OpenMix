@@ -251,6 +251,11 @@ int64_t Recorder::availableBytes (const juce::File& folder) const
     if (freeBytesOverride >= 0)
         return freeBytesOverride;
 
+    return diskSpace (folder);
+}
+
+int64_t Recorder::diskSpace (const juce::File& folder)
+{
     // JUCE reports zero on query failure too. Keep unknown space distinct from a full volume.
     ULARGE_INTEGER bytes {};
     const auto path = folder.getFullPathName() + "\\";

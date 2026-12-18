@@ -280,6 +280,7 @@ private:
     void showHotkeys();
     void showRouting();
     void showAudioHealth();
+    void runPreflight();
     void showFaderGroups();   // the DCA window: one master fader + mute per link group
     void saveLayout();        // View > Desk layouts
     void loadLayout (const juce::File&);

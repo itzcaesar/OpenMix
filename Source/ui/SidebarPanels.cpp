@@ -292,7 +292,7 @@ void RoutingGrid::mouseDown (const juce::MouseEvent& e)
         return;
     const int s = strips()[(size_t) hover.y], b = buses()[(size_t) hover.x];
     auto& strip = engine.getStrip (s);
-    if (strip.locked.load() || engine.blockedDestination (s, b) >= 0)
+    if (strip.editLocked (ControlLocks::Routing) || engine.blockedDestination (s, b) >= 0)
         return;
     strip.setSend (b, ! strip.busOn[b].load());
     engine.externalChanges.fetch_add (1);   // the desk follows

@@ -1,4 +1,5 @@
 #include "ui/BusView.h"
+#include "ui/ControlLockMenu.h"
 #include "ui/Theme.h"
 #include "ui/OpenMixLookAndFeel.h"
 #include "app/Session.h"
@@ -54,7 +55,7 @@ BusView::BusView (MixerEngine& e, int i)
     {
         const bool muted = muteButton.getToggleState();
         bus.mute.store (muted);
-        forLinked ([muted] (BusView& o) { o.muteButton.setToggleState (muted, juce::sendNotification); });
+        forLinked ([muted] (BusView& o) { if (! o.muteButton.isEnabled()) return; o.muteButton.setToggleState (muted, juce::sendNotification); });
     };
     addAndMakeVisible (muteButton);
 
@@ -70,18 +71,21 @@ BusView::BusView (MixerEngine& e, int i)
     monButton.onClick = [this]
     {
         engine.setMonitorBus (monButton.getToggleState() ? index : -1);
+        engine.externalChanges.fetch_add (1);
         if (onLayoutChanged) onLayoutChanged();
     };
     addAndMakeVisible (monButton);
 
     faderSection.fader.onValueChange = [this]
     {
+        if (bus.controls.has (ControlLocks::Fader)) { refreshFromBus(); return; }
         const float before = bus.faderDb.load();
         const float next = (float) faderSection.fader.getValue();
         bus.faderDb.store (next);
         forLinked ([d = next - before] (BusView& o)
         {
             auto& f = o.faderSection.fader;
+            if (! f.isEnabled()) return;
             f.setValue (juce::jlimit (f.getMinimum(), f.getMaximum(), f.getValue() + d), juce::sendNotificationSync);
         });
     };
@@ -382,7 +386,7 @@ void BusView::paintOverChildren (juce::Graphics& g)
 
 void BusView::mouseDown (const juce::MouseEvent& e)
 {
-    if (e.mods.isPopupMenu() && (e.eventComponent == &normCombo || normCombo.isParentOf (e.eventComponent)))
+    if (normCombo.isEnabled() && e.mods.isPopupMenu() && (e.eventComponent == &normCombo || normCombo.isParentOf (e.eventComponent)))
     {
         showCustomNormTargetPopup();
         return;
@@ -392,12 +396,12 @@ void BusView::mouseDown (const juce::MouseEvent& e)
     {
         if (e.mods.isPopupMenu())
         {
-            if (! isSectionCollapsed (SecLimiter) && tpBadgeArea.contains (e.getPosition()))
+            if (! bus.controls.has (ControlLocks::Processing) && ! isSectionCollapsed (SecLimiter) && tpBadgeArea.contains (e.getPosition()))
             {
                 showCustomTpCeilingPopup();
                 return;
             }
-            if (! isSectionCollapsed (SecLoudness) && loudnessValueArea.contains (e.getPosition()))
+            if (! bus.controls.has (ControlLocks::Processing) && ! isSectionCollapsed (SecLoudness) && loudnessValueArea.contains (e.getPosition()))
             {
                 showCustomNormTargetPopup();
                 return;
@@ -411,7 +415,7 @@ void BusView::mouseDown (const juce::MouseEvent& e)
             return;
         }
 
-        if (! isSectionCollapsed (SecLimiter) && tpBadgeArea.contains (e.getPosition()))
+        if (! bus.controls.has (ControlLocks::Processing) && ! isSectionCollapsed (SecLimiter) && tpBadgeArea.contains (e.getPosition()))
         {
             bus.tpLimitOn.store (! bus.tpLimitOn.load());
             Session::save (engine);
@@ -441,7 +445,7 @@ void BusView::showSectionMenu (SectionBit sec)
     if (sec == SecProcessing)
     {
         menu.addSeparator();
-        menu.addItem ("Reset processing on this bus", [this]
+        menu.addItem ("Reset processing on this bus", ! bus.controls.has (ControlLocks::Processing), false, [this]
         {
             resetBuiltIns (*this, bus.fx, true, -1, [this] { refreshFromBus(); });
         });
@@ -763,6 +767,12 @@ void BusView::showBusMenu()
         {
             if (DeskEvents::inspect) DeskEvents::inspect (-1, id);
         });
+    addControlLockMenu (menu, engine, bus.controls, false, [this]
+    {
+        if (bus.controls.has (ControlLocks::Processing)) inserts.closeAllEditors();
+        refreshFromBus();
+    });
+    const bool fxEditable = ! bus.controls.has (ControlLocks::Processing);
     menu.addSectionHeader ("Identity");
     menu.addItem ("Rename bus...", [this] { renameBus(); });
 
@@ -850,7 +860,7 @@ void BusView::showBusMenu()
         part ("Analyser", HideAnalyser);
         part ("Limiter", HideLimiter);
         part ("Loudness", HideLoudness);
-        show.addItem ("Voice pad (off bypasses it)", true, bus.padEnabled.load(), [this]
+        show.addItem ("Voice pad (off bypasses it)", fxEditable, bus.padEnabled.load(), [this]
         {
             bus.padEnabled.store (! bus.padEnabled.load());
             resized();
@@ -898,32 +908,33 @@ void BusView::showBusMenu()
     normMenu.addSeparator();
     normMenu.addItem (customNorm ? ("Custom (" + juce::String (curTarget, 1) + " LUFS)...") : juce::String ("Custom target..."),
                       true, customNorm, [this] { showCustomNormTargetPopup(); });
-    menu.addSubMenu ("Loudness normalisation", normMenu);
+    menu.addSubMenu ("Loudness normalisation", normMenu, fxEditable);
     menu.addSeparator();
     menu.addSectionHeader ("Monitor & Talkback");
     // The monitor bus is shown on the strip only by its accent outline and lit name
     // bar -- there is no "monitor" text on the strip itself.
-    menu.addItem ("Monitor bus", true, bus.monitor.load(), [this]
+    menu.addItem ("Monitor bus", monButton.isEnabled(), bus.monitor.load(), [this]
     {
         engine.setMonitorBus (bus.monitor.load() ? -1 : index);
+        engine.externalChanges.fetch_add (1);
         if (onLayoutChanged) onLayoutChanged();
     });
     if (bus.monitor.load())
-        menu.addSubMenu ("Monitor controls", monitorMenu());
+        menu.addSubMenu ("Monitor controls", monitorMenu(), monButton.isEnabled());
     {
         const float ceil = bus.tpCeilingDb.load();
         const auto ceilStr = (std::abs (ceil - std::round (ceil)) < 0.05f
                                 ? juce::String ((int) std::round (ceil))
                                 : juce::String (ceil, 1)) + " dBTP";
-        menu.addItem ("True-peak limiter (" + ceilStr + ")", true, bus.tpLimitOn.load(), [this]
+        menu.addItem ("True-peak limiter (" + ceilStr + ")", fxEditable, bus.tpLimitOn.load(), [this]
         {
             bus.tpLimitOn.store (! bus.tpLimitOn.load());
             Session::save (engine);
             repaint (limiterSectionArea);
         });
-        menu.addItem ("True-peak ceiling...", [this] { showCustomTpCeilingPopup(); });
+        menu.addItem ("True-peak ceiling...", fxEditable, false, [this] { showCustomTpCeilingPopup(); });
     }
-    menu.addItem ("Talkback goes to this bus", engine.talkbackStrip.load() >= 0,
+    menu.addItem ("Talkback goes to this bus", ! bus.controls.has (ControlLocks::Routing) && engine.talkbackStrip.load() >= 0,
                   engine.talkbackBus[(size_t) index].load(), [this]
     {
         engine.talkbackBus[(size_t) index].store (! engine.talkbackBus[(size_t) index].load());
@@ -1090,7 +1101,22 @@ void BusView::refreshFromBus()
     const juce::String hint ("Drag sideways to move the bus within its group. Double-click to rename.");
     tape.setTooltip (bus.note.isNotEmpty() ? bus.note + "\n\n" + hint : hint);
     setTitle ("Bus " + busName());
-    menuButton.setTitle ("Bus " + busName() + " options");
+    const bool partial = bus.controls.mask.load() != 0;
+    menuButton.setToggleState (partial, juce::dontSendNotification);
+    menuButton.setTitle ("Bus " + busName() + (partial ? " options, controls locked" : " options"));
+    menuButton.setTooltip (partial ? "Open Control locks to unlock individual controls." : "Bus options and control locks.");
+    targetButton.setEnabled (! bus.controls.has (ControlLocks::Device));
+    muteButton.setEnabled (! bus.controls.has (ControlLocks::Mute));
+    faderSection.fader.setEnabled (! bus.controls.has (ControlLocks::Fader));
+    const auto monitor = engine.getMonitorBus();
+    monButton.setEnabled (! bus.controls.has (ControlLocks::Routing)
+                          && (monitor < 0 || ! engine.getBus (monitor).controls.has (ControlLocks::Routing)));
+    const bool fxEditable = ! bus.controls.has (ControlLocks::Processing);
+    eqKey.setEnabled (fxEditable);
+    compKey.setEnabled (fxEditable);
+    padButton.setEnabled (fxEditable);
+    inserts.setEnabled (fxEditable);
+    normCombo.setEnabled (fxEditable);
     muteButton.setTitle ("Mute bus " + busName());
     muteButton.setTooltip ("Mute everything going out of " + busName() + ".");
     spectrum.setTitle ("Bus " + busName() + " spectrum. Opens the analyser.");

@@ -43,6 +43,7 @@ public:
     juce::File getLastFolder() const { return lastFolder; }
     int getCurrentSegment() const noexcept { return currentPart; }
     static juce::File getRecordingsFolder();
+    static int64_t diskSpace (const juce::File&);
 
     // Message thread (call ~1 Hz from UI timer while recording): checks free disk space and rolls
     // WAV stems to _part2.wav, _part3.wav... before hitting the 4 GB RIFF 32-bit size limit.

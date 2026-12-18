@@ -25,6 +25,7 @@ enum class BusTarget : int
 
 struct Bus
 {
+    ControlLocks controls;
     std::atomic<bool>  active { false };        // shown and processed
     std::atomic<bool>  monitor { false };       // the bus you listen on: gets soloed strips
     std::atomic<float> faderDb { 0.0f };
@@ -425,6 +426,8 @@ public:
         int strip = -1;
     };
     std::vector<SignalPath> getSignalPaths (int onlyStrip = -1, int onlyBus = -1) const;
+    std::vector<SignalPath> preflight (int recordWhat, bool mixdown) const;
+    static SignalPath recordingStorageCheck (const juce::File&);
     struct Highlights
     {
         unsigned strips = 0, buses = 0;

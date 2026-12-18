@@ -1,4 +1,5 @@
 #include "ui/AudioHealthPanel.h"
+#include "app/AppSettings.h"
 #include "ui/Theme.h"
 
 namespace
@@ -31,7 +32,13 @@ AudioHealthPanel::AudioHealthPanel (MixerEngine& e, std::function<void()> openSe
     setTitle ("Audio health");
     settings.onClick = std::move (openSettings);
     reset.setTooltip ("Clear link underruns and overruns. Device counters and the timeline are kept.");
-    reset.onClick = [this] { if (eventsVisible) engine.clearAudioEvents(); else engine.resetDropoutCounters(); timerCallback(); };
+    reset.onClick = [this]
+    {
+        if (checking) { setView (false, false); return; }
+        if (eventsVisible) engine.clearAudioEvents();
+        else engine.resetDropoutCounters();
+        timerCallback();
+    };
     applyBuffer.setTitle ("Apply recommended audio buffer size");
     applyBuffer.setTooltip ("Changing the buffer briefly interrupts audio. Disabled during recording.");
     applyBuffer.onClick = [this]
@@ -41,7 +48,10 @@ AudioHealthPanel::AudioHealthPanel (MixerEngine& e, std::function<void()> openSe
         lastSuggestionTime = 0;
         timerCallback();
     };
-    view.onClick = [this] { showSignalPaths (focused() || ! links.showPaths || eventsVisible); };
+    check.onClick = [this] { runPreflight(); };
+    check.setTooltip ("Check devices, routing, mic mutes and recording readiness without changing the mix.");
+    addAndMakeVisible (check);
+    view.onClick = [this] { showSignalPaths (checking || focused() || ! links.showPaths || eventsVisible); };
     historyButton.onClick = [this] { showEvents (! eventsVisible); };
     retry.onClick = [this] { chooseCapture(); };
     retry.setTooltip ("Reopen one Windows app capture. Only that app may pause briefly.");
@@ -102,8 +112,47 @@ void AudioHealthPanel::showEvents (bool show)
     setView (false, show);
 }
 
+void AudioHealthPanel::runPreflight()
+{
+    if (diskCheck.valid())
+    {
+        refreshRows();
+        if (diskCheck.valid()) return;
+    }
+    setView (true, false);
+    checking = true;
+    bufferMessage.clear();
+    checkedAt = juce::Time::getCurrentTime().formatted ("%H:%M:%S");
+    view.setButtonText ("Signal paths");
+    reset.setVisible (true);
+    reset.setButtonText ("Audio overview");
+    reset.setTooltip ("Return to the CPU graph and connection counters.");
+    check.setButtonText ("Run again");
+    const auto& settingsNow = AppSettings::get();
+    links.paths = engine.preflight (settingsNow.recordWhat(), settingsNow.recordMixdown());
+    const auto folder = Recorder::getRecordingsFolder();
+    // Network and removable volumes may take time to respond. The worker
+    // owns only the path and the promise, never the window or the engine.
+    if (! diskCheck.valid())
+    {
+        auto result = std::make_shared<std::promise<MixerEngine::SignalPath>>();
+        diskCheck = result->get_future();
+        if (! juce::Thread::launch ([folder, result]
+        {
+            result->set_value (MixerEngine::recordingStorageCheck (folder));
+        }))
+            result->set_value ({ "Recording folder", "Review", "Could not start the storage check. Try again." });
+    }
+    check.setEnabled (false);
+    links.paths.insert (links.paths.begin(), { "Recording folder", "Checking", "Checking free space and write access..." });
+    refreshRows();
+}
+
 void AudioHealthPanel::setView (bool paths, bool events)
 {
+    checking = false;
+    check.setButtonText ("Preflight");
+    check.setEnabled (! diskCheck.valid());
     focusStrip = focusBus = -1;
     eventsVisible = events;
     const bool show = paths || events;
@@ -139,6 +188,7 @@ void AudioHealthPanel::chooseCapture()
 void AudioHealthPanel::timerCallback()
 {
     if (! isShowing()) return;
+    if (checking && ! diskCheck.valid() && bufferMessage.isEmpty()) return;
     const auto now = juce::Time::getMillisecondCounter();
     if (lastSuggestionTime == 0 || now - lastSuggestionTime >= 1000u)
     {
@@ -154,6 +204,16 @@ void AudioHealthPanel::timerCallback()
 
 void AudioHealthPanel::refreshRows()
 {
+    if (diskCheck.valid() && diskCheck.wait_for (std::chrono::seconds (0)) == std::future_status::ready)
+    {
+        const auto storage = diskCheck.get();
+        check.setEnabled (true);
+        if (checking)
+        {
+            links.paths.front() = storage;
+            std::stable_partition (links.paths.begin(), links.paths.end(), [] (const auto& row) { return row.state != "OK"; });
+        }
+    }
     if (eventsVisible)
     {
         const auto& events = engine.getAudioEvents();
@@ -163,13 +223,13 @@ void AudioHealthPanel::refreshRows()
         if (events.empty())
             links.paths.push_back ({ "No events yet", {}, "Dropouts and capture recovery attempts will appear here.", {} });
     }
-    else if (links.showPaths)
+    else if (links.showPaths && ! checking)
     {
         links.paths = engine.getSignalPaths (focusStrip, focusBus);
         if (focused() && links.paths.size() == 1)
             links.paths.push_back ({ "Channel no longer active", "Unavailable", "Choose All signal paths to see the current mix." });
     }
-    else links.rows = engine.getBridgeHealthRows();
+    else if (! checking) links.rows = engine.getBridgeHealthRows();
     bool hasApps = false;
     for (int i = 0; i < kNumStrips; ++i)
         if (engine.getStrip (i).active.load() && ! engine.getStrip (i).getApps().empty()) hasApps = true;
@@ -186,17 +246,20 @@ void AudioHealthPanel::resized()
     auto area = getLocalBounds().reduced (margin);
     auto buttons = area.removeFromBottom (28);
     settings.setBounds (buttons.removeFromRight (130));
+    buttons.removeFromRight (8);
+    check.setBounds (buttons.removeFromRight (114));
     reset.setBounds (buttons.removeFromLeft (156));
     applyBuffer.setBounds (buttons.withSizeKeepingCentre (170, buttons.getHeight()));
     auto tools = area.withY (94).withHeight (28);
-    view.setBounds (tools.removeFromLeft (146));
+    const bool compact = tools.getWidth() < 732;
+    view.setBounds (tools.removeFromLeft (compact ? 120 : 146));
     tools.removeFromLeft (8);
-    historyButton.setBounds (tools.removeFromLeft (100));
+    historyButton.setBounds (tools.removeFromLeft (compact ? 78 : 100));
     tools.removeFromLeft (8);
-    retry.setBounds (tools.removeFromLeft (166));
-    exportButton.setBounds (tools.removeFromRight (130));
+    retry.setBounds (tools.removeFromLeft (compact ? 135 : 166));
+    exportButton.setBounds (tools.removeFromRight (compact ? 109 : 130));
     tools.removeFromRight (8);
-    copy.setBounds (tools.removeFromRight (158));
+    copy.setBounds (tools.removeFromRight (compact ? 132 : 158));
     viewport.setBounds (area.withTop (links.showPaths ? pathTop : tableTop).withTrimmedBottom (10));
     links.setSize (viewport.getWidth() - viewport.getScrollBarThickness(),
                    links.showPaths ? pathHeight * (int) links.paths.size() : rowHeight * juce::jmax (1, (int) links.rows.size()));
@@ -215,7 +278,8 @@ void AudioHealthPanel::Links::paint (juce::Graphics& g)
             g.fillRect (row.removeFromTop (1));
             auto state = row.removeFromLeft (114);
             g.setFont (Theme::ui (12.0f, true));
-            g.setColour (path.state == "Disconnected" ? t.mute : path.state == "Recovering" ? t.accent
+            g.setColour (path.state == "Blocked" || path.state == "Disconnected" ? t.mute
+                         : path.state == "Review" || path.state == "Recovering" ? t.accent
                          : path.state == "Idle" ? t.textDim : t.text);
             g.drawFittedText (path.state, state, juce::Justification::centredLeft, 2);
             g.setColour (t.text);
@@ -279,6 +343,17 @@ void AudioHealthPanel::paint (juce::Graphics& g)
     const auto disconnected = engine.getDisconnectedDevices();
     juce::String advice;
     if (bufferMessage.isNotEmpty()) advice = bufferMessage;
+    else if (checking)
+    {
+        int blocked = 0, review = 0;
+        for (const auto& row : links.paths)
+        {
+            blocked += row.state == "Blocked";
+            review += row.state == "Review";
+        }
+        advice << "Preflight at " << checkedAt << "   /   " << blocked << " blocked   /   " << review << " to review.  "
+               << (diskCheck.valid() ? "Checking storage..." : "Run again after making changes.");
+    }
     else if (eventsVisible) advice = "Last 7 days, up to 100 events. Times are local. Clear history also removes the saved file.";
     else if (focused()) advice = "Why is " + (focusStrip >= 0 ? engine.getStripName (focusStrip) : engine.getBusName (focusBus))
                                + " silent? Check the device, source and sends below.";

@@ -118,7 +118,7 @@ void FloatingMetersView::timerCallback()
         if (mini)
         {
             state.muted = engine.getStrip (c).mute.load();
-            state.locked = engine.getStrip (c).locked.load();
+            state.locked = engine.getStrip (c).editLocked (ControlLocks::Mute);
         }
         else if (analysisFor)
             if (auto a = analysisFor (c))
@@ -167,7 +167,7 @@ void FloatingMetersView::paint (juce::Graphics& g)
             drawMeter (g, col.withSizeKeepingCentre (14, col.getHeight()).toFloat(), db);
 
             const bool muted = engine.getStrip (c).mute.load();
-            const bool locked = engine.getStrip (c).locked.load();
+            const bool locked = engine.getStrip (c).editLocked (ControlLocks::Mute);
             g.setColour (muted ? t.mute : t.raised);
             g.fillRoundedRectangle (muteR.toFloat(), 3.0f);
             g.setColour (muted ? t.onMute : (locked ? t.textFaint : t.textDim));
@@ -217,7 +217,7 @@ void FloatingMetersView::mouseDown (const juce::MouseEvent& e)
         if (muteArea ((int) i).contains (e.getPosition()))
         {
             auto& strip = engine.getStrip (ch[i]);
-            if (strip.locked.load())
+            if (strip.editLocked (ControlLocks::Mute))
                 return;   // locked on the desk
             strip.mute.store (! strip.mute.load());
             engine.externalChanges.fetch_add (1);   // the desk shows it

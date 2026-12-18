@@ -99,6 +99,7 @@ void ChannelStrip::resetToDefaults()
     linkGroup.store (0);
     padEnabled.store (true);
     locked.store (false);
+    controls.mask.store (0);
     protectedBuses.store (0);
     for (int b = 0; b < kNumBuses; ++b)
     {

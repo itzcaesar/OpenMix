@@ -2136,6 +2136,77 @@ int main (int argc, char** argv)
         CHECK (! meters.channels().empty() && meters.preferredSize().y > mini.preferredSize().y, "big meters should show the buses");
     });
 
+    run ("Control locks apply independently and stay with the strip and bus across reloads", []
+    {
+        auto mixer = std::make_unique<MixerEngine>();
+        auto& e = *mixer;
+        auto& s = e.getStrip (0);
+        auto& b = e.getBus (0);
+        s.active.store (true);
+        b.active.store (true);
+        e.setStripSourceNone (0);
+        e.setMonitorBus (0);
+        s.controls.mask.store (ControlLocks::Fader | ControlLocks::Device | ControlLocks::Routing);
+        b.controls.mask.store (ControlLocks::Processing | ControlLocks::Mute | ControlLocks::Routing);
+        const auto before = remoteStateJson (e, false);
+        CHECK (before.contains ("controlLocks") && ! applyRemoteCommand (e, "strip/1/fader", -23)
+               && applyRemoteCommand (e, "strip/1/mute", 1) && s.mute.load(), "strip fader lock affected mute");
+        CHECK (! applyRemoteCommand (e, "strip/1/send/A1", 0) && ! applyRemoteCommand (e, "strip/1/sendlevel/A1", -10)
+               && ! applyRemoteCommand (e, "monitor/dim", 1), "locked send or monitor changed");
+        CHECK (! applyRemoteCommand (e, "bus/A1/mute", 1) && ! applyRemoteCommand (e, "bus/A1/fx/eq", 1)
+               && ! applyRemoteCommand (e, "bus/A1/truepeak", 1) && ! applyRemoteCommand (e, "bus/A1/pad/x", 1)
+               && applyRemoteCommand (e, "bus/A1/fader", -9) && b.faderDb.load() == -9, "bus control locks leaked");
+        s.setSend (0, true);
+        CHECK (! e.applyMixMinus (0, 0) && s.busOn[0].load(), "mix-minus partly updated locked routes");
+        auto xml = Session::createSessionXml (e);
+        auto other = std::make_unique<MixerEngine>();
+        Session::apply (*xml, *other, false);
+        CHECK (other->getStrip (0).controls.mask.load() == s.controls.mask.load()
+               && other->getBus (0).controls.mask.load() == b.controls.mask.load(), "locks lost on reload");
+        auto scene = Session::captureScene (e);
+        s.controls.mask.store (ControlLocks::Gain | ControlLocks::Solo | ControlLocks::Processing);
+        b.controls.mask.store (0);
+        Session::applyScene (*scene, e);
+        CHECK (s.controls.has (ControlLocks::Gain) && ! b.controls.mask.load(), "scene changed desk locks");
+        CHECK (! applyRemoteCommand (e, "strip/1/gain", 6) && ! applyRemoteCommand (e, "strip/1/solo", 1)
+               && ! applyRemoteCommand (e, "strip/1/fx/gate", 1) && applyRemoteCommand (e, "strip/1/fader", -6),
+               "gain, solo and processing should not lock the fader");
+        e.removeBus (0);
+        s.resetToDefaults();
+        CHECK (s.controls.mask.load() == 0 && b.controls.mask.load() == 0, "reused slot retained a lock");
+    });
+
+    run ("Preflight identifies offline devices, muted inputs and missing sends without changing the mix", []
+    {
+        auto mixer = std::make_unique<MixerEngine>();
+        auto& e = *mixer;
+        auto& s = e.getStrip (0);
+        s.active.store (true);
+        s.sourceType.store ((int) SourceType::Device);
+        s.mute.store (true);
+        s.controls.mask.store (ControlLocks::Mute);
+        for (int i = 0; i < kNumBuses; ++i) s.setSend (i, false);
+        const auto before = remoteStateJson (e, false);
+        const auto results = e.preflight (2, true);
+        auto has = [&] (const juce::String& value)
+        {
+            return std::any_of (results.begin(), results.end(), [&] (const auto& row)
+            {
+                return row.detail.containsIgnoreCase (value);
+            });
+        };
+        CHECK (results.front().state == "Blocked" && has ("input muted") && has ("input unavailable")
+               && has ("no active path") && has ("including mixdown"), "missing preflight issue");
+        CHECK (! has ("both play") && ! e.getRecorder().isRecording() && before == remoteStateJson (e, false),
+               "preflight changed the mix or guessed a duplicate");
+        auto folder = AppSettings::getLogFolder().getChildFile (juce::Uuid().toString());
+        auto result = MixerEngine::recordingStorageCheck (folder);
+        CHECK (! folder.exists() && result.name == "Recording folder", "preflight created a directory");
+        CHECK (folder.replaceWithText ("keep") && MixerEngine::recordingStorageCheck (folder).state == "Blocked"
+               && folder.loadFileAsString() == "keep", "file in place of a recording folder was changed or accepted");
+        folder.deleteFile();
+    });
+
     run ("Strip lock, desk sections, per-scene fade and A/B processing", []
     {
         auto enginePtr = std::make_unique<MixerEngine>();

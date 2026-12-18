@@ -218,6 +218,13 @@ void MainComponent::showFaderGroups()
     o.launchAsync();
 }
 
+void MainComponent::runPreflight()
+{
+    showAudioHealth();
+    if (auto* panel = dynamic_cast<AudioHealthPanel*> (healthWindow->getContentComponent()))
+        panel->runPreflight();
+}
+
 void MainComponent::showAudioHealth()
 {
     if (healthWindow == nullptr)
@@ -507,6 +514,7 @@ void MainComponent::showSetupMenu()
     juce::PopupMenu menu;
     menu.addSectionHeader ("Audio Engine");
     menu.addItem ("Audio device...", [this] { showAudioSettings(); });
+    menu.addItem ("Preflight check...", [this] { runPreflight(); });
     menu.addItem ("Audio health...", [this] { showAudioHealth(); });
     menu.addItem ("Restart audio engine\tCtrl+R", [this] { restartAudioEngine (true); });
     menu.addItem ("GPU rendering (smoother animation)", true, gl != nullptr, [this] { setGpuRendering (gl == nullptr); });

@@ -292,6 +292,23 @@ test('faders stay live during 3,000-track autosaves with a stalled phone', needs
   observer.close();
 });
 
+test('phone applies each channel lock independently and clears stale locks', () => {
+  const page = fs.readFileSync(path.resolve(__dirname, '../../Source/app/RemotePage.h'), 'utf8');
+  const code = page.slice(page.indexOf('function syncLocks('), page.indexOf('function syncFxKeys('));
+  const sync = new Function(code + ';return syncLocks;')();
+  const controls = {};
+  const el = { querySelectorAll: selectors => selectors.split(',').map(k => controls[k] ??= {}) };
+  const expected = { '.fdr': 1, '.fdb': 1, '.nudge': 1, '.mute': 2, '[data-fx]': 8,
+                     '.kmono': 8, '.inv': 8, '.gn': 32, '.gdb': 32, '.solo': 64 };
+  for (let mask = 0; mask < 128; ++mask) {
+    sync(el, { controlLocks: mask });
+    for (const [key, bit] of Object.entries(expected))
+      assert.equal(controls[key].disabled, !!(mask & bit), key + ' mask ' + mask);
+  }
+  sync(el, {});
+  assert.ok(Object.values(controls).every(c => !c.disabled));
+});
+
 test('phone mirrors individual FX controls and restores them when the desk changes', () => {
   const page = fs.readFileSync(path.resolve(__dirname, '../../Source/app/RemotePage.h'), 'utf8');
   const code = page.slice(page.indexOf('function syncFxKeys('), page.indexOf('function syncStrip('));

@@ -34,6 +34,26 @@ inline bool isReservedVirtualStrip (int s) noexcept { return s == kVirtualCableS
 // Fader/gain dB to gain; -60 dB and below is silence.
 inline float dbToGain (float db) noexcept { return db <= -60.0f ? 0.0f : juce::Decibels::decibelsToGain (db); }
 
+// Desk and remote edit guards. Never consulted by the audio callback,
+// scene recall, hotkeys, or automatic device recovery.
+struct ControlLocks
+{
+    enum Bit { Fader = 1, Mute = 2, Routing = 4, Processing = 8, Device = 16, Gain = 32, Solo = 64 };
+    static constexpr int busMask = Fader | Mute | Routing | Processing | Device;
+    static constexpr int stripMask = busMask | Gain | Solo;
+    std::atomic<int> mask { 0 };
+    bool has (int bits) const noexcept { return (mask.load() & bits) != 0; }
+    bool blocksRemote (const juce::String& key) const
+    {
+        if (key == "fader") return has (Fader);
+        if (key == "mute") return has (Mute);
+        if (key == "solo") return has (Solo);
+        if (key == "gain") return has (Gain);
+        if (key == "send" || key == "sendlevel") return has (Routing);
+        return has (Processing);
+    }
+};
+
 // Where a strip's audio comes from.
 enum class SourceType : int
 {
@@ -503,6 +523,8 @@ public:
     static constexpr int numLinkGroups = 4;
     // Off: the voice pad is bypassed on this strip (and its button hidden).
     std::atomic<bool> padEnabled { true };
+    ControlLocks controls;
+    bool editLocked (int bits) const noexcept { return locked.load() || controls.has (bits); }
     std::atomic<bool> locked { false };   // the desk and the phone can't change it (unlock from its menu); hotkeys and scenes still can
     // The group fader (DCA) offset for this strip, added to faderDb; the engine sets it each block.
     std::atomic<float> groupDb { 0.0f };

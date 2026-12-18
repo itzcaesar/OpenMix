@@ -110,7 +110,7 @@ void RoutingPanel::rebuild()
                     {
                         if (safe == nullptr || choice != 1) return;
                         auto& e = safe->engine;
-                        if (! e.getStrip (row).active.load() || ! e.getBus (bus).active.load()) return;
+                        if (e.getStrip (row).editLocked (ControlLocks::Routing) || ! e.getStrip (row).active.load() || ! e.getBus (bus).active.load()) return;
                         e.setRouteProtected (row, bus, ! e.getStrip (row).protects (bus));
                         safe->sync();
                         Session::save (e);
@@ -118,6 +118,7 @@ void RoutingPanel::rebuild()
                 };
             cell->key->onClick = [this, c]
             {
+                if (! c->key->isEnabled()) { syncValues(); return; }
                 const bool on = c->key->getToggleState();
                 if (isStripRow (c->row))
                 {
@@ -157,6 +158,7 @@ void RoutingPanel::rebuild()
             makeClickable (k);
             k.onValueChange = [this, c]
             {
+                if (! c->knob->isEnabled()) return;
                 levelDb (*c).store ((float) c->knob->getValue());
                 c->knob->setTooltip (levelText (c->knob->getValue()) + " dB. Right-click to type a value, double-click for 0 dB.");
             };
@@ -187,6 +189,9 @@ void RoutingPanel::syncValues()
 {
     for (auto& c : cells)
     {
+        const bool locked = isStripRow (c->row) ? engine.getStrip (c->row).editLocked (ControlLocks::Routing)
+                                                : engine.getBus (c->row - kNumStrips).controls.has (ControlLocks::Routing);
+        c->key->setEnabled (! locked);
         const int blocked = isStripRow (c->row) ? engine.blockedDestination (c->row, c->bus) : -1;
         if (blocked >= 0)
         {
@@ -213,7 +218,7 @@ void RoutingPanel::syncValues()
                                         + engine.getBusName (c->row - kNumStrips) + ", so this would make a loop."
                                   : isStripRow (c->row) ? juce::String ("Toggle send. Right-click or press M for routing protection.")
                                                        : juce::String ("Feed this bus into another bus."));
-        c->knob->setEnabled (! loops);
+        c->knob->setEnabled (! loops && ! locked);
 
         if (! c->knob->isMouseButtonDown())
             c->knob->setValue (levelDb (*c).load(), juce::dontSendNotification);

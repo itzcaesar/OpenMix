@@ -1,4 +1,5 @@
 #include "ui/StripView.h"
+#include "ui/ControlLockMenu.h"
 #include "ui/WindowsAppsPanel.h"
 #include "ui/Theme.h"
 #include "app/Session.h"
@@ -80,11 +81,13 @@ StripView::StripView (MixerEngine& e, int i)
     gainKnob.setTooltip ("Input gain. Drag, scroll, right-click to type a value, or double-click / Home for 0 dB.");
     gainKnob.onValueChange = [this]
     {
+        if (! gainKnob.isEnabled()) { refreshFromStrip(); return; }
         const float before = strip.gainDb.load();
         strip.gainDb.store ((float) gainKnob.getValue());
         repaint (gainLabel);
         forOtherSelected ([d = strip.gainDb.load() - before] (StripView& o)
         {
+            if (! o.gainKnob.isEnabled()) return;
             o.gainKnob.setValue (juce::jlimit (-24.0, 24.0, o.gainKnob.getValue() + d), juce::sendNotificationSync);
         });
     };
@@ -105,12 +108,13 @@ StripView::StripView (MixerEngine& e, int i)
     hpfKnob.setTooltip ("High-pass filter: cuts rumble below this frequency. Right-click to type a value, double-click for off.");
     hpfKnob.onValueChange = [this]
     {
+        if (! hpfKnob.isEnabled()) { refreshFromStrip(); return; }
         const double v = hpfKnob.getValue();
         strip.setHpfCutoff ((float) v);
         strip.setHpfEnabled (v > 20.5);
         hpfKnob.getProperties().set ("off", v <= 20.5);
         repaint (hpfLabel);
-        forOtherSelected ([v] (StripView& o) { o.hpfKnob.setValue (v, juce::sendNotificationSync); });
+        forOtherSelected ([v] (StripView& o) { if (o.hpfKnob.isEnabled()) o.hpfKnob.setValue (v, juce::sendNotificationSync); });
     };
     addAndMakeVisible (hpfKnob);
 
@@ -128,12 +132,13 @@ StripView::StripView (MixerEngine& e, int i)
     lpfKnob.setTooltip ("Low-pass filter: cuts hiss above this frequency. Right-click to type a value, double-click for off.");
     lpfKnob.onValueChange = [this]
     {
+        if (! lpfKnob.isEnabled()) { refreshFromStrip(); return; }
         const double v = lpfKnob.getValue();
         strip.setLpfCutoff ((float) v);
         strip.setLpfEnabled (v < 19990.0);
         lpfKnob.getProperties().set ("off", v >= 19990.0);
         repaint (lpfLabel);
-        forOtherSelected ([v] (StripView& o) { o.lpfKnob.setValue (v, juce::sendNotificationSync); });
+        forOtherSelected ([v] (StripView& o) { if (o.lpfKnob.isEnabled()) o.lpfKnob.setValue (v, juce::sendNotificationSync); });
     };
     addAndMakeVisible (lpfKnob);
 
@@ -145,7 +150,7 @@ StripView::StripView (MixerEngine& e, int i)
     {
         strip.invertPolarity.store (! strip.invertPolarity.load());
         refreshFromStrip();
-        forOtherSelected ([on = strip.invertPolarity.load()] (StripView& o) { o.strip.invertPolarity.store (on); o.refreshFromStrip(); });
+        forOtherSelected ([on = strip.invertPolarity.load()] (StripView& o) { if (! o.invertButton.isEnabled()) return; o.strip.invertPolarity.store (on); o.refreshFromStrip(); });
     };
     addAndMakeVisible (invertButton);
 
@@ -156,7 +161,7 @@ StripView::StripView (MixerEngine& e, int i)
     {
         strip.mono.store (! strip.mono.load());
         refreshFromStrip();
-        forOtherSelected ([on = strip.mono.load()] (StripView& o) { o.strip.mono.store (on); o.refreshFromStrip(); });
+        forOtherSelected ([on = strip.mono.load()] (StripView& o) { if (! o.monoButton.isEnabled()) return; o.strip.mono.store (on); o.refreshFromStrip(); });
     };
     addAndMakeVisible (monoButton);
 
@@ -206,6 +211,7 @@ StripView::StripView (MixerEngine& e, int i)
         btn.onClick = [this, b]
         {
             const bool on = sendButtons[(size_t) b].getToggleState();
+            if (strip.editLocked (ControlLocks::Routing)) { updateKeys(); return; }
             if (engine.blockedDestination (index, b) >= 0)
             {
                 updateKeys();
@@ -214,7 +220,7 @@ StripView::StripView (MixerEngine& e, int i)
             }
             strip.setSend (b, on);
             updateKeys();
-            forOtherSelected ([b, on] (StripView& o) { o.sendButtons[(size_t) b].setToggleState (on, juce::sendNotification); });
+            forOtherSelected ([b, on] (StripView& o) { if (! o.sendButtons[(size_t) b].isEnabled()) return; o.sendButtons[(size_t) b].setToggleState (on, juce::sendNotification); });
         };
         btn.onSecondary = [this, b] { openSendPanel (b); };
         addChildComponent (btn);
@@ -229,10 +235,11 @@ StripView::StripView (MixerEngine& e, int i)
         };
         knob.onValueChange = [this, b]
         {
+            if (! sendKnobs[(size_t) b].isEnabled()) { updateKeys(); return; }
             const double v = sendKnobs[(size_t) b].getValue();
             strip.sendDb[b].store ((float) v);
             sendKnobs[(size_t) b].setTooltip ("Send level " + dbText (v) + " dB. Right-click to type a value, double-click for 0 dB.");
-            forOtherSelected ([b, v] (StripView& o) { o.sendKnobs[(size_t) b].setValue (v, juce::sendNotificationSync); });
+            forOtherSelected ([b, v] (StripView& o) { if (o.sendKnobs[(size_t) b].isEnabled()) o.sendKnobs[(size_t) b].setValue (v, juce::sendNotificationSync); });
         };
         addChildComponent (knob);
     }
@@ -249,7 +256,7 @@ StripView::StripView (MixerEngine& e, int i)
     muteButton.onClick = [this]
     {
         strip.mute.store (muteButton.getToggleState());
-        forLinked ([on = muteButton.getToggleState()] (StripView& o) { o.muteButton.setToggleState (on, juce::sendNotification); });
+        forLinked ([on = muteButton.getToggleState()] (StripView& o) { if (! o.muteButton.isEnabled()) return; o.muteButton.setToggleState (on, juce::sendNotification); });
     };
     muteButton.addMouseListener (this, false);   // drag across strips
     addAndMakeVisible (muteButton);
@@ -259,7 +266,7 @@ StripView::StripView (MixerEngine& e, int i)
     soloButton.onClick = [this]
     {
         strip.solo.store (soloButton.getToggleState());
-        forOtherSelected ([on = soloButton.getToggleState()] (StripView& o) { o.soloButton.setToggleState (on, juce::sendNotification); });
+        forOtherSelected ([on = soloButton.getToggleState()] (StripView& o) { if (! o.soloButton.isEnabled()) return; o.soloButton.setToggleState (on, juce::sendNotification); });
     };
     soloButton.addMouseListener (this, false);
     addAndMakeVisible (soloButton);
@@ -270,18 +277,20 @@ StripView::StripView (MixerEngine& e, int i)
     safeButton.onClick = [this]
     {
         strip.setSoloSafe (safeButton.getToggleState());
-        forOtherSelected ([on = safeButton.getToggleState()] (StripView& o) { o.safeButton.setToggleState (on, juce::sendNotification); });
+        forOtherSelected ([on = safeButton.getToggleState()] (StripView& o) { if (! o.safeButton.isEnabled()) return; o.safeButton.setToggleState (on, juce::sendNotification); });
     };
     safeButton.addMouseListener (this, false);
     addAndMakeVisible (safeButton);
 
     faderSection.fader.onValueChange = [this]
     {
+        if (! faderSection.fader.isEnabled()) { refreshFromStrip(); return; }
         const float before = strip.faderDb.load();
         strip.faderDb.store ((float) faderSection.fader.getValue());
         forLinked ([d = strip.faderDb.load() - before] (StripView& o)
         {
             auto& f = o.faderSection.fader;
+            if (! f.isEnabled()) return;
             f.setValue (juce::jlimit (f.getMinimum(), f.getMaximum(), f.getValue() + d), juce::sendNotificationSync);
         });
     };
@@ -382,6 +391,7 @@ void StripView::forLinked (const std::function<void (StripView&)>& fn)
 
 void StripView::showSyncDelayDialog()
 {
+    if (strip.editLocked (ControlLocks::Processing)) return;
     const auto anchorRect = ! latencyArea.isEmpty() ? localAreaToGlobal (latencyArea) : menuButton.getScreenBounds();
     juce::Component::SafePointer<StripView> safe (this);
     showCustomValuePopup (
@@ -544,9 +554,9 @@ void StripView::mouseDown (const juce::MouseEvent& e)
     {
         if (! isSectionCollapsed (SecTrim))
         {
-            if (gainLabel.contains (e.getPosition())) { gainKnob.showCustomValueEditor(); return; }
-            if (hpfLabel.contains  (e.getPosition())) { hpfKnob.showCustomValueEditor();  return; }
-            if (lpfLabel.contains  (e.getPosition())) { lpfKnob.showCustomValueEditor();  return; }
+            if (gainLabel.contains (e.getPosition())) { if (gainKnob.isEnabled()) gainKnob.showCustomValueEditor(); return; }
+            if (hpfLabel.contains  (e.getPosition())) { if (hpfKnob.isEnabled()) hpfKnob.showCustomValueEditor();  return; }
+            if (lpfLabel.contains  (e.getPosition())) { if (lpfKnob.isEnabled()) lpfKnob.showCustomValueEditor();  return; }
         }
         if (latencyArea.contains (e.getPosition()))
         {
@@ -558,7 +568,7 @@ void StripView::mouseDown (const juce::MouseEvent& e)
             showSectionMenu ((SectionBit) sec);
             return;
         }
-        if (abArea.contains (e.getPosition()))
+        if (abArea.contains (e.getPosition()) && ! strip.editLocked (ControlLocks::Processing))
         {
             juce::PopupMenu ab;
             ab.addItem ("Copy " + juce::String (strip.processingIsB ? "B to A" : "A to B"), strip.processingOther != nullptr, false, [this]
@@ -578,7 +588,7 @@ void StripView::mouseDown (const juce::MouseEvent& e)
         showLatencyBreakdown();
         return;
     }
-    if (e.eventComponent == this && abArea.contains (e.getPosition()) && ! strip.locked.load())
+    if (e.eventComponent == this && abArea.contains (e.getPosition()) && ! strip.editLocked (ControlLocks::Processing))
     {
         swapProcessingAB();
         return;
@@ -594,7 +604,7 @@ void StripView::mouseDown (const juce::MouseEvent& e)
     }
 
     for (int k = 0; k < 3; ++k)
-        if (e.eventComponent == &paintKey (k))
+        if (e.eventComponent == &paintKey (k) && paintKey (k).isEnabled())
         {
             paintKind = k;
             paintValue = ! paintKey (k).getToggleState();
@@ -611,9 +621,9 @@ void StripView::mouseDoubleClick (const juce::MouseEvent& e)
 {
     if (e.eventComponent == this && ! e.mods.isPopupMenu() && ! isSectionCollapsed (SecTrim))
     {
-        if (gainLabel.contains (e.getPosition())) { gainKnob.showCustomValueEditor(); return; }
-        if (hpfLabel.contains  (e.getPosition())) { hpfKnob.showCustomValueEditor();  return; }
-        if (lpfLabel.contains  (e.getPosition())) { lpfKnob.showCustomValueEditor();  return; }
+        if (gainLabel.contains (e.getPosition())) { if (gainKnob.isEnabled()) gainKnob.showCustomValueEditor(); return; }
+        if (hpfLabel.contains  (e.getPosition())) { if (hpfKnob.isEnabled()) hpfKnob.showCustomValueEditor();  return; }
+        if (lpfLabel.contains  (e.getPosition())) { if (lpfKnob.isEnabled()) lpfKnob.showCustomValueEditor();  return; }
     }
 }
 
@@ -701,6 +711,12 @@ void StripView::mouseUp (const juce::MouseEvent&)
         if (const int b = DeskEvents::dropBus; b >= 0)
         {
             DeskEvents::setDropBus (-1);
+            if (strip.editLocked (ControlLocks::Routing))
+            {
+                DeskEvents::showToast ("Sends locked. Open Control locks in the strip menu.");
+                if (onLayoutChanged) onLayoutChanged();
+                return;
+            }
             if (const int blocked = engine.blockedDestination (index, b); blocked >= 0)
             {
                 DeskEvents::showToast ("Routing protected. This send would reach " + engine.getBusName (blocked) + ".");
@@ -764,10 +780,10 @@ void StripView::copyStrip()
 
 void StripView::pasteStrip()
 {
-    if (stripClipboard == nullptr)
+    if (stripClipboard == nullptr || strip.editLocked (ControlLocks::stripMask & ~ControlLocks::Device))
         return;
     std::vector<StripView*> targets { this };
-    forOtherSelected ([&targets] (StripView& o) { targets.push_back (&o); });
+    forOtherSelected ([&targets] (StripView& o) { if (! o.strip.controls.has (ControlLocks::stripMask & ~ControlLocks::Device)) targets.push_back (&o); });
     juce::Array<int> indices;
     for (auto* v : targets)
         indices.add (v->index);
@@ -809,8 +825,26 @@ void StripView::refreshFromStrip()
     for (auto* c : getChildren())
         if (c != &tape && c != &menuButton)
             c->setEnabled (! isLocked);
-    menuButton.setTitle (name + " options");
-    menuButton.setTooltip ("Rename, colour, icon, presets, copy and paste, remove.");
+    const bool partial = strip.controls.mask.load() != 0;
+    menuButton.setToggleState (isLocked || partial, juce::dontSendNotification);
+    menuButton.setTitle (name + ((partial || isLocked) ? " options, controls locked" : " options"));
+    menuButton.setTooltip (isLocked ? "Unlock this strip in its menu." : partial ? "Open Control locks to unlock individual controls."
+                          : "Control locks, rename, presets, copy and paste, remove.");
+    sourceButton.setEnabled (! strip.editLocked (ControlLocks::Device));
+    gainKnob.setEnabled (! strip.editLocked (ControlLocks::Gain));
+    faderSection.fader.setEnabled (! strip.editLocked (ControlLocks::Fader));
+    muteButton.setEnabled (! strip.editLocked (ControlLocks::Mute));
+    soloButton.setEnabled (! strip.editLocked (ControlLocks::Solo));
+    safeButton.setEnabled (! strip.editLocked (ControlLocks::Solo));
+    const bool fxEditable = ! strip.editLocked (ControlLocks::Processing);
+    hpfKnob.setEnabled (fxEditable);
+    lpfKnob.setEnabled (fxEditable);
+    monoButton.setEnabled (fxEditable);
+    invertButton.setEnabled (fxEditable);
+    for (auto& key : processKeys) key.setEnabled (fxEditable);
+    inserts.setEnabled (fxEditable);
+    padButton.setEnabled (fxEditable);
+    for (auto& button : sendButtons) button.setEnabled (! strip.editLocked (ControlLocks::Routing));
 
     gainKnob.setTitle (name + " gain");
     gainKnob.setValue (strip.gainDb.load(), juce::dontSendNotification);
@@ -928,7 +962,7 @@ void StripView::updateKeys()
         btn.setVisible (showSend);
 
         knob.setValue (strip.sendDb[b].load(), juce::dontSendNotification);
-        knob.setEnabled (blocked < 0 && ! strip.locked.load());
+        knob.setEnabled (blocked < 0 && ! strip.editLocked (ControlLocks::Routing));
         knob.setTitle ("Send level " + name + " to " + busName);
         knob.setTooltip ("Send level " + dbText (strip.sendDb[b].load()) + " dB. Double-click or Home for 0 dB.");
         knob.getProperties().set ("off", ! on);
@@ -1014,6 +1048,7 @@ void StripView::openProcessorPanel (int k)
 
 void StripView::openSendPanel (int b)
 {
+    if (strip.editLocked (ControlLocks::Routing)) return;
     if (engine.blockedDestination (index, b) >= 0)
     {
         DeskEvents::showToast ("Routing protected. Change Never send to in the strip menu.");
@@ -1083,7 +1118,7 @@ void StripView::showLatencyBreakdown()
                           + ", buffer " + ms (dev->getCurrentBufferSizeSamples()), false);
 
     menu.addSeparator();
-    menu.addItem ("Set sync delay...", [this] { showSyncDelayDialog(); });
+    menu.addItem ("Set sync delay...", ! strip.editLocked (ControlLocks::Processing), false, [this] { showSyncDelayDialog(); });
     menu.addItem (-1, strip.directMonitor.load() ? "Direct monitoring is on: the monitor bus skips the strip delay"
                                                  : "Direct monitoring (strip menu) lets the monitor bus skip the strip delay", false);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this)
@@ -1140,6 +1175,14 @@ void StripView::showStripMenu()
         {
             if (DeskEvents::inspect) DeskEvents::inspect (id, -1);
         });
+    addControlLockMenu (menu, engine, strip.controls, true, [this]
+    {
+        if (strip.controls.has (ControlLocks::Processing)) inserts.closeAllEditors();
+        refreshFromStrip();
+    });
+    const bool fxEditable = ! strip.editLocked (ControlLocks::Processing);
+    const bool routeEditable = ! strip.editLocked (ControlLocks::Routing);
+    const bool canPaste = ! strip.editLocked (ControlLocks::stripMask & ~ControlLocks::Device);
     menu.addSectionHeader ("Identity");
     menu.addItem ("Rename", [this] { tape.showInlineEditor(); });
 
@@ -1206,17 +1249,17 @@ void StripView::showStripMenu()
 
     menu.addSeparator();
     menu.addSectionHeader ("Signal & Monitoring");
-    menu.addItem ("Mono", true, strip.mono.load(), [this]
+    menu.addItem ("Mono", fxEditable, strip.mono.load(), [this]
     {
         strip.mono.store (! strip.mono.load());
         refreshFromStrip();
     });
-    menu.addItem ("Invert polarity", true, strip.invertPolarity.load(), [this]
+    menu.addItem ("Invert polarity", fxEditable, strip.invertPolarity.load(), [this]
     {
         strip.invertPolarity.store (! strip.invertPolarity.load());
         refreshFromStrip();
     });
-    menu.addItem ("Solo-safe", true, strip.isSoloSafe(), [this]
+    menu.addItem ("Solo-safe", ! strip.editLocked (ControlLocks::Solo), strip.isSoloSafe(), [this]
     {
         strip.setSoloSafe (! strip.isSoloSafe());
         refreshFromStrip();
@@ -1251,16 +1294,16 @@ void StripView::showStripMenu()
         echoMenu.addItem (-1, echoStatusText (strip), false);
     }
     menu.addSubMenu (speaker < 0 ? juce::String ("Acoustic echo cancellation")
-                                 : "Acoustic echo cancellation (" + engine.getBusName (speaker) + ")", echoMenu);
+                                 : "Acoustic echo cancellation (" + engine.getBusName (speaker) + ")", echoMenu, fxEditable);
     const int syncMs = juce::roundToInt (strip.syncDelayMs.load());
     menu.addItem (syncMs > 0 ? "Sync delay (" + juce::String (syncMs) + " ms)..." : juce::String ("Sync delay..."),
-                  true, syncMs > 0, [this] { showSyncDelayDialog(); });
-    menu.addItem ("Automix (share level with other automix mics)", true, strip.automix.load(), [this]
+                  fxEditable, syncMs > 0, [this] { showSyncDelayDialog(); });
+    menu.addItem ("Automix (share level with other automix mics)", fxEditable, strip.automix.load(), [this]
     {
         strip.automix.store (! strip.automix.load());
         Session::save (engine);
     });
-    menu.addItem ("Direct monitoring (monitor bus hears the mic before processing)", true, strip.directMonitor.load(), [this]
+    menu.addItem ("Direct monitoring (monitor bus hears the mic before processing)", routeEditable, strip.directMonitor.load(), [this]
     {
         strip.directMonitor.store (! strip.directMonitor.load());
         Session::save (engine);
@@ -1285,7 +1328,7 @@ void StripView::showStripMenu()
                 engine.setRouteProtected (index, b, ! strip.protects (b));
                 Session::save (engine);
             });
-    menu.addSubMenu ("Never send to", protection);
+    menu.addSubMenu ("Never send to", protection, routeEditable);
 
     // Mix-minus: this strip is a caller; the chosen bus gets everyone but them.
     juce::PopupMenu minus;
@@ -1293,12 +1336,16 @@ void StripView::showStripMenu()
         if (engine.getBus (b).active.load())
             minus.addItem (engine.getBusName (b), [this, b]
             {
-                engine.applyMixMinus (b, index);
+                if (! engine.applyMixMinus (b, index))
+                {
+                    DeskEvents::showToast ("Unlock the affected routes before applying mix-minus.");
+                    return;
+                }
                 engine.externalChanges.fetch_add (1);   // every strip's send keys change
                 Session::save (engine);
             });
-    menu.addSubMenu ("Make a mix-minus for this caller on", minus);
-    menu.addItem ("Talkback mic", true, engine.talkbackStrip.load() == index, [this]
+    menu.addSubMenu ("Make a mix-minus for this caller on", minus, routeEditable);
+    menu.addItem ("Talkback mic", routeEditable, engine.talkbackStrip.load() == index, [this]
     {
         engine.talkbackOn.store (false);
         engine.talkbackStrip.store (engine.talkbackStrip.load() == index ? -1 : index);
@@ -1323,7 +1370,7 @@ void StripView::showStripMenu()
     {
         presets.addSeparator();
         for (const auto& name : presetNames)
-            presets.addItem (name, true, selectedPreset == name, [this, name] { applyPreset (name); });
+            presets.addItem (name, canPaste, selectedPreset == name, [this, name] { applyPreset (name); });
         juce::PopupMenu del;
         for (const auto& name : presetNames)
             del.addItem (name, true, false, [this, name] { deletePreset (name); });
@@ -1334,7 +1381,7 @@ void StripView::showStripMenu()
     // Factory presets: processing only (fader, sends, VoicePad and inserts stay), undo in the toast.
     juce::PopupMenu factory;
     for (const auto& fp : omx::factoryPresets())
-        factory.addItem (juce::String (fp.name) + "  -  " + fp.description, ! strip.locked.load(), false, [this, &fp]
+        factory.addItem (juce::String (fp.name) + "  -  " + fp.description, fxEditable, false, [this, &fp]
         {
             std::shared_ptr<juce::XmlElement> before (Session::copyStrip (engine, index));
             engine.getStrip (index).loadProcessing (omx::makeFactoryPreset (fp));
@@ -1362,7 +1409,7 @@ void StripView::showStripMenu()
     {
         templates.addSeparator();
         for (const auto& file : files)
-            templates.addItem (file.getFileNameWithoutExtension(), ! strip.locked.load(), false, [this, file]
+            templates.addItem (file.getFileNameWithoutExtension(), canPaste, false, [this, file]
             {
                 std::shared_ptr<juce::XmlElement> before (Session::copyStrip (engine, index));
                 inserts.closeAllEditors();
@@ -1390,13 +1437,13 @@ void StripView::showStripMenu()
     juce::PopupMenu duck;
     for (int s : engine.getStripDisplayOrder())
         if (s != index && engine.getStrip (s).active.load())
-            duck.addItem ("Under " + engine.getStripName (s), ! strip.locked.load(),
+            duck.addItem ("Under " + engine.getStripName (s), fxEditable,
                           strip.fx.duckOn.load() && strip.fx.duckSource.load() == s, [this, s] { applyDuckPreset (s); });
     duck.addSeparator();
-    duck.addItem ("Don't duck", strip.fx.duckOn.load(), false, [this] { applyDuckPreset (-1); });
+    duck.addItem ("Don't duck", fxEditable && strip.fx.duckOn.load(), false, [this] { applyDuckPreset (-1); });
     menu.addSubMenu ("Duck this strip", duck);
     menu.addItem ("Copy strip", [this] { copyStrip(); });
-    menu.addItem (selected ? "Paste strip to the selected strips" : "Paste strip", stripClipboard != nullptr, false, [this] { pasteStrip(); });
+    menu.addItem (selected ? "Paste strip to the selected strips" : "Paste strip", canPaste && stripClipboard != nullptr, false, [this] { pasteStrip(); });
 
     menu.addSeparator();
     menu.addSectionHeader ("Appearance & Desk");
@@ -1422,11 +1469,11 @@ void StripView::showStripMenu()
         show.addSubMenu ("Built-in controls", builtInMenu());
         part ("Inserts", HideInserts);
         part ("Sends", HideSends);
-        show.addItem ("Voice pad (off bypasses it)", true, strip.padEnabled.load(), [this]
+        show.addItem ("Voice pad (off bypasses it)", fxEditable, strip.padEnabled.load(), [this]
         {
             const bool on = ! strip.padEnabled.load();
             strip.padEnabled.store (on);
-            forOtherSelected ([on] (StripView& o) { o.strip.padEnabled.store (on); o.resized(); });
+            forOtherSelected ([on] (StripView& o) { if (o.strip.controls.has (ControlLocks::Processing)) return; o.strip.padEnabled.store (on); o.resized(); });
             resized();
             if (onLayoutChanged)
                 onLayoutChanged();
@@ -1467,7 +1514,7 @@ void StripView::showStripMenu()
             {
                 o.strip.colour = strip.colour;
                 o.strip.icon = strip.icon;
-                o.strip.padEnabled.store (strip.padEnabled.load());
+                if (! o.strip.controls.has (ControlLocks::Processing)) o.strip.padEnabled.store (strip.padEnabled.load());
                 o.setCollapsedMask ((o.collapsedMask & ~lookBits) | (collapsedMask & lookBits), false);
                 o.refreshFromStrip();
             });
@@ -1480,6 +1527,8 @@ void StripView::showStripMenu()
     menu.addItem ("Lock this strip", true, strip.locked.load(), [this]
     {
         strip.locked.store (! strip.locked.load());
+        if (strip.locked.load()) inserts.closeAllEditors();
+        engine.externalChanges.fetch_add (1);
         refreshFromStrip();
         Session::save (engine);
     });
@@ -1877,7 +1926,7 @@ void StripView::showSourceMenu()
             juce::String error;
             if (! engine.setStripSourceApp (index, exe, error))
                 juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't capture " + exe, error);
-            else if (! sameApp && Session::recallAppMemory (engine, index))
+            else if (! sameApp && ! strip.controls.mask.load() && Session::recallAppMemory (engine, index))
             {
                 // This app had a strip before: its settings come back (Undo keeps this strip's own).
                 refreshFromStrip();
@@ -2320,7 +2369,7 @@ void StripView::showSectionMenu (SectionBit sec)
     if (sec == SecProcessing)
     {
         menu.addSeparator();
-        menu.addItem ("Reset processing on this strip", [this]
+        menu.addItem ("Reset processing on this strip", ! strip.editLocked (ControlLocks::Processing), false, [this]
         {
             resetBuiltIns (*this, strip.fx, false, -1, [this] { refreshFromStrip(); });
         });

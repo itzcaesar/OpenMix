@@ -27,6 +27,7 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
             return false;
         auto& strip = engine.getStrip (s);
 
+        if (strip.controls.blocksRemote (p[2])) return false;
         if (p[2] == "fader")            strip.faderDb.store (juce::jlimit (-60.0f, 12.0f, v));
         else if (p[2] == "gain")        strip.gainDb.store (juce::jlimit (-24.0f, 24.0f, v));
         else if (p[2] == "mute")        strip.mute.store (v > 0.5f);
@@ -103,6 +104,7 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
             return false;
         auto& bus = engine.getBus (b);
 
+        if (bus.controls.blocksRemote (p[2])) return false;
         if (p[2] == "fader")         bus.faderDb.store (juce::jlimit (-60.0f, 12.0f, v));
         else if (p[2] == "mute")     bus.mute.store (v > 0.5f);
         else if (p[2] == "norm")     bus.normOn.store (v > 0.5f);
@@ -150,6 +152,8 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
     }
     else if (p[0] == "monitor" && p.size() >= 2)
     {
+        const int monitor = engine.getMonitorBus();
+        if (monitor >= 0 && engine.getBus (monitor).controls.has (ControlLocks::Routing)) return false;
         if (p[1] == "dim")       engine.monitorDim.store (v > 0.5f);
         else if (p[1] == "mono") engine.monitorMono.store (v > 0.5f);
         else if (p[1] == "alt")  engine.monitorAlt.store (v > 0.5f);
@@ -386,6 +390,7 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters, RemoteMed
         o->setProperty ("hideSends", (look & (1 << 10)) != 0);
         o->setProperty ("padEnabled", strip.padEnabled.load());
         o->setProperty ("locked", strip.locked.load());
+        o->setProperty ("controlLocks", strip.controls.mask.load());
         strips.add (juce::var (o.get()));
     }
     root->setProperty ("strips", strips);
@@ -398,6 +403,7 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters, RemoteMed
             continue;
         juce::DynamicObject::Ptr o = new juce::DynamicObject();
         o->setProperty ("name", juce::String (kBusNames[b]));
+        o->setProperty ("controlLocks", bus.controls.mask.load());
         o->setProperty ("displayName", engine.getBusName (b));
         o->setProperty ("colour", bus.colour);
         o->setProperty ("colourHex", Theme::busBarColour (b, bus.colour).toDisplayString (false));

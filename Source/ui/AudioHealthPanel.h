@@ -13,6 +13,7 @@ public:
     void showSignalPaths (bool);
     void inspect (int strip, int bus);
     void showEvents (bool);
+    void runPreflight();
     bool showingEvents() const { return eventsVisible; }
     bool showingPaths() const { return links.showPaths; }
     int scrollPosition() const { return viewport.getViewPositionY(); }
@@ -40,7 +41,10 @@ private:
     juce::TextButton historyButton { "Events" };
     int focusStrip = -1, focusBus = -1;
     bool focused() const { return focusStrip >= 0 || focusBus >= 0; }
-    bool eventsVisible = false;
+    bool eventsVisible = false, checking = false;
+    juce::TextButton check { "Preflight" };
+    juce::String checkedAt;
+    std::future<MixerEngine::SignalPath> diskCheck;
     void setView (bool paths, bool events);
     int suggested = 0;
     juce::String bufferMessage;

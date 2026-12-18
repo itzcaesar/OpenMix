@@ -1006,6 +1006,7 @@ void MixerEngine::removeBus (int b)
     bus.icon = 0;
     bus.borrowed = false;
     bus.linkGroup.store (0);
+    bus.controls.mask.store (0);
     bus.groupDb.store (0.0f);
     bus.fx.eqOn.store (false);   bus.fx.resetEq();
     bus.fx.compOn.store (false); bus.fx.compThresholdDb.store (-18.0f); bus.fx.compRatio.store (3.0f);
@@ -1131,8 +1132,18 @@ bool MixerEngine::applyMixMinus (int bus, int caller)
 {
     if (! juce::isPositiveAndBelow (bus, kNumBuses) || ! juce::isPositiveAndBelow (caller, kNumStrips))
         return false;
+    // Refuse the whole operation if it would touch a locked route. A partial
+    // mix-minus could send a caller their own voice.
+    for (const auto& strip : strips)
+        if (strip->active.load() && strip->editLocked (ControlLocks::Routing))
+        {
+            const bool expected = strip.get() != strips[(size_t) caller].get() && ! strip->protects (bus);
+            if (strip->busOn[bus].load() != expected) return false;
+        }
+    for (const auto& source : buses)
+        if (source.feedOn[(size_t) bus].load() && source.controls.has (ControlLocks::Routing)) return false;
     for (int s = 0; s < kNumStrips; ++s)
-        if (strips[(size_t) s]->active.load())
+        if (strips[(size_t) s]->active.load() && ! strips[(size_t) s]->editLocked (ControlLocks::Routing))
             strips[(size_t) s]->setSend (bus, s != caller);
     for (int src = 0; src < kNumBuses; ++src)
         if (buses[(size_t) src].feedOn[(size_t) bus].load())
@@ -2429,6 +2440,104 @@ std::vector<MixerEngine::SignalPath> MixerEngine::getSignalPaths (int onlyStrip,
         if (! hasStrips && ! hasFeed)
             result.push_back ({ "No strip sends or bus feeds", "Check sends", "Enable a send to this bus in the routing matrix." });
     }
+    return result;
+}
+
+MixerEngine::SignalPath MixerEngine::recordingStorageCheck (const juce::File& folder)
+{
+    // A first recording may create the folder. Check its nearest existing
+    // parent without creating files or starting the recorder.
+    auto dir = folder;
+    while (dir != juce::File() && ! dir.exists())
+    {
+        auto parent = dir.getParentDirectory();
+        if (parent == dir) break;
+        dir = parent;
+    }
+    if (dir == juce::File() || ! dir.isDirectory() || ! dir.hasWriteAccess())
+        return { "Recording folder", "Blocked", "Choose a writable folder in Audio & Recording." };
+    const auto bytes = Recorder::diskSpace (dir);
+    if (bytes < 0)
+        return { "Recording folder", "Review", "Could not check free space. Check the recordings drive." };
+    const auto available = juce::File::descriptionOfSizeInBytes (bytes) + " free. ";
+    if (bytes < Recorder::kStopFreeBytes)
+        return { "Recording folder", "Blocked", available + "Recording requires at least 128 MiB." };
+    if (bytes < Recorder::kWarnFreeBytes)
+        return { "Recording folder", "Review", available + "Less than 1 GiB remains." };
+    return { "Recording folder", "OK", available + (dir == folder ? "Folder available." : "Folder will be created on record.") };
+}
+
+std::vector<MixerEngine::SignalPath> MixerEngine::preflight (int recordWhat, bool mixdown) const
+{
+    std::vector<SignalPath> result;
+    const auto paths = getSignalPaths();
+    const bool online = paths.front().state == "Connected";
+    result.push_back ({ "Main device", online ? "OK" : "Blocked",
+                        online ? paths.front().detail : juce::String ("Open Audio device and choose a working output.") });
+    if (mainDeviceHasSplitClocks())
+        result.push_back ({ "Device clocks", "Review", "Main input and output use different devices. Consider using a Windows input strip." });
+    if (isSoloActive())
+        result.push_back ({ "Monitor solo", "Review", "Solo is active. Your monitor may differ from the broadcast mix." });
+
+    const auto outputs = liveBusOutputs();
+    int inputs = 0, destinations = 0;
+    for (const auto& row : paths)
+        if (row.strip >= 0 && (row.state == "Disconnected" || row.state == "Recovering"))
+            result.push_back ({ row.name, "Review", row.exe.isEmpty() ? "Input unavailable. Check the device or input channels."
+                                                                     : "Waiting for capture. Start playback in the app.", {}, row.strip });
+    for (int i = 0; i < kNumStrips; ++i)
+    {
+        const auto& strip = *strips[(size_t) i];
+        const auto source = (SourceType) strip.sourceType.load();
+        if (! strip.active.load() || source == SourceType::None) continue;
+        ++inputs;
+        const auto name = getStripName (i);
+        const bool mic = source == SourceType::Device || source == SourceType::Main;
+        if (mic && (strip.mute.load() || strip.faderDb.load() + strip.groupDb.load() <= -60.0f))
+            result.push_back ({ name, "Review", strip.mute.load() ? "Input muted. Check whether this mic should be live."
+                                                                  : "Input fader or group is down. Check post-fader sends.", {}, i });
+        const auto reach = traceRoutes (i, -1).buses;
+        if (! reach)
+            result.push_back ({ name, "Review", "No active path to a bus. Check sends, solo and routing protection.", {}, i });
+        for (int b = 0; b < kNumBuses; ++b)
+        {
+            if (! (reach & (1u << b))) continue;
+            if (source == SourceType::Loopback && outputs[(size_t) b].isNotEmpty()
+                && strip.loopbackName.equalsIgnoreCase (outputs[(size_t) b]))
+                result.push_back ({ name, "Review", "Loopback returns to its own output via " + getBusName (b) + ". Check for feedback.", {}, i });
+        }
+        if (source == SourceType::App)
+            for (auto& app : strip.getApps())
+            {
+                if (const int b = appPlaybackOverlap (i, *app, outputs); b >= 0)
+                    result.push_back ({ name + " / " + app->exe, "Review",
+                                        "Windows and OpenMix both play to " + getBusName (b) + ". Check the app output.", {}, i });
+                else if (app->routeFailed)
+                    result.push_back ({ name + " / " + app->exe, "Review", "Windows app isolation failed. Check the app output.", {}, i });
+            }
+    }
+    for (int b = 0; b < kNumBuses; ++b)
+    {
+        const auto& bus = getBus (b);
+        const auto target = (BusTarget) bus.target.load();
+        if (! bus.active.load() || target == BusTarget::Off) continue;
+        ++destinations;
+        if (target != BusTarget::VirtualDriver && outputs[(size_t) b].isEmpty())
+            result.push_back ({ getBusName (b), "Review", "Output unavailable. Check the bus device or output pair." });
+        if (bus.mute.load() || bus.faderDb.load() + bus.groupDb.load() <= -60.0f)
+            result.push_back ({ getBusName (b), "Review", "Bus muted or turned down. Check this output before going live." });
+    }
+    if (! destinations) result.push_back ({ "Outputs", "Review", "No bus has an output assigned. Check the bus device selectors." });
+    if (! inputs) result.push_back ({ "Inputs", "Review", "No strip has an input assigned. Choose a source if needed." });
+    if (result.size() == 1 && online)
+        result.push_back ({ "Routing", "OK", "No obvious routing issues. Confirm your intended mix in Signal paths." });
+    const int tracks = (recordWhat == 0 || recordWhat == 2 ? getNumActiveBuses() : 0)
+                     + (recordWhat == 1 || recordWhat == 2 ? getNumActiveStrips() : 0) + (int) mixdown;
+    const bool valid = tracks > 0 && tracks <= Recorder::maxTargets;
+    result.push_back ({ "Recording tracks", ! valid ? "Blocked" : online ? "OK" : "Review",
+                        valid ? juce::String (tracks) + " selected" + (mixdown ? ", including mixdown." : ".")
+                              : juce::String ("Check the track selection in Audio & Recording.") });
+    std::stable_partition (result.begin(), result.end(), [] (const auto& row) { return row.state != "OK"; });
     return result;
 }
 

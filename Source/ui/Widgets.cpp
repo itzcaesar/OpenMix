@@ -740,6 +740,7 @@ void LevelMeter::paint (juce::Graphics& g)
 
 bool DbSlider::keyPressed (const juce::KeyPress& k)
 {
+    if (! isEnabled()) return false;
     const bool fine = k.getModifiers().isShiftDown();
     double delta = 0.0;
 
@@ -1483,6 +1484,7 @@ void ChipButton::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown
 
 void StripKey::mouseUp (const juce::MouseEvent& e)
 {
+    if (! isEnabled()) return;
     if (e.mods.isPopupMenu() && onSecondary != nullptr)
     {
         setState (juce::Button::buttonNormal);
@@ -1523,6 +1525,7 @@ void StripKey::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown)
 
 bool StripKey::keyPressed (const juce::KeyPress& k)
 {
+    if (! isEnabled()) return false;
     if (onSecondary != nullptr
         && (k.getKeyCode() == 'M' || k.getKeyCode() == 'm'
             || (k.isKeyCode (juce::KeyPress::returnKey) && k.getModifiers().isShiftDown())))
@@ -1561,6 +1564,14 @@ void MenuDotsButton::paintButton (juce::Graphics& g, bool isHighlighted, bool is
         g.drawRoundedRectangle (r, radius, 1.0f);
     }
 
+    if (getToggleState())
+    {
+        const auto x = r.getCentreX(), y = r.getCentreY();
+        g.setColour (t.accent);
+        g.drawRoundedRectangle (x - 2.7f, y - 5.0f, 5.4f, 7.0f, 2.5f, 1.4f);
+        g.fillRoundedRectangle (x - 4.6f, y - 1.0f, 9.2f, 6.0f, 1.2f);
+        return;
+    }
     g.setColour (isHighlighted ? t.text : t.textDim);
     const float step = compactIcon ? 4.2f : 5.0f;
     for (int i = -1; i <= 1; ++i)
@@ -1642,6 +1653,7 @@ void PluginSlotRow::mouseDown (const juce::MouseEvent&)
 
 void PluginSlotRow::mouseDrag (const juce::MouseEvent& e)
 {
+    if (! isEnabled()) return;
     if (state != State::Loaded || zoneAt (e.getMouseDownPosition()) != Zone::Main)
         return;
 
@@ -1654,6 +1666,7 @@ void PluginSlotRow::mouseDrag (const juce::MouseEvent& e)
 
 void PluginSlotRow::mouseUp (const juce::MouseEvent& e)
 {
+    if (! isEnabled()) return;
     if (dragging)
     {
         dragging = false;
@@ -1677,6 +1690,7 @@ void PluginSlotRow::mouseUp (const juce::MouseEvent& e)
 
 bool PluginSlotRow::keyPressed (const juce::KeyPress& k)
 {
+    if (! isEnabled()) return false;
     if (state == State::Loading)
         return false;
 

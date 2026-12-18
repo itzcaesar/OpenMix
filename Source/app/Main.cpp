@@ -274,6 +274,8 @@ private:
             ok = saveShot (health, "silence", dark, 200) && ok;
             health.showEvents (true);
             ok = saveShot (health, "events", dark, 200) && ok;
+            health.runPreflight();
+            ok = saveShot (health, "preflight", dark, 200) && ok;
             // Show a live send and a protected bus without opening real endpoints.
             auto& music = engine.getStrip (stripIdx.at (1));
             const auto muted = music.mute.exchange (false);

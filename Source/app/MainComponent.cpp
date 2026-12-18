@@ -1561,11 +1561,11 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         if (key.isKeyCode (juce::KeyPress::upKey) || key.isKeyCode (juce::KeyPress::downKey))
         {
             const float step = (key.isKeyCode (juce::KeyPress::upKey) ? 1.0f : -1.0f) * (mods.isShiftDown() ? 0.1f : 1.0f);
-            if (forSelectedStrips ([step] (ChannelStrip& st) { st.faderDb.store (juce::jlimit (-60.0f, 12.0f, st.faderDb.load() + step)); }))
+            if (forSelectedStrips ([step] (ChannelStrip& st) { if (st.controls.has (ControlLocks::Fader)) return; st.faderDb.store (juce::jlimit (-60.0f, 12.0f, st.faderDb.load() + step)); }))
                 return true;
         }
         if (! mods.isShiftDown() && (code == 'M' || code == 'S'))
-            if (forSelectedStrips ([code] (ChannelStrip& st) { auto& k = code == 'M' ? st.mute : st.solo; k.store (! k.load()); }))
+            if (forSelectedStrips ([code] (ChannelStrip& st) { if (st.controls.has (code == 'M' ? ControlLocks::Mute : ControlLocks::Solo)) return; auto& k = code == 'M' ? st.mute : st.solo; k.store (! k.load()); }))
                 return true;
     }
 

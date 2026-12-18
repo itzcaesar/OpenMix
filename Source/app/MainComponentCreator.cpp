@@ -280,6 +280,7 @@ void MainComponent::showRecordMenu()
     auto& settings = AppSettings::get();
     juce::PopupMenu menu;
 
+    menu.addItem ("Preflight check...", [this] { runPreflight(); });
     menu.addItem ("Add recording marker\tCtrl+Shift+M", engine.getRecorder().isRecording(), false, [this] { addRecordingMarker(); });
     menu.addSectionHeader ("Record (one stem file each)");
     const char* choices[] { "Every bus", "Every strip", "Buses and strips" };
@@ -711,17 +712,20 @@ void MainComponent::showCommandPalette()
     {
         if (! engine.getStrip (s).active.load()) continue;
         const auto name = engine.getStripName (s);
-        items.push_back ({ "Strip", (engine.getStrip (s).mute.load() ? "Unmute " : "Mute ") + name, "",
-                           [this, s] { auto& st = engine.getStrip (s); st.mute.store (! st.mute.load()); engine.externalChanges.fetch_add (1); } });
-        items.push_back ({ "Strip", (engine.getStrip (s).solo.load() ? "Unsolo " : "Solo ") + name, "",
-                           [this, s] { auto& st = engine.getStrip (s); st.solo.store (! st.solo.load()); engine.externalChanges.fetch_add (1); } });
+        if (! engine.getStrip (s).editLocked (ControlLocks::Mute))
+            items.push_back ({ "Strip", (engine.getStrip (s).mute.load() ? "Unmute " : "Mute ") + name, "",
+                           [this, s] { auto& st = engine.getStrip (s); if (st.editLocked (ControlLocks::Mute)) return; st.mute.store (! st.mute.load()); engine.externalChanges.fetch_add (1); } });
+        if (! engine.getStrip (s).editLocked (ControlLocks::Solo))
+            items.push_back ({ "Strip", (engine.getStrip (s).solo.load() ? "Unsolo " : "Solo ") + name, "",
+                           [this, s] { auto& st = engine.getStrip (s); if (st.editLocked (ControlLocks::Solo)) return; st.solo.store (! st.solo.load()); engine.externalChanges.fetch_add (1); } });
     }
     for (int b : engine.getBusDisplayOrder())
     {
         if (! engine.getBus (b).active.load()) continue;
         const auto name = engine.getBusName (b);
-        items.push_back ({ "Bus", (engine.getBus (b).mute.load() ? "Unmute " : "Mute ") + name, "",
-                           [this, b] { auto& bs = engine.getBus (b); bs.mute.store (! bs.mute.load()); engine.externalChanges.fetch_add (1); } });
+        if (! engine.getBus (b).controls.has (ControlLocks::Mute))
+            items.push_back ({ "Bus", (engine.getBus (b).mute.load() ? "Unmute " : "Mute ") + name, "",
+                           [this, b] { auto& bs = engine.getBus (b); if (bs.controls.has (ControlLocks::Mute)) return; bs.mute.store (! bs.mute.load()); engine.externalChanges.fetch_add (1); } });
     }
 
     // 5. Console & App Actions
@@ -732,6 +736,7 @@ void MainComponent::showCommandPalette()
     items.push_back ({ "App", Theme::isDeskFolded() ? "Unfold Desk Strips" : "Fold Desk Strips", "Ctrl+Shift+F", [this] { setDeskFolded (! Theme::isDeskFolded()); } });
     items.push_back ({ "App", "Open Media Cinema Window", "", [this] { if (mediaPanel != nullptr) mediaPanel->openCinemaWindow(); } });
     items.push_back ({ "App", "Open Routing Matrix", "", [this] { showRouting(); } });
+    items.push_back ({ "App", "Preflight check", "", [this] { runPreflight(); } });
     items.push_back ({ "App", "Audio Health Dashboard", "", [this] { showAudioHealth(); } });
     items.push_back ({ "App", "Open Global Hotkeys", "", [this] { showHotkeys(); } });
     items.push_back ({ "App", "Open Settings", "", [this] { showSettings(); } });

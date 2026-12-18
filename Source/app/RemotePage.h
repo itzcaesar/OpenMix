@@ -347,6 +347,12 @@ function syncFader(el,key,db){
 }
 
 const FX=[['hpf','HPF'],['lpf','LPF'],['nr','NR'],['gate','Gate'],['eq','EQ'],['comp','Comp'],['deess','DS'],['duck','Duck'],['rev','Rev'],['lim','Lim']];
+function syncLocks(el,channel){
+  const mask=channel.controlLocks||0;
+  for(const [selector,bit] of [['.fdr,.fdb,.nudge',1],['.mute',2],['[data-fx],.kmono,.inv',8],['.gn,.gdb',32],['.solo',64]]){
+    el.querySelectorAll(selector).forEach(control=>control.disabled=!!(mask&bit));
+  }
+}
 function syncFxKeys(el,channel){
   let active=0;
   el.querySelectorAll('[data-fx]').forEach(b=>{
@@ -396,6 +402,7 @@ function syncStrip(parent,st){
   press(el.querySelector('.mute'),st.mute);press(el.querySelector('.solo'),st.solo);
   press(el.querySelector('.kmono'),st.mono);press(el.querySelector('.inv'),st.invert);
   const n=syncFxKeys(el,st);
+  syncLocks(el,st);
   const open=openFx.has(key),fb=el.querySelector('.fxb');
   fb.textContent=n?'FX '+n:'FX';fb.classList.toggle('on',n>0);fb.setAttribute('aria-expanded',open?'true':'false');
   el.querySelector('.fx').hidden=!open||!!st.hideProcessing;
@@ -429,6 +436,7 @@ function syncBus(parent,bs){
   press(el.querySelector('.mute'),bs.mute);press(el.querySelector('.beq'),bs.eqOn);press(el.querySelector('.bcmp'),bs.compOn);
   press(el.querySelector('.norm'),bs.normOn);press(el.querySelector('.tpl'),bs.truePeakLimit);
   syncFxKeys(el,bs);
+  syncLocks(el,bs);
 }
 function syncList(div,items,keyOf,sync){
   const keys=items.map(keyOf);
@@ -525,11 +533,13 @@ function renderPad(){
   const cur=curTarget(),isStrip=selTarget.startsWith('strip:');
   const showSends=!!(cur&&isStrip&&cur.sends&&!cur.hideSends&&!cur.locked);
   $('sendsBox').hidden=!showSends;
+  $('sendsBox').inert=!!(cur?.controlLocks&4);
+  $('sendsBox').style.opacity=(cur?.controlLocks&4)?'0.5':'';
   const padHidden=cur?.hiddenFx?.includes('pad');
-  const padOn=!!(cur&&cur.pad&&cur.padEnabled!==false&&!padHidden&&!cur.locked);
+  const padOn=!!(cur&&cur.pad&&cur.padEnabled!==false&&!padHidden&&!cur.locked&&!(cur.controlLocks&8));
   $('padBox').hidden=!padOn;
-  $('padOff').hidden=!(cur&&(cur.padEnabled===false||padHidden||cur.locked));
-  $('padOff').textContent=cur?.locked?'This channel is locked on the desk.':padHidden?'Voice pad controls are hidden on the desk.':'The voice pad is switched off on this channel.';
+  $('padOff').hidden=!(cur&&(cur.padEnabled===false||padHidden||cur.locked||(cur.controlLocks&8)));
+  $('padOff').textContent=(cur?.locked||(cur?.controlLocks&8))?'Voice pad locked on the desk.':padHidden?'Voice pad controls are hidden on the desk.':'The voice pad is switched off on this channel.';
   if(showSends){
     const list=$('sends');
     syncList(list,cur.sends,sn=>'snd_'+selTarget+'_'+sn.bus,(div,sn)=>{
@@ -711,6 +721,8 @@ function render(){
   if(!$('loading').hidden){$('loading').hidden=true;setView(curView());}
   press($('btnTalk'),state.talkback);press($('btnDim'),state.monitorDim);press($('btnMono'),state.monitorMono);
   press($('btnAlt'),state.monitorAlt);press($('btnRec'),state.recording);
+  const monitorLocked=(state.buses||[]).some(b=>b.isMonitor&&(b.controlLocks&4));
+  for(const name of ['btnDim','btnMono','btnAlt']) $(name).disabled=monitorLocked;
   $('btnRec').textContent=state.recording?'Recording':'Record';
   $('btnMarker').hidden=!state.recording;
   $('btnMarker').textContent='Add marker '+((state.markerCount||0)+1);

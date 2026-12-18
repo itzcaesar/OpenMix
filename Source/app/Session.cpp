@@ -1637,6 +1637,7 @@ static std::unique_ptr<juce::XmlElement> captureSession (MixerEngine& engine, bo
         xs->setAttribute ("appOutputId", strip.appOutputDeviceId);
         xs->setAttribute ("appOutputName", strip.appOutputDeviceName);
         xs->setAttribute ("mute", strip.mute.load());
+        if (strip.controls.mask.load()) xs->setAttribute ("controlLocks", strip.controls.mask.load());
         writeStripSettings (*xs, strip, queue);
     }
 
@@ -1653,6 +1654,7 @@ static std::unique_ptr<juce::XmlElement> captureSession (MixerEngine& engine, bo
         xb->setAttribute ("padEnabled", bus.padEnabled.load());
         xb->setAttribute ("note", bus.note);
         xb->setAttribute ("borrowed", bus.borrowed);        // a B bus in a free hardware slot
+        if (bus.controls.mask.load()) xb->setAttribute ("controlLocks", bus.controls.mask.load());
         xb->setAttribute ("linkGroup", bus.linkGroup.load());
         xb->setAttribute ("active", bus.active.load());
         xb->setAttribute ("monitor", bus.monitor.load());
@@ -1844,6 +1846,7 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
     {
         auto& strip = engine.getStrip (s);
         strip.active.store (false);
+        strip.controls.mask.store (0);
         if (! strip.getApps().empty()) engine.setStripSourceNone (s);
     }
 
@@ -1891,9 +1894,11 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
         }
 
         strip.mute.store (xs->getBoolAttribute ("mute", false));
+        strip.controls.mask.store (xs->getIntAttribute ("controlLocks") & ControlLocks::stripMask);
         readStripSettings (*xs, strip, engine, loadPlugins);
     }
 
+    for (int b = 0; b < kNumBuses; ++b) engine.getBus (b).controls.mask.store (0);
     bool anyMonitor = false;
     std::vector<std::pair<const juce::XmlElement*, int>> feeds;
     for (auto* xb : root.getChildWithTagNameIterator ("Bus"))
@@ -1904,6 +1909,7 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
         feeds.emplace_back (xb, b);
 
         auto& bus = engine.getBus (b);
+        bus.controls.mask.store (xb->getIntAttribute ("controlLocks") & ControlLocks::busMask);
         bus.active.store (xb->getBoolAttribute ("active", true));
         bus.customName = xb->getStringAttribute ("customName");
         {
