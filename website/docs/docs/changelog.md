@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.6 (2026-12-18)
+
+### Lock individual mixer controls and check the mix before going live · [`4d2e87c`](https://github.com/itzcaesar/OpenMix/commit/4d2e87cfb845332bca03fdcf04f7e0cb97594cdb)
+
+Open Control locks from a strip or bus menu to protect faders, mutes, processing, routing and device assignments. Strips also offer input gain and solo locks.
+
+- Locks stay with each channel across restarts and apply to desk edits and remote commands. Scene recall and global hotkeys remain available.
+- Run Preflight from Setup, the recording menu, Audio health or Ctrl+K to check devices, muted inputs, routing and recording readiness.
+- The check looks for duplicate playback using Windows routing evidence and checks recording storage in the background. It leaves audio settings and the mix unchanged.
+
+### Documentation
+
+- **Explain overlapping dropouts, memory readings and anonymous exports.** The guide covers virtual microphone timing, shortcut conflicts and how to recover an unreadable session. New screenshots show the export controls in Audio health. [`b3767a2`](https://github.com/itzcaesar/OpenMix/commit/b3767a240e9d2720f9c3f93255eb8d8c719ca985)
+
 ## 1.0.5 (2026-12-18)
 
 ### Protect session saves and catch low virtual mic buffers earlier · [`71d938f`](https://github.com/itzcaesar/OpenMix/commit/71d938f250f9007112fc219454b52682f141b391)
