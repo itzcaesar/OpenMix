@@ -1,12 +1,28 @@
 # Changelog
 
-## Documentation updates
+## 1.0.1 (2026-12-18)
 
-### Redesign the OpenMix homepage and README · [`c2e3c2d`](https://github.com/itzcaesar/OpenMix/commit/c2e3c2d17edcccfca91cb182500d5314f0c6e0b4)
+### Let users choose their audio devices and move setup warnings into toasts · [`904c329`](https://github.com/itzcaesar/OpenMix/commit/904c3294b659cbd79fb27a455f31b81d01d06c92)
+
+OpenMix waits for you to choose an output on first launch and after a driver change. It restores saved devices by name and leaves audio offline if a device disappears. Click the highlighted Choose audio device button or open Audio settings from the notification.
+
+A short notification above the status bar replaces the warning banner for separate microphone and output clocks. Faders use the standard graphite caps, and the cream option has been removed.
+
+### Generate release changelogs from commit titles and descriptions · [`eee1e4e`](https://github.com/itzcaesar/OpenMix/commit/eee1e4ee5424284ea52ceb2566b79c27fca4a70d)
+
+Use the tested tag to collect changes since the last published release. Reuse those notes on GitHub and update both changelogs and the website when the release succeeds.
+
+### Expand the changelog from the official launch onward · [`e960776`](https://github.com/itzcaesar/OpenMix/commit/e96077639f399ea7a8597dc5cba8df000135d3b1)
+
+Link commit titles to the changes they describe, separate website updates from the shipped mixer, and remove the obsolete history page and navigation links.
+
+### Documentation updates
+
+#### Redesign the OpenMix homepage and README · [`c2e3c2d`](https://github.com/itzcaesar/OpenMix/commit/c2e3c2d17edcccfca91cb182500d5314f0c6e0b4)
 
 The homepage lets you try routing four sources to headphones, a stream and a call without changing Windows audio. Switch between light and dark mixer views, explore the controls and open full-size screenshots. The README walks through a setup that keeps game audio and music out of Discord.
 
-### Clarify Windows downloads · [`75554ad`](https://github.com/itzcaesar/OpenMix/commit/75554ad94fce47abd4f1e7ce27bf233b2dacf697)
+#### Clarify Windows downloads · [`75554ad`](https://github.com/itzcaesar/OpenMix/commit/75554ad94fce47abd4f1e7ce27bf233b2dacf697)
 
 The [installation guide](https://itzcaesar.github.io/OpenMix/docs/getting-started/#install) explains when to choose the installer or portable ZIP, how to install the Stream Deck plugin and how to verify a download with PowerShell.
 
