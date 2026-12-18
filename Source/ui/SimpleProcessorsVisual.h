@@ -7,7 +7,7 @@
 
 class MixerEngine;
 
-// Classic v0.2.8 "Simple" processor visuals preserved for quick rotary-knob workflow
+// Classic v0.1.9 "Simple" processor visuals preserved for quick rotary-knob workflow
 // when the Simple UI toggle is enabled in ProcessorPanel.
 
 class SimpleEqVisual final : public juce::Component, public juce::SettableTooltipClient, private juce::Timer

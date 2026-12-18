@@ -2,7 +2,7 @@
 #include "ui/Theme.h"
 
 // The model base comes first: ListBox's constructor reads the model it is given, so the model must
-// already be built (the other order handed it uninitialised memory and crashed on open in v0.2.48).
+// already be built (the other order handed it uninitialised memory and crashed on open in v0.1.49).
 class CommandPalette::ResultList : private juce::ListBoxModel, public juce::ListBox
 {
 public:

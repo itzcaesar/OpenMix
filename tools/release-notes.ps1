@@ -1,6 +1,6 @@
 # Writes the GitHub release description for one version from CHANGELOG.md:
 # the download list, the SmartScreen note (unsigned builds), that version's section, and a compare link.
-#   ./tools/release-notes.ps1 -Version 0.2.16 -Out release-notes.md [-Signed]
+#   ./tools/release-notes.ps1 -Version 0.1.17 -Out release-notes.md [-Signed]
 param(
     [Parameter(Mandatory)] [string] $Version,
     [Parameter(Mandatory)] [string] $Out,
@@ -13,7 +13,13 @@ $lines = Get-Content (Join-Path $PSScriptRoot '..\CHANGELOG.md') -Encoding utf8
 $start = -1; $end = $lines.Count; $previous = $null
 for ($i = 0; $i -lt $lines.Count; $i++) {
     if ($lines[$i] -match '^## \[([^\]]+)\]') {
-        if ($start -ge 0) { $end = $i; $previous = $Matches[1]; break }
+        if ($start -ge 0) {
+            if ($end -eq $lines.Count) { $end = $i }
+            # Compare published releases across the archived source-only snapshot.
+            if ($Matches[1].EndsWith('-unreleased')) { continue }
+            $previous = $Matches[1]
+            break
+        }
         if ($Matches[1] -eq $Version) { $start = $i + 1 }
     }
 }

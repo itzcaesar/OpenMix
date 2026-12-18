@@ -15,8 +15,7 @@ if ($cmake -notmatch 'project\(OpenMix VERSION (\d+\.\d+\.\d+)') { throw 'No ver
 $old = $Matches[1]
 if ($Next) {
     $current = [version]$old
-    $Version = if ($old -eq '0.2.73') { '0.1.74' }
-               else { "$($current.Major).$($current.Minor).$($current.Build + 1)" }
+    $Version = "$($current.Major).$($current.Minor).$($current.Build + 1)"
 } else {
     $Version = $Version -creplace '^v', ''
 }
@@ -25,8 +24,8 @@ if ($Version -cnotmatch '^(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}$') {
 }
 if ($old -ne $Version) {
     $to = [version]$Version
-    $resuming = $old -eq '0.2.73' -and $to.Major -eq 0 -and $to.Minor -eq 1 -and $to.Build -ge 74
-    if (($to -lt [version]$old -and -not $resuming) -or
+    # Legacy installations compare against the original embedded versions.
+    if ($to -lt [version]$old -or
         ($to.Major -eq 0 -and $to.Minor -eq 2 -and $to.Build -le 73)) {
         throw "Refusing to reuse an earlier release ($old -> $Version)."
     }

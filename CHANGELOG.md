@@ -4,44 +4,49 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [0.2.73] - 2026-12-18
+## [0.1.74] - 2026-12-18
 
 ### Changed
-- **Install this update to keep receiving automatic updates.** OpenMix is returning to the 0.1 series. The next release, v0.1.74, follows v0.2.73. This version recognizes the new sequence and prevents older 0.2 releases from being offered again.
-- If you are on v0.2.72 or earlier in the 0.2 series and miss this update, download the latest installer or portable ZIP from [GitHub Releases](https://github.com/itzcaesar/OpenMix/releases/latest) once to rejoin automatic updates. Your existing mixer settings carry over.
+- **Release numbering.** The app, installer and GitHub tag now use v0.1.74. Earlier releases are listed in publication order from v0.1.0 through v0.1.73. Archived builds keep the version originally embedded in their binaries.
+- **Updating.** The transition build listed as v0.1.73 can install this release through **Settings > Updates & About**. If an older build reports that it is up to date, install the latest setup package or portable ZIP once. Future updates will appear in the app.
 
-## [0.2.72] - 2026-12-18
+## [0.1.73] - 2026-12-18
+
+### Changed
+- **Updater transition.** This build recognizes v0.1.74 and later releases and prevents rollbacks to older builds.
+
+## [0.1.72] - 2026-12-18
 
 ### Fixed
 - **Virtual microphone dropouts.** When a virtual cable and the mixer use the same block duration, OpenMix keeps playing available samples through a short read. It smooths any missing audio and resumes without waiting for another full buffer. A gap no longer increases the target delay on these outputs.
 - **Cable timing.** OpenMix checks for consistent clock drift before adjusting the cable rate after a burst of callbacks. The dropout log reports how many frames were missing at the start of a gap.
 
-## [0.2.71] - 2026-12-17
+## [0.1.71] - 2026-12-17
 
 ### Fixed
 - **Edge and other Windows app audio.** OpenMix keeps late audio in order, distinguishes a missing packet from silence and starts playback again as soon as one usable block returns. Short fades soften gaps and Windows stream breaks. A delayed batch no longer inflates the usual buffer target.
 - **Single and grouped app strips.** A single app plays directly into the strip even if a callback exceeds the temporary mixing buffer. Extra apps mix in smaller pieces as needed. Opening a browser tab without an audio session no longer triggers another Windows routing change during routine checks.
 - **Dropout diagnostics.** The log now separates Windows capture discontinuities from mixer underruns and reports when the main device counter is unavailable.
 
-## [0.2.70] - 2026-12-17
+## [0.1.70] - 2026-12-17
 
 ### Fixed
 - **Clicks during browser and app playback.** OpenMix now gives late Windows audio packets more time to arrive before inserting silence. If capture nearly runs dry, it gradually builds a small reserve on that input. Steady playback keeps its usual low-latency target.
 - **Short audio gaps.** OpenMix plays the remaining samples and fades briefly into silence if a packet is missing. When a late batch catches up, playback can resume without waiting for another full block. The dropout log now includes input buffer timing and packet sizes.
 
-## [0.2.69] - 2026-12-17
+## [0.1.69] - 2026-12-17
 
 ### Fixed
 - **APP 2X now checks Windows playback.** Sending a captured app to A1 alone no longer triggers a warning. OpenMix checks for active, unmuted Windows sessions from the app and OpenMix on the same device, then checks whether the strip feeds that device. A separate B1 microphone output can stay connected.
 - Hover over the input to see the app, bus and device involved. **Mix Windows apps** identifies the affected app in a group. The check runs in the background and leaves your routing unchanged.
 
-## [0.2.68] - 2026-12-17
+## [0.1.68] - 2026-12-17
 
 ### Added
 - **Mix several Windows apps on one strip.** Click the source, choose **Mix Windows apps**, then **Add app**. Adjust each app's volume and mute before the shared strip effects, fader and sends. Sessions remember the apps and their levels. Scenes and Undo adjust matching apps without changing the sources.
 - **Independent capture and reconnect.** The mixer combines apps in the current audio block. Each app keeps its own capture buffer, including while muted. Closing one app leaves the others playing. Audio Health reports each connected app separately.
 
-## [0.2.67] - 2026-12-17
+## [0.1.67] - 2026-12-17
 
 ### Added
 - **Right-click a processing button to hide it.** Choose **Hide on this strip** or **Hide on every strip**. Bus EQ, compressor and Voice pad buttons have the same options for buses. Left-click still opens settings. Hiding a button leaves the sound unchanged.
@@ -49,7 +54,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 - **Undo** after hiding a control or section restores only what that action hid. Other layout changes and previously hidden controls stay in place.
 
-## [0.2.66] - 2026-12-17
+## [0.1.66] - 2026-12-17
 
 ### Added
 - **Show or hide individual built-in controls.** Open **View > Built-in controls** to choose what appears on all input strips and all output buses independently. Keep only the filters, effect buttons, limiter, loudness controls and Voice pad button you use. Hidden processors keep their settings and continue running.
@@ -58,7 +63,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 - Expanding all sections on a bus now preserves the controls and sections you hid.
 
-## [0.2.65] - 2026-12-16
+## [0.1.65] - 2026-12-16
 
 ### Added
 - **Recording markers.** Press **Ctrl+Shift+M** during a take, or type a label in the Recorder and press Enter. The phone remote, global hotkeys and Stream Deck can also add markers. OpenMix saves point labels in `Markers.txt` beside the audio, with a separate timeline for each WAV part.
@@ -66,13 +71,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Acoustic echo cancellation.** On a mono microphone strip, choose the hardware bus playing through your speakers. OpenMix estimates playback delay and reduces the sound picked up by the mic. Cancellation pauses if the mic feeds that bus directly or through another bus.
 - **Analog Saturation.** Add the new built-in insert to any strip or bus. Choose Tube, Tape or Console, then adjust Drive, Tone, Mix and Output.
 
-## [0.2.64] - 2026-12-16
+## [0.1.64] - 2026-12-16
 
 ### Added
 - **Audio health.** Click the CPU meter or choose **Setup > Audio health**. Watch 90 seconds of mixer load, peaks and dropouts while you adjust the desk. Check the device's reported latency, late blocks, buffer sizes and clock correction for each connected input and output. The dashboard suggests what to check next.
 - **Routing protection.** Choose **Never send to** in a strip's menu or right-click a strip send in the routing matrix. A protected destination stays off across scene changes, mix-minus, presets, solo, talkback and phone commands. A send marked **HELD** would reach that destination through another bus. It can resume when that path is removed. The direct send stays off when you unlock it.
 
-## [0.2.63] - 2026-12-15
+## [0.1.63] - 2026-12-15
 
 ### Fixed
 - **Exclusive Windows audio** (`MixerEngine`, `DeviceOutputSink`). Some devices accept a small buffer but deliver too few frames to keep up. If the main output or a device bus stays slow at startup, OpenMix retries the device's default buffer and tells you what changed. It waits until recording stops before switching.
@@ -83,9 +88,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Small mixer buffers** (`ClockBridge`). When a small buffer feeds a much larger output, OpenMix queues more audio at startup and checks how close the buffer came to running dry before reducing it. With 64-frame writes and 480-frame reads, this adds about 2 ms of steady buffering. If you still hear crackles at 64 frames, try 128.
 
 ### Added
-- **Audio diagnostics** (`OpenMixPerformance`). The optional device probe measures callback timing, missing ASIO blocks and output recovery using a private mixer profile. See [Validation](https://github.com/itzcaesar/OpenMix/blob/v0.2.63/docs/VALIDATION.md) for the commands.
+- **Audio diagnostics** (`OpenMixPerformance`). The optional device probe measures callback timing, missing ASIO blocks and output recovery using a private mixer profile. See [Validation](https://github.com/itzcaesar/OpenMix/blob/v0.1.63/docs/VALIDATION.md) for the commands.
 
-## [0.2.62] - 2026-12-14
+## [0.1.62] - 2026-12-14
 
 ### Fixed
 - **OpenMix ASIO timing** (`OpenMixAsioDriver`). Some DAWs received the same timestamp for several 64-frame buffers. At 128 and 256 frames, Windows could stretch a short wait to 15.6 ms and deliver buffers in bursts. The driver now uses a high-resolution clock and discards excess queued audio when a DAW reconnects. Two strips can share a DAW return, and OpenMix reports when the DAW and mixer sample rates differ.
@@ -101,17 +106,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 - **Release checks**. Automated checks cover the ASIO clock at 44.1 and 48 kHz, recording and replay recovery, both desk themes and remote controls. `SHA256SUMS.txt` now includes the Stream Deck plugin alongside the installer and portable ZIP.
 
-## [0.2.61] - 2026-12-14
+## [0.1.61] - 2026-12-14
 
 ### Added
 - **OpenMix offers exclusive mode itself (`MainComponent::offerExclusiveOutput`):** when the main device is ASIO (or exclusive WASAPI) and a bus plays on a real Windows output in shared mode, OpenMix asks once whether to play that bus in step using exclusive mode, so nobody has to know the option is in the output menu. **Use exclusive mode** turns it on; **Not now** isn't asked again for that device. Virtual cables are never offered.
 
-## [0.2.60] - 2026-12-14
+## [0.1.60] - 2026-12-14
 
 ### Added
 - **Exclusive mode for device buses (`DeviceOutputSink`, bus output menu):** a bus on a second Windows output can open it in WASAPI exclusive mode, like VoiceMeeter's WDM driver: past Windows' mixer and the device's sound effects, at its smallest buffer, with tighter sync headroom. Laptop speakers on A2 no longer lag headphones on an ASIO interface by 40 ms or more. On this test PC the sync buffer to an HDMI output dropped from 40 ms (shared) and 25 ms (low latency) to 18 ms, before Windows' own shared-mode buffering is counted. The choice is saved per bus in the session, the bus shows **EXCLUSIVE** while it holds the device, and it falls back to shared mode (and says so) if Windows refuses. Never used on virtual cables: VB-Cable dropped most of an exclusive stream's audio in testing.
 
-## [0.2.59] - 2026-12-13
+## [0.1.59] - 2026-12-13
 
 ### Changed
 - **DeepFilterNet low-latency model (`Denoiser`, NR panel):** DeepFilterNet now delays the voice 20 ms less: 33 ms at 48 kHz with 128-sample buffers, 40 ms with larger ones (was 53 and 60 ms). **Download** gets the official low-latency model (`DeepFilterNet3_ll_onnx.tar.gz`), **Install...** takes it or the standard one, and OpenMix uses the low-latency one whenever it's in the Models folder, switching over on the fly when it's installed. The standard model from earlier versions keeps working until then. A smaller delay makes an echo much less noticeable when the voice reaches a call by two routes (for example Discord set to the raw mic while a game uses OpenMix's output); Troubleshooting now explains that case.
@@ -120,7 +125,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 - **Docs screenshots (`DocShots`):** `OpenMix.exe --doc-shots <folder>` stages a desk (a mic on an ASIO interface, Spotify, a game and Discord into Phones, Stream and Call buses), runs real audio through the engine for a few seconds, and saves the website's screenshots: the desk in both themes, the command palette, the compressor, EQ and noise removal panels, the soundboard and Settings. It opens no window, audio device, session or remote server and leaves your settings untouched. The wiki and home page now use these.
 
-## [0.2.58] - 2026-12-13
+## [0.1.58] - 2026-12-13
 
 ### Added
 - **Stream Deck plugin** (`streamdeck/`, `OpenMix.streamDeckPlugin` on each release): Mute, Fader (keys and Stream Deck + dials), Scene, Soundboard pad, Record, Save replay and Remote command actions over the WebSocket remote. Keys show channel, scene and pad names and light from OpenMix's state; a settings panel lists the desk's channels, scenes and pads.
@@ -135,9 +140,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Code layout**: `MainComponent.cpp` (5,100 lines) is split by area into `MainComponent*.cpp`, `ConsoleContent.cpp` and `WindowWidgets.cpp`, with shared helpers in `MainComponentHelpers.h`. No behaviour change.
 - **Tests**: two Media Player tests wait longer for their background threads (track analysis up to 5 s, replay after the end up to 3 s), so they no longer fail on a busy PC.
 
-## [0.2.57] - 2026-12-13
+## [0.1.57] - 2026-12-13
 
-Includes everything listed under 0.2.56, whose installer was never published because its release build failed.
+Includes everything listed under 0.1.57-unreleased, whose installer was never published because its release build failed.
 
 ### Changed
 - **Tests run offline**: the app tests switch the stream helper's network off, so they no longer download yt-dlp or look up YouTube links, and a slow connection can't fail a release build (`StreamResolver::setOffline`).
@@ -145,7 +150,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 ### Fixed
 - **Crash when a media player closed during a link lookup**: the yt-dlp download, the audio cache download and the yt-dlp process now stop as soon as the player shuts down, instead of the player force-stopping its background thread after 2 seconds (`StreamResolver`).
 
-## [0.2.56] - 2026-12-12
+## [0.1.57-unreleased] - 2026-12-12
 
 ### Added
 - **Media player icons**: shuffle, previous, next and repeat are drawn icons instead of "Shuf", "<|", "|>" and "All"; repeat shows a 1 when repeating one track, and each has a tooltip (`MediaPlayerPanel`, `OpenMixLookAndFeel`).
@@ -163,13 +168,13 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 ### Fixed
 - **Icon browser**: pressing up on the top row (or down on the last) no longer jumps the outline to another column (`Widgets`).
 
-## [0.2.55] - 2026-12-12
+## [0.1.56] - 2026-12-12
 
 ### Changed
 - **Factory button**: the toolbar button with the built-in presets in the processor editors now reads "Factory", so it no longer shares a name with the header's **Presets** button for your saved presets (`ProEqVisual`, `ProSuiteVisual`).
 - **Plain-words help in the processor editors**: the help lines under the Gate, EQ, Compressor, De-esser, Ducking, Reverb and Limiter graphs now say what to drag and what the controls do, without jargon, and fit on one line (`ProcessorPanel`).
 
-## [0.2.54] - 2026-12-12
+## [0.1.55] - 2026-12-12
 
 ### Added
 - **Double-click a name plate's icon** to open the icon browser; double-clicking the rest of the plate still renames (`TapeLabel`).
@@ -179,7 +184,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 - **Icon submenu is back** in the right-click menu, listing every icon with the current one ticked, plus **Browse...** at the top.
 - **Colour wheel and icon browser** ignore clicks for a moment after opening, so the second click of a double-click doesn't close them (`Widgets`).
 
-## [0.2.53] - 2026-12-12
+## [0.1.54] - 2026-12-12
 
 ### Added
 - **Arrow keys in the icon browser**: while typing in the search box, the arrow keys move an outline around the grid and Enter picks the outlined icon, which starts on the current one (`Widgets`).
@@ -192,7 +197,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 ### Fixed
 - **Light-theme folder tags**: the MISSING, DEFAULT and CUSTOM tags on plugin folders use darker text so they read on the pale background (`SettingsPanel`).
 
-## [0.2.52] - 2026-12-12
+## [0.1.53] - 2026-12-12
 
 ### Added
 
@@ -202,7 +207,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   pick also goes to the other selected strips. It replaces the 36-item Icon submenu.
 - **UI Snapshot (`Main`):** the panels sheet includes the icon browser.
 
-## [0.2.51] - 2026-12-12
+## [0.1.52] - 2026-12-12
 
 ### Changed
 
@@ -216,7 +221,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 - **UI Snapshot (`Main`):** also renders the status bar and the Console & UI and Audio & Recording
   Settings tabs (`chrome-dark.png`, `chrome-light.png`).
 
-## [0.2.50] - 2026-12-12
+## [0.1.51] - 2026-12-12
 
 ### Changed
 
@@ -227,7 +232,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   cut short, so more of the name shows.
 - **Fader Scale (`FaderSection`):** the bottom mark reads "-∞" instead of "inf".
 
-## [0.2.49] - 2026-12-12
+## [0.1.50] - 2026-12-12
 
 ### Changed
 
@@ -239,7 +244,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 - **Command Palette (`CommandPalette`, `MainComponent`):** opening it could crash OpenMix, so it is
   gone, along with `Ctrl+K` and its View menu item.
 
-## [0.2.48] - 2026-12-12
+## [0.1.49] - 2026-12-12
 
 ### Added
 
@@ -280,7 +285,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 - **EQ Range Label Overlap (`ProEqVisual`):** the "+12" axis label no longer sits under the range
   pill.
 
-## [0.2.47] - 2026-12-11
+## [0.1.48] - 2026-12-11
 
 ### Changed
 
@@ -311,7 +316,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 - **Shrunken Help Text (`PanelBase`):** long panel help wraps to up to five lines instead of
   shrinking to an unreadable size.
 
-## [0.2.46] - 2026-12-11
+## [0.1.47] - 2026-12-11
 
 ### Added
 
@@ -347,7 +352,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 - **Flaky Updater Test (`AppTests`):** the detached PowerShell probe now waits up to 30 s for its
   output, fixing intermittent CI failures on slow runners.
 
-## [0.2.45] - 2026-12-10
+## [0.1.46] - 2026-12-10
 
 ### Changed
 
@@ -389,7 +394,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 - **OBS Scene Switch Stall (`ObsClient`):** the socket wait under `txLock` dropped from 250 ms to
   20 ms, so scene switches no longer freeze the UI for up to a quarter second.
 
-## [0.2.44] - 2026-12-09
+## [0.1.45] - 2026-12-09
 
 ### Added
 
@@ -409,7 +414,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   - Suppressed the trailing JUCE `TextButton::onClick()` release event after right-clicking
     `C1`–`C4` so clearing a hot cue no longer immediately re-saves the current timestamp on mouse-up.
 
-## [0.2.43] - 2026-12-08
+## [0.1.44] - 2026-12-08
 
 ### Fixed
 
@@ -428,7 +433,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   - Expanded stage fallback artwork cleanly above the live spectrum strip, compacted empty stage height
     so playlists get more room, added section dividers, and replaced duplicated empty drop hints.
 
-## [0.2.42] - 2026-12-08
+## [0.1.43] - 2026-12-08
 
 ### Fixed
 
@@ -444,7 +449,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
     playhead cursor inside the rounded container so `0:00` no longer protrudes as white dots above
     and below the left rounded corners.
 
-## [0.2.41] - 2026-12-08
+## [0.1.42] - 2026-12-08
 
 ### Added
 
@@ -478,7 +483,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   decodes in `Soundboard::decodeToPad`, fixed About dialog 3-row button sizing & ASCII separators in
   `SettingsPanel`, and replaced UTF-8 em-dash mojibake in `SoundboardBrowser` tooltips.
 
-## [0.2.40] - 2026-12-08
+## [0.1.41] - 2026-12-08
 
 ### Added
 
@@ -512,7 +517,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 - **UI & Menu Polish:** crisp visible separators with section headers across **Mixer**, **View**, and
   **Setup** menus plus **Setup → About OpenMix...** crediting Muhammad Caesar Rifqi (`@itzcaesar`).
 
-## [0.2.39] - 2026-12-07
+## [0.1.40] - 2026-12-07
 
 ### Fixed
 
@@ -523,7 +528,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   controls and playlist) and kept Cinema (`824 × 578` default stage) and Editor video stages
   supporting up to `16:9` while scaling all video aspect ratios cleanly without distortion.
 
-## [0.2.38] - 2026-12-07
+## [0.1.39] - 2026-12-07
 
 ### Added
 
@@ -539,7 +544,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   `.openmix` Rig Bundle media packaging, global hotkeys, and a **Media** tab on the Phone Remote
   (with live artwork & section jump cues).
 
-## [0.2.37] - 2026-12-07
+## [0.1.38] - 2026-12-07
 
 ### Fixed
 
@@ -550,7 +555,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   header stepper hiding when the window narrows; and prevented `pageLabel` truncation in narrow embedded
   browser footers.
 
-## [0.2.36] - 2026-12-07
+## [0.1.37] - 2026-12-07
 
 ### Changed
 
@@ -568,7 +573,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   and repeated STFT resets, masked initial zeroed STFT fill frames cleanly, added smooth dry/wet
   crossfading, and moved the 64-frame SPSC queues to constructor heap allocation.
 
-## [0.2.35] - 2026-12-06
+## [0.1.36] - 2026-12-06
 
 ### Fixed
 
@@ -582,7 +587,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   `RemoteServer::allowThroughFirewall()` and ASIO driver registration, guarded child CLI argument
   bounds in `Main.cpp`, and cleared stale installer/script files in `OpenMixUpdate` before downloading.
 
-## [0.2.34] - 2026-12-06
+## [0.1.35] - 2026-12-06
 
 ### Changed
 
@@ -604,7 +609,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   Wikimedia/Openverse APIs, lowered Openverse `page_size` to 20 for anonymous requests, and fixed
   browser error messages to report the active source instead of defaulting to Myinstants.
 
-## [0.2.33] - 2026-12-06
+## [0.1.34] - 2026-12-06
 
 ### Added
 
@@ -643,7 +648,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   prevent clicks on looping pads, fixed the 10th pad key hint (`Key 0`), and heap-allocated multi-engine
   test fixtures to stay clear of stack limits.
 
-## [0.2.32] - 2026-12-06
+## [0.1.33] - 2026-12-06
 
 ### Added
 
@@ -665,7 +670,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 - **Desk Sections & Compact Desk:** removed strip desk-section separators and Compact desk mode,
   along with unused luminance and layout stubs and remaining compiler warnings.
 
-## [0.2.31] - 2026-12-06
+## [0.1.32] - 2026-12-06
 
 ### Added
 
@@ -684,14 +689,14 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 - **Layout Colour Consistency:** desk-layout colour loading now validates strip and bus colours the
   same way session loading does.
 
-## [0.2.30] - 2026-12-06
+## [0.1.31] - 2026-12-06
 
 ### Changed
 
 - **Name Plate Text Colour:** strip and bus name plates now use white text on every colour except
   **Tape** and custom **White**, which use black text.
 
-## [0.2.29] - 2026-12-06
+## [0.1.30] - 2026-12-06
 
 ### Added
 
@@ -707,7 +712,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 
 - **Scrollbar Flash:** closing the sidebar no longer flashes a scrollbar under the desk.
 - **Gap When Maximised:** a 1 px gap at the screen's edge is gone.
-## [0.2.28] - 2026-12-06
+## [0.1.29] - 2026-12-06
 
 ### Fixed
 
@@ -715,7 +720,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   opened hidden behind the desk and swallowed the next click. GPU rendering now covers the whole window.
 - **Louder in the Left Ear:** a mono source, such as a VB-Audio cable set to 1 channel, could play on the
   left only. Mono sources are now captured as mono and sent to both sides.
-## [0.2.27] - 2026-12-06
+## [0.1.28] - 2026-12-06
 
 ### Added
 
@@ -742,7 +747,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 - **Solid Sidebar:** the sidebar runs from the header to the status bar as part of the window instead of a
   floating card.
 - **Play On:** the soundboard's buses are listed one per row, in two columns when there are more than 4.
-## [0.2.26] - 2026-12-05
+## [0.1.27] - 2026-12-05
 
 ### Added
 
@@ -766,7 +771,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 - **Folded Name Plates:** narrow plates drop the icon so the name shows instead of "...".
 - **Input Title Off-Centre:** INPUT n is centred on the strip.
 
-## [0.2.25] - 2026-12-05
+## [0.1.26] - 2026-12-05
 
 ### Added
 
@@ -787,7 +792,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 - **First-Run Tips:** a few tips point out the name plates, section headers and the Fold key the first time
   OpenMix opens. **View > Show the tips again** repeats them.
 
-## [0.2.24] - 2026-12-05
+## [0.1.25] - 2026-12-05
 
 ### Added
 
@@ -807,7 +812,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   process while idle, an app strip lost the app until it played again. It now attaches to the app's main
   process and picks up its sound when it starts.
 
-## [0.2.23] - 2026-12-05
+## [0.1.24] - 2026-12-05
 
 ### Added
 
@@ -834,7 +839,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 - **Update check fails with HTTP 403:** when GitHub's API limit is hit (60 checks an hour per network,
   shared on VPNs and routers), the check now reads the public releases feed instead.
 
-## [0.2.22] - 2026-12-05
+## [0.1.23] - 2026-12-05
 
 ### Changed
 
@@ -842,7 +847,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   drag, scroll, keys, typed values) and meter, the CLIP lamp, a name plate and the M key. Click the name
   plate to unfold the strip, or drag it sideways to move the strip.
 
-## [0.2.21] - 2026-12-05
+## [0.1.22] - 2026-12-05
 
 ### Added
 
@@ -864,7 +869,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 - **The Phone Remote Follows the Desk:** a strip's hidden sends or processing, a bus's hidden
   processing, and a voice pad switched off are hidden on the phone too.
 
-## [0.2.20] - 2026-12-05
+## [0.1.21] - 2026-12-05
 
 ### Added
 
@@ -881,7 +886,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   Custom names stay. Hotkeys, OSC and recordings still use each strip's internal number.
 - **Expand All Sections Keeps Hidden Parts Hidden.**
 
-## [0.2.19] - 2026-12-05
+## [0.1.20] - 2026-12-05
 
 ### Added
 
@@ -903,7 +908,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   show strips in the order they sit on the desk. The phone still lists the Virtual Cable strip last.
 - **Expand All Sections Leaves Folded Strips Folded.**
 
-## [0.2.18] - 2026-12-05
+## [0.1.19] - 2026-12-05
 
 ### Added
 
@@ -911,7 +916,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   or Virtual). The order is saved in the session and followed by the routing panel, send keys and
   soundboard. Once you have reordered, a newly added bus goes to the end of its group.
 
-## [0.2.17] - 2026-12-05
+## [0.1.18] - 2026-12-05
 
 ### Added
 
@@ -926,7 +931,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   glide, scene crossfade, monitor dim, replay length), the bus loudness target, monitor dim, true-peak
   ceiling, replay buffer and soundboard trim get a **Custom...** entry.
 
-## [0.2.16] - 2026-12-04
+## [0.1.17] - 2026-12-04
 
 ### Fixed
 
@@ -956,7 +961,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 - **Phone Remote Docs Match the Page:** Talkback is a tap on, tap off key, and there is no scene pill
   in the header.
 
-## [0.2.15] - 2026-12-04
+## [0.1.16] - 2026-12-04
 
 ### Fixed
 
@@ -964,10 +969,10 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   still open for writing when the updater tried to run it, and Windows refuses to start an `.exe` in
   that state, so every installer update ended with "Could not start the installer". The file is now
   closed as soon as the download finishes, before it is checked and launched, and a failed disk write
-  is reported instead of launching a partial file. Updating from 0.2.14 or earlier still needs one
+  is reported instead of launching a partial file. Updating from 0.1.15 or earlier still needs one
   manual install of this version; updates after that work from inside the app.
 
-## [0.2.14] - 2026-12-04
+## [0.1.15] - 2026-12-04
 
 ### Fixed
 
@@ -995,7 +1000,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 - **No-Input Warning Off by Default (`AppSettings`):** the 10-second digital-silence warning now
   starts off. Anyone who turned it on keeps it on.
 
-## [0.2.13] - 2026-12-04
+## [0.1.14] - 2026-12-04
 
 ### Fixed
 
@@ -1022,7 +1027,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   buffer and block sizes, and every new dropout is written to `openmix.log` with a timestamp, both
   sides' measured sample rates and the clock ratio in use.
 
-## [0.2.12] - 2026-12-03
+## [0.1.13] - 2026-12-03
 
 ### Added
 
@@ -1058,7 +1063,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   shrinks to `2 ms` (was `3.3 ms`) and never shrinks back to a margin that already dropped out, so a
   jittery device settles instead of glitching every few seconds.
 
-## [0.2.11] - 2026-12-02
+## [0.1.12] - 2026-12-02
 
 ### Changed
 
@@ -1075,7 +1080,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 
 - **9-Strip Parallel `AudioWorkerPool` Work-Queue Bounds (`MixerEngine.h`):** expanded `AudioWorkerPool::items` from `std::array<int, 8>` to `std::array<int, 16>` with explicit bounds checking so running all 9 strips (`8` regular strips + `Virtual Cable`) in parallel never writes past the end of the work queue, backed by new SSE2 DSP parity tests (`CoreTests`, prime-length `139`-sample blocks) and 9-strip parallel + quiescent-bus wake regression tests (`AppTests`).
 
-## [0.2.10] - 2026-12-02
+## [0.1.11] - 2026-12-02
 
 ### Added
 
@@ -1089,7 +1094,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 - **Independent Strip Processing & Scoped PDC (`MixerEngine::processChunk`):** automatic cross-strip plugin delay compensation (`alignDelay`) now only aligns strips explicitly paired in the same `Link group` (`linkGroup > 0`) on a shared active bus, preventing lookahead processors (`RNNoise`, `DeepFilterNet`, `Limiter`) on one strip from adding 20–40 ms of delay to unrelated game/app strips.
 - **Audio Status Latency Double-Count (`MainComponent` & `SettingsPanel`):** removed duplicate `bufferSize` addition on top of JUCE's `getInputLatencyInSamples() + getOutputLatencyInSamples()` (which already includes `currentBufferSizeSamples`), fixing standard `480`-sample WASAPI output reporting `20.0 ms` instead of `10.0 ms`.
 
-## [0.2.9] - 2026-12-01
+## [0.1.10] - 2026-12-01
 
 ### Added
 
@@ -1097,9 +1102,9 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 - **Pro-Suite Built-In Processors (`Comp`, `Gate`, `DeEss`, `Duck`, `Reverb`, `Limiter`, `Denoise`):** upgraded all remaining strip and bus processors with Pro-series DSP features and unified dark-glass interactive panels (`ProProcessorsVisual`):
   - **Compressor (`ProCompVisual`):** 6 selectable styles (`Clean`, `Classic`, `Vocal`, `Opto`, `Punch`, and Pro-C 3 style **`TTM` "To The Max"** 3-band Linkwitz-Riley `90 Hz / 2.5 kHz` simultaneous downward + upward compression), auto or manual make-up gain, `0–200%` parallel Mix scaling, 20–300 Hz sidechain HPF, 0–10 ms lookahead, factory presets, A/B compare, and live scrolling telemetry + 3-band `L/M/H` meters.
   - **Gate, De-Esser, Ducker, Reverb & True-Peak Limiter:** Gate close hysteresis, SC HPF, and lookahead; De-Esser wideband mode and transient `Listen` sibilance audition; sample-accurate Ducker Hold envelope; Reverb wet post-tail `Brightness` shelf and adjustable `HPF`; True-Peak Limiter `Transparent / Punchy / Modern / Dynamic` styles and 1:1 gain-matched `Audition`.
-- **`Simple` / Advanced UI Toggle:** added persistent `Simple` mode toggle (`AppSettings::simpleProcessorUi`) in every `ProcessorPanel` header to switch live in place between the classic v0.2.8 rotary-knob layouts (`SimpleProcessorsVisual`) and the Pro-series advanced views.
+- **`Simple` / Advanced UI Toggle:** added persistent `Simple` mode toggle (`AppSettings::simpleProcessorUi`) in every `ProcessorPanel` header to switch live in place between the classic v0.1.9 rotary-knob layouts (`SimpleProcessorsVisual`) and the Pro-series advanced views.
 
-## [0.2.8] - 2026-12-01
+## [0.1.9] - 2026-12-01
 
 ### Added
 
@@ -1115,7 +1120,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
 - **App-capture & WASAPI link dropouts (`xruns`):** replaced fixed `480`-frame timeout padding in `AppCapture` with wall-clock paced silence fill + 40 ms loopback buffer + high-res waitable timer, raised `ClockBridge` initial WASAPI burst margin (`960` samples, `480` shrink floor), added Main-device duplicate warnings in `BusView`, and exposed per-link dropout breakdowns in the status bar tooltip.
 - **Pitch Correction editor toggles & `180°` UTF-8 labels:** reordered `makeLamp(..., "key")` before `setClickingTogglesState(true)` so `Low latency`, `Formant`, `Robot`, and the `C`–`B` note keys toggle normally; wrapped `\xc2\xb0` and `\xc2\xb7` strings in `juce::String::fromUTF8` in `VoicePad` and `SoundboardPanel` (`REAR 180°`, `Rear (180°)`).
 
-## [0.2.7] - 2026-12-01
+## [0.1.8] - 2026-12-01
 
 ### Added
 
@@ -1143,7 +1148,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   padding so text never clips, and raised the active device-name width cap to
   `340 px`.
 
-## [0.2.6] - 2026-12-01
+## [0.1.7] - 2026-12-01
 
 ### Added
 
@@ -1187,7 +1192,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   OSC settings/status chip, and `MidiControl` learn/device mapping while
   retaining the Phone / Browser WebSocket Remote.
 
-## [0.2.5] - 2026-11-30
+## [0.1.6] - 2026-11-30
 
 ### Added
 
@@ -1253,7 +1258,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   `0 dB` fader scale tick/hairline overlaps, and fixed GitHub repository URL in
   Settings > Updates & About.
 
-## [0.2.4] - 2026-11-30
+## [0.1.5] - 2026-11-30
 
 ### Added
 
@@ -1282,7 +1287,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   by shortening disabled text, adjusting font/button widths, and resetting caret
   position to `0`.
 
-## [0.2.3] - 2026-11-30
+## [0.1.4] - 2026-11-30
 
 ### Added
 
@@ -1313,7 +1318,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   and related menu/session playlist entries for now (MediaFoundation audio decoding
   for Soundboard pads remains intact).
 
-## [0.2.2] - 2026-11-29
+## [0.1.3] - 2026-11-29
 
 ### Added
 
@@ -1339,7 +1344,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   mix-change hashing for undo history, off-thread `autoRestart` device scans,
   and dirty-checked meters / gated analyser DSP.
 
-## [0.2.1] - 2026-11-29
+## [0.1.2] - 2026-11-29
 
 ### Changed
 
@@ -1353,7 +1358,7 @@ Includes everything listed under 0.2.56, whose installer was never published bec
   switches, with active indicator dots on the mode buttons and full reset on
   strip reset.
 
-## [0.2.0] - 2026-11-28
+## [0.1.1] - 2026-11-28
 
 ### Added
 

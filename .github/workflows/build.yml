@@ -32,8 +32,8 @@ jobs:
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") {
             throw "Expected tag v$version for this checkout"
           }
-          if ($version -eq '0.2.73' -and (./tools/set-version.ps1 -Next -Preview) -ne '0.1.74') {
-            throw 'Invalid transition version'
+          if ([version](./tools/set-version.ps1 -Next -Preview) -le [version]$version) {
+            throw 'Next patch must advance the release version'
           }
 
       - name: Install Rust toolchain
@@ -158,7 +158,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           body_path: release-notes.md
-          # Release order crosses from 0.2.73 to 0.1.74.
+          # Keep the updater pointed at the published stable release.
           make_latest: "true"
           fail_on_unmatched_files: true
           files: |
