@@ -85,7 +85,7 @@ Click a strip's **LATENCY** readout to see where its delay comes from, then:
 
 ## Known limits (v1.0.0)
 
-These limits apply to the build at [`c273f6f`](https://github.com/itzcaesar/OpenMix/commit/c273f6fb9799b7db6e05c320c7f781786b20c122). See the [development history](history.md) for changes to earlier builds.
+These limits apply to the build at [`c273f6f`](https://github.com/itzcaesar/OpenMix/commit/c273f6fb9799b7db6e05c320c7f781786b20c122).
 
 - **No virtual audio driver of its own yet**, so apps that need a
   microphone input from OpenMix need a virtual cable (VB-Audio Virtual

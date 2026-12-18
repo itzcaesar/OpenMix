@@ -11,7 +11,6 @@ written in C++20 with JUCE 9 and licensed under the GNU AGPLv3.
 
 - **Latest release:** [`v1.0.0` on GitHub Releases](https://github.com/itzcaesar/OpenMix/releases/latest)
   (`OpenMix-1.0.0-setup.exe` installer and `OpenMix-windows-x64.zip` portable bundle)
-- [Development history](history.md) links each earlier change to its commit.
 
 ## Quick start: mic to Discord, music to your headphones
 

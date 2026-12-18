@@ -67,7 +67,7 @@ If you capture Discord on another strip, leave its B1 send off to avoid echo. Se
 | [**Control remotely**](https://itzcaesar.github.io/OpenMix/docs/remote/) | Adjust levels from your phone, bind Stream Deck buttons and dials, or automate through the WebSocket API. |
 | [**Diagnose dropouts**](https://itzcaesar.github.io/OpenMix/docs/troubleshooting/) | Open Audio Health from the CPU meter to inspect callback timing, latency, clock correction and buffer recommendations. |
 
-[Complete guide](https://itzcaesar.github.io/OpenMix/docs/) · [Known limits](https://itzcaesar.github.io/OpenMix/docs/troubleshooting/) · [Development history by commit](https://itzcaesar.github.io/OpenMix/docs/history/)
+[Complete guide](https://itzcaesar.github.io/OpenMix/docs/) · [Known limits](https://itzcaesar.github.io/OpenMix/docs/troubleshooting/) · [Changelog](https://itzcaesar.github.io/OpenMix/docs/changelog/)
 
 ## Build from source
 
@@ -111,8 +111,10 @@ release summary. Push the changes and wait for CI to pass. Tag the tested
 commit with `v` followed by the version from `CMakeLists.txt` and push that
 tag. GitHub Actions tests it again and publishes the installer, portable ZIP,
 Stream Deck plugin and SHA-256 checksums. After publication, link the tested
-commit in the changelogs, roadmap, guide and known limits. Use commit links
-for historical changes and the release page for downloads.
+commit in the changelogs, roadmap, guide and known limits. Use each commit title and
+description to summarize the change. When a description is missing, check
+the diff. Link the commit ID, keep documentation updates separate from
+shipped changes and start the release history at 1.0.0.
 
 **Docs screenshots.** `.\build\OpenMix_artefacts\Release\OpenMix.exe --doc-shots website\docs\assets`
 renders the website's screenshots from a staged desk with real audio running. It opens no window
