@@ -74,6 +74,7 @@ void operator delete[] (void* p, size_t) noexcept { std::free (p); }
 struct RecoveryHarness
 {
     struct Input : ExternalSource { bool isHealthy() const override { return true; } };
+    static void start (MixerEngine& e, juce::AudioIODevice* d) { e.audioDeviceAboutToStart (d); }
     static auto& lock (ChannelStrip& s) { return s.sourceLock; }
     static auto request (MixerEngine& e, int i)
     {
@@ -3110,6 +3111,8 @@ int main (int argc, char** argv)
             juce::BigInteger getActiveInputChannels() const override  { return activeIns; }
             int getOutputLatencyInSamples() override               { return 0; }
             int getInputLatencyInSamples() override                { return 0; }
+            int xruns = 0;
+            int getXRunCount() const noexcept override { return xruns; }
             juce::BigInteger activeIns, activeOuts;
             bool opened = false;
         };
@@ -3161,6 +3164,20 @@ int main (int argc, char** argv)
         engine.start (&saved);
         CHECK (engine.getActiveInputNames().size() == 4, "the interface's inputs should open on startup, got '%s'",
                engine.getActiveInputNames().joinIntoString (",").toRawUTF8());
+
+        if (auto* fake = dynamic_cast<Interface*> (dm.getCurrentAudioDevice()))
+        {
+            RecoveryHarness::start (engine, fake);
+            fake->xruns = 1;
+            CHECK (engine.sampleHealthTimeline().device == 0, "opening the device reported a dropout");
+            float l[128], r[128];
+            float* outputs[] { l, r };
+            engine.processOfflineBlock (nullptr, 0, outputs, 2, 128);
+            CHECK (engine.deviceDropouts() == 0 && engine.sampleHealthTimeline().device == 0, "first packet counted");
+            ++fake->xruns;
+            CHECK (engine.deviceDropouts() == 1 && engine.sampleHealthTimeline().device == 1, "real post-switch xrun hidden");
+        }
+        else CHECK (false, "missing test interface");
 
         // As Audio settings builds it after a driver switch (output only), with just the first pair turned on.
         auto setup = dm.getAudioDeviceSetup();

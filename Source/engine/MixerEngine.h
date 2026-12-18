@@ -566,6 +566,7 @@ private:
     std::atomic<float> cpuUsagePercent { 0.0f }, intervalPeakPct { 0.0f };
     std::atomic<unsigned> audioGeneration { 0 };
     std::atomic<int> initialXruns { 0 };
+    std::atomic<juce::AudioIODevice*> firstBlockDevice { nullptr };
     void setBridgeRunning (bool);
 
     mutable juce::CriticalSection healthLock;

@@ -42,7 +42,7 @@ AudioHealthPanel::AudioHealthPanel (MixerEngine& e, std::function<void()> openSe
         timerCallback();
     };
     view.onClick = [this] { showSignalPaths (focused() || ! links.showPaths || eventsVisible); };
-    history.onClick = [this] { showEvents (! eventsVisible); };
+    historyButton.onClick = [this] { showEvents (! eventsVisible); };
     retry.onClick = [this] { chooseCapture(); };
     retry.setTooltip ("Reopen one Windows app capture. Only that app may pause briefly.");
     copy.setTooltip ("Copy device and app names, routes, timing counters and saved events to the clipboard.");
@@ -53,7 +53,7 @@ AudioHealthPanel::AudioHealthPanel (MixerEngine& e, std::function<void()> openSe
         messageTime = juce::Time::getMillisecondCounter();
         repaint();
     };
-    for (auto* button : { &view, &history, &retry, &copy }) addAndMakeVisible (*button);
+    for (auto* button : { &view, &historyButton, &retry, &copy }) addAndMakeVisible (*button);
     addChildComponent (applyBuffer);
     addAndMakeVisible (settings);
     addAndMakeVisible (reset);
@@ -92,7 +92,7 @@ void AudioHealthPanel::setView (bool paths, bool events)
     const bool show = paths || events;
     links.showPaths = show;
     view.setButtonText (paths ? "Audio overview" : "Signal paths");
-    history.setButtonText (events ? "Overview" : "Events");
+    historyButton.setButtonText (events ? "Overview" : "Events");
     reset.setButtonText (events ? "Clear history" : "Reset link counters");
     reset.setTooltip (events ? "Clear saved events on this computer. Counters are kept."
                              : "Clear link underruns and overruns. Device counters and the timeline are kept.");
@@ -174,7 +174,7 @@ void AudioHealthPanel::resized()
     auto tools = area.withY (94).withHeight (28);
     view.setBounds (tools.removeFromLeft (146));
     tools.removeFromLeft (8);
-    history.setBounds (tools.removeFromLeft (100));
+    historyButton.setBounds (tools.removeFromLeft (100));
     tools.removeFromLeft (8);
     retry.setBounds (tools.removeFromLeft (166));
     copy.setBounds (tools.removeFromRight (158));

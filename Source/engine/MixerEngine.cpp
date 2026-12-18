@@ -2448,6 +2448,7 @@ int MixerEngine::deviceDropouts() const noexcept
 {
     const auto* device = deviceManager.getCurrentAudioDevice();
     const int raw = device ? device->getXRunCount() : -1;
+    if (firstBlockDevice.load (std::memory_order_acquire)) return raw < 0 ? -1 : 0;
     const auto baseline = initialXruns.load();
     return raw < baseline ? raw : raw - baseline;
 }
@@ -2564,13 +2565,15 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
             g.setCurrentAndTargetValue (0.0f);   // sends fade in on start
         }
     }
-    initialXruns.store (device ? juce::jmax (0, device->getXRunCount()) : 0);
+    firstBlockDevice.store (device, std::memory_order_release);
+    initialXruns.store (0);
     if (device) setBridgeRunning (true);
     mainCallback.beat();
 }
 
 void MixerEngine::audioDeviceStopped()
 {
+    firstBlockDevice.store (nullptr, std::memory_order_release);
     setBridgeRunning (false);
     for (auto& s : strips)
         s->release();
@@ -2583,6 +2586,13 @@ void MixerEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
                                                     int numSamples, const juce::AudioIODeviceCallbackContext&)
 {
     const auto cpuStart = std::chrono::steady_clock::now();
+    // WASAPI may mark its very first input packet as discontinuous. Only
+    // establish the baseline once, with no timed grace period after startup.
+    if (auto* device = firstBlockDevice.load (std::memory_order_acquire))
+    {
+        initialXruns.store (juce::jmax (0, device->getXRunCount()));
+        firstBlockDevice.store (nullptr, std::memory_order_release);
+    }
     mainCallback.beat();
     if (exclusiveStartup.watching())
         exclusiveStartup.observe (numSamples, mainCallback.lastBeatMs.load (std::memory_order_relaxed));

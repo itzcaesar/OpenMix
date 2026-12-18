@@ -35,7 +35,7 @@ private:
     juce::Viewport viewport;
     juce::TextButton view { "Signal paths" }, retry { "Restart capture..." }, copy { "Copy diagnostics" };
     juce::TextButton applyBuffer;
-    juce::TextButton history { "Events" };
+    juce::TextButton historyButton { "Events" };
     int focusStrip = -1, focusBus = -1;
     bool focused() const { return focusStrip >= 0 || focusBus >= 0; }
     bool eventsVisible = false;
