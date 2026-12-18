@@ -49,10 +49,7 @@ Everything is saved automatically.
 
 ## Download
 
-Download the Windows installer (`OpenMix-1.0.0-setup.exe`) or portable zip
-(`OpenMix-windows-x64.zip`) straight from the
-[latest release page](https://github.com/itzcaesar/OpenMix/releases/latest), or
-browse past versions under
-[all releases](https://github.com/itzcaesar/OpenMix/releases). (Unpublished CI
-builds from `main` are also available under
-[Actions](https://github.com/itzcaesar/OpenMix/actions).)
+Get `OpenMix-1.0.0-setup.exe` or `OpenMix-windows-x64.zip` from the
+[latest release](https://github.com/itzcaesar/OpenMix/releases/latest).
+The [installation guide](getting-started.md#install) explains how to check the
+download and install the optional Stream Deck plugin.

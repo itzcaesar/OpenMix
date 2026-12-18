@@ -63,12 +63,14 @@ them up, and send a separate mix to your headphones, the stream and the call.
 
 ## Install
 
-Download `OpenMix-<version>-setup.exe` (or the portable zip) from
-[Releases](https://github.com/itzcaesar/OpenMix/releases/latest). Needs Windows 10 2004 or
-later, 64-bit.
+Get the installer or portable ZIP from the
+[latest release](https://github.com/itzcaesar/OpenMix/releases/latest).
+OpenMix runs on 64-bit Windows 10 (2004 or later) and Windows 11.
 
-The builds aren't code-signed yet, so SmartScreen may say "Windows protected your PC":
-click **More info**, then **Run anyway**.
+The Windows build is unsigned. If SmartScreen shows a warning, check the
+download against `SHA256SUMS.txt` on the release page before opening it.
+See the [installation guide](https://itzcaesar.github.io/OpenMix/docs/getting-started/#install)
+for package details.
 
 ## Quick start: mic to Discord, music to your headphones
 
@@ -138,11 +140,6 @@ release summary. Push the changes and wait for CI to pass. Tag the tested
 commit with `v` followed by the version from `CMakeLists.txt` and push that
 tag. GitHub Actions tests it again and publishes the installer, portable ZIP,
 Stream Deck plugin and SHA-256 checksums.
-
-OpenMix 1.0.0 is the first official release. To update from a preview,
-use **Settings > Updates & About** or download the
-[latest release](https://github.com/itzcaesar/OpenMix/releases/latest).
-Your mixer settings carry over.
 
 **Docs screenshots:** `.\build\OpenMix_artefacts\Release\OpenMix.exe --doc-shots website\docs\assets`
 renders the website's screenshots from a staged desk with real audio running. It opens no window

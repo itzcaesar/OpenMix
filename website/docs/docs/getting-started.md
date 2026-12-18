@@ -2,31 +2,26 @@
 
 ## Requirements
 
-- Windows 10 2004 or later.
+- 64-bit Windows 10 (2004 or later) or Windows 11.
 - To build it yourself: Visual Studio 2026 with the **Desktop development
   with C++** workload (it includes CMake).
 
 ## Install
 
-Download the latest release straight from the
-[GitHub Releases page](https://github.com/itzcaesar/OpenMix/releases/latest)
-(or browse all versions on [Releases](https://github.com/itzcaesar/OpenMix/releases)):
+Choose a download on the [latest release page](https://github.com/itzcaesar/OpenMix/releases/latest).
 
-- `OpenMix-1.0.0-setup.exe`: the Windows 64-bit installer (Windows 10 2004 or later, with optional `OpenMixASIO.dll` DAW registration).
-- `OpenMix-windows-x64.zip`: the portable app (`OpenMix.exe`, `df.dll`, `OpenMixASIO.dll`, `README.md`, and licences).
+- **Installer.** Run `OpenMix-1.0.0-setup.exe` for a standard installation. The installer can also register `OpenMixASIO.dll` for use in a DAW.
+- **Portable app.** Extract `OpenMix-windows-x64.zip` into a folder and run `OpenMix.exe`. Keep the DLLs in the same folder.
+- **Stream Deck plugin.** If you use a Stream Deck, open `OpenMix.streamDeckPlugin` with the Stream Deck app.
 
-Builds are not code-signed yet, so Windows SmartScreen may say "Windows
-protected your PC"—click **More info**, then **Run anyway**. Once installed,
-future updates can also be checked and installed from **Settings > Updates &
-About**.
+The Windows build is unsigned. SmartScreen may show a warning.
+To verify a download, open PowerShell in the download folder and run
+`Get-FileHash .\OpenMix-1.0.0-setup.exe -Algorithm SHA256`.
+For a different package, substitute its filename. Compare the result with
+the matching entry in `SHA256SUMS.txt` on the release page. If the hashes
+differ, discard the file.
 
-You can update directly from a preview build. If your version has no
-update checker, use the installer or extract the portable ZIP into a new
-folder. OpenMix keeps your mixer settings.
-
-If you want an unreleased commit build from `main`, download the
-`OpenMix-windows-x64` artifact under
-[GitHub Actions](https://github.com/itzcaesar/OpenMix/actions).
+Open **Settings > Updates & About** to check for future releases.
 
 ## Build it yourself
 
