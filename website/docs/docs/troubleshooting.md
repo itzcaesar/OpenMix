@@ -29,24 +29,39 @@ buffer sizes or bypass a processor.
 ### Check recent dropouts
 
 Open **Audio health > Events** after a click or gap. The newest entry is
-first, with the local time and the name of the device or app. OpenMix keeps
-up to 100 events in memory while the app is running, even with the window closed.
+first, with the local date, time and the name of the device or app. OpenMix
+keeps up to 100 events for seven days on this computer. The list survives
+a restart. It contains names and timing data only. No audio is saved here.
 
 ![A simulated Spotify underrun in the Events view while the main device is offline.](../assets/events.png){ .desk-shot width="790" height="580" loading=lazy }
 
 - A device xrun concerns the main audio device. The entry lists its buffer
   size and sample rate.
 - A link event names a particular app or device. Compare the buffer fill
-  with its target and check the incoming and outgoing block sizes. These
-  readings are sampled, so the buffer may already have recovered.
+  with its target and check the incoming and outgoing block sizes. Each
+  second, OpenMix records the total and the buffer readings at the first
+  underrun and first overrun on each link. A row marked **sampled** uses
+  readings from the next health check. Main device counts come from the
+  driver, which may report them later.
 - A Windows packet discontinuity means Windows reported a break in the
   captured stream. It can happen even when the main device has no xruns.
 
-**Clear history** removes the event list and leaves the counters intact.
+**Clear history** removes the saved event list from this PC and leaves the
+counters intact. The separate diagnostic log keeps its own entries.
 
 ### Find the cause of a silent strip
 
-Open **Signal paths** in Audio health. Each row shows a source, its connection
+Right-click a strip or bus name and select **Why is this silent?** You can
+also use the three-dot menu. On a strip, check each app for mute, missing
+packets or a disconnected capture. Check the strip for a closed gate, a
+lowered fader, a disabled send or routing protection. On a bus, check its
+output, the strips feeding it and any upstream bus feeds. Solo can pause a
+feed to your monitor bus.
+
+![A focused signal check shows three apps and their sends on the Music strip.](../assets/silence.png){ .desk-shot width="790" height="580" loading=lazy }
+
+Click **All signal paths** to see the rest of the mixer. You can also open
+**Signal paths** in Audio health. Each row shows a source, its connection
 state and the buses it feeds. A grouped strip has a row for each app.
 
 ![Signal paths shows Spotify connected, Discord idle and Chrome disconnected on a muted strip.](../assets/signal-paths.png){ .desk-shot width="790" height="580" loading=lazy }
@@ -140,9 +155,9 @@ Click a strip's **LATENCY** readout to see where its delay comes from, then:
   equivalent of VoiceMeeter's WDM driver. Shared mode
   adds Windows' mixer, the device's sound effects and a bigger sync buffer.
 
-## Known limits (v1.0.3)
+## Known limits (v1.0.4)
 
-These limits apply to the build at [`85d41cd`](https://github.com/itzcaesar/OpenMix/commit/85d41cd91e355c87223b993f4043bfd54042af28).
+These limits apply to the build at [`451384d`](https://github.com/itzcaesar/OpenMix/commit/451384dd046edaab405c0612d42fa45906a536a7).
 
 - **No virtual audio driver of its own yet**, so apps that need a
   microphone input from OpenMix need a virtual cable (VB-Audio Virtual
@@ -184,6 +199,10 @@ before restoring. This option lasts for the current run of OpenMix.
 ### Audio stopped after sleep
 
 After Windows wakes, OpenMix gives the devices a moment to reconnect.
+Automatic WASAPI recovery scans for the saved device and opens a new stream
+in the background. Changing the selected device while a retry is in progress
+discards the outdated result. ASIO retains its driver-specific restart path.
+
 It checks the app captures, inputs and outputs and can reopen the selected
 main device if it has stopped. It leaves a running main device alone and
 skips that restart during recording. If the device is still missing, reconnect
@@ -199,7 +218,9 @@ dropout count, with buffer timing and packet sizes. An unavailable main
 device count means the driver did not supply a measurement.
 
 A dropout notification names the main device or the affected app, input
-or bus. Repeat alerts for the same source are limited to one per minute.
+or bus. Repeated gaps update the count on the same notification. Click
+**View events** to inspect the affected sources. Repeat alerts for the same
+source are limited to one per minute.
 The notification waits for an active **Undo** action and expires if it
 becomes stale. A link dropout alone doesn't call for a larger main buffer.
 
@@ -218,8 +239,10 @@ on the first affected callback. At 48 kHz, 48 frames equal 1 ms. A continuous
 gap counts once, and a shortage of filter look-ahead alone does not count
 as lost audio. The buffer target stays unchanged after a short read.
 
-- **A few dropouts right after a start or restart** are normal: each link
-  grows its buffer until it stops dropping out.
+- **Switching devices** briefly interrupts playback. OpenMix pauses link
+  accounting while the main clock is stopped, discards the old audio and
+  starts from the new driver's initial count. Gaps after playback resumes
+  still count. Check **Events** if the count continues to rise.
 - **A bus output into a Virtual Audio Cable keeps dropping out:** set VAC's
   **Ms per int** to 1, or move that bus to a VB-Audio cable (see
   [Setups & best practices](setups.md#where-to-get-cables)).

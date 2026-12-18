@@ -7,7 +7,20 @@ glance and then stay out of the way.
 
 The full design direction lives in the repo at `docs/DESIGN.md`.
 
+## Follow a signal on the desk
+
+Hover over a strip to highlight the buses it feeds. Hover over a bus to
+see the strips and other buses feeding it, along with its own downstream
+feeds. The highlights follow enabled sends, including quiet sources.
+A protected send or a monitor feed paused by solo stays dark. To check
+mute, input activity or the output device, right-click the name and select
+[Why is this silent?](troubleshooting.md#find-the-cause-of-a-silent-strip).
+
 ## The window
+
+When you minimize OpenMix or hide it in the tray, the desk pauses meter
+and control updates. Audio, recording, automatic recovery, remote commands
+and scene automation continue. The desk refreshes when you bring it back.
 
 OpenMix remembers the main window position, size, maximised state and scroll
 positions on the mixer and sidebar. Leave **Audio health** open when you quit
