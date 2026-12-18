@@ -83,9 +83,9 @@ Click a strip's **LATENCY** readout to see where its delay comes from, then:
   equivalent of VoiceMeeter's WDM driver. Shared mode
   adds Windows' mixer, the device's sound effects and a bigger sync buffer.
 
-## Known limits (v1.0.0)
+## Known limits (v1.0.1)
 
-These limits apply to the build at [`c273f6f`](https://github.com/itzcaesar/OpenMix/commit/c273f6fb9799b7db6e05c320c7f781786b20c122).
+These limits apply to the build at [`904c329`](https://github.com/itzcaesar/OpenMix/commit/904c3294b659cbd79fb27a455f31b81d01d06c92).
 
 - **No virtual audio driver of its own yet**, so apps that need a
   microphone input from OpenMix need a virtual cable (VB-Audio Virtual
@@ -151,11 +151,17 @@ as lost audio. The buffer target stays unchanged after a short read.
 
 ### Crackling when input and output are different devices
 
-A warning banner appears if the main device's input and output are two
-different Windows devices, because their clocks drift and that crackles.
-The banner explains the fix: use one device for both, or let OpenMix
-resample the extra device (which adds about 10–25 ms on that device
-only).
+If a notification warns about separate input and output clocks, click
+**Audio settings** in the notification or click the device name at the
+bottom right. Separate Windows devices can drift out of sync and cause clicks.
+
+![A notification above the status bar explains how to route a separate microphone.](../assets/split-clocks.png){ .desk-shot width="700" height="126" loading=lazy }
+
+For a USB mic and separate headphones, keep the headphones under **Output**,
+set **Input** to **`<none>`** and choose the mic on a strip under
+**Windows input device**. OpenMix then resamples the mic to follow the
+output clock. If both use the same ASIO interface, choose that interface
+under **Output** and select the mic channel on the strip under **Main device**.
 
 ### A plugin was skipped
 
@@ -194,6 +200,11 @@ The next start skips plugins and keeps a copy of the session in
 The app quit. The strip reconnects when the app starts again.
 
 ### A device was unplugged
+
+If the main device disappears, OpenMix goes offline and highlights
+**Choose audio device**. It won't switch to the Windows default. Reconnect
+your device and press **Ctrl+R** to restart audio, or click the highlighted
+button to select another output.
 
 Extra devices, app captures and loopbacks come back after unplugging,
 stalls or Windows audio changes (checked every 2 seconds). If a device

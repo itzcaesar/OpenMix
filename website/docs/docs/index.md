@@ -6,17 +6,17 @@ your stream and your call.
 
 ![The OpenMix desk: four input strips (Mic on an audio interface, Spotify, a game and Discord) and three buses (Phones, Stream, Call), with live meters, loudness readings and analysers.](../assets/openmix-desk.png){ .desk-shot width="1044" height="916" }
 
-This guide covers **OpenMix 1.0.0**, built from [`c273f6f`](https://github.com/itzcaesar/OpenMix/commit/c273f6fb9799b7db6e05c320c7f781786b20c122). OpenMix is
+This guide covers **OpenMix 1.0.1**, built from [`904c329`](https://github.com/itzcaesar/OpenMix/commit/904c3294b659cbd79fb27a455f31b81d01d06c92). OpenMix is
 written in C++20 with JUCE 9 and licensed under the GNU AGPLv3.
 
-- **Latest release:** [`v1.0.0` on GitHub Releases](https://github.com/itzcaesar/OpenMix/releases/latest)
-  (`OpenMix-1.0.0-setup.exe` installer and `OpenMix-windows-x64.zip` portable bundle)
+- **Latest release:** [`v1.0.1` on GitHub Releases](https://github.com/itzcaesar/OpenMix/releases/latest)
+  (`OpenMix-1.0.1-setup.exe` installer and `OpenMix-windows-x64.zip` portable bundle)
 
 ## Quick start: mic to Discord, music to your headphones
 
-1. Click the **device readout** on the right of the bottom bar (or
-   **Setup > Audio device**) and choose your audio device. ASIO gives the
-   lowest latency; Windows Audio works with anything.
+1. Click **Choose audio device** at the bottom right (or **Setup > Audio device**).
+   Select your driver and choose your headphones under **Output**. Leave
+   **Input** at **`<none>`** if your mic is a separate Windows device.
 2. On **Input 1**, open the source picker and choose your mic. Switch on
    **NR** to remove background noise, and turn **HPF** up to about 100 Hz.
 3. On **Input 2**, choose **Mix Windows apps > Add app** and pick Spotify or a game.
@@ -44,11 +44,11 @@ Everything is saved automatically.
 | Switch mixes, use hotkeys, record, play sounds | [Scenes, hotkeys & creator tools](creator.md) |
 | Understand the layout, collapsible sections and themes | [Interface & themes](interface.md) |
 | Check the limits before going live | [Troubleshooting & known limits](troubleshooting.md) |
-| See what changed in 1.0.0 or what's planned next | [Changelog](changelog.md) · [Roadmap](roadmap.md) |
+| See what changed in 1.0.1 or what's planned next | [Changelog](changelog.md) · [Roadmap](roadmap.md) |
 
 ## Download
 
-Get `OpenMix-1.0.0-setup.exe` or `OpenMix-windows-x64.zip` from the
+Get `OpenMix-1.0.1-setup.exe` or `OpenMix-windows-x64.zip` from the
 [latest release](https://github.com/itzcaesar/OpenMix/releases/latest).
 The [installation guide](getting-started.md#install) explains how to check the
 download and install the optional Stream Deck plugin.

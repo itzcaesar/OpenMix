@@ -10,13 +10,13 @@
 
 Choose a download on the [latest release page](https://github.com/itzcaesar/OpenMix/releases/latest).
 
-- **Installer.** Run `OpenMix-1.0.0-setup.exe` for a standard installation. The installer can also register `OpenMixASIO.dll` for use in a DAW.
+- **Installer.** Run `OpenMix-1.0.1-setup.exe` for a standard installation. The installer can also register `OpenMixASIO.dll` for use in a DAW.
 - **Portable app.** Extract `OpenMix-windows-x64.zip` into a folder and run `OpenMix.exe`. Keep the DLLs in the same folder.
 - **Stream Deck plugin.** If you use a Stream Deck, open `OpenMix.streamDeckPlugin` with the Stream Deck app.
 
 The Windows build is unsigned. SmartScreen may show a warning.
 To verify a download, open PowerShell in the download folder and run
-`Get-FileHash .\OpenMix-1.0.0-setup.exe -Algorithm SHA256`.
+`Get-FileHash .\OpenMix-1.0.1-setup.exe -Algorithm SHA256`.
 For a different package, substitute its filename. Compare the result with
 the matching entry in `SHA256SUMS.txt` on the release page. If the hashes
 differ, discard the file.
@@ -62,10 +62,27 @@ ctest --test-dir build -C Release
 - The **bottom bar** shows `LIVE` / `OFFLINE`, the engine's own CPU%, plugin
   scanning, recording and `LOCKED` badges, a clickable `Web` chip when Phone
   Remote is enabled, and on the right the audio device capsule (driver, sample
-  rate, buffer/latency and dropouts). Click the audio capsule for Audio settings.
-- A warning banner appears if the main device's input and output are two
-  different Windows devices, because their clocks drift and that crackles.
-  The banner explains the fix.
+  rate, buffer/latency and dropouts). Click the device name to open Audio settings.
+
+## Choose an audio device
+
+On first launch, click **Choose audio device** at the bottom right or click
+**Audio settings** in the notification. Select a driver, then choose your
+headphones, speakers or audio interface under **Output**. The button stays
+highlighted until a device opens. You can reopen this panel from
+**Setup > Audio device**.
+
+![The Audio settings notification above the highlighted Choose audio device button.](../assets/device-setup.png){ .desk-shot width="700" height="126" }
+
+If you use a separate USB microphone, leave **Input** at **`<none>`**.
+On **Input 1**, choose **Windows input device** and select your microphone.
+For an ASIO interface, choose **Main device** on the strip and pick the
+channel your microphone uses.
+
+OpenMix remembers your selection between sessions. Switching drivers clears
+the input and output choices. If the saved device disappears, OpenMix stays
+offline. Reconnect it and press **Ctrl+R** to restart audio, or click
+**Choose audio device** to select another device.
 
 ## First mix
 
@@ -161,7 +178,7 @@ these settings across your **Playback** and **Recording** devices:
 
 **Setup > Settings** is organized into six sidebar tabs:
 
-![Settings on the Console & UI tab: colour theme, font and smoothing, soundboard in the sidebar, fader caps, meter peak hold, scene crossfade time, solo mode and monitor dim.](../assets/settings.png){ .desk-shot width="900" height="660" loading=lazy }
+![The Console & UI tab shows colour theme, font and smoothing, soundboard in the sidebar, meter peak hold, scene crossfade time, solo mode and monitor dim.](../assets/settings.png){ .desk-shot width="900" height="660" loading=lazy }
 
 - **General:** startup with Windows, start minimized, close to system tray,
   destructive action confirmations, quick buttons for **Hotkeys...** and

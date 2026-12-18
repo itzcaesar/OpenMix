@@ -27,8 +27,9 @@ The full design direction lives in the repo at `docs/DESIGN.md`.
 - **Bottom bar:** `LIVE` / `OFFLINE` status pill, engine CPU%, recording,
   plugin scan and `LOCKED` badges, a clickable `Web` chip when Phone Remote
   is enabled, and on the right the audio device capsule (driver, sample rate,
-  buffer/latency and dropouts). Click the audio capsule for Audio settings, or
-  the `Web` chip for the LAN QR code.
+  buffer/latency and dropouts). When audio is offline, **Choose audio device**
+  is highlighted. Click it or the device name to open Audio settings. The
+  **Web** chip opens the LAN QR code.
 
 ## Menus
 
