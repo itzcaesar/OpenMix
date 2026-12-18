@@ -2614,6 +2614,42 @@ int main (int argc, char** argv)
         dir.deleteRecursively();
     });
 
+    run ("UpdateChecker: transition to v0.1.74 goes forward exactly once", []
+    {
+        const juce::StringArray history { "0.1.0", "0.1.73", "0.2.0", "0.2.1", "0.2.72", "0.2.73",
+                                         "0.1.74", "0.1.75", "0.1.100", "0.2.74", "0.3.0", "1.0.0" };
+        for (int current = 0; current < history.size(); ++current)
+            for (int next = 0; next < history.size(); ++next)
+                CHECK (UpdateChecker::isNewer ("v" + history[next], history[current]) == (next > current),
+                       "unexpected release order %s -> %s", history[current].toRawUTF8(), history[next].toRawUTF8());
+
+        for (int patch = 0; patch <= 73; ++patch)
+            CHECK (! UpdateChecker::isNewer ("v0.2." + juce::String (patch), "0.1.74"),
+                   "offered a rollback to 0.2.%d", patch);
+        CHECK (UpdateChecker::isNewer ("V0.1.75", "v0.2.73"), "missed first resumed release");
+        CHECK (! UpdateChecker::isNewer ("v0.1.74-rc1", "0.2.73")
+               && ! UpdateChecker::isNewer ("v0.1.74garbage", "0.2.73")
+               && ! UpdateChecker::isNewer ("v0.1.74", "invalid"), "invalid transition");
+        CHECK (! UpdateChecker::isNewer ("0.3", "0.3.0"), "missing components should default to zero");
+
+        const auto api = UpdateChecker::parseReleaseJson (R"({
+          "tag_name": "v0.1.74",
+          "html_url": "https://github.com/itzcaesar/OpenMix/releases/tag/v0.1.74",
+          "assets": [
+            {"name": "OpenMix-0.1.74-setup.exe", "browser_download_url": "https://github.com/itzcaesar/OpenMix/releases/download/v0.1.74/OpenMix-0.1.74-setup.exe"},
+            {"name": "OpenMix-windows-x64.zip", "browser_download_url": "https://github.com/itzcaesar/OpenMix/releases/download/v0.1.74/OpenMix-windows-x64.zip"},
+            {"name": "SHA256SUMS.txt", "browser_download_url": "https://github.com/itzcaesar/OpenMix/releases/download/v0.1.74/SHA256SUMS.txt"}
+          ]})");
+        const auto feed = UpdateChecker::parseReleaseAtom (R"(<feed><entry>
+          <link href="https://github.com/itzcaesar/OpenMix/releases/tag/v0.1.74"/>
+        </entry></feed>)");
+        CHECK (api.isValid() && feed.isValid() && api.version == feed.version
+               && UpdateChecker::isNewer (feed.version, "0.2.73"), "transition via API or fallback failed");
+        CHECK (api.installerUrl == feed.installerUrl && api.zipUrl == feed.zipUrl
+               && api.checksumsUrl == feed.checksumsUrl && api.installerName == "OpenMix-0.1.74-setup.exe",
+               "transition asset paths must use the public tag");
+    });
+
     run ("UpdateChecker: parses GitHub releases and filters untrusted download URLs", []
     {
         CHECK (UpdateChecker::isNewer ("v0.3.0", "0.2.2"), "v0.3.0 should be newer than 0.2.2");

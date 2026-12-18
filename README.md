@@ -129,10 +129,21 @@ to `OpenMix.exe` and press F5.
 | `installer/` | Inno Setup installer and the signing script |
 | `docs/`, `website/` | Design notes, [code signing](docs/SIGNING.md), the [virtual driver plan](docs/VIRTUAL_DRIVER_PLAN.md), and the user guide source |
 
-**Releases:** run `.\tools\set-version.ps1 0.2.72`, write the changelog entries, then push a
-version tag (`git tag v0.2.72`, `git push origin v0.2.72`). CI builds and tests the app and
-attaches the installer, the portable zip, `OpenMix.streamDeckPlugin` and `SHA256SUMS.txt` to a
-GitHub release.
+### Publishing a release
+
+Use `.\tools\set-version.ps1 -Next -Preview` to check the next patch and
+`.\tools\set-version.ps1 -Next` to apply it. For an explicit version, pass
+the version number instead of `-Next`. Update both changelogs and the website
+release summary. Push the changes and wait for CI to pass. Tag the tested
+commit with `v` followed by the version from `CMakeLists.txt` and push that
+tag. GitHub Actions tests it again and publishes the installer, portable ZIP,
+Stream Deck plugin and SHA-256 checksums.
+
+The transition release is `v0.2.73`. The next patches are `v0.1.74` and
+`v0.1.75`. Follow publication order in the changelog and use GitHub's
+[latest release](https://github.com/itzcaesar/OpenMix/releases/latest)
+for downloads. Keep existing tags and assets intact. For a future minor
+milestone, `v0.3.0` is available. The original `v0.2.0` is already published.
 
 **Docs screenshots:** `.\build\OpenMix_artefacts\Release\OpenMix.exe --doc-shots website\docs\assets`
 renders the website's screenshots from a staged desk with real audio running. It opens no window

@@ -1,4 +1,6 @@
 #include "app/UpdateChecker.h"
+#include <array>
+#include <optional>
 
 #ifdef _WIN32
  #ifndef NOMINMAX
@@ -44,20 +46,36 @@ void UpdateChecker::checkInBackground (bool manual)
 
 bool UpdateChecker::isNewer (const juce::String& candidate, const juce::String& current)
 {
-    auto parts = [] (const juce::String& v)
+    using Version = std::array<int, 3>;
+    const auto parse = [] (juce::String text) -> std::optional<Version>
     {
-        juce::StringArray a;
-        a.addTokens (v.trimCharactersAtStart ("vV").upToFirstOccurrenceOf ("-", false, false), ".", {});
-        return a;
+        text = text.trim();
+        if (text.startsWithIgnoreCase ("v")) text = text.substring (1);
+        const auto parts = juce::StringArray::fromTokens (text, ".", "");
+        if (parts.isEmpty() || parts.size() > 3) return {};
+
+        Version value {};
+        for (int i = 0; i < parts.size(); ++i)
+        {
+            const auto& part = parts[i];
+            // Both the GitHub API and Atom fallback must identify a stable release.
+            if (part.isEmpty() || part.length() > 9 || ! part.containsOnly ("0123456789"))
+                return {};
+            value[(size_t) i] = part.getIntValue();
+        }
+        return value;
     };
-    const auto a = parts (candidate), b = parts (current);
-    for (int i = 0; i < juce::jmax (a.size(), b.size()); ++i)
-    {
-        const int x = a[i].getIntValue(), y = b[i].getIntValue();
-        if (x != y)
-            return x > y;
-    }
-    return false;
+
+    const auto next = parse (candidate), installed = parse (current);
+    if (! next || ! installed) return false;
+
+    // v0.2.73 shipped the updater for the return to v0.1.74. Reverse only
+    // the comparison between those two ranges, including stale feed entries.
+    const auto legacy = [] (const Version& v) { return v[0] == 0 && v[1] == 2 && v[2] <= 73; };
+    const auto resumed = [] (const Version& v) { return v[0] == 0 && v[1] == 1 && v[2] >= 74; };
+    if (legacy (*installed) && resumed (*next)) return true;
+    if (resumed (*installed) && legacy (*next)) return false;
+    return *next > *installed;
 }
 
 bool UpdateChecker::isTrustedReleaseUrl (const juce::String& url)

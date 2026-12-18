@@ -4,6 +4,12 @@ All notable changes to OpenMix will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.73] - 2026-12-18
+
+### Changed
+- **Install this update to keep receiving automatic updates.** OpenMix is returning to the 0.1 series. The next release, v0.1.74, follows v0.2.73. This version recognizes the new sequence and prevents older 0.2 releases from being offered again.
+- If you are on v0.2.72 or earlier in the 0.2 series and miss this update, download the latest installer or portable ZIP from [GitHub Releases](https://github.com/itzcaesar/OpenMix/releases/latest) once to rejoin automatic updates. Your existing mixer settings carry over.
+
 ## [0.2.72] - 2026-12-18
 
 ### Fixed

@@ -5,6 +5,19 @@ The full changelog lives in the repository at
 This page is a summary; it does not duplicate the file, so the repo file
 stays the single source of truth.
 
+## 0.2.73 (2026-12-18)
+
+### Returning to the 0.1 series
+
+Install v0.2.73 to keep receiving automatic updates. The next release is
+v0.1.74, followed by v0.1.75. OpenMix recognizes this sequence and will
+skip older 0.2 releases.
+
+If you missed v0.2.73 and still use v0.2.0 through v0.2.72, download the
+[latest release](https://github.com/itzcaesar/OpenMix/releases/latest) once.
+Use the installer for an installed copy or the ZIP for a portable copy.
+Automatic updates resume after the manual update.
+
 ## 0.2.72 (2026-12-18)
 
 Virtual microphone outputs recover from brief audio shortages without
