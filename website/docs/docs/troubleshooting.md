@@ -240,6 +240,13 @@ These limits apply to the build at [`4d2e87c`](https://github.com/itzcaesar/Open
 
 ## Common problems
 
+### My microphone is missing in NVIDIA Gallery
+
+With separate tracks enabled, Gallery may play only **System sounds**.
+Check the **Microphone** track in an editor. If you put the mic on the
+game bus too, the recording can contain your voice twice.
+[Test both tracks and check the NVIDIA routing](nvidia.md#test-both-tracks).
+
 ### An audio setting failed
 
 If a new device, channel selection, sample rate or buffer fails to open,

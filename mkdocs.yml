@@ -60,6 +60,7 @@ nav:
   - Home: docs/index.md
   - Getting started: docs/getting-started.md
   - Setups & best practices: docs/setups.md
+  - NVIDIA clips: docs/nvidia.md
   - Strips & voice processing: docs/strips.md
   - Buses & outputs: docs/buses.md
   - Plugins: docs/plugins.md

@@ -21,6 +21,7 @@ mix **out** to another app as a microphone.
 | Process your mic and hear everything on your headphones, record inside OpenMix | **0** |
 | One app (Discord, Teams, a game) hears your processed mic | **1** |
 | Discord and OBS get *different* mixes (for example music on stream but not in the call) | **2** |
+| [NVIDIA clips with a separate mic track](nvidia.md) and optional Discord | **2** for the mic and game mixes, **1** spare output for isolation, optional desktop cable |
 | Hear captured apps only through OpenMix (fader and mute control them) | **+1 spare output**, shared by all those apps |
 
 Rules of thumb:
@@ -77,8 +78,9 @@ VAC cable to anything.
     - Untick **Allow applications to take exclusive control**.
     - Turn off **Audio Enhancements** and **Spatial sound**.
     - On `CABLE Output`, keep **Listen to this device** off.
-3. Keep Windows' **default playback device on your real headphones or
-   speakers**, not on a cable.
+3. Use your headphones or speakers for Windows' **default playback device**
+   unless you capture desktop sounds through a dedicated cable. Keep the
+   default separate from any cable a B bus plays into.
 4. In OpenMix, open a **B** bus's output picker and choose `CABLE Input`.
    The picker lists cables first for B buses, and its tooltip names the
    other end to use.
@@ -138,6 +140,13 @@ recording inside OpenMix.
 - To save the B2 cable, point B2 at your monitor's audio output and use an
   OBS **Audio Output Capture** on it instead. Then isolate apps onto a
   spare cable.
+
+### NVIDIA Instant Replay with separate tracks
+
+Send games and optional Discord chat to B2, your microphone to B1, and
+music and browser audio to A1 only. The [NVIDIA clips guide](nvidia.md)
+shows the routing matrix, the Windows Volume mixer settings and how to
+hear both tracks during playback.
 
 ### Podcast or panel with several mics (0 or 1 cable)
 
