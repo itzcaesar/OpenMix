@@ -12,6 +12,7 @@
 #include <audioclient.h>
 #include <audioclientactivationparams.h>
 #include <audiopolicy.h>
+#include <endpointvolume.h>
 #include <avrt.h>
 #include <wrl/client.h>
 #include <wrl/implements.h>
@@ -258,32 +259,44 @@ AppPlaybackSnapshot AppPlaybackSnapshot::scan()
             float level = 0.0f;
             if (SUCCEEDED (control.As (&volume)) && SUCCEEDED (volume->GetMute (&muted))
                 && SUCCEEDED (volume->GetMasterVolume (&level)))
-                output.sessions.push_back ({ (uint32_t) pid, active, muted != FALSE, level });
+            {
+                ComPtr<IAudioMeterInformation> meter;
+                float peak = 0.0f;
+                if (! muted && level > 0 && SUCCEEDED (control.As (&meter)) && FAILED (meter->GetPeakValue (&peak)))
+                    peak = 0.0f;
+                output.sessions.push_back ({ (uint32_t) pid, active, muted != FALSE, level, peak });
+            }
         });
     }
     return result;
 }
 
+bool AppPlaybackSnapshot::containsProcess (uint32_t captureRoot, uint32_t pid) const
+{
+    if (! captureRoot || ! mixerPid || captureRoot == mixerPid) return false;
+    for (size_t hop = 0; pid != 0 && hop < processes.size(); ++hop)
+    {
+        auto it = std::find_if (processes.begin(), processes.end(), [pid] (const auto& p) { return p.pid == pid; });
+        if (it == processes.end() || pid == mixerPid) break;
+        if (pid == captureRoot) return true;
+        if (pid == it->parentPid) break;
+        pid = it->parentPid;
+    }
+    return false;
+}
+
+bool AppPlaybackSnapshot::hasSignal (uint32_t captureRoot) const
+{
+    for (const auto& output : outputs)
+        for (const auto& s : output.sessions)
+            if (s.active && ! s.muted && s.volume > 0 && s.peak > 0.0001f && containsProcess (captureRoot, s.pid))
+                return true;
+    return false;
+}
+
 std::vector<std::wstring> AppPlaybackSnapshot::sharedOutputs (uint32_t captureRoot) const
 {
     std::vector<std::wstring> names;
-    if (captureRoot == 0 || mixerPid == 0 || captureRoot == mixerPid) return names;
-
-    // Match the exact process tree passed to Windows loopback. An unrelated
-    // browser instance with the same executable name must not trigger a warning.
-    const auto captured = [&] (uint32_t pid)
-    {
-        for (size_t hop = 0; pid != 0 && hop < processes.size(); ++hop)
-        {
-            auto it = std::find_if (processes.begin(), processes.end(), [pid] (const auto& p) { return p.pid == pid; });
-            if (it == processes.end() || pid == mixerPid) break;
-            if (pid == captureRoot) return true;
-            if (pid == it->parentPid) break;
-            pid = it->parentPid;
-        }
-        return false;
-    };
-
     for (const auto& output : outputs)
     {
         bool app = false, mixer = false;
@@ -291,7 +304,7 @@ std::vector<std::wstring> AppPlaybackSnapshot::sharedOutputs (uint32_t captureRo
         {
             if (! session.active || session.muted || ! (session.volume > 0.0f)) continue;
             if (session.pid == mixerPid) mixer = true;
-            else if (! app) app = captured (session.pid);
+            else if (! app) app = containsProcess (captureRoot, session.pid);
         }
         if (! mixer || ! app || output.device.id.empty() || output.device.name.empty()) continue;
 

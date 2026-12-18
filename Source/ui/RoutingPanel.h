@@ -15,6 +15,9 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void showDiagram (bool show, int row = -1);
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
 
     int preferredWidth() const;
     int preferredHeight() const;
@@ -36,6 +39,12 @@ private:
     std::atomic<bool>& onFlag (const Cell&);
     std::atomic<float>& levelDb (const Cell&);
 
+    void paintDiagram (juce::Graphics&);
+    juce::Rectangle<int> busNode (int index) const;
+    int busAt (juce::Point<int>) const;
+    juce::TextButton diagram { "Trace routes" };
+    juce::ComboBox source;
+    bool tracing = false;
     MixerEngine& engine;
     std::vector<int> rows, columns;           // active strips then active buses (row ids), active buses
     std::vector<std::unique_ptr<Cell>> cells;

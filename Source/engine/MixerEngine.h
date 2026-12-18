@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 #include "engine/ChannelStrip.h"
+#include <future>
 #include "engine/CpuMeter.h"
 #include "engine/ExternalIO.h"
 #include "engine/DriverBridge.h"
@@ -293,6 +294,7 @@ public:
     BusOutputs liveBusOutputs() const;
     int appPlaybackOverlap (int strip, const ChannelStrip::AppInput&, const BusOutputs&) const;
     void updateAppPlayback (const AppPlaybackSnapshot&);
+    void pollCaptureRecovery (bool cancel = false);
     void undoAppRedirect (int strip);        // puts the app back on the Windows default output
     void undoAllAppRedirects();              // on shutdown
 
@@ -372,7 +374,7 @@ public:
     {
         juce::String name;
         bool isInput = true;
-        float delayMs = 0.0f;
+        float delayMs = 0.0f, fillMs = 0.0f;
         int underruns = 0;
         int overruns = 0;
         float ratioPpm = 0.0f;
@@ -380,6 +382,9 @@ public:
         int readerBlock = 0;
         uint64_t connectionId = 0;
     };
+    struct AudioEvent { juce::String time, source, details; };
+    const std::vector<AudioEvent>& getAudioEvents() const { return events; }
+    void clearAudioEvents() { events.clear(); }
     struct DropoutReport
     {
         int device = 0;
@@ -522,6 +527,17 @@ private:
 
     mutable juce::CriticalSection healthLock;
     std::vector<HealthPoint> healthTimeline;
+    // Only the message thread reads or updates history and pending recovery.
+    std::vector<AudioEvent> events;
+    void addEvent (const juce::String&, const juce::String&);
+    struct Recovery
+    {
+        std::future<std::unique_ptr<AppLoopbackSource>> pending;
+        int strip = -1;
+        juce::String exe;
+        uint64_t id = 0, frames = 0;
+        uint32_t pid = 0;
+    } recovery;
     std::vector<PreviousLink> previousLinks;
     int lastDeviceDropouts = 0;
     unsigned sampledGeneration = 0;

@@ -65,6 +65,7 @@ struct AppPlaybackSnapshot
         uint32_t pid;
         bool active, muted;
         float volume;
+        float peak = 0.0f; // Unknown meters provide no evidence of playback.
     };
     struct Output
     {
@@ -73,6 +74,8 @@ struct AppPlaybackSnapshot
     };
 
     static AppPlaybackSnapshot scan();
+    bool containsProcess (uint32_t captureRoot, uint32_t pid) const;
+    bool hasSignal (uint32_t captureRoot) const;
     std::vector<std::wstring> sharedOutputs (uint32_t captureRoot) const;
 
     uint32_t mixerPid = 0;

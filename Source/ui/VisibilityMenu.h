@@ -58,11 +58,17 @@ namespace VisibilityMenu
 
     template <class View, size_t N>
     void attachProcessorMenu (StripKey& button, View& owner, const std::array<View*, N>& views,
-                              const juce::String& kind, const juce::String& name, int bit)
+                              const juce::String& kind, const juce::String& name, int bit,
+                              std::function<void()> reset = {})
     {
-        button.onSecondary = [&button, &owner, &views, kind, name, bit]
+        button.onSecondary = [&button, &owner, &views, kind, name, bit, reset]
         {
             auto menu = processorMenu (button, owner, views, kind, name, bit);
+            if (reset)
+            {
+                menu.addSeparator();
+                menu.addItem ("Reset " + name, reset);
+            }
             const auto options = juce::PopupMenu::Options().withTargetComponent (button).withDeletionCheck (button);
             menu.showMenuAsync (button.isMouseOver() ? options.withMousePosition() : options);
         };

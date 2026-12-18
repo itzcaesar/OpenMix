@@ -67,7 +67,7 @@ struct BridgeResult
 
 static BridgeResult simulateBridge (double writerNominal, double writerActual, int writerBlock,
                                     double readerRate, int readerBlock, double seconds,
-                                    double jitterMs, double toneHz)
+                                    double jitterMs, double toneHz, bool keepAudio = true)
 {
     ClockBridge bridge;
     BridgeResult result;
@@ -105,7 +105,7 @@ static BridgeResult simulateBridge (double writerNominal, double writerActual, i
             {
                 if (underrunsAtWarmup < 0)
                     underrunsAtWarmup = bridge.underruns.load();
-                result.output.insert (result.output.end(), rl.begin(), rl.end());
+                if (keepAudio) result.output.insert (result.output.end(), rl.begin(), rl.end());
             }
 
             readerSched += readerBlock / readerRate;
@@ -557,6 +557,22 @@ int main()
         bridge.read (l, r, 480, 48000);
         CHECK (bridge.underruns == 1 && l[0] == 0.0f && l[80] < -0.24f && r[479] < -0.24f,
                "a real late batch must count once and resume without another silent callback");
+    });
+
+    run ("ClockBridge: two hours of playback with drift, reconnects and changing sample rates", []
+    {
+        // Re-open at each device change, as the engine does. Keep only counters for this long run.
+        for (int i = 0; i < 12; ++i)
+        {
+            const bool alternate = i % 2 != 0;
+            const double rate = alternate ? 44100.0 : 48000.0;
+            const double drift = (i % 4 < 2 ? 1 : -1) * (100 + 8 * i) * 1e-6;
+            const auto r = simulateBridge (rate, rate * (1.0 + drift), alternate ? 441 : 480,
+                                           alternate ? 48000.0 : 44100.0, alternate ? 512 : 441,
+                                           600.0, 0.5, 440.0, false);
+            CHECK (r.underrunsAfterWarmup == 0 && r.overruns == 0, "link %d: %d underruns, %d overruns",
+                   i, r.underrunsAfterWarmup, r.overruns);
+        }
     });
 
     run ("ClockBridge: +200 ppm drift, jitter, 10 min, no dropouts", []

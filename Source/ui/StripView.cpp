@@ -185,7 +185,8 @@ StripView::StripView (MixerEngine& e, int i)
         makeLamp (key, "key");
         key.onClick = [this, k] { openProcessorPanel (k); };
         VisibilityMenu::attachProcessorMenu (key, *this, allStrips, "strip",
-                                             processorName (proc), ProcessorVisibility::key (proc));
+                                             processorName (proc), ProcessorVisibility::key (proc),
+                                             [this, p = proc] { resetBuiltIns (*this, strip.fx, false, (int) p, [this] { refreshFromStrip(); }); });
         key.onSpace = [this, proc]
         {
             auto& flag = processorOn (strip.fx, proc);
@@ -239,7 +240,8 @@ StripView::StripView (MixerEngine& e, int i)
     makeLamp (padButton, "key");
     padButton.setTooltip ("Voice pad for tone, echo, pan, colour, space and 3D 7.1 binaural. Right-click to hide.");
     padButton.onClick = [this] { openVoicePad(); };
-    VisibilityMenu::attachProcessorMenu (padButton, *this, allStrips, "strip", "Voice pad", ProcessorVisibility::pad);
+    VisibilityMenu::attachProcessorMenu (padButton, *this, allStrips, "strip", "Voice pad", ProcessorVisibility::pad,
+                                         [this] { resetVoicePad (*this, strip.pad, [this] { refreshFromStrip(); }); });
     addAndMakeVisible (padButton);
 
     makeLamp (muteButton, "mutekey");
@@ -2310,7 +2312,15 @@ void StripView::showSectionMenu (SectionBit sec)
     }
     if (sec == SecProcessing || sec == SecTrim)
         menu.addSubMenu ("Built-in controls", builtInMenu());
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+    if (sec == SecProcessing)
+    {
+        menu.addSeparator();
+        menu.addItem ("Reset processing on this strip", [this]
+        {
+            resetBuiltIns (*this, strip.fx, false, -1, [this] { refreshFromStrip(); });
+        });
+    }
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withDeletionCheck (*this).withMousePosition());
 }
 
 void StripView::openVoicePad()

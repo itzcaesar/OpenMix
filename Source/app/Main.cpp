@@ -268,7 +268,16 @@ private:
             }
             health.showSignalPaths (true);
             ok = saveShot (health, "signal-paths", dark, 200) && ok;
+            engine.getStrip (stripIdx.at (1)).findApp ("Spotify.exe")->capture()->bridge.underruns.fetch_add (1);
+            engine.sampleHealthTimeline();
+            health.showEvents (true);
+            ok = saveShot (health, "events", dark, 200) && ok;
+            routing.showDiagram (true, stripIdx.at (1));
+            ok = saveShot (routing, "diagram", dark, 200) && ok;
             ok = saveShot (*settings[0], "settings", dark, 200) && ok;
+            ok = ! settings[0]->searchSettings ("no_match_xyz") && ok;
+            ok = settings[0]->searchSettings ("instant replay") && ok;
+            ok = saveShot (*settings[0], "search", dark, 200) && ok;
             {
                 juce::Component setup;
                 setup.setSize (700, 126);

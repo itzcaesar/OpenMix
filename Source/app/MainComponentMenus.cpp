@@ -238,7 +238,9 @@ void MainComponent::showAudioHealth()
         healthWindow->restoreWindowStateFromString (prefs.floatingValue ("health_bounds"));
         if (prefs.floatingValue ("health_open") == "1")
         {
-            panel->showSignalPaths (prefs.floatingValue ("health_paths") == "1");
+            const auto mode = prefs.floatingValue ("health_paths");
+            if (mode == "2") panel->showEvents (true);
+            else panel->showSignalPaths (mode == "1");
             panel->restoreScroll (prefs.floatingValue ("health_y").getIntValue());
         }
     }

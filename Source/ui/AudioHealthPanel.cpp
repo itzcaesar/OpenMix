@@ -31,7 +31,7 @@ AudioHealthPanel::AudioHealthPanel (MixerEngine& e, std::function<void()> openSe
     setTitle ("Audio health");
     settings.onClick = std::move (openSettings);
     reset.setTooltip ("Clear link underruns and overruns. Device counters and the timeline are kept.");
-    reset.onClick = [this] { engine.resetDropoutCounters(); timerCallback(); };
+    reset.onClick = [this] { if (eventsVisible) engine.clearAudioEvents(); else engine.resetDropoutCounters(); timerCallback(); };
     applyBuffer.setTitle ("Apply recommended audio buffer size");
     applyBuffer.setTooltip ("Changing the buffer briefly interrupts audio. Disabled during recording.");
     applyBuffer.onClick = [this]
@@ -41,7 +41,8 @@ AudioHealthPanel::AudioHealthPanel (MixerEngine& e, std::function<void()> openSe
         lastSuggestionTime = 0;
         timerCallback();
     };
-    view.onClick = [this] { showSignalPaths (! links.showPaths); };
+    view.onClick = [this] { showSignalPaths (! links.showPaths || eventsVisible); };
+    history.onClick = [this] { showEvents (! eventsVisible); };
     retry.onClick = [this] { chooseCapture(); };
     retry.setTooltip ("Reopen one Windows app capture. Only that app may pause briefly.");
     copy.setTooltip ("Copy device, strip and app names, routes and timing counters to the clipboard.");
@@ -52,7 +53,7 @@ AudioHealthPanel::AudioHealthPanel (MixerEngine& e, std::function<void()> openSe
         messageTime = juce::Time::getMillisecondCounter();
         repaint();
     };
-    for (auto* button : { &view, &retry, &copy }) addAndMakeVisible (*button);
+    for (auto* button : { &view, &history, &retry, &copy }) addAndMakeVisible (*button);
     addChildComponent (applyBuffer);
     addAndMakeVisible (settings);
     addAndMakeVisible (reset);
@@ -66,9 +67,25 @@ AudioHealthPanel::AudioHealthPanel (MixerEngine& e, std::function<void()> openSe
 
 void AudioHealthPanel::showSignalPaths (bool show)
 {
+    setView (show, false);
+}
+
+void AudioHealthPanel::showEvents (bool show)
+{
+    setView (false, show);
+}
+
+void AudioHealthPanel::setView (bool paths, bool events)
+{
+    eventsVisible = events;
+    const bool show = paths || events;
     links.showPaths = show;
-    view.setButtonText (show ? "Audio overview" : "Signal paths");
-    reset.setVisible (! show);
+    view.setButtonText (paths ? "Audio overview" : "Signal paths");
+    history.setButtonText (events ? "Overview" : "Events");
+    reset.setButtonText (events ? "Clear history" : "Reset link counters");
+    reset.setTooltip (events ? "Clear this session's event list. Counters are kept."
+                             : "Clear link underruns and overruns. Device counters and the timeline are kept.");
+    reset.setVisible (! paths);
     applyBuffer.setVisible (! show && suggested > 0);
     viewport.setViewPosition (0, 0);
     resized();
@@ -109,7 +126,16 @@ void AudioHealthPanel::timerCallback()
 
 void AudioHealthPanel::refreshRows()
 {
-    if (links.showPaths) links.paths = engine.getSignalPaths();
+    if (eventsVisible)
+    {
+        const auto& events = engine.getAudioEvents();
+        links.paths.clear();
+        for (auto it = events.rbegin(); it != events.rend(); ++it)
+            links.paths.push_back ({ it->source, it->time, it->details, {} });
+        if (events.empty())
+            links.paths.push_back ({ "No events yet", {}, "Dropouts and capture recovery attempts will appear here.", {} });
+    }
+    else if (links.showPaths) links.paths = engine.getSignalPaths();
     else links.rows = engine.getBridgeHealthRows();
     bool hasApps = false;
     for (int i = 0; i < kNumStrips; ++i)
@@ -130,6 +156,8 @@ void AudioHealthPanel::resized()
     applyBuffer.setBounds (buttons.withSizeKeepingCentre (170, buttons.getHeight()));
     auto tools = area.withY (94).withHeight (28);
     view.setBounds (tools.removeFromLeft (146));
+    tools.removeFromLeft (8);
+    history.setBounds (tools.removeFromLeft (100));
     tools.removeFromLeft (8);
     retry.setBounds (tools.removeFromLeft (166));
     copy.setBounds (tools.removeFromRight (158));
@@ -220,6 +248,7 @@ void AudioHealthPanel::paint (juce::Graphics& g)
     else if (stalled) advice = "Audio callbacks have stopped. Check your device, then restart audio with Ctrl+R.";
     else if (! disconnected.isEmpty()) advice = "Reconnect " + disconnected.joinIntoString (", ") + ". OpenMix retries automatically.";
     else if (engine.mainDeviceHasSplitClocks()) advice = "Use one main device for both directions. Add the other as a separate input or bus to avoid clock drift.";
+    else if (eventsVisible) advice = "Up to 100 events this session, newest first. Times are local.";
     else if (links.showPaths) advice = "Check each source and its sends below. Restart capture reopens just the selected Windows app.";
     else if (suggested > 0)
     {

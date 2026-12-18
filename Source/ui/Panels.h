@@ -10,6 +10,8 @@
 // Pop-over panels opened from a strip or bus: one per built-in processor,
 // plus wet/dry insert mix and bus send panels.
 
+void resetBuiltIns (juce::Component&, ProcessingParams&, bool bus, int single, std::function<void()> refresh);
+void resetVoicePad (juce::Component&, VoicePadParams&, std::function<void()> refresh);
 juce::PopupMenu processorVisibilityMenu (bool bus, int mask, std::function<void (int, bool)> setHidden);
 
 juce::String processorShortName (Processor);   // label on the strip key, e.g. "NR"

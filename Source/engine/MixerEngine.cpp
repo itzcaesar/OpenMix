@@ -731,14 +731,66 @@ bool MixerEngine::findUnusedVirtualCableForAppIsolation (int forStrip, juce::Str
 
 void MixerEngine::updateAppPlayback (const AppPlaybackSnapshot& snapshot)
 {
-    for (const auto& strip : strips)
-        for (const auto& app : strip->getApps())
+    auto* main = deviceManager.getCurrentAudioDevice();
+    const auto now = juce::Time::getMillisecondCounter();
+    const bool live = main && main->isPlaying() && ! mainCallbackStalled();
+    for (int i = 0; i < kNumStrips; ++i)
+        for (const auto& app : getStrip (i).getApps())
         {
             app->sharedOutputs.clear();
-            if (auto* capture = app->capture())
-                for (const auto& name : snapshot.sharedOutputs (capture->capturedAppPid()))
-                    app->sharedOutputs.add (juce::String (name.c_str()));
+            auto* capture = app->capture();
+            if (! capture) continue;
+            const auto pid = capture->capturedAppPid();
+            for (const auto& name : snapshot.sharedOutputs (pid))
+                app->sharedOutputs.add (juce::String (name.c_str()));
+
+            const bool signal = live && getStrip (i).active.load() && capture->isHealthy() && ! app->mute.load()
+                             && app->gainDb.load() > -60.0f && snapshot.hasSignal (pid);
+            if (! app->watch.observe (capture->bridge, signal, now) || recovery.pending.valid()) continue;
+
+            // Open only this process tree, on a worker with no references to live mixer objects.
+            app->watch.markAttempt (now);
+            recovery.strip = i;
+            recovery.exe = app->exe;
+            recovery.pid = pid;
+            recovery.id = app->watch.id;
+            recovery.frames = app->watch.frames;
+            addEvent (getStripName (i) + " / " + app->exe, "Windows has signal but capture stopped. Checking a new stream.");
+            recovery.pending = std::async (std::launch::async, [pid, low = isLowLatencyExternalIo()]
+            {
+                juce::String error;
+                auto stream = AppLoopbackSource::open (pid, low, error);
+                // An idle seed is not proof that the replacement works.
+                for (int n = 0; stream && stream->bridge.getWriterBlock() == 0 && n < 40; ++n)
+                    std::this_thread::sleep_for (std::chrono::milliseconds (20));
+                if (stream && (stream->bridge.getWriterBlock() == 0 || stream->bridge.isIdle() || ! stream->isHealthy())) stream.reset();
+                return stream;
+            });
         }
+}
+
+void MixerEngine::pollCaptureRecovery (bool cancel)
+{
+    if (! recovery.pending.valid()) return;
+    if (cancel) recovery.strip = -1;
+    if (recovery.pending.wait_for (std::chrono::seconds (0)) != std::future_status::ready) return;
+    auto replacement = recovery.pending.get();
+    if (recovery.strip < 0) return;
+    auto& strip = getStrip (recovery.strip);
+    auto* app = strip.findApp (recovery.exe);
+    if (! strip.active.load() || ! app || ! app->capture()
+        || app->capture()->bridge.connectionId != recovery.id) return;
+    const auto label = getStripName (recovery.strip) + " / " + app->exe;
+    if (app->capture()->bridge.framesWritten() != recovery.frames)
+        addEvent (label, "Capture resumed on its own. Kept the original stream.");
+    else if (! replacement || ! replacement->isHealthy() || ! isProcessAlive (recovery.pid))
+        addEvent (label, "No replacement packets. Kept the existing capture.");
+    else
+    {
+        strip.setAppCapture (*app, std::move (replacement));
+        addEvent (label, "Automatically restarted this capture.");
+        juce::Logger::writeToLog ("Recovered stalled app capture " + label);
+    }
 }
 
 MixerEngine::BusOutputs MixerEngine::liveBusOutputs() const
@@ -1497,9 +1549,12 @@ void MixerEngine::maintainSources()
                     {
                         const int breaks = input->bridge.pendingDiscontinuities.exchange (0, std::memory_order_relaxed);
                         if (breaks > 0)
+                        {
+                            addEvent (getStripName (i) + " / " + app->exe, juce::String (breaks) + " Windows packet discontinuities");
                             juce::Logger::writeToLog (juce::Time::getCurrentTime().toString (false, true, true, true)
                                 + " Windows capture discontinuities since last check " + juce::String (breaks)
                                 + " (" + getStripName (i) + " / " + app->exe + ")");
+                        }
                     }
                     juce::String error;
                     connectApp (s, *app, appSnapshot, isLowLatencyExternalIo(), error);
@@ -1887,11 +1942,17 @@ juce::String MixerEngine::applySuggestedBuffer (int frames)
     return error.isNotEmpty() ? error : juce::String ("The driver did not accept that buffer size.");
 }
 
+void MixerEngine::addEvent (const juce::String& name, const juce::String& details)
+{
+    if (events.size() >= 100) events.erase (events.begin());
+    events.push_back ({ juce::Time::getCurrentTime().formatted ("%H:%M:%S"), name, details });
+}
+
 MixerEngine::DropoutReport MixerEngine::sampleHealthTimeline()
 {
     DropoutReport report;
     auto rows = getBridgeHealthRows();
-    const auto* device = deviceManager.getCurrentAudioDevice();
+    auto* device = deviceManager.getCurrentAudioDevice();
     const int deviceDrops = device != nullptr ? juce::jmax (0, device->getXRunCount()) : 0;
     const juce::ScopedLock sl (healthLock);
     const auto generation = audioGeneration.load();
@@ -1926,6 +1987,18 @@ MixerEngine::DropoutReport MixerEngine::sampleHealthTimeline()
     pt.deviceDropoutDelta = juce::jmax (0, deviceDrops - lastDeviceDropouts);
     lastDeviceDropouts = deviceDrops;
     report.device = pt.deviceDropoutDelta;
+    if (report.device > 0 && device != nullptr)
+        addEvent (device->getName(), juce::String (report.device) + " device xruns  /  "
+                  + juce::String (device->getCurrentBufferSizeSamples()) + " frames  /  "
+                  + juce::String (device->getCurrentSampleRate(), 0) + " Hz");
+    for (const auto& row : report.links)
+    {
+        juce::String detail;
+        detail << row.underruns << " under, " << row.overruns << " over  /  fill " << juce::String (row.fillMs, 1)
+               << " ms, target " << juce::String (row.delayMs, 1) << " ms  /  blocks "
+               << row.writerBlock << " in, " << row.readerBlock << " out";
+        addEvent (row.name, detail);
+    }
     healthTimeline.push_back (pt);
     while (healthTimeline.size() > 90 || pt.timeMs - healthTimeline.front().timeMs > 90000u)
         healthTimeline.erase (healthTimeline.begin());
@@ -1948,6 +2021,7 @@ std::vector<MixerEngine::BridgeHealthRow> MixerEngine::getBridgeHealthRows() con
         r.name = name;
         r.isInput = isInput;
         r.delayMs = br.getDelayMs();
+        r.fillMs = br.getFillMs();
         r.underruns = br.underruns.load (std::memory_order_relaxed);
         r.overruns = br.overruns.load (std::memory_order_relaxed);
         r.ratioPpm = br.getCorrectionPpm();
@@ -2137,6 +2211,8 @@ juce::String MixerEngine::diagnostics() const
         text << r.name << " | underruns " << r.underruns << " overruns " << r.overruns << " | "
              << r.writerBlock << "/" << r.readerBlock << " frames | " << juce::String (r.delayMs, 2)
              << " ms | " << juce::String (r.ratioPpm, 1) << " ppm\n";
+    for (const auto& event : events)
+        text << event.time << " | " << event.source << " | " << event.details << "\n";
     return text;
 }
 

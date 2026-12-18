@@ -359,8 +359,34 @@ public:
     // mono: the source has one channel (r then holds a copy of l).
     bool pullExternal (float* l, float* r, int numSamples, double sampleRate, bool& monoSource) noexcept;
 
-    // One process tree per executable. Only gain/mute are edited while the audio
-    // thread reads a block. Membership and capture swaps are message-thread operations.
+    // Message-thread only. An active Windows session can be paused. Require
+    // independent meter evidence AND no packet progress at three fresh scans.
+    struct CaptureWatch
+    {
+        uint64_t id = 0, frames = 0;
+        juce::uint32 lastScan = 0, attemptedAt = 0;
+        int evidence = 0;
+        bool attempted = false;
+
+        bool observe (const ClockBridge& bridge, bool signal, juce::uint32 now)
+        {
+            const auto current = bridge.framesWritten();
+            const bool continuous = id == bridge.connectionId && current == frames
+                                 && now - lastScan <= 4500u && now - lastScan >= 1000u;
+            lastScan = now;
+            id = bridge.connectionId;
+            frames = current;
+            if (! signal || ! continuous || (attempted && now - attemptedAt < 60000u))
+            {
+                evidence = 0;
+                return false;
+            }
+            return ++evidence >= 3;
+        }
+        void markAttempt (juce::uint32 now) { attempted = true; attemptedAt = now; evidence = 0; }
+    };
+
+    // One process tree per executable. Membership and capture swaps are message-thread operations.
     struct AppInput
     {
         explicit AppInput (juce::String name, float db, bool muted)
@@ -370,6 +396,7 @@ public:
         std::atomic<float> gainDb;
         std::atomic<bool> mute;
         std::vector<uint32_t> redirectedPids;
+        CaptureWatch watch;
         bool routeFailed = false;
         juce::StringArray sharedOutputs; // last observed Windows playback overlap, message thread only
         ExternalSource* capture() const noexcept { return source.get(); }

@@ -11,6 +11,8 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void showSignalPaths (bool);
+    void showEvents (bool);
+    bool showingEvents() const { return eventsVisible; }
     bool showingPaths() const { return links.showPaths; }
     int scrollPosition() const { return viewport.getViewPositionY(); }
     void restoreScroll (int y) { viewport.setViewPosition (0, y); }
@@ -32,6 +34,9 @@ private:
     juce::Viewport viewport;
     juce::TextButton view { "Signal paths" }, retry { "Restart capture..." }, copy { "Copy diagnostics" };
     juce::TextButton applyBuffer;
+    juce::TextButton history { "Events" };
+    bool eventsVisible = false;
+    void setView (bool paths, bool events);
     int suggested = 0;
     juce::String bufferMessage;
     juce::uint32 messageTime = 0, lastSuggestionTime = 0;

@@ -1142,6 +1142,8 @@ void MainComponent::audioResumed()
     wakePending = true;
     resumedAt = juce::Time::getMillisecondCounter();
     playbackScanExpired = true;
+    engine.pollCaptureRecovery (true);
+    engine.updateAppPlayback ({});
     pendingDropouts.clear();
 }
 
@@ -1288,6 +1290,7 @@ void MainComponent::timerCallback()
 
     // Windows session enumeration may stall inside a device driver. Poll a single
     // read-only worker for all app strips, without waiting in the UI or audio callback.
+    engine.pollCaptureRecovery();
     if (playbackScan.valid() && ticks % 6 == 0
         && playbackScan.wait_for (std::chrono::milliseconds (0)) == std::future_status::ready)
     {
@@ -1560,7 +1563,7 @@ void MainComponent::saveWorkspace()
         prefs.setFloatingValue ("health_bounds", healthWindow->getWindowStateAsString());
         if (auto* panel = dynamic_cast<AudioHealthPanel*> (healthWindow->getContentComponent()))
         {
-            prefs.setFloatingValue ("health_paths", panel->showingPaths() ? "1" : "0");
+            prefs.setFloatingValue ("health_paths", panel->showingEvents() ? "2" : panel->showingPaths() ? "1" : "0");
             prefs.setFloatingValue ("health_y", juce::String (panel->scrollPosition()));
         }
     }

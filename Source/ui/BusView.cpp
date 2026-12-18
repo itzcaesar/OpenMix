@@ -93,7 +93,8 @@ BusView::BusView (MixerEngine& e, int i)
         makeLamp (*key, "key");
         key->onClick = [this, p = proc] { openProcessorPanel (p); };
         VisibilityMenu::attachProcessorMenu (*key, *this, allBuses, "bus",
-                                             processorName (proc), ProcessorVisibility::key (proc));
+                                             processorName (proc), ProcessorVisibility::key (proc),
+                                             [this, p = proc] { resetBuiltIns (*this, bus.fx, true, (int) p, [this] { refreshFromBus(); }); });
         key->onSpace = [this, p = proc]
         {
             auto& flag = processorOn (bus.fx, p);
@@ -105,7 +106,8 @@ BusView::BusView (MixerEngine& e, int i)
 
     makeLamp (padButton, "key");
     padButton.onClick = [this] { openVoicePad(); };
-    VisibilityMenu::attachProcessorMenu (padButton, *this, allBuses, "bus", "Voice pad", ProcessorVisibility::pad);
+    VisibilityMenu::attachProcessorMenu (padButton, *this, allBuses, "bus", "Voice pad", ProcessorVisibility::pad,
+                                         [this] { resetVoicePad (*this, bus.pad, [this] { refreshFromBus(); }); });
     padButton.onSpace = [this] { openVoicePad(); };
     addAndMakeVisible (padButton);
 
@@ -438,7 +440,15 @@ void BusView::showSectionMenu (SectionBit sec)
     menu.addItem ("Bring it back from the bus menu: Show on this bus", false, false, [] {});
     if (sec == SecProcessing)
         menu.addSubMenu ("Built-in controls", builtInMenu());
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+    if (sec == SecProcessing)
+    {
+        menu.addSeparator();
+        menu.addItem ("Reset processing on this bus", [this]
+        {
+            resetBuiltIns (*this, bus.fx, true, -1, [this] { refreshFromBus(); });
+        });
+    }
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withDeletionCheck (*this).withMousePosition());
 }
 
 void BusView::showCustomNormTargetPopup()

@@ -11,6 +11,11 @@ static juce::String levelText (double v)
 RoutingPanel::RoutingPanel (MixerEngine& e) : engine (e)
 {
     setTitle ("Routing matrix");
+    diagram.onClick = [this] { showDiagram (! tracing); };
+    source.setTitle ("Trace from strip or bus");
+    source.onChange = [this] { repaint(); };
+    addAndMakeVisible (diagram);
+    addChildComponent (source);
     rebuild();
     startTimerHz (5);
 }
@@ -64,6 +69,12 @@ void RoutingPanel::rebuild()
         }
 
     layoutKey = buildLayoutKey();
+    const int previous = source.getSelectedId();
+    source.clear (juce::dontSendNotification);
+    for (size_t i = 0; i < rows.size(); ++i)
+        source.addItem ((isStripRow (rows[i]) ? "Strip / " : "Bus / ") + rowNames[i], rows[i] + 1);
+    if (! rows.empty())
+        source.setSelectedId (source.indexOfItemId (previous) >= 0 ? previous : rows.front() + 1, juce::dontSendNotification);
 
     for (const int row : rows)
         for (const int bus : columns)
@@ -160,7 +171,8 @@ void RoutingPanel::sync()
         return;
     }
 
-    syncValues();
+    if (tracing) repaint();
+    else syncValues();
 }
 
 void RoutingPanel::syncValues()
@@ -222,18 +234,39 @@ RoutingPanel::Metrics RoutingPanel::layoutMetrics() const
 
 int RoutingPanel::preferredWidth() const
 {
-    return pad * 2 + nameWidth + (int) columns.size() * cellWidth;
+    return juce::jmax (660, pad * 2 + nameWidth + (int) columns.size() * cellWidth);
 }
 
 int RoutingPanel::preferredHeight() const
 {
     const int strips = (int) std::count_if (rows.begin(), rows.end(), [this] (int r) { return isStripRow (r); });
     const int gap = strips > 0 && strips < (int) rows.size() ? rowHeight / 2 : 0;
-    return pad * 2 + headerHeight + (int) rows.size() * rowHeight + gap + 40;
+    return juce::jmax (360, 154 + (int) columns.size() * 62,
+                       pad * 2 + headerHeight + (int) rows.size() * rowHeight + gap + 40);
+}
+
+void RoutingPanel::showDiagram (bool show, int row)
+{
+    tracing = show;
+    if (row >= 0 && source.indexOfItemId (row + 1) >= 0)
+        source.setSelectedId (row + 1, juce::dontSendNotification);
+    diagram.setButtonText (show ? "Edit matrix" : "Trace routes");
+    if (! show) syncValues();
+    resized();
+    repaint();
 }
 
 void RoutingPanel::resized()
 {
+    diagram.setBounds (getWidth() - pad - 116, getHeight() - pad - 28, 116, 28);
+    source.setVisible (tracing);
+    source.setBounds (pad, pad, juce::jmin (320, getWidth() - 2 * pad), 30);
+    for (auto& c : cells)
+    {
+        c->key->setVisible (! tracing);
+        c->knob->setVisible (! tracing);
+    }
+    if (tracing) return;
     const auto m = layoutMetrics();
     int y = pad + headerHeight;
     bool inBuses = false;
@@ -263,6 +296,7 @@ void RoutingPanel::paint (juce::Graphics& g)
     const auto& t = Theme::p();
     const auto m = layoutMetrics();
     g.fillAll (t.window);
+    if (tracing) { paintDiagram (g); return; }
 
     // Column headers: the destination bus.
     g.setFont (Theme::ui (12.0f, true));
@@ -294,5 +328,146 @@ void RoutingPanel::paint (juce::Graphics& g)
     g.setColour (t.textDim);
     g.setFont (Theme::ui (12.0f));
     g.drawFittedText ("Right-click a strip send or press M to protect it. LOCK blocks the send. HELD means a bus feed would reach a protected bus.",
-                      pad, y + 8, getWidth() - pad * 2, 30, juce::Justification::topLeft, 2);
+                      pad, getHeight() - pad - 28, getWidth() - pad * 2 - 124, 30, juce::Justification::topLeft, 2);
+}
+
+juce::Rectangle<int> RoutingPanel::busNode (int index) const
+{
+    const int h = juce::jmax (1, getHeight() - 128) / juce::jmax (1, (int) columns.size());
+    const int w = getWidth() / 4;
+    return juce::Rectangle<int> (getWidth() / 2 - w / 2, 74 + h * index, w, h).withSizeKeepingCentre (w, juce::jlimit (1, 62, h - 6));
+}
+
+int RoutingPanel::busAt (juce::Point<int> pos) const
+{
+    if (tracing)
+        for (size_t i = 0; i < columns.size(); ++i)
+            if (busNode ((int) i).contains (pos)) return columns[i];
+    return -1;
+}
+
+void RoutingPanel::mouseMove (const juce::MouseEvent& e)
+{
+    setMouseCursor (busAt (e.getPosition()) >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+}
+
+void RoutingPanel::mouseDown (const juce::MouseEvent& e)
+{
+    const int b = busAt (e.getPosition());
+    if (b >= 0) showDiagram (true, kNumStrips + b);
+}
+
+void RoutingPanel::paintDiagram (juce::Graphics& g)
+{
+    const auto& t = Theme::p();
+    g.setColour (t.textDim);
+    g.setFont (Theme::ui (12.0f));
+    g.drawFittedText ("Select a source or click a bus to follow its feeds. Tracing leaves routing unchanged.",
+                      pad, getHeight() - pad - 28, getWidth() - pad * 2 - 124, 28, juce::Justification::centredLeft, 2);
+    const int row = source.getSelectedId() - 1;
+    if (row < 0) return;
+    auto* strip = isStripRow (row) ? &engine.getStrip (row) : nullptr;
+    auto* from = strip ? nullptr : &engine.getBus (row - kNumStrips);
+    const int w = getWidth() * 29 / 100;
+    const int cy = (getHeight() + 20) / 2;
+    const auto origin = juce::Rectangle<int> (pad, cy - 56, w, 112);
+    g.setFont (Theme::ui (11.0f, true));
+    g.drawText (strip ? "INPUT" : "FROM BUS", pad, 52, w, 20, juce::Justification::centred);
+    g.drawText ("BUS", 0, 52, getWidth(), 20, juce::Justification::centred);
+    g.drawText ("OUTPUT", getWidth() - pad - w, 52, w, 20, juce::Justification::centred);
+
+    const auto node = [&] (juce::Rectangle<int> r, const juce::String& title, const juce::String& sub, juce::Colour colour)
+    {
+        g.setColour (t.panel);
+        g.fillRoundedRectangle (r.toFloat(), 6.0f);
+        g.setColour (colour);
+        g.drawRoundedRectangle (r.toFloat().reduced (0.7f), 6.0f, 1.4f);
+        r.reduce (6, 2);
+        g.setColour (t.text);
+        g.setFont (Theme::ui (13.0f, true));
+        g.drawFittedText (title, r.removeFromTop (r.getHeight() < 30 ? r.getHeight() : juce::jmin (26, r.getHeight() / 2)),
+                          juce::Justification::centred, 1);
+        g.setColour (t.textDim);
+        g.setFont (Theme::ui (12.0f));
+        if (! r.isEmpty()) g.drawFittedText (sub, r, juce::Justification::centred, juce::jmax (1, r.getHeight() / 13));
+    };
+
+    juce::StringArray inputs;
+    if (strip)
+    {
+        switch ((SourceType) strip->sourceType.load())
+        {
+            case SourceType::None: inputs.add ("No input"); break;
+            case SourceType::Device: inputs.add (strip->sourceDeviceName); break;
+            case SourceType::Loopback: inputs.add (strip->loopbackName); break;
+            case SourceType::Desktop: inputs.add ("Desktop audio"); break;
+            case SourceType::AsioReturn: inputs.add ("ASIO return"); break;
+            case SourceType::Main: inputs.add ("Main input " + juce::String (strip->inputChannel.load() + 1)); break;
+            case SourceType::App:
+                for (const auto& app : strip->getApps())
+                    inputs.add (app->exe + (! app->capture() ? " (waiting)" : app->mute.load() ? " (muted)" : ""));
+                break;
+        }
+    }
+    else inputs.add ("Post-fader feeds");
+    const bool muted = strip ? strip->mute.load() : from->mute.load();
+    if (muted) inputs.insert (0, "Muted");
+    node (origin, strip ? engine.getStripName (row) : engine.getBusName (row - kNumStrips),
+          inputs.joinIntoString ("\n"), muted ? t.mute : t.accent);
+
+    auto* device = engine.getDeviceManager().getCurrentAudioDevice();
+    const auto pairs = engine.getActiveOutputPairNames();
+    for (size_t i = 0; i < columns.size(); ++i)
+    {
+        const int b = columns[i];
+        auto& bus = engine.getBus (b);
+        const bool self = &bus == from;
+        const bool solo = strip && bus.monitor.load() && strip->solo.load();
+        const bool enabled = strip ? strip->busOn[b].load() || solo : self || from->feedOn[(size_t) b].load();
+        const int blocked = strip ? engine.blockedDestination (row, b) : -1;
+        const auto db = strip ? strip->sendDb[b].load() : from->feedDb[(size_t) b].load();
+        juce::String status;
+        if (blocked >= 0) status = blocked == b ? "Protected" : "Held by " + engine.getBusName (blocked);
+        else if (! enabled) status = "Send off";
+        else if (strip && bus.monitor.load() && engine.isStripMutedBySolo (row)) status = "Excluded by solo";
+        else if (muted || bus.mute.load()) status = "Muted";
+        else if (bus.faderDb.load() + bus.groupDb.load() <= -60.0f) status = "Bus down";
+        else if (strip && ! (solo ? engine.soloPreFader.load() : strip->sendPre[b].load())
+                 && strip->faderDb.load() + strip->groupDb.load() <= -60.0f) status = "Fader down";
+        else if (! self && ! solo && db <= -60.0f) status = "Send down";
+        const bool connected = status.isEmpty();
+        if (connected) status = self ? juce::String ("Direct") : solo ? juce::String ("Solo") : levelText (db) + " dB";
+        const auto colour = connected ? t.accent : (enabled || blocked >= 0) ? t.mute : t.line;
+        const auto r = busNode ((int) i);
+        const auto out = juce::Rectangle<int> (getWidth() - pad - w, r.getY(), w, r.getHeight());
+        juce::String target, detail;
+        switch ((BusTarget) bus.target.load())
+        {
+            case BusTarget::Off: target = "Output off"; break;
+            case BusTarget::Device:
+                target = bus.deviceName;
+                detail = bus.sink && bus.sink->isHealthy() ? "Windows device" : "Disconnected";
+                break;
+            case BusTarget::MainPair:
+                target = device ? device->getName() : juce::String ("Main device offline");
+                detail = juce::isPositiveAndBelow (bus.outputPair.load(), pairs.size()) ? pairs[bus.outputPair.load()] : juce::String ("Pair unavailable");
+                break;
+            case BusTarget::VirtualDriver: target = "OpenMix ASIO"; detail = "Virtual driver"; break;
+        }
+        g.setColour (colour);
+        if (enabled)
+        {
+            juce::Path line;
+            const float mid = 0.5f * (float) (origin.getRight() + r.getX());
+            line.startNewSubPath ((float) origin.getRight(), (float) cy);
+            line.cubicTo (mid, (float) cy, mid, (float) r.getCentreY(), (float) r.getX(), (float) r.getCentreY());
+            g.strokePath (line, juce::PathStrokeType (2.0f));
+        }
+        const auto outputColour = ! connected || target == "Output off" ? t.line
+                                : detail == "Disconnected" || detail == "Pair unavailable" ? t.mute : t.accent;
+        g.setColour (outputColour);
+        g.fillRect (r.getRight(), r.getCentreY() - 1, out.getX() - r.getRight(), 2);
+        node (r, engine.getBusName (b), status, colour);
+        node (out, target, detail, outputColour);
+    }
 }

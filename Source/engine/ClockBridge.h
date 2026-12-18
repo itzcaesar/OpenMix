@@ -31,6 +31,7 @@ public:
     // Sampled off the audio thread. A reopened link starts a fresh counter series.
     inline static std::atomic<uint64_t> nextId { 1 };
     const uint64_t connectionId = nextId.fetch_add (1, std::memory_order_relaxed);
+    uint64_t framesWritten() const noexcept { return written.load (std::memory_order_relaxed); }
     bool isIdle() const noexcept { return silenceFrom.load (std::memory_order_relaxed) != UINT64_MAX; }
 
     // Before starting either thread. A live virtual mic must keep streaming

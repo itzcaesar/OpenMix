@@ -48,6 +48,7 @@ public:
     ~SettingsPanel() override;
 
     void selectTab (Tab tab);
+    bool searchSettings (const juce::String&);
     void setUpdateStatus (const juce::String& status, bool available = false, const juce::String& version = {});
 
     void paint (juce::Graphics&) override;
@@ -110,6 +111,18 @@ private:
 
     MixerEngine& engine;
     Callbacks cb;
+    struct SearchEntry { Tab tab; juce::String title, keywords; };
+    std::vector<SearchEntry> searchIndex;
+    juce::TextEditor search;
+    juce::String highlighted;
+    juce::Component results;
+    juce::Viewport resultView;
+    std::vector<std::unique_ptr<juce::Button>> hits;
+    void indexSettings();
+    void filterSettings();
+    void layoutResults();
+    void reveal (const SearchEntry&);
+
     Tab activeTab = Tab::General;
 
     std::array<std::unique_ptr<NavButton>, numTabs> navButtons;

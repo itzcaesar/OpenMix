@@ -1220,6 +1220,17 @@ SettingsPanel::SettingsPanel (MixerEngine& e, Callbacks callbacks,
     engine.getScanner().addChangeListener (this);
     engine.getDeviceManager().addChangeListener (this);
     updateScanText();
+    search.setTitle ("Search settings");
+    search.setTextToShowWhenEmpty ("Search settings", Theme::p().textDim);
+    search.setMultiLine (false);
+    search.onTextChange = [this] { filterSettings(); };
+    search.onEscapeKey = [this] { search.clear(); };
+    search.onReturnKey = [this] { if (! hits.empty() && hits.front()->isEnabled()) hits.front()->onClick(); };
+    addAndMakeVisible (search);
+    resultView.setViewedComponent (&results, false);
+    resultView.setScrollBarsShown (true, false);
+    addChildComponent (resultView);
+    indexSettings();
     selectTab (activeTab);
     setSize (preferredWidth, preferredHeight);
 }
@@ -1251,8 +1262,122 @@ void SettingsPanel::changeListenerCallback (juce::ChangeBroadcaster* src)
         updateAudioSummary();
 }
 
+void SettingsPanel::indexSettings()
+{
+    // Collect static labels from the real layouts. Never read editor text or selected values.
+    const auto original = activeTab;
+    for (int i = 0; i < numTabs; ++i)
+    {
+        activeTab = (Tab) i;
+        updateVisibilityForTab();
+        measureAndLayout (true);
+        for (const auto& card : cards)
+        {
+            auto words = card.title + " " + tabTitle (activeTab);
+            for (const auto& row : rowLabels)
+                if (card.bounds.contains (row.bounds.getCentre()))
+                    words << " " << row.title << " " << row.subtitle;
+            for (auto* child : content.getChildren())
+                if (child->isVisible() && card.bounds.contains (child->getBounds().getCentre()))
+                {
+                    words << " " << child->getTitle();
+                    if (auto* b = dynamic_cast<juce::Button*> (child)) words << " " << b->getButtonText();
+                }
+            if (card.title.startsWith ("OBS")) words << " host password port";
+            if (card.title.startsWith ("Phone")) words << " PIN port QR";
+            searchIndex.push_back ({ activeTab, card.title, words });
+        }
+    }
+    activeTab = original;
+}
+
+void SettingsPanel::layoutResults()
+{
+    const int w = juce::jmax (1, resultView.getWidth() - resultView.getScrollBarThickness());
+    int y = 0;
+    for (auto& hit : hits)
+    {
+        hit->setBounds (0, y, w, 62);
+        y += 66;
+    }
+    results.setSize (w, y);
+}
+
+void SettingsPanel::filterSettings()
+{
+    struct Result : juce::TextButton
+    {
+        juce::String section;
+        void paintButton (juce::Graphics& g, bool over, bool down) override
+        {
+            auto area = getLocalBounds();
+            const auto& t = Theme::p();
+            g.setColour (over || down || hasKeyboardFocus (false) ? t.raised : t.window);
+            g.fillRoundedRectangle (area.toFloat(), Theme::controlRadius);
+            area.reduce (8, 4);
+            g.setColour (t.textDim);
+            g.setFont (Theme::ui (11.0f, true));
+            g.drawText (section, area.removeFromTop (17), juce::Justification::centredLeft);
+            g.setColour (t.text);
+            g.setFont (Theme::ui (12.0f));
+            g.drawFittedText (getButtonText(), area, juce::Justification::centredLeft, 2);
+        }
+    };
+    hits.clear();
+    highlighted.clear();
+    content.repaint();
+    const auto query = search.getText().trim();
+    for (auto& nav : navButtons) nav->setVisible (query.isEmpty());
+    resultView.setVisible (query.isNotEmpty());
+    if (query.isEmpty()) return;
+    const auto terms = juce::StringArray::fromTokens (query, " ", "");
+    for (const auto& entry : searchIndex)
+    {
+        if (! std::all_of (terms.begin(), terms.end(), [&] (const auto& term) { return entry.keywords.containsIgnoreCase (term); }))
+            continue;
+        auto hit = std::make_unique<Result>();
+        hit->section = tabTitle (entry.tab);
+        hit->setButtonText (entry.title);
+        hit->setTitle (hit->section + " / " + entry.title);
+        hit->onClick = [this, entry] { reveal (entry); };
+        results.addAndMakeVisible (*hit);
+        hits.push_back (std::move (hit));
+    }
+    if (hits.empty())
+    {
+        auto empty = std::make_unique<Result>();
+        empty->section = "No results";
+        empty->setButtonText ("Try another term or press Esc to clear.");
+        empty->setEnabled (false);
+        results.addAndMakeVisible (*empty);
+        hits.push_back (std::move (empty));
+    }
+    layoutResults();
+    resultView.setViewPosition (0, 0);
+}
+
+void SettingsPanel::reveal (const SearchEntry& entry)
+{
+    selectTab (entry.tab);
+    highlighted = entry.title;
+    for (const auto& card : cards)
+        if (card.title == highlighted)
+            viewport.setViewPosition (0, juce::jmax (0, card.bounds.getY() - 8));
+    content.repaint();
+}
+
+bool SettingsPanel::searchSettings (const juce::String& query)
+{
+    search.setText (query, false);
+    filterSettings();
+    if (hits.empty() || ! hits.front()->isEnabled()) return false;
+    hits.front()->onClick();
+    return highlighted.isNotEmpty();
+}
+
 void SettingsPanel::selectTab (Tab tab)
 {
+    highlighted.clear();
     activeTab = tab;
     for (int i = 0; i < numTabs; ++i)
         navButtons[(size_t) i]->setToggleState ((Tab) i == activeTab, juce::dontSendNotification);
@@ -1772,9 +1897,6 @@ void SettingsPanel::paint (juce::Graphics& g)
     g.setColour (t.line);
     g.fillRect (sidebarArea.getRight() - 1, sidebarArea.getY(), 1, sidebarArea.getHeight());
 
-    auto sideHead = sidebarArea.withHeight (40).reduced (14, 0);
-    Theme::drawLegend (g, "Preferences", sideHead.withTrimmedTop (12));
-
     auto sideFoot = sidebarArea.withTop (sidebarArea.getBottom() - 32).reduced (16, 0);
     g.setFont (Theme::mono (11.0f));
     g.setColour (t.textFaint);
@@ -1806,6 +1928,11 @@ void SettingsPanel::paintContent (juce::Graphics& g)
     {
         Theme::drawFaceplate (g, card.bounds.toFloat());
         Theme::drawLegend (g, card.title, card.legend);
+        if (highlighted == card.title)
+        {
+            g.setColour (Theme::p().accent);
+            g.drawRoundedRectangle (card.bounds.toFloat().reduced (1.0f), Theme::controlRadius, 2.0f);
+        }
     }
 
     for (const auto& rl : rowLabels)
@@ -2556,8 +2683,10 @@ void SettingsPanel::resized()
     // Layout sidebar navigation buttons
     {
         auto nav = sidebarArea.reduced (10, 0);
-        nav.removeFromTop (40);
+        search.setBounds (nav.removeFromTop (40).reduced (0, 6));
         nav.removeFromBottom (36);
+        resultView.setBounds (nav);
+        layoutResults();
         for (int i = 0; i < numTabs; ++i)
         {
             navButtons[(size_t) i]->setBounds (nav.removeFromTop (36));

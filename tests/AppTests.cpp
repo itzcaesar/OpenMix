@@ -17,6 +17,8 @@
 #include "ui/OpenMixLookAndFeel.h"
 #include "ui/InsertRack.h"
 #include "ui/RoutingPanel.h"
+#include "ui/Panels.h"
+#include "ui/DeskEvents.h"
 #include "ui/SoundboardPanel.h"
 #include "ui/SoundboardBrowser.h"
 #include "ui/MediaPlayerPanel.h"
@@ -1487,7 +1489,12 @@ int main (int argc, char** argv)
         CHECK (overlap (*edge) < 0, "different output or unrelated browser instance on IEM");
         CHECK (overlap (*music) < 0, "the B1 microphone cable is not part of this A1-only send");
         auto& sessions = scan.outputs[0].sessions;
+        sessions.back().peak = 0.3f;
+        CHECK (! scan.hasSignal (10), "an unrelated Edge instance cannot trigger recovery");
         sessions.push_back ({ 12, true, false, 0.5f });
+        CHECK (! scan.hasSignal (10), "active session without signal");
+        sessions.back().peak = 0.1f;
+        CHECK (scan.hasSignal (10), "meter detected on a descendant session");
         CHECK (overlap (*edge) == a1 && overlap (*music) < 0, "actual child session overlap must identify only Edge on A1");
         strip.appOutputDeviceId = "other-id";
         CHECK (overlap (*edge) == a1, "requested isolation must not hide a stream still on A1");
@@ -1495,6 +1502,7 @@ int main (int argc, char** argv)
         CHECK (overlap (*edge) < 0, "inactive Windows session");
         sessions.back().active = true;
         sessions.back().muted = true;
+        CHECK (! scan.hasSignal (10), "muted app must not trigger recovery");
         CHECK (overlap (*edge) < 0, "Windows muted app");
         sessions.back().muted = false;
         sessions.back().volume = 0.0f;
@@ -1577,6 +1585,28 @@ int main (int argc, char** argv)
             CHECK (strip.pullExternal (l, r, n, 48000, mono), "larger callback dropped both inputs");
         }
         CHECK (*std::min_element (l, l + n) > 0.49f && r[n - 1] > 0.49f, "partial mix omitted the second app");
+    });
+
+    run ("App recovery requires three fresh scans without packet progress and observes cooldown", []
+    {
+        ClockBridge bridge;
+        ChannelStrip::CaptureWatch watch;
+        const float* zeros[2] {};
+        bridge.write (zeros, 2, 192, 48000.0, true);
+        CHECK (! watch.observe (bridge, true, 2000), "new link");
+        CHECK (! watch.observe (bridge, true, 4000) && ! watch.observe (bridge, true, 6000), "brief gap");
+        bridge.write (zeros, 2, 480, 48000.0);
+        CHECK (! watch.observe (bridge, true, 8000) && watch.evidence == 0, "silent packets are progress");
+        CHECK (! watch.observe (bridge, true, 10000) && ! watch.observe (bridge, false, 12000)
+               && watch.evidence == 0, "paused playback");
+        CHECK (! watch.observe (bridge, true, 30000) && watch.evidence == 0, "stale scan after wake");
+        CHECK (! watch.observe (bridge, true, 32000) && ! watch.observe (bridge, true, 34000)
+               && watch.observe (bridge, true, 36000), "persistent stall");
+        watch.markAttempt (36000);
+        for (unsigned int now = 38000; now < 96000; now += 2000)
+            CHECK (! watch.observe (bridge, true, now), "repeated restart during cooldown");
+        ClockBridge next;
+        CHECK (! watch.observe (next, true, 96000) && watch.evidence == 0, "replacement must start fresh");
     });
 
     run ("Long app playback stays aligned across silence, drift, disconnects and reconnects", []
@@ -1728,6 +1758,17 @@ int main (int argc, char** argv)
         const auto text = engine->diagnostics();
         CHECK (text.contains (a->exe) && text.contains ("overruns 3") && text.contains ("Waiting for app capture"),
                "missing app diagnostics");
+        const auto& events = engine->getAudioEvents();
+        CHECK (events.size() == 3 && events.back().source.contains (b->exe) && events.back().time.isNotEmpty()
+               && events.back().details.contains ("fill") && text.contains (events.back().details), "missing event detail");
+        for (int n = 0; n < 105; ++n)
+        {
+            second.overruns.fetch_add (1);
+            engine->sampleHealthTimeline();
+        }
+        CHECK (events.size() == 100, "history must be bounded");
+        engine->clearAudioEvents();
+        CHECK (events.empty() && second.overruns.load() == 108, "clearing history changed counters");
         const auto* retained = b->capture();
         CHECK (engine->restartCapture (0, "Missing.exe").isNotEmpty() && b->capture() == retained,
                "a stale app selection must leave other captures alone");
@@ -3473,6 +3514,26 @@ int main (int argc, char** argv)
         padComp.setLookAndFeel (nullptr);
     });
 
+    run ("Contextual reset scopes changes to a processor and supports undo", []
+    {
+        juce::Component owner;
+        ProcessingParams fx;
+        fx.eqOn.store (true);
+        fx.hpfOn.store (true);
+        fx.compThresholdDb.store (-33.0f);
+        std::function<void()> undo;
+        auto previous = DeskEvents::toast;
+        DeskEvents::toast = [&] (const juce::String&, std::function<void()> fn) { undo = std::move (fn); };
+        resetBuiltIns (owner, fx, false, (int) Processor::Eq, [] {});
+        DeskEvents::toast = previous;
+        CHECK (! fx.eqOn.load() && fx.hpfOn.load() && fx.compThresholdDb.load() == -33.0f && undo, "reset scope");
+        undo();
+        CHECK (fx.eqOn.load() && fx.hpfOn.load(), "undo did not restore EQ");
+        fx.gateOn.store (true);
+        resetBuiltIns (owner, fx, true, -1, [] {});
+        CHECK (! fx.eqOn.load() && fx.gateOn.load() && fx.hpfOn.load(), "bus reset changed non-bus controls");
+    });
+
     run ("RoutingPanel: builds, syncs, resizes and paints without recursion on default names and reordered buses", []
     {
         MixerEngine engine;
@@ -3490,6 +3551,13 @@ int main (int argc, char** argv)
             juce::Image img (juce::Image::ARGB, panel.getWidth(), panel.getHeight(), true);
             juce::Graphics g (img);
             panel.paintEntireComponent (g, true);
+            const bool routed = engine.getStrip (0).busOn[3].load();
+            panel.showDiagram (true, 0);
+            panel.paintEntireComponent (g, true);
+            panel.showDiagram (true, kNumStrips + 3);
+            panel.paintEntireComponent (g, true);
+            panel.showDiagram (false);
+            CHECK (routed == engine.getStrip (0).busOn[3].load(), "tracing edited a send");
         }
 
         // Mutate strip name and activate another bus -> triggers clean rebuild path on next timer tick / paint
