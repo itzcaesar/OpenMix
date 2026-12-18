@@ -110,10 +110,15 @@ the version number instead of `-Next`. Review the website summary, push to
 `main` and wait for CI. Tag the tested commit with `v` followed by the
 version in `CMakeLists.txt` and push that tag.
 
-**Changelogs are automatic.** Write a short commit title and use the body to
-explain the change. Each stable tag includes the non-merge commits since the
-last published entry in `CHANGELOG.md`, with links to the commits. A title
-alone is enough. The generator skips attribution trailers and its own commits.
+**Changelogs are automatic.** Give each commit a short title and describe
+the user-visible change in the first paragraph. Separate additional points
+with blank lines or bullets. A title alone also works.
+
+The newest mixer change supplies the linked headline and introduction.
+Other changes appear as linked bullets grouped by area, with separate
+sections for testing, documentation and release tools. Each stable tag covers
+non-merge commits since the last published entry in `CHANGELOG.md`.
+The generator skips attribution trailers and its own commits.
 
 After the tests and release upload succeed, GitHub Actions commits both
 changelogs to `main` and starts the Docs deployment. Pull the new commit

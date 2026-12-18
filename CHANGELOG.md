@@ -2,47 +2,49 @@
 
 ## [1.0.2] - 2026-12-18
 
-### Keep Undo available during warnings and restore the Audio Health view · [`8c00b2b`](https://github.com/itzcaesar/OpenMix/commit/8c00b2be09256a76756c789881bfd8af436a4c91)
+### Find audio dropouts and recover the mix · [`ce8f727`](https://github.com/itzcaesar/OpenMix/commit/ce8f7275c45ec9c394d35f3cce801f84af2e29be)
 
-Routing warnings move to the status bar while Undo is visible. Signal paths account for protected bus feeds and direct monitoring. OpenMix also remembers the selected Audio Health view and its scroll position.
+OpenMix 1.0.2 helps you find a silent source or restart a single Windows app capture while the rest of your mix keeps playing.
 
-### Trace dropouts to their source and recover audio without resetting the whole mix · [`ce8f727`](https://github.com/itzcaesar/OpenMix/commit/ce8f7275c45ec9c394d35f3cce801f84af2e29be)
+- **Dropout alerts.** See which app, input, bus or main device dropped audio. Repeated warnings are grouped so you can keep using **Undo**.
+- **Signal paths.** Click the CPU meter and open **Signal paths** to check connection states, mutes, gate levels and sends. The view accounts for protected routes and direct monitoring. [`8c00b2b`](https://github.com/itzcaesar/OpenMix/commit/8c00b2be09256a76756c789881bfd8af436a4c91)
 
-Audio health now shows signal paths, connection states and reasons a strip may be silent. Restart one Windows app capture or copy diagnostics from the same window. Dropout notifications identify the affected link, group repeated warnings and wait for Undo.
+### Audio health and recovery
 
-Restore the previous audio setup after a failed change. After Windows wakes, OpenMix checks the selected devices and app captures. The mixer remembers window positions and scrolling, and keeps five recent working sessions alongside timed autosaves.
+- Choose **Restart capture** in Audio Health to reconnect one app. Other apps on the same strip keep their volume and mute settings.
+- Click **Copy diagnostics** to copy device names, routes, timing and dropout counts. Review the names before sharing.
+- If a device or buffer change fails, click **Restore previous** in Audio settings. After Windows wakes, OpenMix checks the selected devices and app captures.
 
-A five-minute simulated playback test checks that silence, drift and reconnects on one app leave the other app aligned with its single-source reference. Audio buffer targets and processing delays are unchanged.
+### Workspace and backups
 
-### Illustrate manual audio setup and update the Windows downloads · [`3b6df84`](https://github.com/itzcaesar/OpenMix/commit/3b6df842904f66cf50ad84ee2bd75c98dc236b6d)
+- Reopen the mixer with its window position and scroll offsets restored. Audio Health remembers its last view and scroll position.
+- Choose **Setup > Restore working session** to load one of five recent backups saved on clean exits with audio running. **Session history** keeps up to 20 timed autosaves separately.
+- The [setup guide](https://itzcaesar.github.io/OpenMix/docs/getting-started/#choose-an-audio-device) shows how to choose an output, connect a separate USB mic and recover after unplugging a device. [`3b6df84`](https://github.com/itzcaesar/OpenMix/commit/3b6df842904f66cf50ad84ee2bd75c98dc236b6d)
 
-The guide shows how to choose an output, connect a separate USB microphone and recover after unplugging a device. New screenshots show the device prompt, the clock warning and the updated Console &amp; UI settings.
+### Playback stability
+
+- A five-minute simulation checks that silence, clock drift and reconnects on one app leave another app’s audio aligned with a single-source reference. Buffer targets and processing delays are unchanged.
 
 ## [1.0.1] - 2026-12-18
 
-### Let users choose their audio devices and move setup warnings into toasts · [`904c329`](https://github.com/itzcaesar/OpenMix/commit/904c3294b659cbd79fb27a455f31b81d01d06c92)
+### Choose your audio devices and open settings from notifications · [`904c329`](https://github.com/itzcaesar/OpenMix/commit/904c3294b659cbd79fb27a455f31b81d01d06c92)
 
-OpenMix waits for you to choose an output on first launch and after a driver change. It restores saved devices by name and leaves audio offline if a device disappears. Click the highlighted Choose audio device button or open Audio settings from the notification.
+OpenMix 1.0.1 puts you in control of which devices open and keeps setup warnings out of the way of your faders.
 
-A short notification above the status bar replaces the warning banner for separate microphone and output clocks. Faders use the standard graphite caps, and the cream option has been removed.
+- **First launch.** Click **Choose audio device** at the bottom right or open **Audio settings** from the notification. The button stays highlighted until a device opens.
+- **Saved devices.** OpenMix restores your selection by name. Changing drivers clears both selections. If a saved device disappears, audio stays offline until you reconnect it or choose another device.
 
-### Generate release changelogs from commit titles and descriptions · [`eee1e4e`](https://github.com/itzcaesar/OpenMix/commit/eee1e4ee5424284ea52ceb2566b79c27fca4a70d)
+### Mixer and monitoring
 
-Use the tested tag to collect changes since the last published release. Reuse those notes on GitHub and update both changelogs and the website when the release succeeds.
+- A brief notification above the status bar replaces the full-width warning about separate microphone and output clocks. Open **Audio settings** directly from the notification.
+- Faders use graphite caps throughout the mixer. The cream option has been removed.
 
-### Expand the changelog from the official launch onward · [`e960776`](https://github.com/itzcaesar/OpenMix/commit/e96077639f399ea7a8597dc5cba8df000135d3b1)
+### Documentation and updates
 
-Link commit titles to the changes they describe, separate website updates from the shipped mixer, and remove the obsolete history page and navigation links.
-
-### Documentation updates
-
-#### Redesign the OpenMix homepage and README · [`c2e3c2d`](https://github.com/itzcaesar/OpenMix/commit/c2e3c2d17edcccfca91cb182500d5314f0c6e0b4)
-
-The homepage lets you try routing four sources to headphones, a stream and a call without changing Windows audio. Switch between light and dark mixer views, explore the controls and open full-size screenshots. The README walks through a setup that keeps game audio and music out of Discord.
-
-#### Clarify Windows downloads · [`75554ad`](https://github.com/itzcaesar/OpenMix/commit/75554ad94fce47abd4f1e7ce27bf233b2dacf697)
-
-The [installation guide](https://itzcaesar.github.io/OpenMix/docs/getting-started/#install) explains when to choose the installer or portable ZIP, how to install the Stream Deck plugin and how to verify a download with PowerShell.
+- Try routing four sources on the [homepage](https://itzcaesar.github.io/OpenMix/) or follow the README to keep games and music out of Discord. [`c2e3c2d`](https://github.com/itzcaesar/OpenMix/commit/c2e3c2d17edcccfca91cb182500d5314f0c6e0b4)
+- The [installation guide](https://itzcaesar.github.io/OpenMix/docs/getting-started/#install) covers the Windows installer, portable ZIP, Stream Deck plugin and checksum verification. [`75554ad`](https://github.com/itzcaesar/OpenMix/commit/75554ad94fce47abd4f1e7ce27bf233b2dacf697)
+- The changelog links changes to their commits and separates documentation updates from mixer changes. [`e960776`](https://github.com/itzcaesar/OpenMix/commit/e96077639f399ea7a8597dc5cba8df000135d3b1)
+- GitHub now generates release notes from commit titles and descriptions, then updates both changelogs after publication. [`eee1e4e`](https://github.com/itzcaesar/OpenMix/commit/eee1e4ee5424284ea52ceb2566b79c27fca4a70d)
 
 ## [1.0.0] - 2026-12-18
 
