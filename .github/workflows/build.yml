@@ -8,14 +8,32 @@ on:
     paths-ignore: ["website/**", "mkdocs.yml", "**.md"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      changelog_only:
+        description: Test changelog generation without building or publishing OpenMix
+        type: boolean
+        default: false
 
 permissions:
-  contents: write   # needed to attach the build to a release on version tags
+  contents: read
 
 jobs:
+  changelog:
+    name: Test release notes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 tests/test_changelog.py
+
   windows:
     name: Windows x64 (Release)
+    needs: changelog
+    if: ${{ !inputs.changelog_only }}
     runs-on: windows-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Check out (with JUCE submodule)
@@ -146,12 +164,28 @@ jobs:
           Set-Content -Path SHA256SUMS.txt -Value $lines -Encoding ascii
           Get-Content SHA256SUMS.txt
 
-      - name: Release notes from CHANGELOG (version tags only)
+      # Keep the tested checkout untouched. The publication branch may have
+      # advanced while Windows was building, but the log ends at the tested tag.
+      - name: Fetch main and release history
         if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          path: release-source
+
+      - name: Generate changelogs and release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: release-source
         shell: pwsh
         env:
           SIGNED: ${{ secrets.SIGN_PFX_BASE64 != '' }}
-        run: ./tools/release-notes.ps1 -Version $env:GITHUB_REF_NAME -Out release-notes.md -Signed:($env:SIGNED -eq 'true')
+        run: |
+          $tested = git -C .. rev-parse HEAD
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python ../tools/changelog.py $env:GITHUB_REF_NAME --expected-sha $tested
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ../tools/release-notes.ps1 -Version $env:GITHUB_REF_NAME -Changelog ./CHANGELOG.md -Out ../release-notes.md -Signed:($env:SIGNED -eq 'true')
 
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -166,3 +200,30 @@ jobs:
             OpenMix.streamDeckPlugin
             installer-out/*.exe
             SHA256SUMS.txt
+
+      - name: Commit published changelogs to main
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: release-source
+        shell: bash
+        run: |
+          git add -- CHANGELOG.md website/docs/docs/changelog.md
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Update the published changelog" -m "OpenMix-Changelog: $GITHUB_REF_NAME"
+          git pull --rebase origin main
+          git push origin HEAD:refs/heads/main
+
+  publish-docs:
+    name: Refresh the published guide
+    needs: windows
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      # A push made with GITHUB_TOKEN does not start the normal Docs push workflow.
+      - name: Deploy the changelog from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run docs.yml --repo "$GITHUB_REPOSITORY" --ref main

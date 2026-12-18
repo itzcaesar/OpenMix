@@ -106,15 +106,20 @@ to `OpenMix.exe` and press F5.
 
 Use `.\tools\set-version.ps1 -Next -Preview` to check the next patch and
 `.\tools\set-version.ps1 -Next` to apply it. For an explicit version, pass
-the version number instead of `-Next`. Update both changelogs and the website
-release summary. Push the changes and wait for CI to pass. Tag the tested
-commit with `v` followed by the version from `CMakeLists.txt` and push that
-tag. GitHub Actions tests it again and publishes the installer, portable ZIP,
-Stream Deck plugin and SHA-256 checksums. After publication, link the tested
-commit in the changelogs, roadmap, guide and known limits. Use each commit title and
-description to summarize the change. When a description is missing, check
-the diff. Link the commit ID, keep documentation updates separate from
-shipped changes and start the release history at 1.0.0.
+the version number instead of `-Next`. Review the website summary, push to
+`main` and wait for CI. Tag the tested commit with `v` followed by the
+version in `CMakeLists.txt` and push that tag.
+
+**Changelogs are automatic.** Write a short commit title and use the body to
+explain the change. Each stable tag includes the non-merge commits since the
+last published entry in `CHANGELOG.md`, with links to the commits. A title
+alone is enough. The generator skips attribution trailers and its own commits.
+
+After the tests and release upload succeed, GitHub Actions commits both
+changelogs to `main` and starts the Docs deployment. Pull the new commit
+before your next push. The release tag stays on the tested code. The
+**Build** workflow also has a **Test changelog generation** option for
+running the release notes tests without building or publishing the app.
 
 **Docs screenshots.** `.\build\OpenMix_artefacts\Release\OpenMix.exe --doc-shots website\docs\assets`
 renders the website's screenshots from a staged desk with real audio running. It opens no window

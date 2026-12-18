@@ -4,11 +4,12 @@
 param(
     [Parameter(Mandatory)] [string] $Version,
     [Parameter(Mandatory)] [string] $Out,
+    [string] $Changelog = (Join-Path $PSScriptRoot '../CHANGELOG.md'),
     [switch] $Signed
 )
 $ErrorActionPreference = 'Stop'
 $Version = $Version.TrimStart('v')
-$lines = Get-Content (Join-Path $PSScriptRoot '..\CHANGELOG.md') -Encoding utf8
+$lines = Get-Content -LiteralPath $Changelog -Encoding utf8
 
 $start = -1; $end = $lines.Count; $previous = $null
 for ($i = 0; $i -lt $lines.Count; $i++) {

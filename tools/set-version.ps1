@@ -41,4 +41,4 @@ foreach ($f in $files) {
     [IO.File]::WriteAllText($path, [regex]::Replace($text, $pattern, $Version), $utf8)
     Write-Host ("{0,-40} {1} replaced" -f $f, $count)
 }
-Write-Host "Now $Version. Still to write: CHANGELOG.md, website/docs/docs/changelog.md, the website release summary."
+Write-Host "Now $Version. Review the website summary. The tag workflow generates the changelogs."
