@@ -272,8 +272,16 @@ private:
             engine.sampleHealthTimeline();
             health.showEvents (true);
             ok = saveShot (health, "events", dark, 200) && ok;
+            // Show a live send and a protected bus without opening real endpoints.
+            auto& music = engine.getStrip (stripIdx.at (1));
+            const auto muted = music.mute.exchange (false);
+            const auto solo = engine.getStrip (stripIdx.at (2)).solo.exchange (false);
+            const auto send = music.busOn[0].exchange (true);
             routing.showDiagram (true, stripIdx.at (1));
             ok = saveShot (routing, "diagram", dark, 200) && ok;
+            music.busOn[0].store (send);
+            music.mute.store (muted);
+            engine.getStrip (stripIdx.at (2)).solo.store (solo);
             ok = saveShot (*settings[0], "settings", dark, 200) && ok;
             ok = ! settings[0]->searchSettings ("no_match_xyz") && ok;
             ok = settings[0]->searchSettings ("instant replay") && ok;

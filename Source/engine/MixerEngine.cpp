@@ -756,16 +756,23 @@ void MixerEngine::updateAppPlayback (const AppPlaybackSnapshot& snapshot)
             recovery.id = app->watch.id;
             recovery.frames = app->watch.frames;
             addEvent (getStripName (i) + " / " + app->exe, "Windows has signal but capture stopped. Checking a new stream.");
-            recovery.pending = std::async (std::launch::async, [pid, low = isLowLatencyExternalIo()]
+            try
             {
-                juce::String error;
-                auto stream = AppLoopbackSource::open (pid, low, error);
-                // An idle seed is not proof that the replacement works.
-                for (int n = 0; stream && stream->bridge.getWriterBlock() == 0 && n < 40; ++n)
-                    std::this_thread::sleep_for (std::chrono::milliseconds (20));
-                if (stream && (stream->bridge.getWriterBlock() == 0 || stream->bridge.isIdle() || ! stream->isHealthy())) stream.reset();
-                return stream;
-            });
+                recovery.pending = std::async (std::launch::async, [pid, low = isLowLatencyExternalIo()]
+                {
+                    juce::String error;
+                    auto stream = AppLoopbackSource::open (pid, low, error);
+                    // An idle seed is not proof that the replacement works.
+                    for (int n = 0; stream && stream->bridge.getWriterBlock() == 0 && n < 40; ++n)
+                        std::this_thread::sleep_for (std::chrono::milliseconds (20));
+                    if (stream && (stream->bridge.getWriterBlock() == 0 || stream->bridge.isIdle() || ! stream->isHealthy())) stream.reset();
+                    return stream;
+                });
+            }
+            catch (const std::system_error&)
+            {
+                addEvent (app->exe, "Could not start the capture worker. Kept the original stream.");
+            }
         }
 }
 
@@ -774,7 +781,9 @@ void MixerEngine::pollCaptureRecovery (bool cancel)
     if (! recovery.pending.valid()) return;
     if (cancel) recovery.strip = -1;
     if (recovery.pending.wait_for (std::chrono::seconds (0)) != std::future_status::ready) return;
-    auto replacement = recovery.pending.get();
+    std::unique_ptr<AppLoopbackSource> replacement;
+    try { replacement = recovery.pending.get(); }
+    catch (const std::exception&) { /* A failed worker must leave the original capture intact. */ }
     if (recovery.strip < 0) return;
     auto& strip = getStrip (recovery.strip);
     auto* app = strip.findApp (recovery.exe);
@@ -783,7 +792,9 @@ void MixerEngine::pollCaptureRecovery (bool cancel)
     const auto label = getStripName (recovery.strip) + " / " + app->exe;
     if (app->capture()->bridge.framesWritten() != recovery.frames)
         addEvent (label, "Capture resumed on its own. Kept the original stream.");
-    else if (! replacement || ! replacement->isHealthy() || ! isProcessAlive (recovery.pid))
+    else if (app->mute.load() || app->gainDb.load() <= -60.0f || mainCallbackStalled())
+        addEvent (label, "Playback conditions changed. Kept the original stream.");
+    else if (! replacement || ! replacement->isHealthy() || replacement->bridge.isIdle() || ! isProcessAlive (recovery.pid))
         addEvent (label, "No replacement packets. Kept the existing capture.");
     else
     {

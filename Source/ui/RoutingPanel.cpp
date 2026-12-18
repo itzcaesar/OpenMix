@@ -49,6 +49,13 @@ std::atomic<float>& RoutingPanel::levelDb (const Cell& c)
                               : engine.getBus (c.row - kNumStrips).feedDb[(size_t) c.bus];
 }
 
+static juce::String traceBusName (MixerEngine& engine, int bus)
+{
+    const auto id = engine.getBusId (bus);
+    const auto name = engine.getBusName (bus);
+    return id == name ? id : id + " / " + name;
+}
+
 void RoutingPanel::rebuild()
 {
     rows.clear(); columns.clear(); rowNames.clear(); cells.clear();
@@ -72,7 +79,8 @@ void RoutingPanel::rebuild()
     const int previous = source.getSelectedId();
     source.clear (juce::dontSendNotification);
     for (size_t i = 0; i < rows.size(); ++i)
-        source.addItem ((isStripRow (rows[i]) ? "Strip / " : "Bus / ") + rowNames[i], rows[i] + 1);
+        source.addItem (isStripRow (rows[i]) ? "Strip / " + rowNames[i]
+                                              : "Bus / " + traceBusName (engine, rows[i] - kNumStrips), rows[i] + 1);
     if (! rows.empty())
         source.setSelectedId (source.indexOfItemId (previous) >= 0 ? previous : rows.front() + 1, juce::dontSendNotification);
 
@@ -411,12 +419,15 @@ void RoutingPanel::paintDiagram (juce::Graphics& g)
     }
     else inputs.add ("Post-fader feeds");
     const bool muted = strip ? strip->mute.load() : from->mute.load();
+    const bool fromDown = from && from->faderDb.load() + from->groupDb.load() <= -60.0f;
     if (muted) inputs.insert (0, "Muted");
-    node (origin, strip ? engine.getStripName (row) : engine.getBusName (row - kNumStrips),
+    else if (fromDown) inputs.insert (0, "Bus down");
+    node (origin, strip ? engine.getStripName (row) : traceBusName (engine, row - kNumStrips),
           inputs.joinIntoString ("\n"), muted ? t.mute : t.accent);
 
     auto* device = engine.getDeviceManager().getCurrentAudioDevice();
     const auto pairs = engine.getActiveOutputPairNames();
+    const bool soloActive = engine.isSoloActive();
     for (size_t i = 0; i < columns.size(); ++i)
     {
         const int b = columns[i];
@@ -430,9 +441,12 @@ void RoutingPanel::paintDiagram (juce::Graphics& g)
         if (blocked >= 0) status = blocked == b ? "Protected" : "Held by " + engine.getBusName (blocked);
         else if (! enabled) status = "Send off";
         else if (strip && bus.monitor.load() && engine.isStripMutedBySolo (row)) status = "Excluded by solo";
+        else if (from && ! self && soloActive && bus.monitor.load()) status = "Paused by solo";
         else if (muted || bus.mute.load()) status = "Muted";
+        else if (fromDown) status = "Source down";
         else if (bus.faderDb.load() + bus.groupDb.load() <= -60.0f) status = "Bus down";
-        else if (strip && ! (solo ? engine.soloPreFader.load() : strip->sendPre[b].load())
+        else if (strip && ((bus.monitor.load() && strip->directMonitor.load())
+                           || ! (solo ? engine.soloPreFader.load() : strip->sendPre[b].load()))
                  && strip->faderDb.load() + strip->groupDb.load() <= -60.0f) status = "Fader down";
         else if (! self && ! solo && db <= -60.0f) status = "Send down";
         const bool connected = status.isEmpty();
@@ -441,17 +455,34 @@ void RoutingPanel::paintDiagram (juce::Graphics& g)
         const auto r = busNode ((int) i);
         const auto out = juce::Rectangle<int> (getWidth() - pad - w, r.getY(), w, r.getHeight());
         juce::String target, detail;
+        auto outputColour = connected ? t.accent : t.line;
         switch ((BusTarget) bus.target.load())
         {
-            case BusTarget::Off: target = "Output off"; break;
+            case BusTarget::Off: target = "Output off"; outputColour = t.line; break;
             case BusTarget::Device:
                 target = bus.deviceName;
-                detail = bus.sink && bus.sink->isHealthy() ? "Windows device" : "Disconnected";
+                if (bus.sink && bus.sink->isHealthy()) detail = "Windows device";
+                else
+                {
+                    detail = "Disconnected";
+                    if (connected) outputColour = t.mute;
+                }
                 break;
             case BusTarget::MainPair:
+            {
+                const int altPair = engine.monitorAltPair.load();
+                const bool alt = bus.monitor.load() && engine.monitorAlt.load() && altPair >= 0;
+                const int pair = alt ? altPair : bus.outputPair.load();
                 target = device ? device->getName() : juce::String ("Main device offline");
-                detail = juce::isPositiveAndBelow (bus.outputPair.load(), pairs.size()) ? pairs[bus.outputPair.load()] : juce::String ("Pair unavailable");
+                if (device && device->isPlaying() && juce::isPositiveAndBelow (pair, pairs.size()))
+                    detail = (alt ? "ALT / " : "") + pairs[pair];
+                else
+                {
+                    detail = "Pair unavailable";
+                    if (connected) outputColour = t.mute;
+                }
                 break;
+            }
             case BusTarget::VirtualDriver: target = "OpenMix ASIO"; detail = "Virtual driver"; break;
         }
         g.setColour (colour);
@@ -463,11 +494,9 @@ void RoutingPanel::paintDiagram (juce::Graphics& g)
             line.cubicTo (mid, (float) cy, mid, (float) r.getCentreY(), (float) r.getX(), (float) r.getCentreY());
             g.strokePath (line, juce::PathStrokeType (2.0f));
         }
-        const auto outputColour = ! connected || target == "Output off" ? t.line
-                                : detail == "Disconnected" || detail == "Pair unavailable" ? t.mute : t.accent;
         g.setColour (outputColour);
         g.fillRect (r.getRight(), r.getCentreY() - 1, out.getX() - r.getRight(), 2);
-        node (r, engine.getBusName (b), status, colour);
+        node (r, traceBusName (engine, b), status, colour);
         node (out, target, detail, outputColour);
     }
 }
