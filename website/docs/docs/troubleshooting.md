@@ -6,6 +6,8 @@ Click **CPU** in the status bar, choose **Setup > Audio health**, or search
 for **Audio Health Dashboard** with **Ctrl+K**. Keep it open while you change
 buffer sizes or bypass a processor.
 
+![Audio health overview with the memory reading, CPU graph and Export report button.](../assets/health.png){ .desk-shot width="790" height="580" loading=lazy }
+
 - **Mixer CPU** measures how much of each audio block's time OpenMix uses.
   The line shows smoothed load. The bars show the busiest callback each second.
   At 100% the mixer has used the whole block. The chart covers the last 90
@@ -43,6 +45,11 @@ a restart. It contains names and timing data only. No audio is saved here.
   underrun and first overrun on each link. A row marked **sampled** uses
   readings from the next health check. Main device counts come from the
   driver, which may report them later.
+- **Multiple links within 50 ms** means two separate connections reported a
+  first gap within that time. If your browser and mic are both marked, compare
+  their timestamps with the CPU graph. They might share a cause. The timing
+  alone cannot tell you which device or process was responsible. Sampled
+  readings and driver totals lack the timestamps needed for this check.
 - A Windows packet discontinuity means Windows reported a break in the
   captured stream. It can happen even when the main device has no xruns.
 
@@ -94,9 +101,31 @@ the browser from the list. OpenMix tries to open a replacement before
 releasing the current capture. That app can pause briefly. Other apps on
 the strip retain their captures, volumes and mute settings.
 
+### Check memory and share a report
+
+The graph shows OpenMix's private memory in MiB. OpenMix samples it once
+a minute and shows the change over the last 15 minutes. If memory rises
+at all three five-minute checkpoints by a total of at least 128 MiB and
+25%, you'll see a warning in **Events**. Loading media or adding plugins
+can explain an increase. Check whether the number keeps rising while the
+mix stays the same.
+
+Choose **Export report** to save a text file with device timing, anonymous
+input and output counters, CPU, memory and recent event types. Times are
+relative. The file excludes app, device and strip names, file paths, event
+text and audio. Older events without a category appear as **other**.
+
 Click **Copy diagnostics** to copy the current device and buffer size, timing
 counters, connection states, routes and recent events. Review the device, app and strip
 names before sharing. Nothing is sent automatically.
+
+### Virtual microphone timing
+
+When a virtual microphone and the main mixer use matching block periods
+in low-latency mode, OpenMix checks whether two consecutive reads are
+running low. It can then slow the read rate slightly within the existing
+drift limit. This keeps the same buffer target. A device that stops
+delivering audio can still cause a gap.
 
 ### Adaptive buffering
 
@@ -155,9 +184,9 @@ Click a strip's **LATENCY** readout to see where its delay comes from, then:
   equivalent of VoiceMeeter's WDM driver. Shared mode
   adds Windows' mixer, the device's sound effects and a bigger sync buffer.
 
-## Known limits (v1.0.4)
+## Known limits (v1.0.5)
 
-These limits apply to the build at [`451384d`](https://github.com/itzcaesar/OpenMix/commit/451384dd046edaab405c0612d42fa45906a536a7).
+These limits apply to the build at [`71d938f`](https://github.com/itzcaesar/OpenMix/commit/71d938f250f9007112fc219454b52682f141b391).
 
 - **No virtual audio driver of its own yet**, so apps that need a
   microphone input from OpenMix need a virtual cable (VB-Audio Virtual
@@ -299,6 +328,18 @@ OpenMix keeps up to five distinct snapshots from clean exits with the main
 device running. A safe-mode exit after a plugin crash skips this backup.
 **Setup > Session history** also keeps up to 20 timed autosaves while
 you edit. These copies are independent.
+
+### OpenMix could not read or save a session
+
+OpenMix checks the staged file before replacing your session. A damaged
+restore, a duplicate channel assignment or an unsupported file version can
+prevent the restore. An empty pending file cannot reset your mixer.
+
+If the main session is unreadable, look for `session-unreadable*.xml` in
+`%APPDATA%\OpenMix`. OpenMix keeps a copy there. If the copy fails,
+autosave pauses to protect the original. Check free space and folder
+permissions, then restart. Choose **Setup > Restore working session**
+to recover your previous mix.
 
 ### OpenMix crashed while a session was loading
 

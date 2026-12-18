@@ -6,11 +6,11 @@ your stream and your call.
 
 ![The OpenMix desk: four input strips (Mic on an audio interface, Spotify, a game and Discord) and three buses (Phones, Stream, Call), with live meters, loudness readings and analysers.](../assets/openmix-desk.png){ .desk-shot width="1044" height="916" }
 
-This guide covers **OpenMix 1.0.4**, built from [`451384d`](https://github.com/itzcaesar/OpenMix/commit/451384dd046edaab405c0612d42fa45906a536a7). OpenMix is
+This guide covers **OpenMix 1.0.5**, built from [`71d938f`](https://github.com/itzcaesar/OpenMix/commit/71d938f250f9007112fc219454b52682f141b391). OpenMix is
 written in C++20 with JUCE 9 and licensed under the GNU AGPLv3.
 
-- **Latest release:** [`v1.0.4` on GitHub Releases](https://github.com/itzcaesar/OpenMix/releases/latest)
-  (`OpenMix-1.0.4-setup.exe` installer and `OpenMix-windows-x64.zip` portable bundle)
+- **Latest release:** [`v1.0.5` on GitHub Releases](https://github.com/itzcaesar/OpenMix/releases/latest)
+  (`OpenMix-1.0.5-setup.exe` installer and `OpenMix-windows-x64.zip` portable bundle)
 
 ## Quick start: mic to Discord, music to your headphones
 
@@ -47,11 +47,11 @@ Everything is saved automatically.
 | Switch mixes, use hotkeys, record, play sounds | [Scenes, hotkeys & creator tools](creator.md) |
 | Understand the layout, collapsible sections and themes | [Interface & themes](interface.md) |
 | Check the limits before going live | [Troubleshooting & known limits](troubleshooting.md) |
-| See what changed in 1.0.4 or what's planned next | [Changelog](changelog.md) · [Roadmap](roadmap.md) |
+| See what changed in 1.0.5 or what's planned next | [Changelog](changelog.md) · [Roadmap](roadmap.md) |
 
 ## Download
 
-Get `OpenMix-1.0.4-setup.exe` or `OpenMix-windows-x64.zip` from the
+Get `OpenMix-1.0.5-setup.exe` or `OpenMix-windows-x64.zip` from the
 [latest release](https://github.com/itzcaesar/OpenMix/releases/latest).
 The [installation guide](getting-started.md#install) explains how to check the
 download and install the optional Stream Deck plugin.

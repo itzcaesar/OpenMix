@@ -2,7 +2,7 @@
 
 The full roadmap lives in the repository at
 [`ROADMAP.md`](https://github.com/itzcaesar/OpenMix/blob/main/ROADMAP.md).
-This page covers OpenMix 1.0.4 at [`451384d`](https://github.com/itzcaesar/OpenMix/commit/451384dd046edaab405c0612d42fa45906a536a7) and the work ahead.
+This page covers OpenMix 1.0.5 at [`71d938f`](https://github.com/itzcaesar/OpenMix/commit/71d938f250f9007112fc219454b52682f141b391) and the work ahead.
 
 **Goal:** a VoiceMeeter-class virtual mixer for Windows: low-latency
 ASIO/WASAPI I/O, VST3 plugin hosting per strip, an XY voice/pan pad,
@@ -16,6 +16,10 @@ microphone.
 - Background WASAPI recovery, individual app recovery and seven days of local
   dropout history with buffer readings from the first gap in a group.
 - Live routing highlights, focused silence checks and grouped dropout alerts.
+- Coincident dropout markers, private memory trends and anonymous diagnostic reports.
+- Hotkey conflict warnings, checked session saves and partial meter redraws.
+- Earlier virtual mic clock correction and Windows CI comparisons for callback
+  timing, process CPU and signal delay.
 
 - Strips and buses added/removed at runtime (up to 8 regular strips + pinned
   Virtual Cable strip, and up to 8 buses, A1–A4 / B1–B4); per-app routing;

@@ -43,6 +43,11 @@ app, so pick combinations it doesn't use (for example with Ctrl+Alt).
 - **+ Add hotkey**, pick what it does, then press the keys (Escape
   cancels). Click a hotkey's keys to change them; **Remove** deletes it.
   A combination can only be used once.
+- An **!** beside the keys warns of a possible conflict. Hover over the
+  button to see the reason. OpenMix checks loaded bindings, mixer shortcuts
+  and Windows reservations when the list opens or changes. Windows can also
+  report a shortcut registered by another app. This check cannot detect every
+  key an app listens for. If two actions fire, choose a different combination.
 - Actions: mute or unmute a strip, **push to talk** on a strip (open while
   you hold the keys, muted when you let go), recall a Voice Pad snapshot
   (`S1`–`S4`) on any strip or bus, play a soundboard pad, stop
