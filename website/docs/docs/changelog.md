@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.0.5 (2026-12-18)
+
+### Protect session saves and catch low virtual mic buffers earlier · [`71d938f`](https://github.com/itzcaesar/OpenMix/commit/71d938f250f9007112fc219454b52682f141b391)
+
+Virtual mic outputs correct repeated low readings earlier without increasing the buffer target or the drift limit.
+
+- Audio health marks independent links with gaps within 50 ms, tracks sustained memory growth and exports a local text report without names, paths or audio.
+- Hotkeys flag duplicate assignments, mixer shortcuts and Windows reservations while preserving push-to-talk.
+- Desk meters redraw changed regions. Floating meters skip unchanged columns.
+- OpenMix checks staged session files before replacement, preserves unreadable sessions and rejects truncated reset requests.
+- Windows CI measures callback time, process CPU and signal delay against prior builds.
+
+### Documentation
+
+- **Document silence checks, device recovery and local audio history.** The guide shows how to follow a route on the desk, check a silent app and read the buffer measurements in Events. It explains which details stay on the computer and how to clear them. [`9af28b9`](https://github.com/itzcaesar/OpenMix/commit/9af28b93c49744d0fdd33874d0273925cbb78f67)
+
 ## 1.0.4 (2026-12-18)
 
 ### Keep device switches out of dropout reports · [`451384d`](https://github.com/itzcaesar/OpenMix/commit/451384dd046edaab405c0612d42fa45906a536a7)
