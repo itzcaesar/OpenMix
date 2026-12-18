@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.0.4 (2026-12-18)
+
+### Keep device switches out of dropout reports · [`451384d`](https://github.com/itzcaesar/OpenMix/commit/451384dd046edaab405c0612d42fa45906a536a7)
+
+OpenMix sets the driver counter baseline on the first audio block so a startup discontinuity stays out of the event list. A real gap on the very next block still counts.
+
+- The Windows recovery worker now includes the COM declarations it needs. A simulated driver checks both sides of the switch.
+
+### Mixer changes
+
+- **Recover Windows devices in the background and explain silent routes.** OpenMix prepares WASAPI reconnects in the background and separates device changes from playback dropouts. Hover over a channel to follow its sends, then right-click and choose Why is this silent? to inspect the source, bus feeds and output. [`7b99674`](https://github.com/itzcaesar/OpenMix/commit/7b996743afa16877d8ae69f807d59c7d012f8557)
+- Repeated dropouts share a notification with a live count and a View events button. An active Undo stays available.
+- Audio health keeps the latest 100 events for seven days on this PC. For each affected link it records the buffer fill and target at the first underrun and overrun in each sampling interval.
+- The mixer skips visual updates while minimized or in the tray. Recording, recovery, scene automation and remote controls stay active.
+- Windows CI checks callback allocations and lock contention, device switching, stale reconnects, overlapping app changes and scene recalls.
+
+### Documentation
+
+- **Show how to trace a route, read dropout events and find a setting.** The Windows guide explains automatic capture recovery and processor resets with Undo. It walks through a browser send to headphones and shows how to check whether a call can hear it. [`a040606`](https://github.com/itzcaesar/OpenMix/commit/a0406063d2283ffd20396e4169d66071c920fdbe)
+
 ## 1.0.3 (2026-12-18)
 
 ### Follow the active monitor path and keep app recovery safe · [`85d41cd`](https://github.com/itzcaesar/OpenMix/commit/85d41cd91e355c87223b993f4043bfd54042af28)
