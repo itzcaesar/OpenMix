@@ -278,6 +278,7 @@ private:
     void updateSceneButton();
     void handleHotkey (const GlobalHotkeys::Binding&, bool down);
     void showHotkeys();
+    void offerIsolationRepair();
     void showRouting();
     void showAudioHealth();
     void runPreflight();

@@ -36,6 +36,7 @@ public:
 
     void setSandboxEnabled (bool enabled);
     bool isSandboxEnabled() const noexcept { return sandboxEnabled.load (std::memory_order_acquire); }
+    int slotLatency (int slot) const noexcept { return pluginLatencies[(size_t) slot].load(); }
     uint64_t getPluginStateRevision (int slot) const noexcept;
 
     std::array<std::atomic<bool>, kNumSlots>  slotBypass {};

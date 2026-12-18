@@ -13,11 +13,12 @@
 // a level knob per bus), the voice pad button, then the fader bay shared by every column:
 // fader + meter, M / S / SAFE, latency, and the coloured name plate at the bottom.
 // Presets live in the strip menu.
-class StripView : public juce::Component
+class StripView : public juce::Component, public juce::TooltipClient
 {
 public:
     StripView (MixerEngine&, int index);
     ~StripView() override;
+    juce::String getTooltip() override;
 
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
@@ -45,7 +46,6 @@ public:
         SecProcessing = 1 << 1,
         SecInserts    = 1 << 2,
         SecSends      = 1 << 3,
-        // 1 << 4 was a per-strip fold; folding is now the desk-wide mode (Theme::isDeskFolded).
 
         // "Show on this strip": a hidden part takes no space at all (no header either).
         HideProcessing = 1 << 8,
@@ -59,7 +59,8 @@ public:
         WidthNarrow    = 1 << 14,
         WidthWide      = 1 << 15
     };
-    static constexpr int maskBits = 0x0f | 0xff00 | ProcessorVisibility::stripControls;
+    static constexpr int foldedBit = 1 << 5;
+    static constexpr int maskBits = foldedBit | 0x0f | 0xff00 | ProcessorVisibility::stripControls;
     // The look a strip can copy to others: everything in the mask.
     static constexpr int lookBits = maskBits;
     // This strip's column width, given the desk's normal strip width.
@@ -70,7 +71,7 @@ public:
         if (isHidden (WidthWide))           return juce::jmin (maxWidth() * 3 / 2, normalWidth * 3 / 2);
         return normalWidth;
     }
-    static bool isFolded() noexcept { return Theme::isDeskFolded(); }
+    bool isFolded() const noexcept { return Theme::isDeskFolded() || (collapsedMask & foldedBit) != 0; }
     bool isHidden (SectionBit s) const noexcept { return (collapsedMask & (int) s) != 0; }
     static int foldedWidth() { return 92; }   // room for GAIN/HPF/LPF, SENDS, fader + meter
     static int foldedWidth (MixerEngine&);

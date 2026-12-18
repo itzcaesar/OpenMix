@@ -418,6 +418,17 @@ public:
         std::vector<uint32_t> redirectedPids;
         CaptureWatch watch;
         bool routeFailed = false;
+        // Windows output observations belong to this app, never to the entire strip.
+        juce::String otherOutput;
+        bool isolationChanged = false;
+        bool isolationOffered = false;
+        juce::uint32 lastIsolationNotice = 0;
+        void observeIsolation (const juce::String& output)
+        {
+            if (output != otherOutput) isolationOffered = false;
+            isolationChanged = output.isNotEmpty() && otherOutput == output;
+            otherOutput = output;
+        }
         juce::StringArray sharedOutputs; // last observed Windows playback overlap, message thread only
         ExternalSource* capture() const noexcept { return source.get(); }
 

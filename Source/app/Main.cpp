@@ -266,6 +266,17 @@ private:
             {
                 ok = saveShot (*shot, name, dark, 200) && ok;
             }
+            engine.setBusFeed (4, 3, false);
+            auto& previewMic = engine.getStrip (stripIdx[0]);
+            auto& previewGame = engine.getStrip (stripIdx[2]);
+            const auto micType = previewMic.sourceType.exchange ((int) SourceType::Main);
+            const auto gameType = previewGame.sourceType.exchange ((int) SourceType::App);
+            routing.showPresets (true);
+            ok = saveShot (routing, "routing-presets", dark, 200) && ok;
+            routing.showPresets (false);
+            previewMic.sourceType.store (micType);
+            previewGame.sourceType.store (gameType);
+            engine.setBusFeed (4, 3, true);
             health.showSignalPaths (true);
             ok = saveShot (health, "signal-paths", dark, 200) && ok;
             engine.getStrip (stripIdx.at (1)).findApp ("Spotify.exe")->capture()->bridge.underruns.fetch_add (1);
@@ -319,6 +330,14 @@ private:
             if (scaleMatrix)
                 for (int percent : { 100, 125, 150 })
                     ok = saveShot (desk, "desk", dark, percent) && ok;
+            const int stripMask = strips[1]->getCollapsedMask(), busMask = buses[1]->getCollapsedMask();
+            strips[1]->setCollapsedMask (stripMask | StripView::foldedBit);
+            buses[1]->setCollapsedMask (busMask | BusView::foldedBit);
+            layoutDesk (false);
+            ok = strips[1]->isFolded() && ! strips[0]->isFolded() && buses[1]->isFolded() && ! buses[0]->isFolded() && ok;
+            ok = saveShot (desk, "mixed-fold", dark, 200) && ok;
+            strips[1]->setCollapsedMask (stripMask);
+            buses[1]->setCollapsedMask (busMask);
             layoutDesk (true);
             ok = saveShot (desk, "folded", dark, 200) && ok;
             if (scaleMatrix)
@@ -354,12 +373,20 @@ private:
     void layoutDesk (bool folded)
     {
         Theme::setDeskFolded (folded);
-        const int sw = folded ? StripView::foldedWidth (engine) : 124;
-        const int bw = folded ? BusView::foldedWidth (engine) : 128;
         int x = 8;
-        for (auto* v : strips) { v->setBounds (x, 8, sw, 900); x += sw + 6; }
+        for (auto* v : strips)
+        {
+            const int sw = v->isFolded() ? StripView::foldedWidth (engine) : 124;
+            v->setBounds (x, 8, sw, 900);
+            x += sw + 6;
+        }
         x += 12;
-        for (auto* v : buses)  { v->setBounds (x, 8, bw, 900); x += bw + 6; }
+        for (auto* v : buses)
+        {
+            const int bw = v->isFolded() ? BusView::foldedWidth (engine) : 128;
+            v->setBounds (x, 8, bw, 900);
+            x += bw + 6;
+        }
         desk.setSize (x + 2, 916);
     }
 

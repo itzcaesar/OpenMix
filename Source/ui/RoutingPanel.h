@@ -15,6 +15,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void showPresets (bool show);
     void showDiagram (bool show, int row = -1);
     void mouseDown (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
@@ -42,7 +43,9 @@ private:
     void paintDiagram (juce::Graphics&);
     juce::Rectangle<int> busNode (int index) const;
     int busAt (juce::Point<int>) const;
-    juce::TextButton diagram { "Trace routes" };
+    class PresetEditor;
+    std::unique_ptr<PresetEditor> editor;
+    juce::TextButton presets { "Presets..." }, diagram { "Trace routes" };
     juce::ComboBox source;
     bool tracing = false;
     MixerEngine& engine;

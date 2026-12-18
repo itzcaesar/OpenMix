@@ -76,6 +76,7 @@ struct AppPlaybackSnapshot
     static AppPlaybackSnapshot scan();
     bool containsProcess (uint32_t captureRoot, uint32_t pid) const;
     bool hasSignal (uint32_t captureRoot) const;
+    std::wstring isolationMismatch (uint32_t captureRoot, const std::wstring& expectedId) const;
     std::vector<std::wstring> sharedOutputs (uint32_t captureRoot) const;
 
     uint32_t mixerPid = 0;

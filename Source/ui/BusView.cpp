@@ -1,5 +1,6 @@
 #include "ui/BusView.h"
 #include "ui/ControlLockMenu.h"
+#include "ui/LatencyDetails.h"
 #include "ui/Theme.h"
 #include "ui/OpenMixLookAndFeel.h"
 #include "app/Session.h"
@@ -251,7 +252,7 @@ int BusView::foldedWidth (MixerEngine& eng)
     for (int b = 0; b < kNumBuses; ++b)
     {
         const auto& bus = eng.getBus (b);
-        if (bus.active.load())
+        if (bus.active.load() && (Theme::isDeskFolded() || (bus.viewMask >= 0 && (bus.viewMask & foldedBit) != 0)))
             w = juce::jmax (w, TapeLabel::requiredWidth (eng.getBusName (b), bus.icon));
     }
     return juce::jmin (w, maxWidth());
@@ -288,6 +289,12 @@ int BusView::requiredBayTop() const
     add (HideLimiter,    SecLimiter,    2 + 14 + 2 + 6);
     add (HideLoudness,   SecLoudness,   2 + 20 + 3 + 20 + loudExtra);
     return topH + 11;   // fader-bay divider
+}
+
+juce::String BusView::getTooltip()
+{
+    return latencyArea.contains (getMouseXYRelative()) ? LatencyDetails::busTip (bus, engine.getSampleRate())
+                                                      : juce::String();
 }
 
 void BusView::mouseMove (const juce::MouseEvent& e)
@@ -368,16 +375,7 @@ void BusView::mouseUp (const juce::MouseEvent&)
 
 void BusView::paintOverChildren (juce::Graphics& g)
 {
-    if (! reordering)
-    {
-        if (DeskEvents::dropBus == index)
-            DeskEvents::drawGlow (g, getLocalBounds().toFloat(), DeskEvents::Glow::Drop);   // a dragged strip is over it
-        else if (DeskEvents::hoverBus == index)
-            DeskEvents::drawGlow (g, getLocalBounds().toFloat(), DeskEvents::Glow::Source);
-        else if ((DeskEvents::litBuses & (1u << index)) != 0)
-            DeskEvents::drawGlow (g, getLocalBounds().toFloat(), DeskEvents::Glow::Target);   // the hovered strip feeds it
-        return;
-    }
+    if (! reordering) return;
     g.setColour (Theme::p().accent.withAlpha (0.10f));
     g.fillRoundedRectangle (getLocalBounds().toFloat(), 6.0f);
     g.setColour (Theme::p().accent);
@@ -773,6 +771,11 @@ void BusView::showBusMenu()
         refreshFromBus();
     });
     const bool fxEditable = ! bus.controls.has (ControlLocks::Processing);
+    if (Theme::isDeskFolded())
+        menu.addItem ("Unfold the desk first (Ctrl+Shift+F)", false, false, nullptr);
+    else
+        menu.addItem (isFolded() ? "Unfold this bus" : "Fold this bus",
+                      [this] { setCollapsedMask (collapsedMask ^ foldedBit); });
     menu.addSectionHeader ("Identity");
     menu.addItem ("Rename bus...", [this] { renameBus(); });
 

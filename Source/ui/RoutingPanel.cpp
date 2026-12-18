@@ -1,4 +1,6 @@
 #include "ui/RoutingPanel.h"
+#include "ui/RoutingPresets.h"
+#include "app/AppSettings.h"
 #include "app/Session.h"
 #include "ui/DeskEvents.h"
 #include "ui/Theme.h"
@@ -8,12 +10,206 @@ static juce::String levelText (double v)
     return v <= -60.0 ? juce::String ("-inf") : (v > 0.05 ? "+" : "") + juce::String (v, 1);
 }
 
+static juce::String traceBusName (MixerEngine&, int);
+
+class RoutingPanel::PresetEditor final : public juce::Component
+{
+public:
+    explicit PresetEditor (RoutingPanel& panel) : owner (panel), engine (panel.engine)
+    {
+        setOpaque (true);
+        preset.addItemList ({ "Gaming", "Streaming", "Podcast", "Voice Call" }, 1);
+        preset.setTitle ("Routing preset");
+        preset.setSelectedId (1, juce::dontSendNotification);
+        preset.onChange = [this] { update(); };
+        addAndMakeVisible (preset);
+        for (size_t i = 0; i < outputs.size(); ++i)
+        {
+            auto& box = outputs[i];
+            box.setTitle (headings[i]);
+            box.addItem ("Skip", 1);
+            for (int b : engine.getBusDisplayOrder())
+                if (engine.getBus (b).active.load()) box.addItem (traceBusName (engine, b), b + 2);
+            const int slot = i == 0 ? 0 : i == 1 ? 3 : 4;
+            box.setSelectedId (engine.getBus (slot).active.load() && engine.isVirtualBus (slot) == (i != 0)
+                                   ? slot + 2 : 1, juce::dontSendNotification);
+            box.onChange = [this] { update(); };
+            addAndMakeVisible (box);
+        }
+        for (int s : engine.getStripDisplayOrder())
+        {
+            const auto& strip = engine.getStrip (s);
+            if (! strip.active.load()) continue;
+            inputs.push_back (s);
+            auto& box = roles[(size_t) s];
+            const auto name = engine.getStripName (s);
+            box.setTitle (name + " role");
+            box.addItemList ({ "Keep sends", "Microphone", "Game / app", "Caller", "Private" }, 1);
+            box.setSelectedId ((int) RoutingPresets::suggest (strip, name), juce::dontSendNotification);
+            box.setEnabled (! strip.editLocked (ControlLocks::Routing));
+            box.onChange = [this] { update(); };
+            addAndMakeVisible (box);
+        }
+        cancel.onClick = [this] { owner.showPresets (false); };
+        apply.onClick = [this]
+        {
+            if (owner.buildLayoutKey() != owner.layoutKey || AppSettings::get().lockControls())
+            {
+                owner.showPresets (false);
+                return;
+            }
+            update();
+            const int changed = plan.changes (engine, true);
+            if (changed == 0) return;
+            owner.showPresets (false);
+            DeskEvents::showToast ("Updated " + juce::String (changed) + " sends. Ctrl+Z undoes this mix change.");
+        };
+        makeButtonVariant (apply, "primary");
+        addAndMakeVisible (apply);
+        addAndMakeVisible (cancel);
+        update();
+    }
+
+    void update()
+    {
+        plan.mode = (RoutingPresets::Mode) preset.getSelectedId();
+        for (size_t i = 0; i < outputs.size(); ++i)
+            plan.buses[i] = outputs[i].getSelectedId() - 2;
+        for (int s : inputs)
+        {
+            auto& box = roles[(size_t) s];
+            box.setEnabled (! engine.getStrip (s).editLocked (ControlLocks::Routing));
+            plan.roles[(size_t) s] = (RoutingPresets::Role) box.getSelectedId();
+        }
+        message = plan.problem (engine);
+        if (AppSettings::get().lockControls()) message = "Unlock the desk to apply a preset.";
+        const int n = message.isEmpty() ? plan.changes (engine) : 0;
+        apply.setEnabled (n > 0);
+        if (message.isEmpty())
+        {
+            if (plan.buses[2] < 0 && plan.mode != RoutingPresets::Mode::VoiceCall)
+                message = "Capture skipped. Add a virtual bus with + Bus or choose one above.";
+            else
+                message = juce::String (n) + " send changes. Levels, devices and skipped buses stay as they are.";
+        }
+        repaint();
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (12);
+        const int left = r.getX(), width = r.getWidth();
+        const int nameW = width / 5, roleW = juce::jmin (145, width / 4);
+        const int colW = (width - nameW - roleW) / 3;
+        preset.setBounds (r.removeFromTop (29).removeFromLeft (juce::jmin (160, width / 3)));
+        r.removeFromTop (28);
+        const auto head = r.removeFromTop (27);
+        for (int i = 0; i < 3; ++i)
+            outputs[(size_t) i].setBounds (left + nameW + roleW + colW * i + 2, head.getY(), colW - 4, head.getHeight());
+        auto actions = r.removeFromBottom (30);
+        apply.setBounds (actions.removeFromRight (104));
+        actions.removeFromRight (6);
+        cancel.setBounds (actions.removeFromRight (76));
+        status = actions.withTrimmedRight (6);
+        const int h = juce::jmin (38, r.getHeight() / juce::jmax (1, (int) inputs.size()));
+        for (int s : inputs)
+            roles[(size_t) s].setBounds (r.removeFromTop (h).withTrimmedLeft (nameW).withWidth (roleW).reduced (3, 3));
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        using namespace RoutingPresets;
+        const auto& t = Theme::p();
+        g.fillAll (t.window);
+        g.setFont (Theme::ui (13.0f, true));
+        g.setColour (t.text);
+        const char* summary = plan.mode == Mode::Gaming ? "Capture game audio. Keep the mic separate."
+                            : plan.mode == Mode::Streaming ? "Capture mic, apps and callers."
+                            : plan.mode == Mode::Podcast ? "Capture mic and callers only."
+                            : "Send your mic to the call. Clear capture sends.";
+        g.drawFittedText (summary, preset.getRight() + 10, 10, getWidth() - preset.getRight() - 22, 32,
+                          juce::Justification::centredLeft, 2);
+        g.setFont (Theme::ui (12.0f));
+        g.setColour (t.textDim);
+        g.drawText ("Strip", 12, 44, getWidth() / 5, 24, juce::Justification::centredLeft);
+        g.drawText ("Role", 12 + (getWidth() - 24) / 5, 44, getWidth() / 5, 24, juce::Justification::centred);
+        for (size_t i = 0; i < outputs.size(); ++i)
+            g.drawText (headings[i], outputs[i].getBounds().translated (0, -26), juce::Justification::centred);
+        for (const int s : inputs)
+        {
+            const auto area = roles[(size_t) s].getBounds();
+            g.setColour (t.text);
+            g.drawText (engine.getStripName (s), 12, area.getY(), area.getX() - 19, area.getHeight(),
+                        juce::Justification::centredLeft, true);
+            for (size_t i = 0; i < outputs.size(); ++i)
+            {
+                const auto action = plan.cell (engine, s, i);
+                const bool on = action == Change::On;
+                const bool change = (on || action == Change::Off) && engine.getStrip (s).busOn[plan.buses[i]].load() != on;
+                auto rect = outputs[i].getBounds().withY (area.getY()).withHeight (area.getHeight());
+                if (change)
+                {
+                    g.setColour (t.accent.withAlpha (0.15f));
+                    g.fillRoundedRectangle (rect.toFloat(), 4.0f);
+                }
+                g.setColour (change ? t.accent : on ? t.text : t.textDim);
+                const char* label = action == Change::Keep ? "Keep" : action == Change::Locked ? "Locked"
+                                  : action == Change::Protected ? "Blocked" : on ? (change ? "+ On" : "On")
+                                  : change ? "- Off" : "Off";
+                g.drawText (label, rect, juce::Justification::centred);
+            }
+        }
+        g.setColour (t.textDim);
+        g.drawFittedText (message, status, juce::Justification::centredLeft, 2);
+    }
+
+private:
+    RoutingPanel& owner;
+    MixerEngine& engine;
+    RoutingPresets::Plan plan;
+    const char* headings[3] { "Listen", "Call", "Capture" };
+    juce::ComboBox preset;
+    std::array<juce::ComboBox, 3> outputs;
+    std::array<juce::ComboBox, kNumStrips> roles;
+    std::vector<int> inputs;
+    juce::TextButton apply { "Apply sends" }, cancel { "Cancel" };
+    juce::Rectangle<int> status;
+    juce::String message;
+};
+
+void RoutingPanel::showPresets (bool show)
+{
+    if (show)
+    {
+        for (auto& cell : cells)
+        {
+            cell->key->setVisible (false);
+            cell->knob->setVisible (false);
+        }
+        presets.setVisible (false);
+        diagram.setVisible (false);
+        editor = std::make_unique<PresetEditor> (*this);
+        addAndMakeVisible (*editor);
+        editor->setBounds (getLocalBounds());
+    }
+    else if (editor)
+    {
+        editor->setVisible (false);
+        diagram.setVisible (true);
+        resized();
+        syncValues();
+    }
+    repaint();
+}
+
 RoutingPanel::RoutingPanel (MixerEngine& e) : engine (e)
 {
     setTitle ("Routing matrix");
     diagram.onClick = [this] { showDiagram (! tracing); };
     source.setTitle ("Trace from strip or bus");
     source.onChange = [this] { repaint(); };
+    presets.onClick = [this] { showPresets (true); };
+    addAndMakeVisible (presets);
     addAndMakeVisible (diagram);
     addChildComponent (source);
     rebuild();
@@ -176,11 +372,13 @@ void RoutingPanel::sync()
     // Strips or buses added, removed or renamed while the window is open: rebuild the grid.
     if (buildLayoutKey() != layoutKey)
     {
+        if (editor && editor->isVisible()) showPresets (false);
         rebuild();
         repaint();
         return;
     }
 
+    if (editor && editor->isVisible()) { editor->update(); return; }
     if (tracing) repaint();
     else syncValues();
 }
@@ -271,6 +469,9 @@ void RoutingPanel::showDiagram (bool show, int row)
 
 void RoutingPanel::resized()
 {
+    if (editor && editor->isVisible()) { editor->setBounds (getLocalBounds()); return; }
+    presets.setVisible (! tracing);
+    presets.setBounds (getWidth() - pad - 218, getHeight() - pad - 28, 96, 28);
     diagram.setBounds (getWidth() - pad - 116, getHeight() - pad - 28, 116, 28);
     source.setVisible (tracing);
     source.setBounds (pad, pad, juce::jmin (320, getWidth() - 2 * pad), 30);
@@ -340,8 +541,8 @@ void RoutingPanel::paint (juce::Graphics& g)
 
     g.setColour (t.textDim);
     g.setFont (Theme::ui (12.0f));
-    g.drawFittedText ("Right-click a strip send or press M to protect it. LOCK blocks the send. HELD means a bus feed would reach a protected bus.",
-                      pad, getHeight() - pad - 28, getWidth() - pad * 2 - 124, 30, juce::Justification::topLeft, 2);
+    g.drawFittedText ("Right-click a send or press M to protect it. HELD means a bus feed would reach a protected bus.",
+                      pad, getHeight() - pad - 28, getWidth() - pad * 2 - 226, 30, juce::Justification::topLeft, 2);
 }
 
 juce::Rectangle<int> RoutingPanel::busNode (int index) const

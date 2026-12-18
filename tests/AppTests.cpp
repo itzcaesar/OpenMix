@@ -17,6 +17,8 @@
 #include "ui/OpenMixLookAndFeel.h"
 #include "ui/InsertRack.h"
 #include "ui/RoutingPanel.h"
+#include "ui/RoutingPresets.h"
+#include "ui/LatencyDetails.h"
 #include "ui/Panels.h"
 #include "ui/DeskEvents.h"
 #include "ui/SoundboardPanel.h"
@@ -1558,6 +1560,22 @@ int main (int argc, char** argv)
         CHECK (! scan.hasSignal (10), "active session without signal");
         sessions.back().peak = 0.1f;
         CHECK (scan.hasSignal (10), "meter detected on a descendant session");
+        CHECK (scan.isolationMismatch (10, L"other-id").empty(), "split output with an active target is intentional");
+        CHECK (scan.isolationMismatch (10, L"").empty() && scan.isolationMismatch (10, L"unplugged").empty(),
+               "default or missing isolation must not offer a repair");
+        CHECK (scan.isolationMismatch (10, L"mic-id") == L"IEM (NVIDIA High Definition Audio)", "detect changed endpoint by process tree");
+        strip.appOutputDeviceId = "mic-id";
+        engine->updateAppPlayback (scan);
+        CHECK (! edge->isolationChanged, "a transient move is insufficient");
+        engine->updateAppPlayback (scan);
+        CHECK (edge->isolationChanged && ! music->isolationChanged, "only the affected app needs a repair");
+        CHECK (engine->repairIsolation (1, edge->exe, "obsolete").contains ("No output"), "stale action rejected");
+        strip.controls.mask.store (ControlLocks::Device);
+        CHECK (engine->repairIsolation (1, edge->exe, "mic-id").contains ("Unlock"), "locked repair rejected");
+        strip.controls.mask.store (0);
+        edge->observeIsolation ({});
+        CHECK (! edge->isolationChanged, "expired observation cleared");
+        strip.appOutputDeviceId.clear();
         CHECK (overlap (*edge) == a1 && overlap (*music) < 0, "actual child session overlap must identify only Edge on A1");
         strip.appOutputDeviceId = "other-id";
         CHECK (overlap (*edge) == a1, "requested isolation must not hide a stream still on A1");
@@ -3877,6 +3895,70 @@ int main (int argc, char** argv)
         CHECK (! fx.eqOn.load() && fx.gateOn.load() && fx.hpfOn.load(), "bus reset changed non-bus controls");
     });
 
+    run ("Routing presets preview changes and respect locked and protected sends", []
+    {
+        using namespace RoutingPresets;
+        MixerEngine engine;
+        for (int b : { 0, 3, 4 }) engine.getBus (b).active.store (true);
+        auto& mic = engine.getStrip (0);
+        auto& game = engine.getStrip (1);
+        auto& caller = engine.getStrip (2);
+        for (auto* st : { &mic, &game, &caller })
+        {
+            st->active.store (true);
+            for (int b : { 0, 3, 4 }) st->setSend (b, false);
+        }
+        Plan plan;
+        plan.buses = { 0, 3, 4 };
+        plan.roles[0] = Role::Mic;
+        plan.roles[1] = Role::App;
+        plan.roles[2] = Role::Caller;
+        CHECK (plan.changes (engine) == 4 && ! game.busOn[4].load(), "preview without edits");
+        CHECK (plan.changes (engine, true) == 4 && ! mic.busOn[4].load() && game.busOn[4].load(), "gaming");
+        CHECK (mic.busOn[3].load() && ! caller.busOn[3].load(), "caller excluded from return");
+        plan.mode = Mode::Streaming;
+        engine.setRouteProtected (2, 4, true);
+        mic.controls.mask.store (ControlLocks::Routing);
+        CHECK (plan.changes (engine, true) == 0, "locked and protected routes unchanged");
+        engine.setRouteProtected (2, 4, false);
+        mic.controls.mask.store (0);
+        CHECK (plan.changes (engine, true) == 2 && caller.busOn[4].load(), "streaming");
+        plan.mode = Mode::Podcast;
+        CHECK (plan.changes (engine, true) == 1 && ! game.busOn[4].load(), "podcast");
+        plan.mode = Mode::VoiceCall;
+        plan.buses[2] = 3;
+        CHECK (plan.changes (engine, true) == 0, "duplicate destination rejected");
+        plan.buses[2] = 4;
+        engine.setBusFeed (4, 3, true);
+        CHECK (plan.changes (engine, true) == 0, "bus feed would leak the caller back to the call");
+        engine.setBusFeed (4, 3, false);
+        CHECK (plan.changes (engine, true) == 2 && ! caller.busOn[4].load(), "voice call");
+    });
+
+    run ("Latency hovers report active delay stages and routing outlines leave controls clear", []
+    {
+        MixerEngine engine;
+        auto& strip = engine.getStrip (0);
+        strip.fx.gateOn.store (true);
+        strip.fx.gateLookaheadMs.store (2.5f);
+        strip.fx.denoiseOn.store (true);
+        strip.fx.denoiseUnavailable.store (true);
+        const auto tip = LatencyDetails::stripTip (strip, 48000.0);
+        CHECK (tip.contains ("Gate lookahead  2.5 ms") && ! tip.contains ("Noise removal"), "strip tooltip");
+        auto& bus = engine.getBus (0);
+        bus.tpLimitOn.store (true);
+        bus.fx.compOn.store (true);
+        bus.fx.compLookaheadMs.store (1.0f);
+        const auto bt = LatencyDetails::busTip (bus, 48000.0);
+        CHECK (bt.contains ("True-peak limiter") && bt.contains ("Compressor lookahead  1.0 ms"), "bus tooltip");
+        CHECK (LatencyDetails::busTip (bus, 0.0).contains ("offline"), "offline tooltip");
+        juce::Image image (juce::Image::ARGB, 80, 130, true);
+        juce::Graphics g (image);
+        DeskEvents::drawGlow (g, { 6.0f, 6.0f, 68.0f, 118.0f }, DeskEvents::Glow::Source);
+        CHECK (image.getPixelAt (5, 64).getAlpha() > 0 && image.getPixelAt (10, 64).getAlpha() == 0
+               && image.getPixelAt (40, 64).getAlpha() == 0, "highlight is outside the column");
+    });
+
     run ("RoutingPanel: builds, syncs, resizes and paints without recursion on default names and reordered buses", []
     {
         MixerEngine engine;
@@ -3895,6 +3977,9 @@ int main (int argc, char** argv)
             juce::Graphics g (img);
             panel.paintEntireComponent (g, true);
             const bool routed = engine.getStrip (0).busOn[3].load();
+            panel.showPresets (true);
+            panel.paintEntireComponent (g, true);
+            panel.showPresets (false);
             panel.showDiagram (true, 0);
             panel.paintEntireComponent (g, true);
             panel.showDiagram (true, kNumStrips + 3);

@@ -99,22 +99,20 @@ namespace DeskEvents
     inline void drawGlow (juce::Graphics& g, juce::Rectangle<float> r, Glow kind)
     {
         const auto c = Theme::p().meterLow;
-        r = r.reduced (3.0f);   // inside a selection outline, so both show
-        const float fill = kind == Glow::Target ? 0.06f : 0.12f;
-        g.setColour (c.withAlpha (fill));
-        g.fillRoundedRectangle (r, 5.0f);
+        // Painted by the desk in the six-pixel gutter, outside the column.
+        r = r.expanded (1.25f);
         g.setColour (c.withAlpha (kind == Glow::Target ? 0.65f : 1.0f));
         if (kind == Glow::Target)
         {
             juce::Path p, dashed;
-            p.addRoundedRectangle (r.reduced (0.75f), 5.0f);
+            p.addRoundedRectangle (r, 7.25f);
             const float dashes[] = { 5.0f, 3.0f };
             juce::PathStrokeType (1.5f).createDashedStroke (dashed, p, dashes, 2);
             g.fillPath (dashed);
         }
         else
         {
-            g.drawRoundedRectangle (r.reduced (1.0f), 5.0f, kind == Glow::Drop ? 2.5f : 2.0f);
+            g.drawRoundedRectangle (r, 7.25f, kind == Glow::Drop ? 2.5f : 2.0f);
         }
     }
 }

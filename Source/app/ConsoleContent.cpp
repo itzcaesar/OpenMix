@@ -188,14 +188,18 @@ int ConsoleContent::minimumWidth() const
         if (engine.getStrip (s).active.load())
             foldedSaving += StripView::minWidth() - strips[(size_t) s]->columnWidth (StripView::minWidth(), foldedW);
     const int nb = juce::jmax (1, engine.getNumActiveBuses());
-    int nA = 0, nB = 0;
+    int nA = 0, nB = 0, foldedBuses = 0;
+    const int foldedBusW = BusView::foldedWidth (engine);
     for (int b = 0; b < kNumBuses; ++b)
         if (engine.getBus (b).active.load())
+        {
             (engine.isVirtualBus (b) ? nB : nA)++;
+            if (buses[(size_t) b]->isFolded()) ++foldedBuses;
+        }
     const int gap = (nA > 0 && nB > 0) ? groupGap() : 0;
     const int desk = ns * StripView::minWidth() - foldedSaving + (ns - 1) * stripGap() + inputGroupGap
                    + sectionGap()
-                   + juce::jmax (nb * (BusView::isFolded() ? BusView::foldedWidth (engine) : BusView::minWidth()) + (nb - 1) * stripGap() + gap, 150);
+                   + juce::jmax (foldedBuses * foldedBusW + (nb - foldedBuses) * BusView::minWidth() + (nb - 1) * stripGap() + gap, 150);
     return consolePad() * 2 + desk;
 }
 
@@ -218,6 +222,24 @@ void ConsoleContent::paint (juce::Graphics& g)
         Theme::drawLegend (g, "Hardware", clearOf (hardwareLegend, addBusButton));
     if (! virtualLegend.isEmpty())
         Theme::drawLegend (g, "Virtual", clearOf (virtualLegend, addBusButton));
+
+    const auto outline = [&] (const auto& view, DeskEvents::Glow glow)
+    {
+        if (view->isVisible() && g.clipRegionIntersects (view->getBounds().expanded (3)))
+            DeskEvents::drawGlow (g, view->getBounds().toFloat(), glow);
+    };
+    for (int i = 0; i < kNumStrips; ++i)
+        if (DeskEvents::hoverStrip == i)
+            outline (strips[(size_t) i], DeskEvents::Glow::Source);
+        else if ((DeskEvents::litStrips & (1u << i)) != 0)
+            outline (strips[(size_t) i], DeskEvents::Glow::Target);
+    for (int b = 0; b < kNumBuses; ++b)
+        if (DeskEvents::dropBus == b)
+            outline (buses[(size_t) b], DeskEvents::Glow::Drop);
+        else if (DeskEvents::hoverBus == b)
+            outline (buses[(size_t) b], DeskEvents::Glow::Source);
+        else if ((DeskEvents::litBuses & (1u << b)) != 0)
+            outline (buses[(size_t) b], DeskEvents::Glow::Target);
 
     // Divider between the pinned virtual-cable strip and the regular input strips.
     if (inputGroupDividerX > 0)
@@ -264,23 +286,34 @@ void ConsoleContent::resized()
     // Narrow console columns: strips and buses share the width within their (narrow) limits;
     // past those limits the desk is centred.
     // The bus groups get a gap + divider between them when both have active buses.
-    int nA = 0, nB = 0;
+    int nA = 0, nB = 0, foldedBuses = 0;
+    const int foldedBusW = BusView::foldedWidth (engine);
     for (int b = 0; b < kNumBuses; ++b)
         if (engine.getBus (b).active.load())
+        {
             (engine.isVirtualBus (b) ? nB : nA)++;
+            if (buses[(size_t) b]->isFolded()) ++foldedBuses;
+        }
     const int busGroupGap = (nA > 0 && nB > 0) ? groupGap() : 0;
 
+    const int openBuses = nb - foldedBuses;
+    fixedW += foldedBuses * foldedBusW;
     const int avail = r.getWidth() - sectionGap() - soundW - (juce::jmax (1, nVisible) - 1) * stripGap() - inputGroupGap
                     - (nb - 1) * stripGap() - busGroupGap - fixedW;
-    const int unit = avail * 2 / (flexHalves + 2 * nb);
+    const int unit = avail * 2 / juce::jmax (1, flexHalves + 2 * openBuses);
     const int stripW = juce::jlimit (StripView::minWidth(), StripView::maxWidth(), unit);
     const auto widthOf = [&] (int s) { return strips[(size_t) s]->columnWidth (stripW, foldedW); };
     int flexW = 0;
     for (int s = 0; s < kNumStrips; ++s)
         if (auto& v = *strips[(size_t) s]; v.isVisible() && ! v.isFolded() && ! v.isHidden (StripView::WidthNarrow))
             flexW += widthOf (s);
-    const int busW = BusView::isFolded() ? BusView::foldedWidth (engine)
-                                         : juce::jlimit (BusView::minWidth(), BusView::maxWidth(), (avail - flexW) / nb);
+    const int busW = juce::jlimit (BusView::minWidth(), BusView::maxWidth(), (avail - flexW) / juce::jmax (1, openBuses));
+    const auto busWidth = [&] (int b) { return buses[(size_t) b]->isFolded() ? foldedBusW : busW; };
+    int aW = juce::jmax (0, nA - 1) * stripGap();
+    int bW = juce::jmax (0, nB - 1) * stripGap();
+    for (int b = 0; b < kNumBuses; ++b)
+        if (engine.getBus (b).active.load())
+            (engine.isVirtualBus (b) ? bW : aW) += busWidth (b);
 
     const int virtualStripW = hasVirtualStrip ? widthOf (kVirtualCableStrip) : 0;
     int userStripsW = 0;
@@ -288,7 +321,7 @@ void ConsoleContent::resized()
         if (strips[(size_t) s]->isVisible())
             userStripsW += widthOf (s) + (userStripsW > 0 ? stripGap() : 0);
     const int inputsW = virtualStripW + inputGroupGap + userStripsW;
-    const int outputsW = juce::jmax (nb * busW + (nb - 1) * stripGap() + busGroupGap, 150);
+    const int outputsW = juce::jmax (aW + bW + busGroupGap, 150);
     const int deskW = inputsW + sectionGap() + soundW + outputsW;
     deskBottom = r.getBottom();
     r = r.withSizeKeepingCentre (juce::jmin (r.getWidth(), deskW), r.getHeight());
@@ -303,8 +336,6 @@ void ConsoleContent::resized()
     inputsLegend = nUser > 0 ? allInputsLegend : juce::Rectangle<int>();
     legends.removeFromLeft (sectionGap());
     outputsLegend = legends;
-    const int aW = nA > 0 ? nA * busW + (nA - 1) * stripGap() : 0;
-    const int bW = nB > 0 ? nB * busW + (nB - 1) * stripGap() : 0;
     hardwareLegend = nA > 0 ? outputsLegend.withWidth (aW) : juce::Rectangle<int>();
     virtualLegend = nB > 0 ? outputsLegend.withTrimmedLeft (aW + busGroupGap).withWidth (bW) : juce::Rectangle<int>();
 
@@ -360,7 +391,7 @@ void ConsoleContent::resized()
             groupDividerX = r.getX() + busGroupGap / 2;
             r.removeFromLeft (busGroupGap);
         }
-        place (*buses[(size_t) b], r.removeFromLeft (busW));
+        place (*buses[(size_t) b], r.removeFromLeft (busWidth (b)));
         r.removeFromLeft (stripGap());
         ++placed;
     }

@@ -1,6 +1,8 @@
 #include "ui/WindowsAppsPanel.h"
 #include "ui/Theme.h"
 #include "ui/Widgets.h"
+#include "ui/DeskEvents.h"
+#include "app/AppSettings.h"
 #include "engine/MixerEngine.h"
 #include "engine/AppCapture.h"
 
@@ -18,6 +20,15 @@ juce::PopupMenu appOutputMenu (MixerEngine& engine, int index, std::function<voi
     };
 
     juce::PopupMenu menu;
+    for (const auto& app : strip.getApps())
+        if (app->isolationChanged)
+            menu.addItem ("Restore " + app->exe + " to " + strip.appOutputDeviceName,
+                          ! strip.editLocked (ControlLocks::Device), false,
+                          [&engine, index, exe = app->exe, id = strip.appOutputDeviceId]
+                          {
+                              if (! AppSettings::get().lockControls())
+                                  DeskEvents::showToast (engine.repairIsolation (index, exe, id));
+                          });
     menu.addItem ("Use Windows default output", true, strip.appOutputDeviceId.isEmpty(),
                   [route] { route ({}, {}); });
     menu.addSectionHeader ("Isolate direct audio from all apps on this strip");
@@ -85,6 +96,11 @@ namespace
             {
                 status = "APP 2X on " + juce::String (kBusNames[overlap]);
                 setTooltip (exe + " and " + kBusNames[overlap] + " both play to " + outputs[(size_t) overlap]);
+            }
+            else if (app.isolationChanged)
+            {
+                status = "Output changed";
+                setTooltip (exe + " plays on " + app.otherOutput + ". Choose Isolate > Restore.");
             }
             else
             {
@@ -253,6 +269,12 @@ namespace
                 if (b >= 0 && overlapMessage.isEmpty())
                     overlapMessage = "Windows and " + juce::String (kBusNames[b]) + " both play to " + outputs[(size_t) b];
             }
+            for (const auto& app : apps)
+                if (app->isolationChanged)
+                {
+                    overlapMessage = app->exe + " changed output. Choose Isolate > Restore.";
+                    break;
+                }
             isolate.setTooltip (overlapMessage);
             repaint();
         }

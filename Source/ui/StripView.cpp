@@ -1,5 +1,6 @@
 #include "ui/StripView.h"
 #include "ui/ControlLockMenu.h"
+#include "ui/LatencyDetails.h"
 #include "ui/WindowsAppsPanel.h"
 #include "ui/Theme.h"
 #include "app/Session.h"
@@ -473,7 +474,7 @@ int StripView::foldedWidth (MixerEngine& eng)
     for (int s = 0; s < kNumStrips; ++s)
     {
         const auto& st = eng.getStrip (s);
-        if (st.active.load())
+        if (st.active.load() && (Theme::isDeskFolded() || (st.viewMask >= 0 && (st.viewMask & foldedBit) != 0)))
             w = juce::jmax (w, TapeLabel::requiredWidth (eng.getStripName (s), st.icon));
     }
     return juce::jmin (w, maxWidth());
@@ -514,6 +515,12 @@ int StripView::requiredBayTop() const
         topH += legendH + (isSectionCollapsed (SecSends) ? 0 : (2 + nSends * sendH));
     topH += (showPadButton() ? 5 + keyH : 0) + 11;   // Voice pad + fader-bay divider
     return topH;
+}
+
+juce::String StripView::getTooltip()
+{
+    return latencyArea.contains (getMouseXYRelative()) ? LatencyDetails::stripTip (strip, engine.getSampleRate())
+                                                      : juce::String();
 }
 
 void StripView::mouseMove (const juce::MouseEvent& e)
@@ -767,10 +774,6 @@ void StripView::paintOverChildren (juce::Graphics& g)
         g.setColour (Theme::p().accent);
         g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.0f), 6.0f, 2.0f);
     }
-    if (DeskEvents::hoverStrip == index)
-        DeskEvents::drawGlow (g, getLocalBounds().toFloat(), DeskEvents::Glow::Source);
-    else if ((DeskEvents::litStrips & (1u << index)) != 0)
-        DeskEvents::drawGlow (g, getLocalBounds().toFloat(), DeskEvents::Glow::Target);   // feeds the hovered bus
 }
 
 void StripView::copyStrip()
@@ -1071,25 +1074,12 @@ void StripView::showLatencyBreakdown()
         return;
 
     const auto ms = [sr] (int samples) { return juce::String (1000.0 * samples / sr, 1) + " ms"; };
-    const auto lookahead = [sr] (float msValue) { return (int) std::lround (juce::jlimit (0.0f, 10.0f, msValue) * 0.001 * sr); };
-    auto& fx = strip.fx;
-
     juce::PopupMenu menu;
     menu.addSectionHeader ("Latency: " + displayName());
     if (strip.echoBus.load() >= 0)
         menu.addItem (-1, "Echo cancellation. " + echoStatusText (strip), false);
-    if (fx.denoiseOn.load())
-        menu.addItem (-1, "Noise removal: " + juce::String (fx.denoiseLatencyMs.load()) + " ms", false);
-    if (fx.clickOn.load())
-        menu.addItem (-1, "Click removal lookahead: " + ms (strip.cleanupLookaheadSamples()), false);
-    if (fx.gateOn.load())
-        menu.addItem (-1, "Gate lookahead: " + ms (lookahead (fx.gateLookaheadMs.load())), false);
-    if (fx.compOn.load())
-        menu.addItem (-1, "Compressor lookahead: " + ms (lookahead (fx.compLookaheadMs.load())), false);
-    if (const int plug = strip.inserts.latencySamples.load(); plug > 0)
-        menu.addItem (-1, "Plugins: " + ms (plug), false);
-    if (fx.limiterOn.load())
-        menu.addItem (-1, "Limiter: " + ms (omx::TruePeakLimiter::latency), false);
+    for (const auto& part : LatencyDetails::parts (strip.fx, strip.inserts, strip.fx.limiterOn.load(), sr, &strip))
+        menu.addItem (-1, part, false);
     menu.addItem (-1, "Strip total: " + ms (strip.latencySamples.load()), false);
 
     strip.forEachExternalSource ([&] (ExternalSource& src, const juce::String& exe)
@@ -1183,6 +1173,11 @@ void StripView::showStripMenu()
     const bool fxEditable = ! strip.editLocked (ControlLocks::Processing);
     const bool routeEditable = ! strip.editLocked (ControlLocks::Routing);
     const bool canPaste = ! strip.editLocked (ControlLocks::stripMask & ~ControlLocks::Device);
+    if (Theme::isDeskFolded())
+        menu.addItem ("Unfold the desk first (Ctrl+Shift+F)", false, false, nullptr);
+    else
+        menu.addItem (isFolded() ? "Unfold this strip" : "Fold this strip",
+                      [this] { setCollapsedMask (collapsedMask ^ foldedBit); });
     menu.addSectionHeader ("Identity");
     menu.addItem ("Rename", [this] { tape.showInlineEditor(); });
 
@@ -1709,6 +1704,8 @@ void StripView::updateSourceButton()
                 tooltip << input->exe;
                 if (input->capture() == nullptr) tooltip << " (waiting)";
                 if (input->mute.load()) tooltip << " (muted)";
+                if (input->isolationChanged)
+                    tooltip << " (playing on " << input->otherOutput << ", choose Isolate > Restore)";
                 if (input->routeFailed) tooltip << " (isolation failed)";
                 if (const int b = engine.appPlaybackOverlap (index, *input, outputs); b >= 0)
                 {

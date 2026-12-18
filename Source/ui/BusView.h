@@ -12,11 +12,12 @@
 // (EQ, compressor), inserts, analyser, limiter gain reduction, loudness (short-term LUFS +
 // normalisation), then the shared fader bay: fader + meter, M / MON, latency and the
 // coloured name plate. MON is lit on the monitor bus (where soloed strips are heard).
-class BusView : public juce::Component
+class BusView : public juce::Component, public juce::TooltipClient
 {
 public:
     BusView (MixerEngine&, int index);
     ~BusView() override;
+    juce::String getTooltip() override;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -45,7 +46,8 @@ public:
         HideMon        = 1 << 13,
         HideLatency    = 1 << 14
     };
-    static constexpr int maskBits = 0x1f | 0x7f00 | ProcessorVisibility::busControls;
+    static constexpr int foldedBit = 1 << 5;
+    static constexpr int maskBits = foldedBit | 0x1f | 0x7f00 | ProcessorVisibility::busControls;
     bool isHidden (SectionBit s) const noexcept { return (collapsedMask & (int) s) != 0; }
 
     int getCollapsedMask() const noexcept { return collapsedMask; }
@@ -54,7 +56,7 @@ public:
     void setCollapsedMask (int mask, bool notify = true);
     void toggleSection (SectionBit s, bool allBuses = false);
     int requiredBayTop() const;
-    static bool isFolded() noexcept { return Theme::isDeskFolded(); }
+    bool isFolded() const noexcept { return Theme::isDeskFolded() || (collapsedMask & foldedBit) != 0; }
     static int foldedWidth() { return 66; }   // minimum folded bus width
     static int foldedWidth (MixerEngine&);
 

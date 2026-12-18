@@ -1108,7 +1108,8 @@ void OpenMixLookAndFeel::drawTooltip (juce::Graphics& g, const juce::String& tex
     g.drawRoundedRectangle (area.reduced (0.5f), Theme::controlRadius, 1.0f);
     g.setColour (t.text);
     g.setFont (Theme::ui (13.0f));
-    g.drawFittedText (text, area.toNearestInt().reduced (8, 4), juce::Justification::centredLeft, 6);
+    g.drawFittedText (text, area.toNearestInt().reduced (8, 4), juce::Justification::centredLeft,
+                      juce::jmax (6, juce::StringArray::fromLines (text).size()));
 }
 
 juce::Rectangle<int> OpenMixLookAndFeel::getTooltipBounds (const juce::String& tipText, juce::Point<int> screenPos,

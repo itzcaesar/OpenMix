@@ -294,6 +294,28 @@ bool AppPlaybackSnapshot::hasSignal (uint32_t captureRoot) const
     return false;
 }
 
+// A game can split chat and gameplay. If the assigned endpoint still has an
+// active session, leave the split alone. Require actual signal on the other end.
+std::wstring AppPlaybackSnapshot::isolationMismatch (uint32_t root, const std::wstring& expectedId) const
+{
+    if (expectedId.empty() || ! root) return {};
+    bool available = false;
+    std::wstring elsewhere;
+    for (const auto& output : outputs)
+    {
+        if (output.device.id.empty()) continue;
+        const bool expected = equalsIgnoreCase (output.device.id, expectedId);
+        available |= expected;
+        for (const auto& session : output.sessions)
+        {
+            if (! session.active || session.muted || session.volume <= 0.0f || ! containsProcess (root, session.pid)) continue;
+            if (expected) return {};
+            if (session.peak > 0.0001f && ! output.device.name.empty()) elsewhere = output.device.name;
+        }
+    }
+    return available ? elsewhere : std::wstring();
+}
+
 std::vector<std::wstring> AppPlaybackSnapshot::sharedOutputs (uint32_t captureRoot) const
 {
     std::vector<std::wstring> names;

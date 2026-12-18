@@ -191,11 +191,7 @@ MainComponent::MainComponent()
     addChildComponent (toast);
     addChildComponent (bubble);
     addChildComponent (hint);
-    DeskEvents::repaintDesk = [this]
-    {
-        for (auto& s : console->strips) if (s->isVisible()) s->repaint();
-        for (auto& b : console->buses)  if (b->isVisible()) b->repaint();
-    };
+    DeskEvents::repaintDesk = [this] { console->repaint(); };
     DeskEvents::inspect = [this] (int strip, int bus)
     {
         showAudioHealth();
@@ -1168,6 +1164,29 @@ void MainComponent::reportDropouts (const MixerEngine::DropoutReport& report)
     }, anchor, "View events");
 }
 
+void MainComponent::offerIsolationRepair()
+{
+    const auto now = juce::Time::getMillisecondCounter();
+    for (int i = 0; i < kNumUserStrips; ++i)
+    {
+        auto& strip = engine.getStrip (i);
+        if (! strip.active.load() || strip.editLocked (ControlLocks::Device)) continue;
+        for (auto& app : strip.getApps())
+        {
+            if (! app->isolationChanged || app->isolationOffered || (app->lastIsolationNotice && now - app->lastIsolationNotice < 60000u))
+                continue;
+            app->isolationOffered = true;
+            app->lastIsolationNotice = now;
+            toast.show (app->exe + " moved to " + app->otherOutput + ". Restore " + strip.appOutputDeviceName + "?",
+                        [this, i, exe = app->exe, id = strip.appOutputDeviceId]
+                        {
+                            if (! AppSettings::get().lockControls()) showNote (engine.repairIsolation (i, exe, id));
+                        }, { getWidth() / 2, statusBar.getY() - 10 }, "Restore");
+            return;
+        }
+    }
+}
+
 void MainComponent::audioResumed()
 {
     // Windows broadcasts resume to multiple top-level windows. Coalesce them
@@ -1355,6 +1374,8 @@ void MainComponent::timerCallback()
         if (! playbackScanExpired)
         {
             engine.updateAppPlayback (playback);
+            if (visible && ! toast.isVisible() && ! AppSettings::get().lockControls())
+                offerIsolationRepair();
             if (visible) for (auto& strip : console->strips) strip->refreshDevice();
         }
     }

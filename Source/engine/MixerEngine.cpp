@@ -516,6 +516,7 @@ namespace
     void restoreAppOutput (ChannelStrip::AppInput& app)
     {
         app.sharedOutputs.clear();
+        app.observeIsolation ({});
         app.routeFailed = false;
         if (app.redirectedPids.empty()) return;
 
@@ -553,7 +554,11 @@ namespace
 
         std::vector<uint32_t> applied;
         std::string err;
-        if (force) app.sharedOutputs.clear();
+        if (force)
+        {
+            app.sharedOutputs.clear();
+            app.observeIsolation ({});
+        }
         app.routeFailed = ! setAppOutputDevices (pids, deviceId.toWideCharPointer(), applied, err);
         for (auto pid : applied)
             if (std::find (routed.begin(), routed.end(), pid) == routed.end())
@@ -731,8 +736,14 @@ void MixerEngine::updateAppPlayback (const AppPlaybackSnapshot& snapshot)
         {
             app->sharedOutputs.clear();
             auto* capture = app->capture();
-            if (! capture) continue;
+            if (! capture)
+            {
+                app->observeIsolation ({});
+                continue;
+            }
             const auto pid = capture->capturedAppPid();
+            const auto& target = getStrip (i).appOutputDeviceId;
+            app->observeIsolation (juce::String (snapshot.isolationMismatch (pid, target.toWideCharPointer()).c_str()));
             for (const auto& name : snapshot.sharedOutputs (pid))
                 app->sharedOutputs.add (juce::String (name.c_str()));
 
@@ -868,6 +879,32 @@ int MixerEngine::appPlaybackOverlap (int s, const ChannelStrip::AppInput& app, c
                 pending |= 1u << d;
     }
     return -1;
+}
+
+juce::String MixerEngine::repairIsolation (int s, const juce::String& exe, const juce::String& expectedId)
+{
+    auto& strip = getStrip (s);
+    auto* app = strip.findApp (exe);
+    if (! strip.active.load() || (SourceType) strip.sourceType.load() != SourceType::App
+        || ! app || ! app->capture() || ! app->isolationChanged || expectedId.isEmpty()
+        || strip.appOutputDeviceId != expectedId)
+        return "The app or its route changed. No output was changed.";
+    if (strip.editLocked (ControlLocks::Device)) return "Unlock the source before restoring isolation.";
+    const auto devices = listRenderDevices();
+    const auto it = std::find_if (devices.begin(), devices.end(), [&] (const auto& d)
+    {
+        return expectedId.equalsIgnoreCase (juce::String (d.id.c_str()));
+    });
+    if (it == devices.end()) return "Isolation device unavailable. Choose another output under Isolate.";
+    const juce::String name (it->name.c_str());
+    if (getOwnOutputDeviceNames().contains (name, true) || isRenderDeviceCapturedOnOtherStrip (s, expectedId, name))
+        return "That output is now in use by the mixer. Choose a free isolation device.";
+    const AudioAppSnapshot current;
+    const auto pid = current.rootPid (exe.toWideCharPointer());
+    if (! pid || pid != app->capture()->capturedAppPid()) return "App restarted. Wait for it to reconnect.";
+    juce::String error;
+    if (! routeApp (*app, current, expectedId, true, error)) return error;
+    return "Requested " + name + " for " + exe + ". Check the app's own output if it stays on another device.";
 }
 
 bool MixerEngine::setStripAppOutput (int s, const juce::String& deviceId, const juce::String& deviceName, juce::String& error)
@@ -2512,6 +2549,9 @@ std::vector<MixerEngine::SignalPath> MixerEngine::preflight (int recordWhat, boo
                 if (const int b = appPlaybackOverlap (i, *app, outputs); b >= 0)
                     result.push_back ({ name + " / " + app->exe, "Review",
                                         "Windows and OpenMix both play to " + getBusName (b) + ". Check the app output.", {}, i });
+                else if (app->isolationChanged)
+                    result.push_back ({ name + " / " + app->exe, "Review",
+                                        "Playing on " + app->otherOutput + ". Open Mix Windows apps to restore isolation.", {}, i });
                 else if (app->routeFailed)
                     result.push_back ({ name + " / " + app->exe, "Review", "Windows app isolation failed. Check the app output.", {}, i });
             }

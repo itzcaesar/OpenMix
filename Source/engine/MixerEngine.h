@@ -287,6 +287,7 @@ public:
     juce::StringArray getOwnOutputDeviceNames() const;
 
     // Where a captured app's own output goes, so it isn't heard twice ("" = leave it alone).
+    juce::String repairIsolation (int strip, const juce::String& exe, const juce::String& expectedId);
     bool setStripAppOutput (int strip, const juce::String& deviceId, const juce::String& deviceName, juce::String& error);
     bool isRenderDeviceCapturedOnOtherStrip (int forStrip, const juce::String& deviceId, const juce::String& deviceName) const;
     bool findUnusedVirtualCableForAppIsolation (int forStrip, juce::String& deviceId, juce::String& deviceName) const;
