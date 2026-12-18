@@ -4,65 +4,11 @@ Hear your game, music and browser in your headphones. Save the game and
 optionally your Discord call on **Track 1** of an NVIDIA Instant Replay clip.
 Keep your processed mic on **Track 2** so you can adjust it later.
 
-## Assign the outputs
-
-This example uses four VB-Audio cables. The letters are examples. If your
-devices have different names, follow the roles in the table. OpenMix bus
-names such as **Capture OUT** are labels you can choose.
-
-| Role | Where to send audio | What it carries |
-|---|---|---|
-| A1 · Output | Headphones or IEMs | Everything you want to hear |
-| B1 · Microphone OUT | `CABLE-B Input` | Your processed mic for NVIDIA and Discord |
-| B2 · Capture OUT | `CABLE-C Input` | The mix NVIDIA records as system sounds |
-| Windows default playback | `CABLE-A Input` | Other desktop sounds, heard through the Master strip |
-| App isolation | `CABLE-D Input` | Direct Windows playback of the apps you capture individually |
-
-Select your headphones in **Setup > Audio device** and use the main output
-pair for A1. Assign the two B buses to their devices. For desktop sounds,
-choose Cable A on the pinned **Virtual Cable** strip (called **Master** here).
-You can skip Cable A and the Master row if you already use headphones as
-your Windows default. Keep the B1 and B2 cables dedicated to OpenMix.
-
-## Isolate the apps
-
-1. Create separate strips for Games, Browser and Spotify. Open each source
-   picker and choose **Mix Windows apps > Add app**. Games can hold several
-   games that share a fader and sends.
-2. In the **Windows apps** popup, click **Isolate…** at the bottom right,
-   below **Remove**. Choose **CABLE-D Input**. Repeat for each app strip.
-3. For Discord, add a separate strip for `Discord.exe` and isolate it to D
-   too. In Discord's **Voice & Video** settings, select **CABLE-B Output**
-   for input. If Discord has an explicit playback device, set it to
-   **CABLE-D Input** so the call follows the same path.
-
-**Why one cable works.** Windows mixes the direct app outputs on D.
-OpenMix captures each app by process, so the strips keep independent
-faders and sends. Leave D unmonitored and avoid adding it as a loopback
-or device input. Capturing the whole cable would bring all those apps
-back together.
-
-## Set the routing matrix
-
-Open **Mixer > Routing matrix**. Turn on the sends marked **On** and
-leave the bus-to-bus rows at the bottom off.
-
-| Strip | A1 · Headphones | B1 · Mic | B2 · Clips |
-|---|:---:|:---:|:---:|
-| Master (desktop) | **On** | Off | Off |
-| Microphone IN | Off | **On** | Off |
-| Browser | **On** | Off | Off |
-| Spotify | **On** | Off | Off |
-| Games | **On** | Off | **On** |
-| Discord | **On** | Off | Optional |
-
-- **Include friends** by turning on Discord's B2 send. Switch it off for
-  game-only clips. Keep Discord off B1 so callers never hear themselves.
-- **Keep music and browsing private** across scene changes. Right-click
-  their B1 and B2 cells to enable [routing protection](buses.md#routing-protection).
-  Protect Discord from B1 the same way.
-- **Keep the mic track clean.** Check the soundboard and media player
-  sends too. Anything sent to B1 can reach both your call and Track 2.
+Start with the [separate mixes guide](routing.md) and its
+[routing matrix](routing.md#set-the-routing-matrix). In this example
+**B1** sends only your microphone to **CABLE-B Input**. **B2** sends games
+and optional Discord audio to **CABLE-C Input**. Keep the game itself
+[isolated on D](routing.md#isolate-the-apps) to avoid **APP 2X**.
 
 ## Set up NVIDIA Instant Replay
 
@@ -104,12 +50,3 @@ is on. To hear both tracks together without changing the file, use
 ```powershell
 mpv --lavfi-complex="[aid1][aid2]amix[ao]" "clip.mp4"
 ```
-
-**APP 2X on B2?** The app may be playing directly to Cable C while OpenMix
-also sends it there. This can double the recorded sound even with **MON**
-off on B2. Check the app's Windows output and any in-game voice device
-while it plays. Move the app to D and keep NVIDIA Container on C.
-Use [Trace routes](buses.md#trace-a-route) to check the OpenMix sends.
-For a final test, turn off the Games B2 send briefly. The game should
-disappear from the recording while you still hear it on A1. Turn B2
-back on after the test.

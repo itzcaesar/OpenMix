@@ -21,7 +21,7 @@ mix **out** to another app as a microphone.
 | Process your mic and hear everything on your headphones, record inside OpenMix | **0** |
 | One app (Discord, Teams, a game) hears your processed mic | **1** |
 | Discord and OBS get *different* mixes (for example music on stream but not in the call) | **2** |
-| [NVIDIA clips with a separate mic track](nvidia.md) and optional Discord | **2** for the mic and game mixes, **1** spare output for isolation, optional desktop cable |
+| [Separate mic and app mixes](routing.md) for calls and recording | **2** plus a spare output for isolation |
 | Hear captured apps only through OpenMix (fader and mute control them) | **+1 spare output**, shared by all those apps |
 
 Rules of thumb:
@@ -141,12 +141,12 @@ recording inside OpenMix.
   OBS **Audio Output Capture** on it instead. Then isolate apps onto a
   spare cable.
 
-### NVIDIA Instant Replay with separate tracks
+### Private listening, calls and recordings
 
-Send games and optional Discord chat to B2, your microphone to B1, and
-music and browser audio to A1 only. The [NVIDIA clips guide](nvidia.md)
-shows the routing matrix, the Windows Volume mixer settings and how to
-hear both tracks during playback.
+Send a demo or game to B2, your microphone to B1, and music and browser
+audio to A1 only. The [separate mixes guide](routing.md) shows how to
+share an isolation cable, include callers and verify what each destination
+hears. It covers OpenMix recording, OBS and [NVIDIA clips](nvidia.md).
 
 ### Podcast or panel with several mics (0 or 1 cable)
 

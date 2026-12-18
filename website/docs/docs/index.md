@@ -40,7 +40,7 @@ Everything is saved automatically.
 |---|---|
 | Install it, build it, make a first mix | [Getting started](getting-started.md) |
 | Know how many virtual cables you need, set up Discord, OBS or a podcast | [Setups & best practices](setups.md) |
-| Clip a game and Discord with a separate mic track, leaving music out | [NVIDIA Instant Replay](nvidia.md) |
+| Choose what you, callers and recordings hear | [Separate mixes](routing.md) |
 | Protect a fader, send or device assignment | [Control locks](interface.md#lock-individual-controls) |
 | Check your mic, routes and recording setup before going live | [Preflight check](troubleshooting.md#preflight-check) |
 | Pick sources, clean up a voice, set sends | [Strips & voice processing](strips.md) |
