@@ -67,6 +67,12 @@ a restart. It contains names and timing data only. No audio is saved here.
   underrun and first overrun on each link. A row marked **sampled** uses
   readings from the next health check. Main device counts come from the
   driver, which may report them later.
+- For a Windows app, **last packet** tells you how long ago audio arrived
+  when the gap began. **Last poll** tells you when OpenMix last checked
+  Windows for audio. A 30 ms packet gap with a poll 2 ms ago suggests the
+  capture thread was checking but received no new audio. If both readings
+  are around 30 ms, check for a CPU spike or a delayed capture thread.
+  These readings describe the first gap in the group.
 - **Multiple links within 50 ms** means two separate connections reported a
   first gap within that time. If your browser and mic are both marked, compare
   their timestamps with the CPU graph. They might share a cause. The timing
@@ -210,9 +216,9 @@ The processing total alone doesn't measure the full trip to your headphones.
   equivalent of VoiceMeeter's WDM driver. Shared mode
   adds Windows' mixer, the device's sound effects and a bigger sync buffer.
 
-## Known limits (v1.0.7)
+## Known limits (v1.0.8)
 
-These limits apply to the build at [`9a7f3c0`](https://github.com/itzcaesar/OpenMix/commit/9a7f3c07ed499ecb55a9803a1568319986f1cc66).
+These limits apply to the build at [`3486d37`](https://github.com/itzcaesar/OpenMix/commit/3486d3785d50aae00dfac2dad20c433b825c2236).
 
 - **No virtual audio driver of its own yet**, so apps that need a
   microphone input from OpenMix need a virtual cable (VB-Audio Virtual
@@ -290,16 +296,24 @@ If the browser clicks, check its entry in **Audio Health** and note the time.
 A browser underrun means the mixer ran out of captured samples. A separate
 **Windows capture discontinuities** entry means Windows reported a break
 between audio packets. The log groups these flags by app at the next check.
-OpenMix plays late packets in order and fades short gaps. Steady playback
-keeps the usual buffer target. Audio that Windows never delivers cannot be
-fully recovered.
+When an app runs low, OpenMix checks Windows more often. It plays late
+packets in order and fades short gaps. During recovery even a partial packet
+can play on the next callback. The temporary reserve for jitter shrinks
+after stable playback. Audio that Windows never delivers cannot be fully
+recovered.
+
+Windows can flag a packet as silent, for example between voice chat
+bursts. OpenMix plays out the last sound and lets silence continue without
+raising the buffer target. Reconnecting one app on a shared strip leaves
+the other apps playing.
 
 For a virtual microphone such as B1 feeding VB-Audio Cable B, check the
-output entry. With matching block durations, OpenMix plays whatever audio
-is available and fades any gap. The log shows how many frames were missing
+output entry. Even when block sizes differ, OpenMix plays the available
+samples and fades any gap. The log shows how many frames were missing
 on the first affected callback. At 48 kHz, 48 frames equal 1 ms. A continuous
 gap counts once, and a shortage of filter look-ahead alone does not count
-as lost audio. The buffer target stays unchanged after a short read.
+as lost audio. With matching block durations the buffer target stays
+unchanged after a short read.
 
 - **Switching devices** briefly interrupts playback. OpenMix pauses link
   accounting while the main clock is stopped, discards the old audio and
