@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.0.8] - 2026-12-19
+
+### Keep Windows app audio flowing through late packets and reconnects · [`b17641b`](https://github.com/itzcaesar/OpenMix/commit/b17641b7c869dbaed44c4d93f0d29f4796ad53a7)
+
+OpenMix checks sooner when a playing app runs short and plays short fragments as soon as capture resumes. The normal buffer targets and processing delay stay the same.
+
+- Reconnecting one app leaves the other apps on its strip playing. The mixer reads a complete input list while the capture thread reuses memory allocated before playback.
+- Windows silence and quick restarts no longer train the buffer like a stalled stream. Audio Health records how long it had been since the last packet and capture poll at an underrun.
+- Virtual cables can finish a block with limited filter look-ahead even when the device and mixer use different block sizes.
+
+### Testing
+
+- **Stress app capture timing, speech pauses and simultaneous reconnects.** Check the stereo signal over two simulated hours of late and bunched packets, verify recovery and buffer limits, and exercise virtual cable reads across different block sizes. [`3486d37`](https://github.com/itzcaesar/OpenMix/commit/3486d3785d50aae00dfac2dad20c433b825c2236)
+
+### Documentation
+
+- **Explain routing presets, individual folds and restoring app isolation.** Show the send preview and mixed channel widths. Explain the latency tooltip, how to recover an app output, and when OpenMix leaves split playback alone. [`0e443e5`](https://github.com/itzcaesar/OpenMix/commit/0e443e547e346a90d2d59ed776c73b37f2f48a61)
+
 ## [1.0.7] - 2026-12-19
 
 ### Check all routing outlines after rendering and preview mixed column widths · [`125fcdd`](https://github.com/itzcaesar/OpenMix/commit/125fcddaf3d96760fb73e577df91d21c0a337ffa)
