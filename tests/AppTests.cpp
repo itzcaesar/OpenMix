@@ -1668,6 +1668,56 @@ int main (int argc, char** argv)
         CHECK (*std::min_element (l, l + n) > 0.49f && r[n - 1] > 0.49f, "partial mix omitted the second app");
     });
 
+    run ("Windows apps: control edits cannot interrupt the strip or allocate on its audio thread", []
+    {
+        auto engine = std::make_unique<MixerEngine>();
+        auto& strip = engine->getStrip (0);
+        strip.prepare (48000, 480);
+        auto* stable = strip.addApp ("Music.exe");
+        auto* other = strip.addApp ("Chat.exe");
+        strip.setAppCapture (*stable, std::make_unique<RecoveryHarness::Input>());
+        auto& bridge = stable->capture()->bridge;
+        bridge.setLowLatency (true);
+        float a[480], l[480], r[480];
+        std::fill_n (a, 480, 0.25f);
+        const float* data[] { a, a };
+        bool mono = false;
+        auto render = [&]
+        {
+            bridge.write (data, 2, 480, 48000);
+            return strip.pullExternal (l, r, 480, 48000, mono) && *std::min_element (l, l + 480) > 0.24f;
+        };
+        for (int i = 0; i < 10; ++i) render();
+        juce::WaitableEvent locked, done;
+        auto edit = std::async (std::launch::async, [&]
+        {
+            const juce::ScopedLock lock (RecoveryHarness::lock (strip));
+            locked.signal();
+            return done.wait (3000);
+        });
+        const bool acquired = locked.wait (3000);
+        const bool continuous = render();
+        done.signal();
+        CHECK (acquired && edit.get() && continuous, "strip went silent while the editor held its lock");
+
+        auto reconnect = std::async (std::launch::async, [&]
+        {
+            for (int i = 0; i < 256; ++i)
+            {
+                strip.setAppCapture (*other, std::make_unique<RecoveryHarness::Input>());
+                strip.setAppCapture (*other, nullptr);
+            }
+        });
+        int missing = 0, allocations = 0;
+        callbackAllocations = &allocations;
+        for (int i = 0; i < 4000; ++i)
+            if (! render()) ++missing;
+        callbackAllocations = nullptr;
+        reconnect.get();
+        CHECK (missing == 0 && allocations == 0 && bridge.getDelayMs() <= 22.01f && ! bridge.underruns.load(),
+               "reconnect lost %d blocks, allocated %d times, target %.2f", missing, allocations, bridge.getDelayMs());
+    });
+
     run ("Route highlights trace bus feeds, protection and solo and silence checks isolate the selection", []
     {
         auto mixer = std::make_unique<MixerEngine>();

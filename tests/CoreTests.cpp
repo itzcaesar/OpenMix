@@ -516,6 +516,122 @@ int main()
         CHECK (bridge.pendingDiscontinuities == 1 && bridge.overruns == 0, "incorrect Windows break count");
     });
 
+    run ("App capture: two simulated hours of 480-frame playback, stalled wakes and catch-up batches", []
+    {
+        ClockBridge bridge (32768, true);
+        AppPacketStream stream (bridge, true);
+        float a[480], b[480], l[480], r[480];
+        std::fill_n (a, 480, 0.25f);
+        std::fill_n (b, 480, -0.25f);
+        int pending = 0, bad = 0;
+        float peakTarget = 0;
+        for (int block = 0; block < 720000; ++block)
+        {
+            // Start with one near miss. Then withhold up to two packets as
+            // if the producer were descheduled. Allow a final quiet recovery.
+            const bool delayed = block == 3400 || (block >= 4200 && block < 670000
+                                 && ((block - 4200) % 3001 < 2 || (block - 4200) % 3001 == 1703));
+            ++pending;
+            if (delayed) stream.pollEmpty (pending * 0.01);
+            else while (pending > 0)
+            {
+                stream.push (a, b, 480, false, false);
+                --pending;
+            }
+            bridge.read (l, r, 480, 48000);
+            if (block > 5)
+            {
+                peakTarget = std::max (peakTarget, bridge.getDelayMs());
+                for (int i = 0; i < 480; ++i)
+                    if (! (l[i] > 0.24f && r[i] < -0.24f)) ++bad;
+            }
+        }
+        CHECK (! bad && ! bridge.underruns.load() && ! bridge.overruns.load(),
+               "damaged %d stereo samples, %d gaps", bad, bridge.underruns.load());
+        CHECK (peakTarget <= 32.01f && bridge.getDelayMs() <= 22.01f && bridge.getFillMs() <= 22.5f,
+               "peak %.2f ms, settled target %.2f ms, fill %.2f ms", peakTarget, bridge.getDelayMs(), bridge.getFillMs());
+    });
+
+    run ("App capture: late notifications, polling and recovery without another full packet", []
+    {
+        ClockBridge bridge (32768, true);
+        AppPacketStream stream (bridge, true);
+        float a[480], b[480], l[480], r[480];
+        std::fill_n (a, 480, 0.25f);
+        std::fill_n (b, 480, -0.25f);
+        for (int block = 0; block < 3500; ++block)
+        {
+            bridge.capturePolled();
+            stream.push (a, b, 480, false, false);
+            bridge.read (l, r, 480, 48000);
+        }
+        CHECK (bridge.getDelayMs() <= 22.01f && stream.watchdogMs (true) == 5, "changed healthy playback");
+        bridge.read (l, r, 480, 48000);
+        CHECK (stream.watchdogMs (true) == 2 && l[479] > 0.24f, "watchdog missed a shallow read");
+        for (int missed = 0; missed < 3; ++missed)
+        {
+            bridge.capturePolled();
+            stream.pollEmpty (0.02 + missed * 0.01);
+            bridge.read (l, r, 480, 48000);
+        }
+        stream.push (a, b, 160, false, false);
+        bridge.read (l, r, 480, 48000);
+        const auto fault = bridge.firstUnder.take();
+        CHECK (l[100] > 0.24f && r[100] < -0.24f && l[479] == 0, "stalled or replayed a 160-frame return");
+        CHECK (bridge.underruns == 1 && fault.packetAgeMs >= 0 && fault.pollAgeMs >= 0,
+               "missing capture timing or lost the actual shortage");
+        stream.push (a, b, 480, false, false);
+        bridge.read (l, r, 480, 48000);
+        CHECK (l[100] > 0.24f && bridge.getDelayMs() <= 32.1f, "raised the target twice before recovery");
+    });
+
+    run ("App capture: Windows silence between speech bursts does not train up delay", []
+    {
+        ClockBridge bridge (32768, true);
+        AppPacketStream stream (bridge, true);
+        float a[480], b[480], l[480], r[480];
+        for (int burst = 0; burst < 120; ++burst)
+        {
+            int heard = 0;
+            for (int block = 0; block < 13; ++block)
+            {
+                if (block < 6)
+                {
+                    std::fill_n (a, 480, 0.3f);
+                    std::fill_n (b, 480, -0.3f);
+                    stream.push (a, b, 480, block == 5, false);
+                }
+                else stream.pollEmpty ((block - 5) * 0.01);
+                bridge.read (l, r, 480, 48000);
+                heard += (int) std::count_if (l, l + 480, [] (float x) { return x > 0.15f; });
+            }
+            CHECK (heard > 2260 && heard < 2460 && l[479] == 0 && stream.watchdogMs (true) == 5,
+                   "lost speech, replayed audio or kept fast polling during silence (%d frames)", heard);
+        }
+        CHECK (! bridge.underruns.load() && ! bridge.overruns.load() && bridge.getDelayMs() <= 25.01f,
+               "silence treated as jitter, target %.2f", bridge.getDelayMs());
+    });
+
+    run ("App capture: a pause and restart between reads preserve the next attack", []
+    {
+        ClockBridge bridge (32768, true);
+        AppPacketStream stream (bridge, true);
+        float a[480], b[480], l[480], r[480];
+        std::fill_n (a, 480, 0.3f);
+        std::fill_n (b, 480, -0.3f);
+        for (int i = 0; i < 12; ++i)
+        {
+            stream.push (a, b, 480, false, false);
+            bridge.read (l, r, 480, 48000);
+        }
+        for (int i = 0; i < 8; ++i) bridge.read (l, r, 480, 48000);
+        stream.pollEmpty (0.101);
+        std::fill_n (a, 480, -0.25f);
+        for (int i = 0; i < 3; ++i) stream.push (a, b, 480, false, false);
+        bridge.read (l, r, 480, 48000);
+        CHECK (! bridge.underruns.load() && l[360] < -0.24f, "pause marker lost at restart");
+    });
+
     run ("ClockBridge: a missing interpolation guard does not restart a full browser block", []
     {
         ClockBridge bridge (32768, true);
@@ -761,6 +877,23 @@ int main()
                    rate, block, (long long) lag, likeness, (long long) latency);
             std::printf ("  %.0f Hz / %d: both at %lld samples (%.1f ms)\n", rate, block, (long long) latency, 1000.0 * (double) latency / rate);
         }
+    });
+
+    run ("Virtual cable: dissimilar callback sizes play the full block at the guard boundary", []
+    {
+        ClockBridge bridge (32768, true);
+        bridge.prepareCableOutput();
+        float input[480], l[128], r[128];
+        std::fill_n (input, 480, 0.25f);
+        const float* data[] { input, input };
+        for (int i = 0; i < 2; ++i) bridge.write (data, 2, 480, 48000);
+        for (int i = 0; i < 6; ++i) bridge.read (l, r, 128, 48000);
+        bridge.write (data, 2, 48, 48000);
+        bridge.read (l, r, 128, 48000);
+        CHECK (*std::min_element (l, l + 128) > 0.24f && ! bridge.underruns.load(), "dropped a full cable block");
+        bridge.write (data, 2, 480, 48000);
+        bridge.read (l, r, 128, 48000);
+        CHECK (r[0] > 0.24f && bridge.getDelayFrames() == 848, "cable restarted or grew its buffer");
     });
 
     run ("Virtual mic: repeated shallow pulls correct earlier without increasing the target", []
