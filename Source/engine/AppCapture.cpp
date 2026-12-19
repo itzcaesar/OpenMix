@@ -614,6 +614,12 @@ struct AppCapture::Impl
         if (FAILED (hr))
             return ready.set_value (hrToString ("IAudioClient::Initialize", hr));
 
+        // Allocate before Start, including drivers that grant a larger buffer
+        // than requested. A delayed wake must never resize the scratch arrays.
+        UINT32 capacity = 0;
+        client->GetBufferSize (&capacity);
+        const size_t scratch = std::max<size_t> (capacity, (size_t) std::max (4096.0, captureRate * (processMode ? 0.10 : 0.08)));
+        std::vector<float> left (scratch), right (scratch);
         HANDLE event = CreateEventW (nullptr, FALSE, FALSE, nullptr);
         ComPtr<IAudioCaptureClient> capture;
         if (FAILED (hr = client->SetEventHandle (event))
@@ -629,9 +635,6 @@ struct AppCapture::Impl
         // 3. Capture loop
         DWORD taskIndex = 0;
         HANDLE mmcss = AvSetMmThreadCharacteristicsW (L"Pro Audio", &taskIndex);
-
-        const size_t minScratch = (size_t) std::max (4096.0, captureRate * (processMode ? 0.10 : 0.08));
-        std::vector<float> left (minScratch, 0.0f), right (minScratch, 0.0f);
 
         std::optional<AppPacketStream> app;
         if (processMode)
@@ -653,17 +656,22 @@ struct AppCapture::Impl
 
         while (! stopRequested.load() && ! failed.load())
         {
+            // WASAPI events always win. Shorten the watchdog only when a
+            // playing app is running low, never busy-poll an idle process.
+            const int waitMs = app ? app->watchdogMs (lowLatency) : (lowLatency ? 5 : 10);
             if (wakeTimer != nullptr)
             {
                 LARGE_INTEGER due {};
-                due.QuadPart = lowLatency ? -50000LL : -100000LL;   // 5 ms low-latency / 10 ms standard high-resolution wait
-                SetWaitableTimer (wakeTimer, &due, 0, nullptr, nullptr, FALSE);
+                due.QuadPart = -10000LL * waitMs;
                 HANDLE handles[2] { event, wakeTimer };
-                WaitForMultipleObjects (2, handles, FALSE, lowLatency ? 10 : 15);
+                if (SetWaitableTimer (wakeTimer, &due, 0, nullptr, nullptr, FALSE))
+                    WaitForMultipleObjects (2, handles, FALSE, waitMs + 5);
+                else
+                    WaitForSingleObject (event, waitMs);
             }
             else
             {
-                WaitForSingleObject (event, lowLatency ? 6 : 10);
+                WaitForSingleObject (event, waitMs);
             }
 
             if (stopRequested.load() || failed.load())
@@ -671,6 +679,7 @@ struct AppCapture::Impl
 
             UINT32 packet = 0;
             uint64_t realFramesThisTurn = 0;
+            if (app) target->capturePolled();
             for (;;)
             {
                 if (FAILED (capture->GetNextPacketSize (&packet)))
@@ -684,51 +693,48 @@ struct AppCapture::Impl
                 BYTE* data = nullptr;
                 UINT32 frames = 0;
                 DWORD bufferFlags = 0;
-                if (FAILED (capture->GetBuffer (&data, &frames, &bufferFlags, nullptr, nullptr)))
+                const auto result = capture->GetBuffer (&data, &frames, &bufferFlags, nullptr, nullptr);
+                if (result == AUDCLNT_S_BUFFER_EMPTY)
+                    break;
+                if (FAILED (result))
                 {
                     failed = true;
                     break;
                 }
 
-                if (frames > left.size())
-                {
-                    left.resize (frames);
-                    right.resize (frames);
-                }
-
                 const bool silent = (bufferFlags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || data == nullptr;
-                if (silent)
+                for (UINT32 offset = 0; offset < frames;)
                 {
-                    if (! app)
+                    const auto count = std::min (frames - offset, (UINT32) scratch);
+                    if (! silent && isFloat)
                     {
-                        std::fill_n (left.data(), frames, 0.0f);
-                        std::fill_n (right.data(), frames, 0.0f);
+                        const auto* f = reinterpret_cast<const float*> (data) + channels * offset;
+                        const int rightCh = channels > 1 ? 1 : 0;
+                        for (UINT32 i = 0; i < count; ++i) { left[i] = f[channels * i]; right[i] = f[channels * i + rightCh]; }
                     }
-                }
-                else if (isFloat)
-                {
-                    // Interleaved; the first two channels (a mono device feeds both sides).
-                    const auto* f = reinterpret_cast<const float*> (data);
-                    const int rightCh = channels > 1 ? 1 : 0;
-                    for (UINT32 i = 0; i < frames; ++i) { left[i] = f[channels * i]; right[i] = f[channels * i + rightCh]; }
-                }
-                else
-                {
-                    const auto* s = reinterpret_cast<const int16_t*> (data);
-                    const int rightCh = channels > 1 ? 1 : 0;
-                    for (UINT32 i = 0; i < frames; ++i) { left[i] = s[channels * i] / 32768.0f; right[i] = s[channels * i + rightCh] / 32768.0f; }
-                }
-
-                if (app)
-                    app->push (left.data(), right.data(), (int) frames, silent,
-                               (bufferFlags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0);
-                else
-                {
-                    const float* chans[2] { left.data(), right.data() };
-                    target->write (chans, 2, (int) frames, captureRate);
+                    else if (! silent)
+                    {
+                        const auto* s = reinterpret_cast<const int16_t*> (data) + channels * offset;
+                        const int rightCh = channels > 1 ? 1 : 0;
+                        for (UINT32 i = 0; i < count; ++i) { left[i] = s[channels * i] / 32768.0f; right[i] = s[channels * i + rightCh] / 32768.0f; }
+                    }
+                    if (app)
+                        app->push (left.data(), right.data(), (int) count, silent,
+                                   offset == 0 && (bufferFlags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0);
+                    else
+                    {
+                        const float* chans[2] { silent ? nullptr : left.data(), silent ? nullptr : right.data() };
+                        target->write (chans, 2, (int) count, captureRate);
+                    }
+                    offset += count;
                 }
                 realFramesThisTurn += frames;
-                capture->ReleaseBuffer (frames);
+                if (FAILED (capture->ReleaseBuffer (frames)))
+                {
+                    failed = true;
+                    break;
+                }
+                if (frames == 0) break;
             }
 
             const auto now = std::chrono::steady_clock::now();

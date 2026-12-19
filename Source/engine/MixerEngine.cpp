@@ -2197,6 +2197,10 @@ MixerEngine::DropoutReport MixerEngine::sampleHealthTimeline()
                    << " ms, target " << juce::String (exact ? fault.target : row.delayMs, 2)
                    << " ms  /  blocks " << (exact ? fault.in : row.writerBlock) << " in, "
                    << (exact ? fault.out : row.readerBlock) << " out";
+            if (exact && fault.packetAgeMs >= 0)
+                detail << "  /  last packet " << juce::String (fault.packetAgeMs, 1) << " ms ago";
+            if (exact && fault.pollAgeMs >= 0)
+                detail << ", last poll " << juce::String (fault.pollAgeMs, 1) << " ms ago";
             addEvent (row.name, detail, exact ? fault.ageMs() : 0, type, count, row.connectionId, fault.atMs);
         };
         describe (row.underruns, "underrun", AudioEvent::underrun, row.under);

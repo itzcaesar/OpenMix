@@ -33,6 +33,11 @@ public:
     const uint64_t connectionId = nextId.fetch_add (1, std::memory_order_relaxed);
     uint64_t framesWritten() const noexcept { return written.load (std::memory_order_relaxed); }
     bool isIdle() const noexcept { return silenceFrom.load (std::memory_order_relaxed) != UINT64_MAX; }
+    void capturePolled() noexcept { lastPollMs.store (nowMs(), std::memory_order_relaxed); }
+    bool needsPacket() const noexcept
+    {
+        return framesWritten() < urgentUntil.load (std::memory_order_relaxed);
+    }
 
     // Before starting either thread. A live virtual mic must keep streaming
     // through a short read without waiting for a larger queue to refill.
@@ -56,6 +61,7 @@ public:
         double atMs = 0;
         float fill = 0, target = 0;
         int in = 0, out = 0;
+        float packetAgeMs = -1, pollAgeMs = -1;
         double ageMs() const noexcept { return std::max (0.0, nowMs() - atMs); }
     };
     struct FaultSlot
@@ -88,7 +94,8 @@ public:
     }
 
     // Writer thread. numChannels 1 (duplicated to both sides) or 2+ (first two used).
-    void write (const float* const* data, int numChannels, int numFrames, double rate, bool synthetic = false) noexcept
+    void write (const float* const* data, int numChannels, int numFrames, double rate,
+                bool synthetic = false, bool explicitSilence = false) noexcept
     {
         if (numChannels <= 0 || numFrames <= 0 || boundary.load (std::memory_order_acquire) == stopped)
             return;
@@ -132,11 +139,29 @@ public:
         const float* l = data[0];
         const float* r = numChannels > 1 ? data[1] : data[0];
         monoWriter.store (numChannels == 1, std::memory_order_relaxed);
-        for (int i = 0; i < numFrames; ++i)
+        // Copy at most two contiguous spans per side, even across a wrap.
+        const auto offset = (size_t) (w & mask);
+        const auto first = std::min ((size_t) numFrames, (size_t) capacity - offset);
+        const auto rest = (size_t) numFrames - first;
+        for (int ch = 0; ch < 2; ++ch)
         {
-            const auto idx = (w + (uint64_t) i) & mask;
-            buf[0][idx] = l != nullptr ? l[i] : 0.0f;
-            buf[1][idx] = r != nullptr ? r[i] : 0.0f;
+            const auto* src = ch == 0 ? l : r;
+            auto* dest = buf[ch].data();
+            if (src)
+            {
+                std::copy_n (src, first, dest + offset);
+                if (rest) std::copy_n (src + first, rest, dest);
+            }
+            else
+            {
+                std::fill_n (dest + offset, first, 0.0f);
+                if (rest) std::fill_n (dest, rest, 0.0f);
+            }
+        }
+        if (! synthetic && processLoopback.load (std::memory_order_relaxed))
+        {
+            lastPacketMs.store (nowMs(), std::memory_order_relaxed);
+            if (explicitSilence) silentEnd.store (w + (uint64_t) numFrames, std::memory_order_relaxed);
         }
 
         // The capture timer supplies synthetic silence while an app is idle.
@@ -145,6 +170,8 @@ public:
         {
             if (! synthetic)
                 resumeAt.store (w, std::memory_order_relaxed);
+            else
+                lastPause.store (w, std::memory_order_relaxed);
             writingSilence = synthetic;
             silenceFrom.store (synthetic ? w : UINT64_MAX, std::memory_order_relaxed);
         }
@@ -164,7 +191,7 @@ public:
                 return silence (outL, outR, numFrames);
             readPos = (double) mark;
             publishReadPosition();
-            primed = recoveringApp = ratioAnchored = cableGap = appLowWater = false;
+            primed = recoveringApp = ratioAnchored = cableGap = appLowWater = reserveReached = false;
             readerBlock = primeWait = gapFrames = releaseLeft = 0;
             ratioLocked = false;
             rateRatio = 1.0;
@@ -174,7 +201,7 @@ public:
             marginFloor = 0.0;
         }
         const double wr = writerRate.load (std::memory_order_relaxed);
-        const uint64_t w = written.load (std::memory_order_acquire);
+        uint64_t w = written.load (std::memory_order_acquire);
         if (readerT0.load (std::memory_order_relaxed) == 0.0)
             readerT0.store (nowMs(), std::memory_order_relaxed);
         readerFrames.fetch_add ((uint64_t) numFrames, std::memory_order_relaxed);
@@ -193,7 +220,7 @@ public:
             activeLowLatency = wantLowLat;
             margin = wantLowLat ? kLowLatInitMargin : kInitMargin;
             marginFloor = 0.0;
-            appLowWater = false;
+            appLowWater = reserveReached = false;
             primed = false;
         }
         const double step = wr / rate;
@@ -203,8 +230,11 @@ public:
         // period. Keep the existing adaptive policy for dissimilar clocks
         // such as a timer-driven VAC pulling 128 frames from a 480-frame mix.
         const bool matchedCable = cableOutput && std::abs (packet - outputBlock) < 1.0;
-        const auto idle = silenceFrom.load (std::memory_order_relaxed);
         const bool process = processLoopback.load (std::memory_order_relaxed);
+        if (process && (double) w - readPos < numFrames * step + omx::SincTable::taps)
+            w = written.load (std::memory_order_acquire);
+        const auto idle = silenceFrom.load (std::memory_order_relaxed);
+        const bool silentTail = process && w != 0 && silentEnd.load (std::memory_order_relaxed) == w;
         bool caughtUp = false;
         if (gapFrames > 0)
         {
@@ -216,7 +246,9 @@ public:
                 gapFrames += numFrames;
                 return drainTail (outL, outR, numFrames, step, w);
             }
-            if (idle != gapAt || w == gapAt)
+            // A pause and its next attack can both arrive between two reads.
+            const bool paused = w > gapAt && (idle == gapAt || (process && lastPause.load (std::memory_order_relaxed) == gapAt));
+            if (! paused)
             {
                 recordUnderrun (step, gapFault);
                 caughtUp = w > gapAt && idle >= w;
@@ -226,7 +258,7 @@ public:
         }
         if (idle < w)
         {
-            appLowWater = recoveringApp = false; // a pause is not evidence of jitter
+            appLowWater = recoveringApp = reserveReached = false; // a pause is not evidence of jitter
             if (process)
             {
                 margin = std::min (margin, activeLowLatency ? kLowLatInitMargin : kInitMargin);
@@ -259,15 +291,18 @@ public:
         else if (w != lastObservedWrite)
         {
             trackRateRatio (w, step, rate, matchedCable);
-            if (appLowWater)
+            if (appLowWater && ! silentTail)
             {
                 // The next real packet confirmed a near miss. Keep one packet
                 // plus interpolation headroom in reserve, then let the existing
                 // drift controller build it gradually without inserting silence.
-                margin = std::max (margin, std::min (packet, 0.010 * wr) + kLowLatMinMargin);
+                const double reserve = std::min (packet, 0.010 * wr) + kLowLatMinMargin;
+                if (margin < reserve) reserveReached = false;
+                margin = std::max (margin, reserve);
                 framesSinceUnderrun = 0;
                 appLowWater = false;
             }
+            if (silentTail) appLowWater = false;
         }
         lastObservedWrite = w;
 
@@ -288,6 +323,9 @@ public:
             : kMinMargin;
         margin = std::max (margin, minMargin);
         const double target = packet + outputBlock + margin;
+        if (process)
+            urgentUntil.store ((uint64_t) (readPos + (numFrames * step) + std::max (packet, outputBlock)
+                                          + omx::SincTable::taps), std::memory_order_relaxed);
         delayFrames.store ((float) (target / step), std::memory_order_relaxed);
         delayMs.store ((float) (1000.0 * target / wr), std::memory_order_relaxed);
         double fill = (double) w - readPos;
@@ -297,7 +335,7 @@ public:
         {
             // Short writers can see two callbacks close together at startup.
             // A recovering process already has a known read position and can
-            // restart as soon as one callback is available.
+            // restart even when only a short fragment has arrived.
             const double prime = recoveringApp ? numFrames * step
                                : caughtUp ? std::min (target, packet + outputBlock + kLowLatMinMargin)
                                : shortWriter ? std::clamp (2 * outputBlock, target, target + kLowLatInitMargin)
@@ -306,7 +344,7 @@ public:
             {
                 // A short notification may never fill the target. Start it
                 // within the normal pre-roll even if no next packet arrives.
-                if (! process || recoveringApp || fill <= 0.0 || primeWait * step < target)
+                if (! process || fill <= 0.0 || (! recoveringApp && primeWait * step < target))
                 {
                     if (process && ! recoveringApp && fill > 0.0) primeWait += numFrames;
                     return silence (outL, outR, numFrames);
@@ -318,7 +356,7 @@ public:
             // A short pre-roll can require a second packet to prime. Do not
             // discard the attack of the first packet or replay consumed audio.
             const auto resume = resumeAt.load (std::memory_order_relaxed);
-            appTimerSeen = resume != 0;
+            appTimerSeen = process || resume != 0;
             const auto start = process ? std::max (readPos, (double) w - prime) : (double) w - prime;
             if (! caughtUp && ! recoveringApp)
                 readPos = appTimerSeen && readPos <= (double) resume ? std::min (start, (double) resume) : start;
@@ -327,7 +365,8 @@ public:
             previousFill = target;
             fill = (double) w - readPos;
             cableGap = false;
-            fadeFromL = fadeFromR = 0.0f;
+            fadeFromL = lastL * (float) releaseLeft / releaseLength;
+            fadeFromR = lastR * (float) releaseLeft / releaseLength;
             fadeInPos = 0;   // resume with a short fade instead of a click
         }
 
@@ -341,19 +380,28 @@ public:
         // A 10 ms app packet and a 10 ms mixer callback can slip past
         // each other even though neither is a short writer. Learn from a
         // shallow read only after we know it wasn't the end of playback.
-        if (appTimerSeen && activeLowLatency && idle >= w && fill - required < 0.75 * std::min (packet, outputBlock))
+        if (appTimerSeen && activeLowLatency && idle >= w && ! silentTail
+            && (! process || reserveReached) && fill - required < 0.75 * std::min (packet, outputBlock))
             appLowWater = true;
 
         // A virtual output uses the actual resampling step below. It can
         // safely finish a block even if just the sinc look-ahead is missing.
-        if (! matchedCable && fill < required)
+        if (! cableOutput && fill < required)
         {
             // We may be missing only the sinc guard, not any audio. The
             // bounded tail reader can finish this block without a restart.
-            if (appTimerSeen && idle >= w && fill >= numFrames * step)
+            if (appTimerSeen && idle >= w && fill >= numFrames * step * 0.997)
                 return drainTail (outL, outR, numFrames, step * 0.997, w); // rebuild the guard within the normal 0.3% limit
 
             primed = false;
+            if (silentTail)
+            {
+                // Windows explicitly ended in silence. Drain its ramp and
+                // resume at the next packet without waiting for a new pre-roll.
+                recoveringApp = true;
+                ratioAnchored = appLowWater = reserveReached = false;
+                return drainTail (outL, outR, numFrames, step, w);
+            }
             if (appTimerSeen && idle >= w)
             {
                 gapFault = readFault (numFrames);
@@ -408,16 +456,23 @@ public:
                            ? std::clamp (4.0 * feedback / ((1.0 + feedback) * (1.0 + feedback)), 0.002, 0.04)
                            : 0.002;
         avgFill += alpha * (fill - avgFill);
-        // A matched virtual output can wake twice before another mixer
+        if (process && ! silentTail && std::min (fill, previousFill) >= target - omx::SincTable::taps)
+            reserveReached = true;
+        // An app or virtual output can wake twice before another writer
         // packet arrives. When two readings both lack that reserve, use
         // the smaller deficit as an early brake while the average catches
         // up. One out-of-order packet alone never changes this term.
         double brake = 0.0;
-        if (matchedCable && activeLowLatency && ! ratioLocked && ! cableGap)
+        if ((matchedCable || process) && activeLowLatency && ! ratioLocked && ! cableGap)
         {
             const double reserve = std::min (target, 2.0 * outputBlock + omx::SincTable::taps / 2);
             const double deficit = reserve - std::max (fill, previousFill);
-            brake = std::clamp (deficit * gain, 0.0, 0.001);
+            if (deficit > 0)
+            {
+                // Stop a stale high average from speeding up a shrinking queue.
+                avgFill = std::min (avgFill, target);
+                brake = std::min (deficit * gain, 0.001);
+            }
         }
         previousFill = fill;
         const double correction = rateRatio * std::clamp (1.0 + (avgFill - target) * gain - brake, 1.0 - nudge, 1.0 + nudge);
@@ -448,7 +503,16 @@ public:
                 const double slowest = step * rateRatio * (1.0 - nudge);
                 const double increment = ready >= numFrames * slowest ? slowest : step * rateRatio;
                 correctionPpm.store ((float) ((increment / step - 1.0) * 1.0e6), std::memory_order_relaxed);
-                return drainTail (outL, outR, numFrames, increment, end, ! cableGap);
+                drainTail (outL, outR, numFrames, increment, end, ! cableGap);
+                // An unlocked timer-driven VAC can run over 1% fast, outside
+                // the normal correction range. Keep its existing acquisition
+                // policy only after real loss, never for missing filter taps.
+                if (cableGap && ! matchedCable && ! ratioLocked)
+                {
+                    primed = false;
+                    raiseDeviceMargin (step);
+                }
+                return;
             }
             cableGap = false;
         }
@@ -531,7 +595,12 @@ private:
 
     Fault readFault (int frames) const noexcept
     {
-        return { nowMs(), getFillMs(), getDelayMs(), getWriterBlock(), frames };
+        Fault f { nowMs(), getFillMs(), getDelayMs(), getWriterBlock(), frames };
+        const auto packet = lastPacketMs.load (std::memory_order_relaxed);
+        const auto poll = lastPollMs.load (std::memory_order_relaxed);
+        if (packet > 0) f.packetAgeMs = (float) std::max (0.0, f.atMs - packet);
+        if (poll > 0) f.pollAgeMs = (float) std::max (0.0, f.atMs - poll);
+        return f;
     }
     Fault gapFault;
     void recordUnderrun (double step, Fault fault) noexcept
@@ -545,13 +614,21 @@ private:
             // to the 8192-frame device limit. Decay the reserve after recovery.
             const double packet = std::clamp ((double) writerBlock.load (std::memory_order_relaxed), 96.0, 480.0);
             const double limit = (activeLowLatency ? kLowLatMinMargin : kMinMargin) + 2 * packet;
-            margin = std::max (margin, std::min (margin + packet, limit));
+            // Repeated short reads during recovery do not justify another
+            // packet of delay until the existing reserve has actually filled.
+            if (margin < limit - packet || reserveReached)
+                margin = std::max (margin, std::min (margin + packet, limit));
+            reserveReached = false;
         }
         else
-        {
-            margin = std::min (margin + std::max (activeLowLatency ? 160.0 : 256.0, readerBlock * step), 8192.0);
-            marginFloor = std::max (marginFloor, margin);
-        }
+            raiseDeviceMargin (step);
+        framesSinceUnderrun = 0;
+    }
+
+    void raiseDeviceMargin (double step) noexcept
+    {
+        margin = std::min (margin + std::max (activeLowLatency ? 160.0 : 256.0, readerBlock * step), 8192.0);
+        marginFloor = std::max (marginFloor, margin);
         framesSinceUnderrun = 0;
     }
 
@@ -671,6 +748,8 @@ private:
     static constexpr uint64_t running = UINT64_MAX, stopped = running - 1;
     std::atomic<uint64_t> boundary { running };
     std::atomic<uint64_t> written { 0 }, silenceFrom { UINT64_MAX }, resumeAt { 0 };
+    std::atomic<uint64_t> silentEnd { 0 }, lastPause { UINT64_MAX }, urgentUntil { 0 };
+    std::atomic<double> lastPollMs { 0 }, lastPacketMs { 0 };
     bool writingSilence = false;
     std::atomic<uint64_t> readFloor { 0 };
     std::atomic<double> writerRate { 0.0 };
@@ -796,6 +875,7 @@ private:
     float fadeFromL = 0.0f, fadeFromR = 0.0f;
     int readerBlock = 0;
     bool primed = false, appTimerSeen = false, appLowWater = false, recoveringApp = false;
+    bool reserveReached = false;
     static constexpr int releaseLength = 32;
     int releaseLeft = 0;
     float lastL = 0.0f, lastR = 0.0f;

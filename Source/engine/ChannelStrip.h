@@ -437,6 +437,7 @@ public:
         std::unique_ptr<ExternalSource> source;
         juce::SmoothedValue<float> gain;
         double gainRate = 0.0;
+        uint64_t gainConnection = 0;
     };
 
     const auto& getApps() const noexcept { return apps; }
@@ -449,7 +450,9 @@ public:
     {
         const juce::ScopedLock lock (sourceLock);
         sourceDelaySamples.store (0);
-        return std::move (external);
+        auto result = std::move (external);
+        publishSources();
+        return result;
     }
     void setExternalSource (std::unique_ptr<ExternalSource>);  // also clears any app inputs
     void setBridgeRunning (bool start)
@@ -591,6 +594,18 @@ private:
     std::unique_ptr<ExternalSource> external;
     friend struct RecoveryHarness;
     juce::CriticalSection sourceLock;
+
+    // One audio reader per strip. Only the control thread edits ownership.
+    // Publish a complete list so an unrelated app reconnect cannot blank a strip.
+    struct SourceView
+    {
+        struct Input { AppInput* app; ExternalSource* source; };
+        std::vector<Input> inputs;
+        ExternalSource* device = nullptr;
+    };
+    SourceView sources[2];
+    std::atomic<unsigned> sourceState { 0 }; // bit 0 selects the view, bit 1 marks a read
+    void publishSources();
 
     VoicePadProcessor padProcessor { pad };
     bool padWasEnabled = true;   // audio thread

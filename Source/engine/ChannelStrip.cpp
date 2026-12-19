@@ -1,4 +1,5 @@
 #include "engine/ChannelStrip.h"
+#include <thread>
 
 static_assert (VoicePadParams::numModes == omx::kPresetNumPadModes, "StripPreset pad mode count must match VoicePadParams::numModes");
 static_assert (VoicePadParams::numSnapshots == omx::kPresetNumPadSnaps, "StripPreset snapshot count must match VoicePadParams::numSnapshots");
@@ -420,6 +421,7 @@ ChannelStrip::AppInput* ChannelStrip::addApp (const juce::String& exe, float db,
     auto app = std::make_unique<AppInput> (appName, std::isfinite (db) ? juce::jlimit (-60.0f, 12.0f, db) : 0.0f, muted);
     const juce::ScopedLock sl (sourceLock);
     apps.push_back (std::move (app));
+    publishSources();
     return apps.back().get();
 }
 
@@ -431,6 +433,7 @@ void ChannelStrip::removeApp (AppInput& input)
     const juce::ScopedLock sl (sourceLock);
     dead = std::move (*it);
     apps.erase (it);
+    publishSources();
     // The lock is released before the capture thread stops.
 }
 
@@ -439,7 +442,7 @@ void ChannelStrip::setAppCapture (AppInput& app, std::unique_ptr<ExternalSource>
     app.sharedOutputs.clear();
     const juce::ScopedLock sl (sourceLock);
     app.source.swap (source);
-    app.gainRate = 0.0;
+    publishSources();
 }
 
 ExternalSource* ChannelStrip::getExternalSource() const noexcept
@@ -457,32 +460,53 @@ void ChannelStrip::setExternalSource (std::unique_ptr<ExternalSource> source)
         const juce::ScopedLock sl (sourceLock);
         apps.swap (previous);
         std::swap (external, source);
+        publishSources();
         sourceDelaySamples.store (0, std::memory_order_relaxed);
     }
     // `source` now holds the old one; it stops its device/thread here, outside the lock.
 }
 
+void ChannelStrip::publishSources()
+{
+    // Called under sourceLock. Old owners stay alive until the callback that
+    // could still reference them has finished. Later callbacks use the new view.
+    auto& next = sources[1u - (sourceState.load() & 1u)];
+    next.inputs.clear();
+    for (const auto& app : apps)
+        if (app->source)
+            next.inputs.push_back ({ app.get(), app->source.get() });
+    next.device = apps.empty() ? external.get() : nullptr;
+    const unsigned old = sourceState.fetch_xor (1u);
+    if ((old & 2u) != 0)
+        while (sourceState.load() == (old ^ 1u))
+            std::this_thread::yield();
+}
+
 bool ChannelStrip::pullExternal (float* l, float* r, int numSamples, double rate, bool& monoSource) noexcept
 {
-    const juce::ScopedTryLock sl (sourceLock);
-    if (! sl.isLocked())
-        return false;
-
-    if (! apps.empty())
+    // Advance the generation at both boundaries. No retries or waiting here.
+    struct EndRead
+    {
+        std::atomic<unsigned>& state;
+        ~EndRead() { state.fetch_add (2u); }
+    };
+    const auto& view = sources[sourceState.fetch_add (2u) & 1u];
+    EndRead endRead { sourceState };
+    if (! view.inputs.empty())
     {
         bool haveAudio = false;
         int delay = 0;
         monoSource = false;
-        for (const auto& app : apps)
+        for (const auto& [app, input] : view.inputs)
         {
-            if (app->source == nullptr) continue;
-            auto& bridge = app->source->bridge;
+            auto& bridge = input->bridge;
             const float db = app->gainDb.load (std::memory_order_relaxed);
             const float target = app->mute.load (std::memory_order_relaxed) ? 0.0f
                                : db == 0.0f ? 1.0f : dbToGain (db);
             auto& gain = app->gain;
-            if (app->gainRate != rate)
+            if (app->gainRate != rate || app->gainConnection != bridge.connectionId)
             {
+                app->gainConnection = bridge.connectionId;
                 app->gainRate = rate;
                 gain.reset (rate, 0.004);
                 gain.setCurrentAndTargetValue (target);
@@ -545,10 +569,14 @@ bool ChannelStrip::pullExternal (float* l, float* r, int numSamples, double rate
         return haveAudio;
     }
 
-    if (external == nullptr) return false;
-    external->bridge.read (l, r, numSamples, rate);
-    monoSource = external->bridge.isMono();
-    sourceDelaySamples.store ((int) external->bridge.getDelayFrames(), std::memory_order_relaxed);
+    if (view.device == nullptr)
+    {
+        sourceDelaySamples.store (0, std::memory_order_relaxed);
+        return false;
+    }
+    view.device->bridge.read (l, r, numSamples, rate);
+    monoSource = view.device->bridge.isMono();
+    sourceDelaySamples.store ((int) view.device->bridge.getDelayFrames(), std::memory_order_relaxed);
     return true;
 }
 

@@ -24,6 +24,12 @@ public:
         seed();
     }
 
+    int watchdogMs (bool lowLatency) const noexcept
+    {
+        if (playing && ! wasSilent && bridge.needsPacket()) return 2;
+        return lowLatency ? 5 : 10;
+    }
+
     // Buffers belong to the capture thread. Smooth a Windows stream break,
     // including a transition into or out of explicit digital silence, in place.
     void push (float* left, float* right, int n, bool silent, bool discontinuity) noexcept
@@ -53,7 +59,7 @@ public:
         wasSilent = silent;
         playing = true;
         const float* data[] { left, right };
-        bridge.write (data, 2, n, 48000.0);
+        bridge.write (data, 2, n, 48000.0, false, silent);
     }
 
 private:
