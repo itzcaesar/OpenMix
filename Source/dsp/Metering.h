@@ -65,7 +65,7 @@ namespace omx
             lastN = -1;
         }
 
-        // Returns the smoothed RMS level (linear, 0..1) after this block.
+        // Pass nullptr for known silence to decay the meter without reading the block.
         float push (const float* x, int numSamples) noexcept
         {
             if (numSamples <= 0)

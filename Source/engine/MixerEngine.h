@@ -376,6 +376,7 @@ public:
         int deviceDropoutDelta = 0;
         float maxBridgeMs = 0.0f;
         int dropoutDelta = 0;
+        uint64_t lateBlocks = 0;
     };
     struct BridgeHealthRow
     {
@@ -552,6 +553,7 @@ private:
 
     std::array<juce::AudioBuffer<float>, omx::drv::kNumVirtualRenderInputs> asioReturns;
     std::array<juce::AudioBuffer<float>, kNumStrips> stripBuffers, preBuffers, sourceBuffers, directBuffers;
+    std::array<bool, kNumStrips> directThisBlock {};
     juce::AudioBuffer<float> busBuffer, soundBuffer, soundScratchBuffer, talkBuffer;
     std::array<juce::SmoothedValue<float>, kNumStrips> soundboardDuckGain;
     std::array<juce::SmoothedValue<float>, kNumBuses> talkGain;
@@ -587,7 +589,8 @@ private:
     omx::CpuMeter cpuMeter;
     std::atomic<uint64_t> overBudget { 0 };
     std::atomic<int> worstMicros { 0 };
-    std::array<std::atomic<unsigned>, 128> callbackTimes {};
+    omx::CallbackHistogram callbackTimes;
+    uint64_t lastLateBlocks = 0;
     std::atomic<float> cpuUsagePercent { 0.0f }, intervalPeakPct { 0.0f };
     std::atomic<unsigned> audioGeneration { 0 };
     std::atomic<int> initialXruns { 0 };

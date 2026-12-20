@@ -1125,6 +1125,58 @@ int main()
         CHECK (maxErr < 1e-7, "max error %g", maxErr);
     });
 
+    run ("SafetyLimiter: a transient releases fully at short block sizes", []
+    {
+        for (const int rate : { 44100, 48000, 96000, 192000 })
+        {
+            AudioSafety::SafetyLimiter lim;
+            lim.prepare (rate);
+            float l[64] { 4.0f }, r[64] { -0.5f };
+            const float attack = lim.process (l, r, 1);
+            CHECK (attack < 0.25f && r[0] == -0.5f * attack, "stereo attack at %d Hz", rate);
+            for (int i = 0; i < rate * 3; i += 64)
+            {
+                std::fill_n (l, 64, 0.25f);
+                std::fill_n (r, 64, -0.5f);
+                const float g = lim.process (l, r, 64);
+                if (i == 0) CHECK (g > attack && g < 0.26f, "abrupt release at %d Hz", rate);
+            }
+            CHECK (l[63] == 0.25f && r[63] == -0.5f, "residual attenuation at %d Hz: %.9f", rate, r[63]);
+        }
+    });
+
+    run ("SafetyLimiter: vector and trailing samples enforce the same ceiling", []
+    {
+        for (int i = 0; i < 7; ++i)
+            for (const float bad : { -1.0f, 1.0f, std::numeric_limits<float>::infinity(),
+                                     -std::numeric_limits<float>::quiet_NaN() })
+            {
+                AudioSafety::SafetyLimiter lim;
+                lim.prepare (48000.0);
+                lim.ceiling = 0.5f;
+                float l[7] {}, r[7] {};
+                r[i] = bad;
+                lim.process (l, r, 7);
+                CHECK (! AudioSafety::containsNonFinite (r, 7) && std::abs (r[i]) <= lim.ceiling,
+                       "unsafe right channel sample at %d", i);
+            }
+    });
+
+    run ("Input meter: reject invalid samples even between louder finite peaks", []
+    {
+        float input[67] {};
+        for (int i = 0; i < 67; ++i)
+        {
+            input[i] = -1.25f;
+            CHECK (AudioSafety::inputPeak (input, 67) == 1.25f, "peak missed at %d", i);
+            input[i] = std::numeric_limits<float>::quiet_NaN();
+            CHECK (AudioSafety::inputPeak (input, 67) < 0.0f, "NaN missed at %d", i);
+            input[i] = -std::numeric_limits<float>::infinity();
+            CHECK (AudioSafety::inputPeak (input, 67) < 0.0f, "Inf missed at %d", i);
+            input[i] = 0.5f;
+        }
+    });
+
     run ("NaN/Inf detection", []
     {
         float ok[4] { 0.0f, -1.0f, 1.0e-40f /* denormal */, 3.0f };
@@ -1341,6 +1393,23 @@ int main()
         CHECK (q.busOn[3] && q.sendDb[3] == -6.0f && q.sendPre[3], "send lost in copy");
         CHECK (q.numSlots == 2 && q.slots[0].identifier == "C:\\Plugins\\Comp.vst3" && q.slots[0].mix == 0.8f
                && q.slots[1].name == "Verb" && q.slots[1].bypass, "insert slots lost in copy");
+    });
+
+    run ("Callback timing: separate common slow blocks from isolated stalls", []
+    {
+        omx::CallbackHistogram times;
+        CHECK (times.percentile999 (0) == 0, "empty history");
+        for (int i = 0; i < 998; ++i) times.add (3199);
+        times.add (4590);
+        times.add (80000);
+        CHECK (times.percentile999 (80000) == 4700, "one stall skewed the percentile");
+        times.add (80000);
+        CHECK (times.percentile999 (80000) == 80000, "overflow bucket lost");
+        times.reset();
+        times.add (3199);
+        CHECK (times.percentile999 (5000) == 3200, "short block resolution lost");
+        times.add (3200);
+        CHECK (times.percentile999 (3200) == 3200, "estimate exceeded longest block");
     });
 
     run ("CpuMeter: EMA smoothing converges, bad samples are ignored", []
@@ -1573,6 +1642,9 @@ int main()
         quiet.prepare (48000.0);
         std::vector<float> silence (4800, 0.0f);
         CHECK (quiet.push (silence.data(), (int) silence.size()) == 0.0f, "silence should read 0");
+        auto decay = m;
+        for (int n : { 64, 128, 480, 127 })
+            CHECK (decay.push (nullptr, n) == m.push (silence.data(), n), "silent decay changed at %d frames", n);
     });
 
     run ("Loudness normaliser: quiet bus is turned up, loud bus down, clamped to +/-12 dB", []

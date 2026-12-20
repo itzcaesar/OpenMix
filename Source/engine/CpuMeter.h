@@ -15,6 +15,11 @@
 // ~25 blocks (~0.25 s at 512 samples / 48 kHz) and does not jitter with
 // every block. A block that takes longer than real time reads > 100%.
 
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstdint>
+
 namespace omx
 {
 
@@ -46,6 +51,49 @@ public:
 
 private:
     float percent = 0.0f;
+};
+
+// One callback writer. Keep 25 us resolution for short blocks and use
+// 250 us bins above 3.2 ms so one stall doesn't stand in for the entire tail.
+class CallbackHistogram
+{
+public:
+    void reset() noexcept
+    {
+        for (auto& bin : bins) bin.store (0, std::memory_order_relaxed);
+    }
+
+    void add (int us) noexcept
+    {
+        if (us < 0) return;
+        const int index = us < split ? us / fine : half + (us - split) / coarse;
+        auto& bin = bins[(size_t) std::min (index, overflow)];
+        bin.store (bin.load (std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+    }
+
+    int percentile999 (int longestUs) const noexcept
+    {
+        std::array<std::uint64_t, overflow + 1> counts;
+        std::uint64_t total = 0;
+        for (size_t i = 0; i < bins.size(); ++i)
+        {
+            counts[i] = bins[i].load (std::memory_order_relaxed);
+            total += counts[i];
+        }
+        if (total == 0) return 0;
+        auto rank = total - total / 1000;
+        for (int i = 0; i < overflow; ++i)
+        {
+            if (counts[(size_t) i] >= rank)
+                return std::min (longestUs, i < half ? (i + 1) * fine : split + (i + 1 - half) * coarse);
+            rank -= counts[(size_t) i];
+        }
+        return longestUs;
+    }
+
+private:
+    static constexpr int half = 128, fine = 25, coarse = 250, split = half * fine, overflow = half * 2;
+    std::array<std::atomic<std::uint64_t>, overflow + 1> bins {};
 };
 
 } // namespace omx

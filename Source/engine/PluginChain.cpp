@@ -125,11 +125,8 @@ void PluginChain::prepare (double newSampleRate, int maxBlockSize)
         for (auto& d : inProcessMixDelay)    d.prepare (maxPluginLatency);
         transitions.fill ({});
 
-        dryBuffer.setSize (2, maxBlockSize);
-        mixDryBuffer.setSize (2, maxBlockSize);
-        sandboxWorkerBuffer.setSize (2, maxBlockSize);
         sandboxWasActive = false;
-        sandboxDryDelay.prepare ((int) (sampleRate * 1.5) + 2 * blockSize);
+        latencySamples.store (0, std::memory_order_relaxed);
 
         for (int i = 0; i < kNumSlots; ++i)
         {
@@ -357,7 +354,11 @@ void PluginChain::removePlugin (int slot)
         pluginLatencies[kNumSlots - 1].store (0, std::memory_order_relaxed);
         stateRevisions[kNumSlots - 1].fetch_add (1, std::memory_order_relaxed);
         transitions[kNumSlots - 1] = {};
-        if (old != nullptr) occupied.fetch_sub (1, std::memory_order_release);
+        if (old != nullptr && occupied.fetch_sub (1, std::memory_order_release) == 1)
+        {
+            sandboxWasActive = false;
+            latencySamples.store (0, std::memory_order_relaxed);
+        }
         inProcessMixDelay[kNumSlots - 1].clear();
     }
 
@@ -414,18 +415,22 @@ void PluginChain::movePlugin (int from, int to)
 
 void PluginChain::process (float* L, float* R, int numSamples, int& latency) noexcept
 {
-    const auto previous = latencySamples.load (std::memory_order_relaxed);
     if (numSamples <= 0) return;
+    if (getNumPlugins() == 0)
+    {
+        if (latencySamples.load (std::memory_order_relaxed) != 0)
+            latencySamples.store (0, std::memory_order_relaxed);
+        return;
+    }
+    const auto previous = latencySamples.load (std::memory_order_relaxed);
     // Audio-thread-owned, independent of slot mutations. Never wait for an editor.
     const bool delayed = previous > 0 && numSamples <= fallbackDry.getNumSamples();
-    if (delayed) omx::captureDry (editFallback, fallbackDry, L, R, numSamples, previous);
     const juce::ScopedTryLock sl (slotLock);
     if (! sl.isLocked())
     {
         if (delayed)
         {
-            juce::FloatVectorOperations::copy (L, fallbackDry.getReadPointer (0), numSamples);
-            juce::FloatVectorOperations::copy (R, fallbackDry.getReadPointer (1), numSamples);
+            editFallback.process (L, R, numSamples, previous);
             latency += previous;
         }
         return;
@@ -434,7 +439,10 @@ void PluginChain::process (float* L, float* R, int numSamples, int& latency) noe
     if (sandboxEnabled.load (std::memory_order_acquire) && sandbox != nullptr)
         processSandboxed (L, R, numSamples, latency);
     else
+    {
+        if (delayed) omx::captureDry (editFallback, fallbackDry, L, R, numSamples, previous);
         processInProcess (L, R, numSamples, latency);
+    }
 }
 
 void PluginChain::processInProcess (float* L, float* R, int numSamples, int& latency) noexcept
@@ -446,32 +454,34 @@ void PluginChain::processInProcess (float* L, float* R, int numSamples, int& lat
     }
 
     int chainLatency = 0;
-    bool hasPlugins = false;
-
-    for (int s = 0; s < kNumSlots; ++s)
+    const int count = getNumPlugins();
+    for (int s = 0; s < count; ++s)
     {
         auto* plugin = slots[(size_t) s].get();
-        if (plugin == nullptr)
-        {
-            transitions[(size_t) s] = {};
-            continue;
-        }
-        hasPlugins = true;
-
         const int pluginLatency = pluginLatencies[(size_t) s].load (std::memory_order_relaxed);
         const bool faulted = slotFault[(size_t) s].load (std::memory_order_acquire);
-        const bool slotOn = ! faulted && ! slotBypass[(size_t) s].load (std::memory_order_relaxed) && ! plugin->isSuspended();
+        const bool suspended = ! faulted && plugin->isSuspended();
+        const bool slotOn = ! faulted && ! slotBypass[(size_t) s].load (std::memory_order_relaxed) && ! suspended;
         const bool crossfade = slotOn != transitions[(size_t) s].running;
         const float mix = slotMix[(size_t) s].load (std::memory_order_relaxed);
-        omx::captureDry (inProcessMixDelay[(size_t) s], inProcessDry, L, R, numSamples, pluginLatency);
+        auto& delay = inProcessMixDelay[(size_t) s];
+        // The plugin writes to scratch, so the original input already serves
+        // as a fault fallback. Keep delay history warm for latency changes.
+        const bool needsBlend = crossfade || (slotOn && (! transitions[(size_t) s].audible || mix < 1.0f));
+        const bool useInput = ! needsBlend && pluginLatency == 0 && delay.isUndelayed();
+        if (useInput) delay.process (L, R, numSamples, 0);
+        else omx::captureDry (delay, inProcessDry, L, R, numSamples, pluginLatency);
         auto useDry = [&]
         {
-            juce::FloatVectorOperations::copy (L, inProcessDry.getReadPointer (0), numSamples);
-            juce::FloatVectorOperations::copy (R, inProcessDry.getReadPointer (1), numSamples);
+            if (! useInput)
+            {
+                juce::FloatVectorOperations::copy (L, inProcessDry.getReadPointer (0), numSamples);
+                juce::FloatVectorOperations::copy (R, inProcessDry.getReadPointer (1), numSamples);
+            }
             chainLatency += pluginLatency;
             transitions[(size_t) s] = {};
         };
-        if (faulted || (! slotOn && ! crossfade && plugin->getBypassParameter() == nullptr))
+        if (faulted || suspended || (! slotOn && ! crossfade && plugin->getBypassParameter() == nullptr))
         {
             useDry();
             continue;
@@ -521,14 +531,8 @@ void PluginChain::processInProcess (float* L, float* R, int numSamples, int& lat
         juce::FloatVectorOperations::copy (R, view.getReadPointer (rightSource), numSamples);
         chainLatency += pluginLatency;
 
-        if (slotOn || crossfade)
+        if (needsBlend)
             transitions[(size_t) s].blend (L, R, numSamples, inProcessDry, mix, slotOn, pluginLatency);
-    }
-
-    if (! hasPlugins)
-    {
-        latencySamples.store (0, std::memory_order_relaxed);
-        return;
     }
 
     latencySamples.store (chainLatency, std::memory_order_relaxed);
@@ -537,7 +541,7 @@ void PluginChain::processInProcess (float* L, float* R, int numSamples, int& lat
 
 void PluginChain::processSandboxed (float* L, float* R, int numSamples, int& latency) noexcept
 {
-    if (numSamples > dryBuffer.getNumSamples())
+    if (numSamples > fallbackDry.getNumSamples())
     {
         latency += latencySamples.load (std::memory_order_relaxed);
         return;
@@ -598,50 +602,27 @@ void PluginChain::processSandboxed (float* L, float* R, int numSamples, int& lat
         return;
     }
 
-    // Keep the dry fallback warm even while the worker is healthy so changes between
-    // worker and fallback audio can be faded over one block without a click.
-    dryBuffer.copyFrom (0, 0, L, numSamples);
-    dryBuffer.copyFrom (1, 0, R, numSamples);
-    mixDryBuffer.copyFrom (0, 0, dryBuffer, 0, 0, numSamples);
-    mixDryBuffer.copyFrom (1, 0, dryBuffer, 1, 0, numSamples);
-
-    const int pipelineSamples = PluginSandbox::pipelineBlocks * numSamples;
-    const int totalLatency = pipelineSamples + chainLatency;
-    sandboxDryDelay.process (mixDryBuffer.getWritePointer (0), mixDryBuffer.getWritePointer (1), numSamples, totalLatency);
-
+    // Share the edit fallback with the worker. It advances exactly once even
+    // when the editor owns the slot lock or the worker misses a deadline.
+    const int totalLatency = PluginSandbox::pipelineBlocks * numSamples + chainLatency;
+    omx::captureDry (editFallback, fallbackDry, L, R, numSamples, totalLatency);
     const bool workerOutput = sandbox->processBlock (L, R, numSamples);
     if (workerOutput)
     {
-        sandboxWorkerBuffer.copyFrom (0, 0, L, numSamples);
-        sandboxWorkerBuffer.copyFrom (1, 0, R, numSamples);
         if (! sandboxWasActive)
         {
-            juce::FloatVectorOperations::copy (L, mixDryBuffer.getReadPointer (0), numSamples);
-            juce::FloatVectorOperations::copy (R, mixDryBuffer.getReadPointer (1), numSamples);
-            float* chans[2] { L, R };
+            float* chans[] { L, R };
             juce::AudioBuffer<float> output (chans, 2, numSamples);
-            output.applyGainRamp (0, numSamples, 1.0f, 0.0f);
-            output.applyGainRamp (1, numSamples, 1.0f, 0.0f);
-            output.addFromWithRamp (0, 0, sandboxWorkerBuffer.getReadPointer (0), numSamples, 0.0f, 1.0f);
-            output.addFromWithRamp (1, 0, sandboxWorkerBuffer.getReadPointer (1), numSamples, 0.0f, 1.0f);
+            output.applyGainRamp (0, numSamples, 0.0f, 1.0f);
+            for (int ch = 0; ch < 2; ++ch)
+                output.addFromWithRamp (ch, 0, fallbackDry.getReadPointer (ch), numSamples, 1.0f, 0.0f);
         }
-    }
-    else if (sandboxWasActive)
-    {
-        float* chans[2] { L, R };
-        juce::AudioBuffer<float> output (chans, 2, numSamples);
-        output.clear();
-        output.addFromWithRamp (0, 0, sandboxWorkerBuffer.getReadPointer (0), numSamples, 1.0f, 0.0f);
-        output.addFromWithRamp (1, 0, sandboxWorkerBuffer.getReadPointer (1), numSamples, 1.0f, 0.0f);
-        output.addFromWithRamp (0, 0, mixDryBuffer.getReadPointer (0), numSamples, 0.0f, 1.0f);
-        output.addFromWithRamp (1, 0, mixDryBuffer.getReadPointer (1), numSamples, 0.0f, 1.0f);
+        lastWorkerSample = { L[numSamples - 1], R[numSamples - 1] };
     }
     else
     {
-        juce::FloatVectorOperations::copy (L, mixDryBuffer.getReadPointer (0), numSamples);
-        juce::FloatVectorOperations::copy (R, mixDryBuffer.getReadPointer (1), numSamples);
+        omx::restoreDry (L, R, numSamples, fallbackDry, sandboxWasActive ? lastWorkerSample.data() : nullptr);
     }
-
     sandboxWasActive = workerOutput;
     latencySamples.store (totalLatency, std::memory_order_relaxed);
     latency += totalLatency;

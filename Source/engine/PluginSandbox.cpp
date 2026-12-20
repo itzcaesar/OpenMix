@@ -31,6 +31,7 @@ struct SharedBlock
     volatile LONG state = kFree;
     volatile LONG sampleCount = 0;
     volatile LONG64 sequence = 0;
+    int version = 0;
     float inputLeft[kSandboxMaxBlock] {};
     float inputRight[kSandboxMaxBlock] {};
     float outputLeft[kSandboxMaxBlock] {};
@@ -41,6 +42,7 @@ struct SharedBlock
 struct PluginSandbox::SharedState
 {
     volatile LONG ready = 0;
+    volatile LONG version = 0;
     volatile LONG activeSlot = -1;
     volatile LONG faultedMask = 0;
     volatile LONG64 activeSinceMs = 0;
@@ -186,6 +188,9 @@ bool PluginSandbox::processBlock (float* left, float* right, int numSamples) noe
     if (shared == nullptr || eventHandle == nullptr || numSamples <= 0 || numSamples > kSandboxMaxBlock)
         return false;
 
+    const auto version = requestedVersion.load (std::memory_order_acquire);
+    if (atomicLoad (&shared->ready) == 0 || atomicLoad (&shared->version) != version)
+        return false;
     const LONG64 sequence = InterlockedIncrement64 (&shared->nextSequence);
 
     // Submit the original input before reading any result into the caller's buffer. This
@@ -199,6 +204,7 @@ bool PluginSandbox::processBlock (float* left, float* right, int numSamples) noe
     {
         juce::FloatVectorOperations::copy (input.inputLeft, left, numSamples);
         juce::FloatVectorOperations::copy (input.inputRight, right, numSamples);
+        input.version = version;
         InterlockedExchange (&input.sampleCount, numSamples);
         InterlockedExchange64 (&input.sequence, sequence);
         InterlockedExchange (&input.state, kReady);
@@ -212,7 +218,8 @@ bool PluginSandbox::processBlock (float* left, float* right, int numSamples) noe
         auto& result = shared->blocks[(size_t) (wanted % kSandboxRingSize)];
         if (InterlockedCompareExchange (&result.state, kReading, kDone) == kDone)
         {
-            if (atomicLoad64 (&result.sequence) == wanted && atomicLoad (&result.sampleCount) == numSamples)
+            if (atomicLoad64 (&result.sequence) == wanted && result.version == version
+                && atomicLoad (&result.sampleCount) == numSamples)
             {
                 juce::FloatVectorOperations::copy (left, result.outputLeft, numSamples);
                 juce::FloatVectorOperations::copy (right, result.outputRight, numSamples);
@@ -236,12 +243,18 @@ void PluginSandbox::run()
         InterlockedExchange64 (&shared->activeSinceMs, 0);
         InterlockedExchange (&shared->faultedMask, 0);
         for (auto& block : shared->blocks)
-            InterlockedExchange (&block.state, kFree);
+        {
+            // Never reclaim a buffer while the mixer is copying it.
+            const auto state = atomicLoad (&block.state);
+            if (state != kReading && state != kWriting)
+                InterlockedCompareExchange (&block.state, kFree, state);
+        }
     };
 
     auto launch = [this, &resetRing] (int version, int disabledMask)
     {
         resetRing();
+        InterlockedExchange (&shared->version, version);
         const auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
         const bool started = child.start (juce::StringArray { exe.getFullPathName(), workerFlag,
                                                                mappingName, eventName,
@@ -366,7 +379,7 @@ int PluginSandbox::runWorker (const juce::String& mapping, const juce::String& e
 
     const double sampleRate = juce::jmax (8000.0, xml->getDoubleAttribute ("sampleRate", 48000.0));
     const int blockSize = juce::jlimit (16, kSandboxMaxBlock, xml->getIntAttribute ("blockSize", 512));
-    const int maxLatency = juce::jmax (1, (int) (sampleRate * 0.25));
+    const int maxLatency = juce::jmax (1, (int) (sampleRate * 0.5) + blockSize);
 #if defined (OPENMIX_ENABLE_SANDBOX_TEST_HOOKS)
     const bool crashOnProcess = xml->getBoolAttribute ("testCrashOnProcess", false) && (disabledMask & 1) == 0;
 #else
@@ -450,15 +463,21 @@ int PluginSandbox::runWorker (const juce::String& mapping, const juce::String& e
     while (! thread.threadShouldExit())
     {
         WaitForSingleObject ((HANDLE) eventHandle, 100);
-        for (auto& block : shared->blocks)
+        // At wraparound the newest input can occupy index zero. Process the
+        // queued blocks in sequence order so stateful effects never run backwards.
+        const auto latest = atomicLoad64 (&shared->nextSequence);
+        for (auto seq = juce::jmax (1LL, latest - kSandboxRingSize + 1); seq <= latest; ++seq)
         {
+            auto& block = shared->blocks[(size_t) (seq % kSandboxRingSize)];
+            if (atomicLoad64 (&block.sequence) != seq) continue;
             if (InterlockedCompareExchange (&block.state, kProcessing, kReady) != kReady)
                 continue;
 
             const LONG64 sequence = atomicLoad64 (&block.sequence);
             const LONG64 newest = atomicLoad64 (&shared->nextSequence);
             const int samples = atomicLoad (&block.sampleCount);
-            if (samples <= 0 || samples > blockSize || newest - sequence >= PluginSandbox::pipelineBlocks)
+            if (block.version != atomicLoad (&shared->version) || samples <= 0 || samples > blockSize
+                || newest - sequence >= PluginSandbox::pipelineBlocks)
             {
                 InterlockedExchange (&block.state, kFree);
                 continue;
@@ -486,7 +505,8 @@ int PluginSandbox::runWorker (const juce::String& mapping, const juce::String& e
 
                 const int pluginLatency = pluginLatencies[(size_t) s];
                 const bool faulted = (localFaultMask & (1 << s)) != 0;
-                const bool slotOn = ! faulted && atomicLoad (&shared->bypass[s]) == 0 && ! plugin->isSuspended();
+                const bool suspended = ! faulted && plugin->isSuspended();
+                const bool slotOn = ! faulted && atomicLoad (&shared->bypass[s]) == 0 && ! suspended;
                 const bool crossfade = slotOn != transitions[(size_t) s].running;
                 const LONG paramVer = atomicLoad (&shared->paramVersion[s]);
                 if (! faulted && paramVer != lastParamVersion[(size_t) s]
@@ -515,7 +535,7 @@ int PluginSandbox::runWorker (const juce::String& mapping, const juce::String& e
                     transitions[(size_t) s] = {};
                     InterlockedExchange (&shared->latency[s], pluginLatency);
                 };
-                if (faulted || (! slotOn && ! crossfade && plugin->getBypassParameter() == nullptr))
+                if (faulted || suspended || (! slotOn && ! crossfade && plugin->getBypassParameter() == nullptr))
                 {
                     useDry();
                     continue;

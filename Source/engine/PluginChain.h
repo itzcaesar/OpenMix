@@ -76,10 +76,7 @@ private:
     std::array<omx::InsertTransition, kNumSlots> transitions {};
 
     // Sandbox buffers (used only when sandboxEnabled is true)
-    juce::AudioBuffer<float> dryBuffer; // dry source for the latency-matched fallback
-    juce::AudioBuffer<float> mixDryBuffer;
-    juce::AudioBuffer<float> sandboxWorkerBuffer;
-    DelayLine sandboxDryDelay;          // protects chain alignment while a worker is late/offline
+    std::array<float, 2> lastWorkerSample {};
     std::unique_ptr<PluginSandbox> sandbox;
     std::atomic<bool> sandboxEnabled { false };
     std::atomic<bool> sandboxFullSync { true };

@@ -15,6 +15,22 @@ namespace omx
         delay.process (dry.getWritePointer (0), dry.getWritePointer (1), n, latency);
     }
 
+    // A missed worker block has no current wet samples. Bridge just the
+    // boundary to dry audio. Replaying old wet samples can repeat a transient.
+    inline void restoreDry (float* l, float* r, int n, const juce::AudioBuffer<float>& dry,
+                            const float* previous) noexcept
+    {
+        float* channels[] { l, r };
+        const int fade = previous != nullptr ? juce::jmin (16, n) : 0;
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            auto* out = channels[ch];
+            juce::FloatVectorOperations::copy (out, dry.getReadPointer (ch), n);
+            for (int i = 0; i < fade; ++i)
+                out[i] = previous[ch] + (out[i] - previous[ch]) * ((float) (i + 1) / fade);
+        }
+    }
+
     struct InsertTransition
     {
         bool running = false;

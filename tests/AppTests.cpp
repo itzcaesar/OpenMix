@@ -990,6 +990,11 @@ int main (int argc, char** argv)
             history[(size_t) i].peakPct = 20;
         }
         CHECK (MixerEngine::recommendBuffer (history, 256, sizes) == 128, "stable recommendation");
+        history.back().lateBlocks = 10;
+        CHECK (MixerEngine::recommendBuffer (history, 256, sizes) == 0, "one burst should prevent a smaller buffer");
+        history[58].lateBlocks = 1;
+        CHECK (MixerEngine::recommendBuffer (history, 256, sizes) == 512, "repeated late intervals missed");
+        history[58].lateBlocks = history.back().lateBlocks = 0;
         history.back().dropoutDelta = 5;
         CHECK (MixerEngine::recommendBuffer (history, 256, sizes) == 0, "link dropouts changed main buffer");
         history.back().peakPct = 102;
@@ -2535,6 +2540,43 @@ int main (int argc, char** argv)
                "band 6 lost in a scene");
     });
 
+    run ("Bad input never reaches the direct monitor and the next block recovers", []
+    {
+        auto strip = std::make_unique<ChannelStrip>();
+        strip->prepare (44100, 65);
+        juce::AudioBuffer<float> out (2, 65), pre (2, 65), direct (2, 65);
+        float l[65] {}, r[65] {};
+        // The direct tap follows the same 20 ms startup fader ramp as the strip.
+        for (int i = 0; i < 16; ++i) strip->process (l, r, out, pre, 65, nullptr, &direct);
+        l[0] = 0.25f;
+        r[64] = std::numeric_limits<float>::quiet_NaN();
+        strip->process (l, r, out, pre, 65, nullptr, &direct);
+        for (int i = 0; i < 65; ++i)
+            CHECK (direct.getSample (0, i) == 0 && direct.getSample (1, i) == 0, "invalid input reached direct tap");
+        r[64] = 0;
+        strip->process (l, r, out, pre, 65, nullptr, &direct);
+        CHECK (direct.getSample (0, 0) == 0.25f && std::isfinite (out.getSample (1, 64)),
+               "failed to recover, first direct sample %f", direct.getSample (0, 0));
+    });
+
+    run ("Worker fallback: bridge only the boundary, including shorter callbacks", []
+    {
+        juce::AudioBuffer<float> dry (2, 128);
+        dry.clear();
+        const float tail[] { 0.5f, -0.5f };
+        float l[128] {}, r[128] {};
+        for (int n : { 128, 7, 1 })
+        {
+            std::fill_n (l, 128, 1.0f);
+            std::fill_n (r, 128, 1.0f);
+            omx::restoreDry (l, r, n, dry, tail);
+            CHECK (l[n-1] == 0 && r[n-1] == 0, "did not reach dry at %d", n);
+            CHECK (l[0] == -r[0] && l[0] >= 0 && l[0] < 0.5f, "wrong channel or ramp");
+            if (n < 128) CHECK (l[n] == 1 && r[n] == 1, "wrote beyond short block");
+            if (n > 16) CHECK (l[15] == 0 && r[15] == 0, "stale worker samples");
+        }
+    });
+
     run ("PluginChain: moving and removing keep each plugin's bypass and mix", []
     {
         struct Dummy : juce::AudioPluginInstance
@@ -2624,6 +2666,37 @@ int main (int argc, char** argv)
                 delay.process (buffer.getWritePointer (0), buffer.getWritePointer (1), buffer.getNumSamples(), samples);
             }
         };
+        {
+            PluginChain chain;
+            chain.prepare (48000, 64);
+            chain.installPlugin (0, std::make_unique<GainOrNanPlugin> (2.0f));
+            float l[64], r[64];
+            auto process = [&]
+            {
+                std::fill_n (l, 64, 0.125f);
+                std::fill_n (r, 64, -0.125f);
+                int latency = 0;
+                chain.process (l, r, 64, latency);
+            };
+            int allocations = 0;
+            callbackAllocations = &allocations;
+            for (int i = 0; i < 100; ++i) process();
+            callbackAllocations = nullptr;
+            CHECK (allocations == 0, "in-process insert path allocated");
+            chain.getPlugin (0)->suspendProcessing (true);
+            process();
+            CHECK (l[63] == 0.125f, "suspended insert still running");
+            chain.getPlugin (0)->suspendProcessing (false);
+            process();
+            CHECK (l[0] == 0.125f && l[63] > 0.24f, "resume did not crossfade");
+            static_cast<GainOrNanPlugin*> (chain.getPlugin (0))->nan = true;
+            process();
+            CHECK (chain.slotFault[0].load() && l[0] == 0.125f && r[63] == -0.125f,
+                   "fully wet fault lost the original input");
+            chain.removeAllPlugins();
+            process();
+            CHECK (l[0] == 0.125f && r[63] == -0.125f && chain.latencySamples.load() == 0, "empty chain changed audio");
+        }
         for (int n : { 0, 64, 191, 256 })
         {
             PluginChain identity;
@@ -2719,6 +2792,30 @@ int main (int argc, char** argv)
     });
 
 #if defined (OPENMIX_ENABLE_SANDBOX_TEST_HOOKS)
+    run ("PluginSandbox: reject pending old results after reconfiguration", []
+    {
+        std::atomic<int> fault { -1 };
+        PluginSandbox worker ([&] (int slot) { fault.store (slot); });
+        juce::XmlElement config ("PluginSandbox");
+        config.setAttribute ("sampleRate", 44100.0);
+        config.setAttribute ("blockSize", 128);
+        auto* slot = config.createNewChildElement ("Slot");
+        slot->setAttribute ("index", 0);
+        slot->addChildElement (omx::SaturationPlugin::description().createXml().release());
+        worker.configure (config.toString(), 0);
+        float l[128] {}, r[128] {};
+        int returned = 0;
+        for (int i = 0; i < 800 && returned < 8; ++i)
+        {
+            l[0] = 0.125f;
+            if (worker.processBlock (l, r, 128)) ++returned;
+            juce::Thread::sleep (5);
+        }
+        CHECK (returned == 8 && fault.load() < 0, "isolated worker did not return blocks");
+        worker.configure ({}, 0);
+        CHECK (! worker.processBlock (l, r, 128), "audio from a removed insert was returned");
+    });
+
     run ("PluginSandbox: worker crash is isolated and the chain recovers", []
     {
         std::atomic<int> crashedSlot { -1 };
@@ -6372,9 +6469,11 @@ int main (int argc, char** argv)
         eng.processOfflineBlock (nullptr, 0, audio.getArrayOfWritePointers(), 2, 480);
         eng.sampleHealthTimeline();
         CHECK (eng.getHealthTimeline().back().peakPct > 0.0f, "callback peak missing");
+        CHECK (eng.getHealthTimeline().back().lateBlocks == eng.callbackOverruns(), "late block count missing");
         for (int i = 0; i < 95; ++i) eng.sampleHealthTimeline();
         const auto history = eng.getHealthTimeline();
         CHECK (history.size() == 90 && history.back().peakPct == 0.0f, "peak held or history unbounded");
+        CHECK (history.back().lateBlocks == 0, "late block counted twice");
         eng.prepareOffline (44100.0, 128);
         eng.sampleHealthTimeline();
         CHECK (eng.getHealthTimeline().size() == 1 && eng.getCpuUsagePercent() == 0, "stale history after restart");

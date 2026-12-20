@@ -604,7 +604,14 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
     const bool monoSource = inL != nullptr && (inR == nullptr || inR == inL);
 
     // 1. Input gain, polarity, mono
-    float rawBlockPeak = 0.0f;
+    const float peakInL = inL ? AudioSafety::inputPeak (inL, numSamples) : 0.0f;
+    const float peakInR = inL && ! monoSource ? AudioSafety::inputPeak (inR, numSamples) : peakInL;
+    if (peakInL < 0.0f || peakInR < 0.0f)
+    {
+        inL = inR = nullptr;
+        dcBlocker.reset();
+    }
+    const float rawBlockPeak = inL ? juce::jmax (peakInL, peakInR) : 0.0f;
     inGain.setTargetValue (dbToGain (gainDb.load()));
     if (inL != nullptr)
     {
@@ -614,10 +621,7 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
         const float polarity = invertPolarity.load() ? -1.0f : 1.0f;
         const bool sumToMono = mono.load();
 
-        const auto rangeL = juce::FloatVectorOperations::findMinAndMax (inL, numSamples);
-        const auto rangeR = inR == inL ? rangeL : juce::FloatVectorOperations::findMinAndMax (inR, numSamples);
-        const float inPeak = juce::jmax (-rangeL.getStart(), rangeL.getEnd(), -rangeR.getStart(), rangeR.getEnd());
-        rawBlockPeak = inPeak;
+        const float inPeak = rawBlockPeak;
         if (inPeak >= 0.999f)   // within 0.01 dB of full scale: the source (interface gain) is too hot
             inputClipped.store (true, std::memory_order_relaxed);
         if (inPeak > inputPeak.load (std::memory_order_relaxed))
@@ -740,8 +744,8 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
         if (automix.load (std::memory_order_relaxed))
             automixLevel.store (0.0f, std::memory_order_relaxed);
         sidechainLevel.store (0.0f, std::memory_order_relaxed);
-        rmsL.store (rmsMeterL.push (L, numSamples));
-        rmsR.store (rmsMeterR.push (R, numSamples));
+        rmsL.store (rmsMeterL.push (nullptr, numSamples), std::memory_order_relaxed);
+        rmsR.store (rmsMeterR.push (nullptr, numSamples), std::memory_order_relaxed);
         lastPreOutputSilent.store (true, std::memory_order_relaxed);
         lastOutputSilent.store (true, std::memory_order_relaxed);
         quiescentFlag.store (true, std::memory_order_relaxed);
@@ -969,8 +973,8 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
     // Automix level: before ducking and the automix gain itself, so it never feeds back.
     if (automix.load (std::memory_order_relaxed))
     {
-        const float rl = omx::blockRms (L, numSamples), rr = omx::blockRms (R, numSamples);
-        automixLevel.store (0.5f * (rl * rl + rr * rr), std::memory_order_relaxed);
+        const auto power = omx::blockMeanSquare (L, numSamples) + omx::blockMeanSquare (R, numSamples);
+        automixLevel.store ((float) (0.5 * power), std::memory_order_relaxed);
     }
 
     // 5. Ducking (attack / hold / release envelope driven by sidechain trigger) and automix gain

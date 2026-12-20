@@ -1838,16 +1838,7 @@ bool MixerEngine::isBusSinkExclusive (int b) const
 
 int MixerEngine::callbackP999Us() const noexcept
 {
-    // One writer, UI reads a coarse histogram without synchronizing with audio.
-    uint64_t total = 0, count = 0;
-    for (auto& bucket : callbackTimes) total += bucket.load (std::memory_order_relaxed);
-    if (total == 0) return 0;
-    for (size_t i = 0; i + 1 < callbackTimes.size(); ++i)
-    {
-        count += callbackTimes[i].load (std::memory_order_relaxed);
-        if (count * 1000 >= total * 999) return (int) (i + 1) * 25;
-    }
-    return longestCallbackUs();
+    return callbackTimes.percentile999 (longestCallbackUs());
 }
 
 juce::StringArray MixerEngine::getDisconnectedDevices() const
@@ -1967,11 +1958,11 @@ int MixerEngine::recommendBuffer (const std::vector<HealthPoint>& history, int c
         if (age < 20000u)
         {
             xruns += it->deviceDropoutDelta;
-            if (it->peakPct >= 100.0f) ++late;
+            if (it->lateBlocks || it->peakPct >= 100.0f) ++late;
             if (it->cpuPct >= 80.0f) ++busy;
         }
         peak = juce::jmax (peak, it->peakPct);
-        if (it->deviceDropoutDelta || it->dropoutDelta) clean = false;
+        if (it->deviceDropoutDelta || it->dropoutDelta || it->lateBlocks) clean = false;
     }
     // Ignore isolated spikes. A late app or second device has its own clock bridge.
     if (samples >= 5 && (xruns >= 2 || late >= 2 || busy >= 3)) return larger;
@@ -2151,6 +2142,7 @@ MixerEngine::DropoutReport MixerEngine::sampleHealthTimeline()
     if (generation != sampledGeneration)
     {
         lastDeviceDropouts = 0;
+        lastLateBlocks = 0;
         sampledGeneration = generation;
         for (auto& e : events) e.link = 0;
         healthTimeline.clear();
@@ -2177,6 +2169,9 @@ MixerEngine::DropoutReport MixerEngine::sampleHealthTimeline()
     pt.timeMs = juce::Time::getMillisecondCounter();
     pt.cpuPct = cpuUsagePercent.load (std::memory_order_relaxed);
     pt.peakPct = intervalPeakPct.exchange (0.0f, std::memory_order_relaxed);
+    const auto late = callbackOverruns();
+    pt.lateBlocks = late >= lastLateBlocks ? late - lastLateBlocks : 0;
+    lastLateBlocks = late;
     pt.deviceDropoutDelta = juce::jmax (0, deviceDrops - lastDeviceDropouts);
     lastDeviceDropouts = deviceDrops;
     report.device = pt.deviceDropoutDelta;
@@ -2710,10 +2705,10 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     cpuMeter.reset();
     intervalPeakPct.store (0.0f);
     cpuUsagePercent.store (0.0f);
-    audioGeneration.fetch_add (1);
     worstMicros.store (0);
     overBudget.store (0);
-    for (auto& bucket : callbackTimes) bucket.store (0);
+    callbackTimes.reset();
+    audioGeneration.fetch_add (1);
 
     for (auto& buf : stripBuffers)  buf.setSize (2, maxBlock);
     for (auto& buf : preBuffers)    buf.setSize (2, maxBlock);
@@ -2851,8 +2846,7 @@ void MixerEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
     const auto us = (int) (cpuSeconds * 1.0e6);
     if (cpuSeconds > budget) overBudget.fetch_add (1, std::memory_order_relaxed);
     if (us > worstMicros.load (std::memory_order_relaxed)) worstMicros.store (us, std::memory_order_relaxed);
-    auto& bucket = callbackTimes[(size_t) std::min (127, us / 25)];
-    bucket.store (bucket.load (std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+    callbackTimes.add (us);
     cpuUsagePercent.store (cpuMeter.getPercent(), std::memory_order_relaxed);
 }
 
@@ -2911,7 +2905,7 @@ void MixerEngine::processStripTask (int s, const float* const* inputs, int numIn
 
     const bool talker = s == talkStrip;
     strip.process (inL, inR, stripBuffers[(size_t) s], preBuffers[(size_t) s], n, talker ? &talkBuffer : nullptr,
-                   strip.directMonitor.load (std::memory_order_relaxed) ? &directBuffers[(size_t) s] : nullptr);
+                   directThisBlock[(size_t) s] ? &directBuffers[(size_t) s] : nullptr);
 }
 
 void MixerEngine::processBusTask (int b, int n) noexcept
@@ -2961,8 +2955,8 @@ void MixerEngine::processBusTask (int b, int n) noexcept
         busBuffer.clear (b * 2 + 1, 0, n);
         bus.fx.pushEqPreRta (L, R, n);
         bus.fx.pushEqRta (L, R, n);
-        bus.rmsL.store (busRmsL[(size_t) b].push (L, n), std::memory_order_relaxed);
-        bus.rmsR.store (busRmsR[(size_t) b].push (R, n), std::memory_order_relaxed);
+        bus.rmsL.store (busRmsL[(size_t) b].push (nullptr, n), std::memory_order_relaxed);
+        bus.rmsR.store (busRmsR[(size_t) b].push (nullptr, n), std::memory_order_relaxed);
 
         const auto scope = bus.analysisFifo.write (n);
         if (scope.blockSize1 > 0)
@@ -3355,6 +3349,9 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
         if (st.active.load (std::memory_order_relaxed))
         {
             activeStrips[(size_t) numActiveStrips++] = s;
+            // Use one decision for writing and reading the direct tap, even
+            // if monitoring is toggled while a strip worker is running.
+            directThisBlock[(size_t) s] = st.directMonitor.load (std::memory_order_relaxed);
             const int grp = st.linkGroup.load (std::memory_order_relaxed);
             st.groupDb.store (grp <= 0 || grp > ChannelStrip::numLinkGroups ? 0.0f
                               : groupMute[(size_t) grp].load (std::memory_order_relaxed) ? -200.0f
@@ -3511,7 +3508,7 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
             const bool usePre = (soloing && soloed) ? soloPreFader.load (std::memory_order_relaxed)
                                                     : strip.sendPre[b].load (std::memory_order_relaxed);
             // Direct monitoring: the monitor bus takes the undelayed tap (written this block).
-            const bool direct = bus.monitor.load (std::memory_order_relaxed) && strip.directMonitor.load (std::memory_order_relaxed);
+            const bool direct = bus.monitor.load (std::memory_order_relaxed) && directThisBlock[(size_t) s];
             const auto& src = direct ? directBuffers[(size_t) s] : usePre ? preBuffer : stripBuffer;
             const bool srcSilent = direct ? false : usePre ? preSilent : postSilent;
 

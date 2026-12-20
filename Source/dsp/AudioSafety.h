@@ -17,6 +17,37 @@
 
 namespace AudioSafety
 {
+    // Fold validation into the existing input meter scan. A negative result
+    // rejects the whole channel before the DC filter or direct monitor tap.
+    inline float inputPeak (const float* x, int n) noexcept
+    {
+        float peak = 0;
+        int i = 0;
+       #if OMX_SAFETY_SSE2
+        const auto magnitude = _mm_set1_epi32 (0x7fffffff);
+        const auto largest = _mm_set1_epi32 (0x7f7fffff);
+        auto max4 = _mm_setzero_ps();
+        auto bad = _mm_setzero_si128();
+        for (; i + 4 <= n; i += 4)
+        {
+            const auto bits = _mm_and_si128 (_mm_castps_si128 (_mm_loadu_ps (x + i)), magnitude);
+            bad = _mm_or_si128 (bad, _mm_cmpgt_epi32 (bits, largest));
+            max4 = _mm_max_ps (max4, _mm_castsi128_ps (bits));
+        }
+        if (_mm_movemask_epi8 (bad)) return -1.0f;
+        max4 = _mm_max_ps (max4, _mm_movehl_ps (max4, max4));
+        peak = _mm_cvtss_f32 (_mm_max_ss (max4, _mm_shuffle_ps (max4, max4, 1)));
+       #endif
+        for (; i < n; ++i)
+        {
+            std::uint32_t bits;
+            std::memcpy (&bits, x + i, 4);
+            if ((bits & 0x7fffffffu) >= 0x7f800000u) return -1.0f;
+            peak = std::max (peak, std::abs (x[i]));
+        }
+        return peak;
+    }
+
     // True if any sample is NaN or infinite (e.g. a misbehaving plugin). Checks the exponent
     // bits directly with branchless 8-wide SSE2, so fast-math settings can't optimize it away.
     inline bool containsNonFinite (const float* data, int numSamples) noexcept
@@ -123,7 +154,7 @@ namespace AudioSafety
 
         void prepare (double sampleRate, float releaseSeconds = 0.15f) noexcept
         {
-            release = (float) std::exp (-1.0 / (releaseSeconds * sampleRate));
+            release = std::exp (-1.0 / (releaseSeconds * sampleRate));
             gain = 1.0f;
         }
 
@@ -134,45 +165,35 @@ namespace AudioSafety
                 return 1.0f;
 
            #if OMX_SAFETY_SSE2
-            // Fast read-only SIMD scan when release envelope is at unity (99.9% of normal blocks):
-            // if all samples are finite and <= ceiling, skip writing L/R completely.
-            if (gain >= 0.999999f)
+            // Nonnegative IEEE float bits sort like integers. Clearing the sign
+            // lets one comparison catch both peaks and NaN/Inf, even with fast math.
+            if (gain >= 0.999999 && ceiling > 0.0f)
             {
-                const __m128 signClear = _mm_castsi128_ps (_mm_set1_epi32 (0x7fffffff));
-                const __m128i expMask  = _mm_set1_epi32 (0x7f800000);
-                __m128 maxVec = _mm_setzero_ps();
-                __m128i anyBad = _mm_setzero_si128();
+                const auto magnitude = _mm_set1_epi32 (0x7fffffff);
+                const auto limit = _mm_castps_si128 (_mm_set1_ps (ceiling));
+                auto exceeded = _mm_setzero_si128();
                 int i = 0;
                 for (; i + 4 <= numSamples; i += 4)
                 {
-                    const __m128 vl = _mm_loadu_ps (left + i);
-                    const __m128 vr = _mm_loadu_ps (right + i);
-                    anyBad = _mm_or_si128 (anyBad, _mm_cmpeq_epi32 (_mm_and_si128 (_mm_castps_si128 (vl), expMask), expMask));
-                    anyBad = _mm_or_si128 (anyBad, _mm_cmpeq_epi32 (_mm_and_si128 (_mm_castps_si128 (vr), expMask), expMask));
-                    maxVec = _mm_max_ps (maxVec, _mm_max_ps (_mm_and_ps (vl, signClear), _mm_and_ps (vr, signClear)));
+                    const auto l = _mm_and_si128 (_mm_castps_si128 (_mm_loadu_ps (left + i)), magnitude);
+                    const auto r = _mm_and_si128 (_mm_castps_si128 (_mm_loadu_ps (right + i)), magnitude);
+                    exceeded = _mm_or_si128 (exceeded, _mm_or_si128 (_mm_cmpgt_epi32 (l, limit),
+                                                                     _mm_cmpgt_epi32 (r, limit)));
                 }
-                if (_mm_movemask_epi8 (anyBad) == 0)
+                if (_mm_movemask_epi8 (exceeded) == 0)
                 {
-                    __m128 shuf = _mm_shuffle_ps (maxVec, maxVec, _MM_SHUFFLE (2, 3, 0, 1));
-                    maxVec = _mm_max_ps (maxVec, shuf);
-                    shuf   = _mm_shuffle_ps (maxVec, maxVec, _MM_SHUFFLE (1, 0, 3, 2));
-                    float maxPeak = _mm_cvtss_f32 (_mm_max_ps (maxVec, shuf));
-                    bool tailBad = false;
+                    const auto threshold = (std::uint32_t) _mm_cvtsi128_si32 (limit);
                     for (; i < numSamples; ++i)
                     {
                         std::uint32_t bl, br;
                         std::memcpy (&bl, left + i, 4);
                         std::memcpy (&br, right + i, 4);
-                        if ((bl & 0x7f800000u) == 0x7f800000u || (br & 0x7f800000u) == 0x7f800000u)
-                        {
-                            tailBad = true;
+                        if ((bl & 0x7fffffffu) > threshold || (br & 0x7fffffffu) > threshold)
                             break;
-                        }
-                        maxPeak = std::max ({ maxPeak, std::abs (left[i]), std::abs (right[i]) });
                     }
-                    if (! tailBad && maxPeak <= ceiling)
+                    if (i == numSamples)
                     {
-                        gain = 1.0f;
+                        gain = 1.0;
                         return 1.0f;
                     }
                 }
@@ -180,8 +201,8 @@ namespace AudioSafety
            #endif
 
             float minGain = 1.0f;
-            float g = gain;
-            const float rel = release;
+            double g = gain;
+            const double rel = release;
             const float ceilVal = ceiling;
             for (int i = 0; i < numSamples; ++i)
             {
@@ -195,9 +216,10 @@ namespace AudioSafety
 
                 g = target < g ? target : target + (g - target) * rel;
 
-                left[i]  = std::clamp (l * g, -ceilVal, ceilVal);
-                right[i] = std::clamp (r * g, -ceilVal, ceilVal);
-                minGain = std::min (minGain, g);
+                const float applied = (float) g;
+                left[i]  = std::clamp (l * applied, -ceilVal, ceilVal);
+                right[i] = std::clamp (r * applied, -ceilVal, ceilVal);
+                minGain = std::min (minGain, applied);
             }
             gain = g;
             return minGain;
@@ -206,7 +228,9 @@ namespace AudioSafety
         float ceiling = defaultCeiling;
 
     private:
-        float release = 0.9998f;
-        float gain = 1.0f;
+        // A float envelope can round every release step to zero below unity,
+        // leaving even quiet blocks on the sample-by-sample path indefinitely.
+        double release = 0.9998;
+        double gain = 1.0;
     };
 }

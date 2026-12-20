@@ -30,6 +30,7 @@ public:
     }
 
     int getMaxDelay() const noexcept { return maxDelay; }
+    bool isUndelayed() const noexcept { return lastDelay <= 0; }
 
     // Delays left/right in place by `delay` samples (clamped to the prepared maximum).
     // Crossfades across the block when `delay` changes so latency jumps never click.
