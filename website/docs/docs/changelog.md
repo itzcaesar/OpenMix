@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.0.9 (2026-12-20)
+
+### Improve audio safety, insert stability and callback performance · [`82ffedd`](https://github.com/itzcaesar/OpenMix/commit/82ffedd3bf542e5a3bc2f35cf415c1c7ee0099b7)
+
+Validate input samples inside the existing input peak scan so invalid samples are rejected before DC blocking and direct monitoring. Keep the safety limiter release envelope in double precision so short blocks at high sample rates return fully to the fast path, and catch peaks and non-finite values in one SSE2 comparison.
+
+- Reduce idle and insert processing overhead by skipping RMS scans on known silence, returning early on empty plugin chains, iterating only occupied insert slots, avoiding extra dry-buffer copies for undelayed zero-latency inserts, and sharing the edit fallback buffer with plugin sandboxing. Skip suspended plugins cleanly and compute automix power directly from mean square.
+- Improve reliability and diagnostics across callbacks and sandboxed plugins:
+- Use a two-tier callback timing histogram so isolated stalls do not skew the p99.9 estimate, and reset it before advancing the audio generation.
+- Track late blocks per health interval in buffer recommendations and snapshot direct-monitoring state once per strip per block.
+- Bridge missed sandbox worker blocks back to dry audio over up to 16 boundary samples instead of replaying stale wet audio.
+- Tag sandbox shared-memory blocks with configuration versions, avoid reclaiming in-flight ring slots, drain queued blocks in sequence order across wraparound, and raise worker max latency to 0.5 s plus one block.
+- Add core and app regression tests covering safety limiting, input validation, callback timing, silent meter decay, late-block tracking, insert bypass/fault/allocation behavior, and sandbox reconfiguration.
+
+### Documentation
+
+- **Explain app capture timing and virtual cable recovery.** Show how to compare packet and polling times in Audio Health and update the download links and build references. [`26e52fb`](https://github.com/itzcaesar/OpenMix/commit/26e52fb136067773eb20b268bb761d663e7afb48)
+
 ## 1.0.8 (2026-12-19)
 
 ### Keep Windows app audio flowing through late packets and reconnects · [`b17641b`](https://github.com/itzcaesar/OpenMix/commit/b17641b7c869dbaed44c4d93f0d29f4796ad53a7)
