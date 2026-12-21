@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.0.12 (2026-12-22)
+
+### Add dual stereo pan, bus alignment delay, AutoEQ import, setup wizard and remote session tokens · [`bdf2126`](https://github.com/itzcaesar/OpenMix/commit/bdf212693a0d254465c4c5cc05acc3f17eb16947)
+
+Strips and output buses now support Dual/Stereo Pan (independent draggable L and R dots on a single compact PanKnob) alongside Balance mode and selectable -3 / -4.5 / -6 dB pan laws. Per-send panning is available on every bus send and persisted in sessions, scenes and presets.
+
+- Remote and WebSocket clients now expose strip and bus pan, pan mode/law, and per-send pan (sendpan), guarded by ControlLocks::Routing. Phone remote authentication now exchanges a PIN at POST /api/auth for a short-lived CSPRNG session token (X-OpenMix-Token, Bearer or ?token=), stored in sessionStorage instead of localStorage, stripping ?pin= from the URL and immediately revoking tokens when the PIN changes. Existing X-OpenMix-Pin and ?pin= clients remain compatible.
+- Output buses now show live stereo phase correlation in the Analyser header (computed continuously even when the popup analyser is closed) and support lazy-allocated per-bus output alignment delay (0..500 ms, zero extra memory when off).
+- Ducking adds sidechain HPF/LPF filters (20..500 Hz / 1k..20k Hz) in both Simple and Pro editors, and Pro EQ adds AutoEQ / REW ParametricEQ.txt preset import with Undo support.
+- A 3-step Setup Wizard (Setup &gt; Setup wizard..., shown once on first run) guides microphone/output selection with live metering, virtual cable checks with optional B1 auto-routing, and 3-second noise-floor calibration suggesting Gate threshold and RNNoise defaults.
+- Fixes Biquad argument order in the ducking sidechain filter, shadowed variable in the phone remote script, and missing resized()/repaint() calls in UiSnapshot::layoutDesk.
+
+### Documentation
+
+- **Update docs and download links for OpenMix 1.0.11.** Point the site and guide to the published v1.0.11 release, and document the strip PAN knob, phone PIN rate limiting, and Private/Domain firewall rule. [`ce197a5`](https://github.com/itzcaesar/OpenMix/commit/ce197a5cf73f0257b1aff7cf8054e2736ae9838c)
+
 ## 1.0.11 (2026-12-21)
 
 ### Add strip PAN knob, rate-limit remote PIN and lower 256-frame CPU · [`eeae759`](https://github.com/itzcaesar/OpenMix/commit/eeae75954620216ca49d1cdb12a67f83663c1631)
