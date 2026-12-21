@@ -216,9 +216,9 @@ The processing total alone doesn't measure the full trip to your headphones.
   equivalent of VoiceMeeter's WDM driver. Shared mode
   adds Windows' mixer, the device's sound effects and a bigger sync buffer.
 
-## Known limits (v1.0.12)
+## Known limits (v1.0.13)
 
-These limits apply to the [1.0.12 release](https://github.com/itzcaesar/OpenMix/releases/tag/v1.0.12).
+These limits apply to the [1.0.13 release](https://github.com/itzcaesar/OpenMix/releases/tag/v1.0.13).
 
 - **No virtual audio driver of its own yet**, so apps that need a
   microphone input from OpenMix need a virtual cable (VB-Audio Virtual
