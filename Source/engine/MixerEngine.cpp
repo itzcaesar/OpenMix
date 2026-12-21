@@ -3094,55 +3094,21 @@ void MixerEngine::processBusTask (int b, int n) noexcept
     {
         float* chans[2] { L, R };
         juce::AudioBuffer<float> busPair (chans, 2, n);
-        const bool useDualPan = bus.panMode.load (std::memory_order_relaxed) == ChannelStrip::PanDual;
         if (bus.padEnabled.load (std::memory_order_relaxed))
         {
             if (! bus.padWasEnabled)
                 busPad[(size_t) b].reset();   // start clean when switched back on
-            busPad[(size_t) b].process (busPair, n, ! useDualPan);
+            busPad[(size_t) b].process (busPair, n, true);
         }
-        else if (! useDualPan)
+        else
         {
             if (bus.padWasEnabled)
                 busPad[(size_t) b].reset();
             busPad[(size_t) b].processPan (busPair, n, false, true);
         }
         bus.padWasEnabled = bus.padEnabled.load (std::memory_order_relaxed);
-
-        busPanLSm[(size_t) b].setTargetValue (juce::jlimit (-1.0f, 1.0f, bus.panL.load (std::memory_order_relaxed)));
-        busPanRSm[(size_t) b].setTargetValue (juce::jlimit (-1.0f, 1.0f, bus.panR.load (std::memory_order_relaxed)));
-        if (useDualPan && (busPanLSm[(size_t) b].getCurrentValue() > -0.9999f
-                           || busPanRSm[(size_t) b].getCurrentValue() < 0.9999f
-                           || busPanLSm[(size_t) b].isSmoothing() || busPanRSm[(size_t) b].isSmoothing()))
-        {
-            const int law = juce::jlimit ((int) ChannelStrip::PanLaw3dB, (int) ChannelStrip::PanLaw6dB,
-                                          bus.panLaw.load (std::memory_order_relaxed));
-            const bool steady = ! busPanLSm[(size_t) b].isSmoothing() && ! busPanRSm[(size_t) b].isSmoothing();
-            float gLL = 1.0f, gLR = 0.0f, gRL = 0.0f, gRR = 1.0f;
-            if (steady)
-            {
-                omx::panLawGains (busPanLSm[(size_t) b].getCurrentValue(), law, gLL, gLR);
-                omx::panLawGains (busPanRSm[(size_t) b].getCurrentValue(), law, gRL, gRR);
-                busPanLSm[(size_t) b].skip (n);
-                busPanRSm[(size_t) b].skip (n);
-            }
-            for (int i = 0; i < n; ++i)
-            {
-                if (! steady)
-                {
-                    omx::panLawGains (busPanLSm[(size_t) b].getNextValue(), law, gLL, gLR);
-                    omx::panLawGains (busPanRSm[(size_t) b].getNextValue(), law, gRL, gRR);
-                }
-                const float l = L[i], r = R[i];
-                L[i] = l * gLL + r * gRL;
-                R[i] = l * gLR + r * gRR;
-            }
-        }
-        else
-        {
-            busPanLSm[(size_t) b].skip (n);
-            busPanRSm[(size_t) b].skip (n);
-        }
+        busPanLSm[(size_t) b].skip (n);
+        busPanRSm[(size_t) b].skip (n);
     }
 
     // Loudness normalisation, before the fader so the fader still trims the result.

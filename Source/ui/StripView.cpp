@@ -165,7 +165,7 @@ StripView::StripView (MixerEngine& e, int i)
 
     // Pan: GP Mix-Lite style Balance (single knob synced with Voice Pad Pan X) or Stereo Pan
     // (dual independent L/R endpoint dots on the ring). Right-click for mode and pan law.
-    panKnob.setTooltip ("Stereo Pan: drag the white L/R dots to pan each channel left or right, or drag the knob to shift both. Right-click for Balance mode, pan law (-3 / -4.5 / -6 dB), swap L/R, or typed values.");
+    panKnob.setTooltip ("Stereo Pan: drag either white L/R dot directly around the ring, click the PAN readout for separate Left & Right sliders, or right-click for Balance mode, pan law (-3 / -4.5 / -6 dB), swap L/R, or typed values.");
     panKnob.onChange = [this] (int pMode, int pLaw, double balPct, double leftPct, double rightPct)
     {
         if (! panKnob.isEnabled()) { refreshFromStrip(); return; }
@@ -644,6 +644,12 @@ void StripView::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
+    if (e.eventComponent == this && ! e.mods.isPopupMenu() && ! isSectionCollapsed (SecTrim)
+        && panLabel.contains (e.getPosition()))
+    {
+        if (panKnob.isEnabled()) panKnob.showSliders();
+        return;
+    }
     if (e.eventComponent == this && latencyArea.contains (e.getPosition()))
     {
         showLatencyBreakdown();

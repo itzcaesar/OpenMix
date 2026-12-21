@@ -111,7 +111,6 @@ solo and solo-safe. A strip with `locked` set also blocks every strip command.
 | `/openmix/strip/<n>/pad/mode`, `/x`, `/y`, `/reset` | mode `0..4`, `-1..1`, or `1` |
 | `/openmix/strip/<n>/pad/save`, `/clear`, `/snapshot`, `/glide` | slot `1..4`, or seconds (`0..10`) |
 | `/openmix/bus/<bus>/fader`, `/mute`, `/fx/eq`, `/fx/comp`, `/norm`, `/truepeak` | dB, or `0`/`1` |
-| `/openmix/bus/<bus>/pan`, `/panl`, `/panr`, `/panmode`, `/panlaw` | same as strip pan |
 | `/openmix/bus/<bus>/pad/<mode\|x\|y\|reset\|save\|clear\|snapshot\|glide>` | same as strip pad |
 | `/openmix/monitor/dim`, `/mono`, `/alt` | `0` or `1` |
 | `/openmix/talkback` | `1` talks, `0` stops |

@@ -891,7 +891,7 @@ PanKnob::Target PanKnob::hitTarget (juce::Point<float> p) const noexcept
     {
         const float dL = p.getDistanceFrom (dotPos (left));
         const float dR = p.getDistanceFrom (dotPos (right));
-        const float hitR = 6.5f;
+        const float hitR = 8.5f;
         if (dL <= hitR || dR <= hitR)
         {
             if (dL <= dR)
@@ -1014,10 +1014,10 @@ void PanKnob::paint (juce::Graphics& g)
         {
             const auto pt = dotPos (pct);
             const bool active = (dragTarget == which || hoverTarget == which);
-            const float r = active ? 2.8f : 2.1f;
+            const float r = active ? 3.3f : 2.4f;
             g.setColour ((active ? t.accent : juce::Colours::white).withMultipliedAlpha (alpha));
             g.fillEllipse (pt.x - r, pt.y - r, r * 2.0f, r * 2.0f);
-            g.setColour (juce::Colours::black.withAlpha ((t.dark ? 0.45f : 0.60f) * alpha));
+            g.setColour (juce::Colours::black.withAlpha ((t.dark ? 0.50f : 0.65f) * alpha));
             g.drawEllipse (pt.x - r, pt.y - r, r * 2.0f, r * 2.0f, 0.9f);
         };
         if (hoverTarget == LeftDot || dragTarget == LeftDot)
@@ -1046,6 +1046,9 @@ void PanKnob::mouseMove (const juce::MouseEvent& e)
     if (next != hoverTarget)
     {
         hoverTarget = next;
+        setMouseCursor ((next == LeftDot || next == RightDot)
+                            ? juce::MouseCursor::PointingHandCursor
+                            : juce::MouseCursor::UpDownLeftRightResizeCursor);
         repaint();
     }
 }
@@ -1055,6 +1058,7 @@ void PanKnob::mouseExit (const juce::MouseEvent&)
     if (hoverTarget != None)
     {
         hoverTarget = None;
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
         repaint();
     }
 }
@@ -1080,13 +1084,24 @@ void PanKnob::mouseDown (const juce::MouseEvent& e)
 void PanKnob::mouseDrag (const juce::MouseEvent& e)
 {
     if (! isEnabled() || dragTarget == None) return;
-    const double mult = e.mods.isShiftDown() ? 0.25 : 1.0;
+    const bool fine = e.mods.isShiftDown();
+    const double mult = fine ? 0.25 : 1.0;
     const double delta = ((e.position.x - dragStartPos.x) + (dragStartPos.y - e.position.y)) * (200.0 / 150.0) * mult;
 
+    auto angleToPct = [this] (juce::Point<float> p)
+    {
+        const auto c = knobCentre();
+        const float raw = std::atan2 (p.x - c.x, c.y - p.y);
+        const float clamped = juce::jlimit (startAngle, endAngle,
+                                            std::abs (raw) > endAngle ? (raw < 0.0f ? startAngle : endAngle) : raw);
+        const float prop = (clamped - startAngle) / (endAngle - startAngle);
+        return std::round (juce::jlimit (-100.0, 100.0, (double) prop * 200.0 - 100.0));
+    };
+
     if (dragTarget == LeftDot)
-        left = std::round (juce::jlimit (-100.0, 100.0, dragStartL + delta));
+        left = fine ? std::round (juce::jlimit (-100.0, 100.0, dragStartL + delta)) : angleToPct (e.position);
     else if (dragTarget == RightDot)
-        right = std::round (juce::jlimit (-100.0, 100.0, dragStartR + delta));
+        right = fine ? std::round (juce::jlimit (-100.0, 100.0, dragStartR + delta)) : angleToPct (e.position);
     else if (mode == 1)
     {
         left  = std::round (juce::jlimit (-100.0, 100.0, dragStartL + delta));
@@ -1232,12 +1247,210 @@ void PanKnob::showValueEditor()
         [safe] { if (safe != nullptr) safe->resetAll(); });
 }
 
+void PanKnob::showSliders()
+{
+    struct Popover final : public juce::Component
+    {
+        juce::Component::SafePointer<PanKnob> owner;
+        juce::TextButton dualBtn { "Dual (L / R)" }, balBtn { "Balance" };
+        juce::Label lblL { {}, "Left (L)" }, lblR { {}, "Right (R)" }, lblBal { {}, "Pan" };
+        juce::Slider slL, slR, slBal;
+        juce::Label valL, valR, valBal;
+        juce::TextButton lawBtns[3];
+        juce::TextButton swapBtn { "Swap L/R" }, monoBtn { "Mono" }, resetBtn { "Reset" };
+
+        explicit Popover (PanKnob& k) : owner (&k)
+        {
+            const char* lawNames[3] { "-3 dB", "-4.5 dB", "-6 dB" };
+
+            auto setupBtn = [this] (juce::TextButton& b)
+            {
+                b.setClickingTogglesState (false);
+                addAndMakeVisible (b);
+            };
+            setupBtn (dualBtn);
+            setupBtn (balBtn);
+            dualBtn.onClick = [this] { if (owner != nullptr) { owner->mode = 1; owner->notify(); owner->repaint(); sync(); } };
+            balBtn.onClick  = [this] { if (owner != nullptr) { owner->mode = 0; owner->notify(); owner->repaint(); sync(); } };
+
+            auto setupSlider = [this] (juce::Label& lbl, juce::Slider& sl, juce::Label& val, double def)
+            {
+                lbl.setFont (Theme::ui (11.0f, true));
+                lbl.setColour (juce::Label::textColourId, Theme::p().textDim);
+                addAndMakeVisible (lbl);
+
+                sl.setSliderStyle (juce::Slider::LinearHorizontal);
+                sl.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
+                sl.setRange (-100.0, 100.0, 1.0);
+                sl.setDoubleClickReturnValue (true, def);
+                addAndMakeVisible (sl);
+
+                val.setFont (Theme::mono (10.5f));
+                val.setJustificationType (juce::Justification::centredRight);
+                addAndMakeVisible (val);
+            };
+            setupSlider (lblL, slL, valL, -100.0);
+            setupSlider (lblR, slR, valR,  100.0);
+            setupSlider (lblBal, slBal, valBal, 0.0);
+
+            slL.onValueChange = [this]
+            {
+                if (owner == nullptr) return;
+                owner->left = slL.getValue();
+                valL.setText (PanKnob::formatPan (owner->left), juce::dontSendNotification);
+                owner->notify(); owner->repaint();
+            };
+            slR.onValueChange = [this]
+            {
+                if (owner == nullptr) return;
+                owner->right = slR.getValue();
+                valR.setText (PanKnob::formatPan (owner->right), juce::dontSendNotification);
+                owner->notify(); owner->repaint();
+            };
+            slBal.onValueChange = [this]
+            {
+                if (owner == nullptr) return;
+                owner->balance = slBal.getValue();
+                valBal.setText (PanKnob::formatPan (owner->balance), juce::dontSendNotification);
+                owner->notify(); owner->repaint();
+            };
+
+            for (int i = 0; i < 3; ++i)
+            {
+                lawBtns[i].setButtonText (lawNames[i]);
+                addAndMakeVisible (lawBtns[i]);
+                lawBtns[i].onClick = [this, i]
+                {
+                    if (owner == nullptr) return;
+                    owner->law = i; owner->notify(); owner->repaint(); sync();
+                };
+            }
+
+            setupBtn (swapBtn);
+            setupBtn (monoBtn);
+            setupBtn (resetBtn);
+            swapBtn.onClick = [this]
+            {
+                if (owner == nullptr) return;
+                std::swap (owner->left, owner->right);
+                owner->notify(); owner->repaint(); sync();
+            };
+            monoBtn.onClick = [this]
+            {
+                if (owner == nullptr) return;
+                owner->left = 0.0; owner->right = 0.0;
+                owner->notify(); owner->repaint(); sync();
+            };
+            resetBtn.onClick = [this]
+            {
+                if (owner == nullptr) return;
+                owner->resetAll(); sync();
+            };
+
+            setSize (272, 186);
+            sync();
+        }
+
+        void sync()
+        {
+            if (owner == nullptr) return;
+            const bool dual = owner->mode == 1;
+            const auto& t = Theme::p();
+            auto styleToggle = [&t] (juce::TextButton& b, bool on)
+            {
+                b.setColour (juce::TextButton::buttonColourId, on ? t.accent : t.raised);
+                b.setColour (juce::TextButton::textColourOffId, on ? t.onAccent : t.text);
+            };
+            styleToggle (dualBtn, dual);
+            styleToggle (balBtn, ! dual);
+            for (int i = 0; i < 3; ++i)
+                styleToggle (lawBtns[i], owner->law == i);
+
+            lblL.setVisible (dual); slL.setVisible (dual); valL.setVisible (dual);
+            lblR.setVisible (dual); slR.setVisible (dual); valR.setVisible (dual);
+            lblBal.setVisible (! dual); slBal.setVisible (! dual); valBal.setVisible (! dual);
+            swapBtn.setEnabled (dual);
+            monoBtn.setEnabled (dual);
+
+            slL.setValue (owner->left, juce::dontSendNotification);
+            slR.setValue (owner->right, juce::dontSendNotification);
+            slBal.setValue (owner->balance, juce::dontSendNotification);
+            valL.setText (PanKnob::formatPan (owner->left), juce::dontSendNotification);
+            valR.setText (PanKnob::formatPan (owner->right), juce::dontSendNotification);
+            valBal.setText (PanKnob::formatPan (owner->balance), juce::dontSendNotification);
+            resized();
+            repaint();
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (Theme::p().panel);
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (12, 10);
+            auto modeRow = r.removeFromTop (24);
+            dualBtn.setBounds (modeRow.removeFromLeft ((modeRow.getWidth() - 6) / 2));
+            modeRow.removeFromLeft (6);
+            balBtn.setBounds (modeRow);
+            r.removeFromTop (12);
+
+            auto layoutRow = [] (juce::Rectangle<int> row, juce::Label& l, juce::Slider& s, juce::Label& v)
+            {
+                l.setBounds (row.removeFromLeft (52));
+                v.setBounds (row.removeFromRight (48));
+                s.setBounds (row);
+            };
+
+            const bool dual = owner == nullptr || owner->mode == 1;
+            if (dual)
+            {
+                layoutRow (r.removeFromTop (24), lblL, slL, valL);
+                r.removeFromTop (6);
+                layoutRow (r.removeFromTop (24), lblR, slR, valR);
+            }
+            else
+            {
+                r.removeFromTop (15);
+                layoutRow (r.removeFromTop (24), lblBal, slBal, valBal);
+                r.removeFromTop (15);
+            }
+            r.removeFromTop (12);
+
+            auto lawRow = r.removeFromTop (24);
+            const int lw = (lawRow.getWidth() - 8) / 3;
+            for (int i = 0; i < 3; ++i)
+            {
+                lawBtns[i].setBounds (lawRow.removeFromLeft (lw));
+                if (i < 2) lawRow.removeFromLeft (4);
+            }
+            r.removeFromTop (8);
+
+            auto actRow = r.removeFromTop (24);
+            const int aw = (actRow.getWidth() - 8) / 3;
+            swapBtn.setBounds (actRow.removeFromLeft (aw));
+            actRow.removeFromLeft (4);
+            monoBtn.setBounds (actRow.removeFromLeft (aw));
+            actRow.removeFromLeft (4);
+            resetBtn.setBounds (actRow);
+        }
+    };
+
+    auto pop = std::make_unique<Popover> (*this);
+    auto* top = getTopLevelComponent();
+    if (top == nullptr) return;
+    juce::CallOutBox::launchAsynchronously (std::move (pop), top->getLocalArea (this, getLocalBounds()), top);
+}
+
 void PanKnob::showMenu()
 {
     juce::PopupMenu menu;
     menu.addSectionHeader (mode == 1
         ? ("Stereo Pan (L: " + formatPan (left) + ", R: " + formatPan (right) + ")")
         : ("Balance (" + formatPan (balance) + ")"));
+    menu.addItem ("L / R sliders...", [this] { showSliders(); });
+    menu.addSeparator();
     menu.addItem ("Balance (single knob)", true, mode == 0, [this]
     {
         mode = 0;

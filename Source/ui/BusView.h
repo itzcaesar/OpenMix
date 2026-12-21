@@ -109,7 +109,6 @@ private:
     TapeLabel tape { true };
     MenuDotsButton menuButton;
     ChipButton targetButton;
-    PanKnob panKnob;
     StripKey muteButton { "M" }, monButton { "MON" };
     StripKey eqKey { "EQ" }, compKey { "Comp" }, padButton { "Voice pad" };
     InsertRack inserts;
@@ -126,7 +125,7 @@ private:
     juce::ComboBox normCombo;   // loudness normalisation: Off / -23 / -16 / -14 LUFS
     juce::Label normGainLabel;  // gain the normaliser is currently applying
 
-    juce::Rectangle<int> outputLegend, panLabelArea, panValueArea, limiterLegend, grHeadArea, grTrackArea, tpBadgeArea,
+    juce::Rectangle<int> outputLegend, limiterLegend, grHeadArea, grTrackArea, tpBadgeArea,
                          limiterSectionArea, loudnessLegend, loudnessValueArea,
                          processLegend, insertsLegend, latencyArea;
     juce::String latencyText, lastLoudnessText, lastNormGainText, lastCorrText;

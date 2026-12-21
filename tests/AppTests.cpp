@@ -7489,24 +7489,8 @@ int main (int argc, char** argv)
             }
             CHECK (magL > 0.15f && magR < 0.01f, "sendPan=-1 should route to L only (L=%.4f R=%.4f)", magL, magR);
 
-            // Bus Dual pan swap routes L to R
-            s0.sendPan[0].store (0.0f);
-            bus0.panMode.store (ChannelStrip::PanDual);
-            bus0.panL.store (1.0f);
-            bus0.panR.store (1.0f);
-            for (int b = 0; b < 30; ++b)
-                engine.processOfflineBlock (ins, 2, outs, 2, 256);
-            magL = 0.0f; magR = 0.0f;
-            for (int i = 0; i < 256; ++i)
-            {
-                magL = std::max (magL, std::abs (outL[(size_t) i]));
-                magR = std::max (magR, std::abs (outR[(size_t) i]));
-            }
-            CHECK (magR > 0.15f && magL < 0.01f, "bus Dual pan (+1/+1) should route to R only (L=%.4f R=%.4f)", magL, magR);
-
             // Bus alignment delay (10 ms = 480 samples at 48 kHz)
-            bus0.panL.store (-1.0f);
-            bus0.panR.store (1.0f);
+            s0.sendPan[0].store (0.0f);
             engine.setBusAlignDelayMs (0, 10.0f);
             CHECK (bus0.processingDelaySamples (48000.0) == 480, "10 ms align delay should report 480 samples");
             std::vector<float> zero (256, 0.0f);
@@ -7581,16 +7565,15 @@ int main (int argc, char** argv)
             CHECK (applyRemoteCommand (engine, "/openmix/strip/1/panl", -0.4f), "strip panl failed");
             CHECK (applyRemoteCommand (engine, "/openmix/strip/1/panr", 0.8f), "strip panr failed");
             CHECK (applyRemoteCommand (engine, "/openmix/strip/1/panlaw", 2.0f), "strip panlaw failed");
-            CHECK (applyRemoteCommand (engine, "/openmix/bus/A1/pan", 0.5f), "bus pan failed");
-            CHECK (applyRemoteCommand (engine, "/openmix/bus/A1/panlaw", 1.0f), "bus panlaw failed");
+            CHECK (! applyRemoteCommand (engine, "/openmix/bus/A1/pan", 0.5f), "bus pan should be disabled");
             engine.setBusAlignDelayMs (0, 22.5f);
 
             const auto json = juce::JSON::parse (remoteStateJson (engine, false));
             CHECK (std::abs ((float) json["strips"][0]["panL"] - (-0.4f)) < 1.0e-3f
                 && std::abs ((float) json["strips"][0]["panR"] - 0.8f) < 1.0e-3f
                 && std::abs ((float) json["strips"][0]["sends"][0]["pan"] - (-0.75f)) < 1.0e-3f
-                && std::abs ((float) json["buses"][0]["pan"] - 0.5f) < 1.0e-3f,
-                   "pan/sendpan missing from remoteStateJson");
+                && ! json["buses"][0].hasProperty ("pan"),
+                   "strip pan/sendpan or bus pan removal mismatch in remoteStateJson");
 
             // ControlLocks::Routing blocks sendpan
             engine.getStrip (0).controls.mask.store (ControlLocks::Routing);
@@ -7604,7 +7587,6 @@ int main (int argc, char** argv)
             CHECK (std::abs (restored.getStrip (0).sendPan[0].load() - (-0.75f)) < 1.0e-3f
                 && std::abs (restored.getStrip (0).fx.duckScHpfHz.load() - 180.0f) < 0.5f
                 && std::abs (restored.getStrip (0).fx.duckScLpfHz.load() - 6000.0f) < 1.0f
-                && restored.getBus (0).panLaw.load() == ChannelStrip::PanLaw45dB
                 && std::abs (restored.getBus (0).alignDelayMs.load() - 22.5f) < 0.1f,
                    "Session round-trip failed for Groups 1/3 fields");
         }

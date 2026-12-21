@@ -108,6 +108,7 @@ public:
     bool isDraggingAny() const noexcept { return dragTarget != None; }
 
     void showMenu();
+    void showSliders();
     void showValueEditor();
     void resetAll();
 

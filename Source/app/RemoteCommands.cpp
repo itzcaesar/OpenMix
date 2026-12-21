@@ -130,21 +130,6 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
         else if (p[2] == "mute")     bus.mute.store (v > 0.5f);
         else if (p[2] == "norm")     bus.normOn.store (v > 0.5f);
         else if (p[2] == "truepeak") bus.tpLimitOn.store (v > 0.5f);
-        else if (p[2] == "pan")
-        {
-            const float target = juce::jlimit (-1.0f, 1.0f, v);
-            if (bus.panMode.load() == ChannelStrip::PanBalance)
-                bus.pad.setModePosition (VoicePadParams::Pan, target, bus.pad.modeY[VoicePadParams::Pan].load());
-            else
-            {
-                bus.panL.store (juce::jlimit (-1.0f, 1.0f, target * 2.0f - 1.0f));
-                bus.panR.store (juce::jlimit (-1.0f, 1.0f, target * 2.0f + 1.0f));
-            }
-        }
-        else if (p[2] == "panl")     bus.panL.store (juce::jlimit (-1.0f, 1.0f, v));
-        else if (p[2] == "panr")     bus.panR.store (juce::jlimit (-1.0f, 1.0f, v));
-        else if (p[2] == "panmode")  bus.panMode.store (juce::jlimit ((int) ChannelStrip::PanBalance, (int) ChannelStrip::PanDual, (int) std::lround (v)));
-        else if (p[2] == "panlaw")   bus.panLaw.store (juce::jlimit ((int) ChannelStrip::PanLaw3dB, (int) ChannelStrip::PanLaw6dB, (int) std::lround (v)));
         else if (p[2] == "fx" && p.size() >= 4)
         {
             if      (p[3] == "eq")   bus.fx.eqOn.store (v > 0.5f);
@@ -462,18 +447,6 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters, RemoteMed
         o->setProperty ("mute", bus.mute.load());
         o->setProperty ("eqOn", bus.fx.eqOn.load());
         o->setProperty ("compOn", bus.fx.compOn.load());
-        {
-            const int pm = bus.panMode.load();
-            const float pl = bus.panL.load();
-            const float pr = bus.panR.load();
-            o->setProperty ("panMode", pm);
-            o->setProperty ("panLaw", bus.panLaw.load());
-            o->setProperty ("panL", (double) pl);
-            o->setProperty ("panR", (double) pr);
-            o->setProperty ("pan", (double) (pm == ChannelStrip::PanBalance
-                                                ? bus.pad.modeX[VoicePadParams::Pan].load()
-                                                : 0.5f * (pl + pr)));
-        }
         if (includeMeters)
         {
             o->setProperty ("peakDb", (double) juce::Decibels::gainToDecibels (juce::jmax (bus.peakL.load(), bus.peakR.load()), -100.0f));
