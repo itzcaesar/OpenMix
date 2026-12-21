@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.0.13] - 2026-12-22
+
+### Remove bus panning and add independent L/R pan sliders on strips · [`6072efc`](https://github.com/itzcaesar/OpenMix/commit/6072efcee9f9206b38d3123a44009a4aac885d5f)
+
+Output buses no longer display or apply a separate pan knob, restoring the cleaner bus header and preventing older v1.0.12 sessions with panned buses from staying stuck panned with no UI control. Bus pan commands and JSON fields are removed from the remote API; strip panning and per-send panning remain intact.
+
+- Strip PanKnob now uses larger, easier-to-grab L/R dots with direct angular dragging around the ring (Shift for fine steps) and dynamic cursor feedback. Clicking the PAN readout (or choosing L / R sliders... from its menu) opens a compact popover with separate Left and Right sliders, Balance/Dual switching, pan-law buttons, Swap L/R, Mono, and Reset.
+
+### Documentation
+
+- **Update docs and download links for OpenMix 1.0.12.** Point the site and guide to the published v1.0.12 release, and document Dual/Stereo Pan, per-send pan, the Setup Wizard, and remote session tokens. [`64beb5a`](https://github.com/itzcaesar/OpenMix/commit/64beb5ac0d064b12aca56d6d0133a54ec30bf077)
+
 ## [1.0.12] - 2026-12-22
 
 ### Add dual stereo pan, bus alignment delay, AutoEQ import, setup wizard and remote session tokens · [`bdf2126`](https://github.com/itzcaesar/OpenMix/commit/bdf212693a0d254465c4c5cc05acc3f17eb16947)
