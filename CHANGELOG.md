@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.0.11] - 2026-12-21
+
+### Add strip PAN knob, rate-limit remote PIN and lower 256-frame CPU · [`eeae759`](https://github.com/itzcaesar/OpenMix/commit/eeae75954620216ca49d1cdb12a67f83663c1631)
+
+Each input strip now includes a PAN knob alongside GAIN, HPF and LPF, synced with the Voice Pad's constant-power Pan axis and still active when the Voice Pad is disabled. On narrow or folded strips, the four knobs wrap cleanly to a 2x2 grid, and invalid text in the pan editor preserves the current setting.
+
+- Phone remote PIN authentication now rate-limits repeated wrong attempts per IP (429 Too Many Requests with Retry-After) without locking out users before they enter a PIN. IPv4-mapped IPv6 addresses share the same lockout bucket, and the phone dialog pauses polling while waiting for input.
+- Installer and in-app firewall rules now allow Private and Domain networks instead of Public Wi-Fi, with updated QR popup messaging. The installer silences the expected HKCU startup-key warning.
+- At 256 frames (up to 48 kHz), basic EQ, gate and compression now follow the same load-adaptive worker policy as shorter blocks, reducing CPU on an 8-strip mix without added worker waits.
+- Plugin sandbox configs now include the process ID and clean up orphaned files from terminated processes. The remote UI moved to resources/remote/index.html for direct editing and testing.
+- Fixed MSVC shadowing warning C4456 in StripView, upgraded Docs workflow actions to Node 24 majors, and added per-branch concurrency and DeepFilterNet Cargo caching to the Build workflow.
+
+### Documentation
+
+- **Update docs and download links for OpenMix 1.0.10.** Point the site and guide to the published v1.0.10 release, and document replay memory usage, on-demand plugin sandbox workers, and Voice Pad value entry. [`645090d`](https://github.com/itzcaesar/OpenMix/commit/645090d0959298b29f1d07a4fe9f5e99f32e220b)
+
 ## [1.0.10] - 2026-12-21
 
 ### Reduce idle mixer memory and fix Voice Pad value entry · [`a422e00`](https://github.com/itzcaesar/OpenMix/commit/a422e001050e1cab35a5cad6241ff2b8863af147)
