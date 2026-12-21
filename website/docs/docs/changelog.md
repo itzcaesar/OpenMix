@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.10 (2026-12-21)
+
+### Reduce idle mixer memory and fix Voice Pad value entry · [`a422e00`](https://github.com/itzcaesar/OpenMix/commit/a422e001050e1cab35a5cad6241ff2b8863af147)
+
+The Voice Pad dot, readouts and custom editor now share the same coordinates across all five modes. Decimal values and directional edits work consistently, and the phone remote shows the same units.
+
+- Empty plugin chains no longer reserve long delay buffers or start sandbox supervisors. Removing the last plugin releases those resources.
+- Replay releases its old buffers after an audio restart or when switched off. Exports already in progress can finish.
+- DeepFilterNet starts its queues and worker on first use, off the audio thread. Dry audio stays aligned while the model loads.
+- Short blocks of EQ, gate and compression use fewer worker handoffs at 44.1 and 48 kHz. The mixer brings workers back as callback load rises.
+
 ## 1.0.9 (2026-12-20)
 
 ### Improve audio safety, insert stability and callback performance · [`82ffedd`](https://github.com/itzcaesar/OpenMix/commit/82ffedd3bf542e5a3bc2f35cf415c1c7ee0099b7)
