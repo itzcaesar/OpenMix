@@ -84,6 +84,9 @@ app, so pick combinations it doesn't use (for example with Ctrl+Alt).
   turn on **Multi-track replay stems** in the Record menu. This adds the local
   Mix, active strips and active buses. Multi-track history is limited to 120
   seconds. Restarting audio keeps the selection and begins a fresh history.
+  At 48 kHz, a minute of replay uses about 22 MiB per stereo track. Shorten
+  the history or turn replay off to free memory. A save already in progress
+  keeps its audio until the export finishes.
 - Press **Replay** (Ctrl+Shift+S) to save in the background. Bus and strip
   numbers keep filenames distinct even when two names match. An incomplete
   export reports the failed files and leaves the successful files in place.

@@ -216,9 +216,9 @@ The processing total alone doesn't measure the full trip to your headphones.
   equivalent of VoiceMeeter's WDM driver. Shared mode
   adds Windows' mixer, the device's sound effects and a bigger sync buffer.
 
-## Known limits (v1.0.8)
+## Known limits (v1.0.10)
 
-These limits apply to the build at [`3486d37`](https://github.com/itzcaesar/OpenMix/commit/3486d3785d50aae00dfac2dad20c433b825c2236).
+These limits apply to the [1.0.10 release](https://github.com/itzcaesar/OpenMix/releases/tag/v1.0.10).
 
 - **No virtual audio driver of its own yet**, so apps that need a
   microphone input from OpenMix need a virtual cable (VB-Audio Virtual
@@ -231,8 +231,9 @@ These limits apply to the build at [`3486d37`](https://github.com/itzcaesar/Open
   processes (+latency)** in Settings moves insert audio to a child worker
   and recovers from crashes/stalls with latency-matched dry audio, at the
   cost of two device callback blocks of latency and an extra plugin
-  instance in memory. Plugin editors and state calls remain in OpenMix in
-  both modes.
+  instance in memory. Each chain starts its worker when you add the first
+  plugin and stops it when you remove the last one. Plugin editors and state
+  calls remain in OpenMix in both modes.
 - **The phone / WebSocket remote uses unencrypted LAN HTTP:** enable the
   optional **6-digit Pairing PIN** in **Settings > Remote & Integrations** (automatically
   embedded in the QR code URL) when on shared Wi-Fi, and only enable the remote

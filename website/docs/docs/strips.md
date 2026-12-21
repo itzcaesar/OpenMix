@@ -251,15 +251,24 @@ Double-click or Home on the surface also resets the active puck. *Voice*,
 persistently in series across mode switches (lit dots on the mode buttons show
 which modules are active; strip reset resets all five).
 
+Right-click or double-click either readout to type a value. The editor uses
+the units shown on the pad. In *Voice*, 75% brightness puts the dot three
+quarters of the way from the bottom to the centre line. Above that line,
+the same field controls echo from 0 to 100%. For tone tilt, `Lo 35%` and
+`-35` give the same setting.
+
 - *Voice*: X = 3-band constant-Q EQ tone tilt from Lo (full) to Hi (bright).
   Y = the lower half boosts high-end brightness/presence (`10 kHz`), and the
   upper half adds a mono-summed low-passed slapback echo (`20–40 ms`).
 - *Pan*: X = constant-power pan, Y = stereo width (100 to 200%).
-- *Color*: corners Warm, Bright, Radio and Close; the puck blends them.
+- *Color* blends Warm, Bright, Radio and Close Mic. The readouts measure
+  position from left to right and bottom to top. Both read 50% at the centre.
 - *Space*: X = pan, Y = distance (quieter, darker, with early reflections).
 - *3D 7.1 (Binaural)*: places the source anywhere on a virtual 5.1/7.1 surround
   stage (`Front L/C/R` at the bottom, `Side L/R` in the middle, `Rear L/180°/R`
-  at the top) rendered over headphones with Woodworth spherical-head ITD,
+  at the top). Azimuth is measured in degrees from the front. Distance runs
+  from 0% at the centre to 100% at the edge in that direction.
+  The headphone effect uses Woodworth spherical-head ITD,
   head-shadow ILD, front/rear pinna concha filtering, and HRTF early-stage
   convolution (`juce::dsp::Convolution`).
 - *Snapshots, Glide & Global Hotkeys:* Click any empty `S1`–`S4` button to save
