@@ -2,7 +2,7 @@
 
 The full roadmap lives in the repository at
 [`ROADMAP.md`](https://github.com/itzcaesar/OpenMix/blob/main/ROADMAP.md).
-This page covers [OpenMix 1.0.11](https://github.com/itzcaesar/OpenMix/tree/v1.0.11) and the work ahead.
+This page covers [OpenMix 1.0.12](https://github.com/itzcaesar/OpenMix/tree/v1.0.12) and the work ahead.
 
 **Goal:** a VoiceMeeter-class virtual mixer for Windows: low-latency
 ASIO/WASAPI I/O, VST3 plugin hosting per strip, an XY voice/pan pad,

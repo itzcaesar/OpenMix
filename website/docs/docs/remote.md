@@ -57,8 +57,16 @@ Phone Remote 2.0 adapts automatically to 1-column phones and 2-column tablets/la
   **Section** cue buttons to jump straight to song sections.
 - **Scenes:** one-tap recall, with the active scene highlighted.
 
-The same port exposes the HTTP/WebSocket API (pass header `X-OpenMix-Pin: <PIN>`
-or query `?pin=<PIN>` when PIN auth is enabled):
+The same port exposes the HTTP/WebSocket API. When PIN auth is enabled, call
+`POST /api/auth` with `{"pin":"<PIN>"}` to receive a short-lived session token
+and pass `X-OpenMix-Token: <token>`, `Authorization: Bearer <token>`, or
+`?token=<token>` (the phone page strips `?pin=` from the URL and keeps only the
+session token in `sessionStorage`). Legacy `X-OpenMix-Pin: <PIN>` and `?pin=<PIN>`
+remain supported for Stream Deck and existing scripts.
+
+- `POST /api/auth`: exchange a pairing PIN for a 12-hour session token
+  (`{"token": "...", "authRequired": true, "expiresInSec": 43200}`). Tokens are
+  invalidated immediately when the PIN changes.
 
 - `GET /api/state`: the mixer's state as JSON (strips + `colour`, `rmsDb`, `fx`
   flags, buses + `isVirtual`, `eqOn`, `compOn`, `VoicePad` state &
@@ -95,11 +103,15 @@ solo and solo-safe. A strip with `locked` set also blocks every strip command.
 | `/openmix/strip/<n>/fader`, `/gain` | dB |
 | `/openmix/strip/<n>/mute`, `/solo`, `/mono`, `/invert` | `0` or `1` |
 | `/openmix/strip/<n>/fx/<hpf\|lpf\|nr\|gate\|eq\|comp\|deess\|duck\|rev\|lim>` | `0` or `1` |
-| `/openmix/strip/<n>/send/<bus>` | `0` or `1` (bus name, e.g. `B1`). [Protected sends](buses.md#routing-protection) reject send and level commands. The send's `blockedBy` field names the protected bus slot or is empty. |
+| `/openmix/strip/<n>/pan`, `/panl`, `/panr` | `-1..1` (Balance X or Dual L/R endpoints) |
+| `/openmix/strip/<n>/panmode`, `/panlaw` | mode `0` (Balance) / `1` (Dual), law `0` (`-3 dB`) / `1` (`-4.5 dB`) / `2` (`-6 dB`) |
+| `/openmix/strip/<n>/send/<bus>` | `0` or `1` (bus name, e.g. `B1`). [Protected sends](buses.md#routing-protection) reject send, level and pan commands. The send's `blockedBy` field names the protected bus slot or is empty. |
 | `/openmix/strip/<n>/sendlevel/<bus>` | dB |
+| `/openmix/strip/<n>/sendpan/<bus>` | `-1..1` |
 | `/openmix/strip/<n>/pad/mode`, `/x`, `/y`, `/reset` | mode `0..4`, `-1..1`, or `1` |
 | `/openmix/strip/<n>/pad/save`, `/clear`, `/snapshot`, `/glide` | slot `1..4`, or seconds (`0..10`) |
 | `/openmix/bus/<bus>/fader`, `/mute`, `/fx/eq`, `/fx/comp`, `/norm`, `/truepeak` | dB, or `0`/`1` |
+| `/openmix/bus/<bus>/pan`, `/panl`, `/panr`, `/panmode`, `/panlaw` | same as strip pan |
 | `/openmix/bus/<bus>/pad/<mode\|x\|y\|reset\|save\|clear\|snapshot\|glide>` | same as strip pad |
 | `/openmix/monitor/dim`, `/mono`, `/alt` | `0` or `1` |
 | `/openmix/talkback` | `1` talks, `0` stops |

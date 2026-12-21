@@ -10,13 +10,13 @@
 
 Choose a download on the [latest release page](https://github.com/itzcaesar/OpenMix/releases/latest).
 
-- **Installer.** Run `OpenMix-1.0.11-setup.exe` for a standard installation. The installer can also register `OpenMixASIO.dll` for use in a DAW.
+- **Installer.** Run `OpenMix-1.0.12-setup.exe` for a standard installation. The installer can also register `OpenMixASIO.dll` for use in a DAW.
 - **Portable app.** Extract `OpenMix-windows-x64.zip` into a folder and run `OpenMix.exe`. Keep the DLLs in the same folder.
 - **Stream Deck plugin.** If you use a Stream Deck, open `OpenMix.streamDeckPlugin` with the Stream Deck app.
 
 The Windows build is unsigned. SmartScreen may show a warning.
 To verify a download, open PowerShell in the download folder and run
-`Get-FileHash .\OpenMix-1.0.11-setup.exe -Algorithm SHA256`.
+`Get-FileHash .\OpenMix-1.0.12-setup.exe -Algorithm SHA256`.
 For a different package, substitute its filename. Compare the result with
 the matching entry in `SHA256SUMS.txt` on the release page. If the hashes
 differ, discard the file.
@@ -66,7 +66,13 @@ ctest --test-dir build -C Release
 
 ## Choose an audio device
 
-On first launch, click **Choose audio device** at the bottom right or click
+On first launch, a 3-step **Setup Wizard** guides you through selecting your
+microphone and headphones/speakers (with a live input meter), checking for
+virtual cables to feed Discord or OBS (with optional auto-routing to **B1**),
+and running a 3-second noise-floor calibration that suggests **Gate** and
+**RNNoise** defaults. Reopen it anytime from **Setup > Setup wizard...**.
+
+You can also click **Choose audio device** at the bottom right or click
 **Audio settings** in the notification. Select a driver, then choose your
 headphones, speakers or audio interface under **Output**. The button stays
 highlighted until a device opens. You can reopen this panel from

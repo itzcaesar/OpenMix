@@ -75,10 +75,12 @@ Then four knobs (wrapped 2×2 on narrow or folded strips):
 - **HPF:** a high-pass filter from 20 Hz to 1 kHz. All the way left is
   off. Use it to cut rumble and desk thumps (80 to 120 Hz suits most voices).
 - **LPF:** a low-pass filter from 1 kHz to 20 kHz. All the way right is off.
-- **PAN:** constant-power left/right pan (`L100` to `R100`, `0` at center),
-  synced with the Voice Pad's *Pan* axis and still active when the Voice Pad
-  is disabled. Double-click or Home for center, or right-click / double-click
-  its readout to type values such as `L 35`, `R50%` or `-35`.
+- **PAN:** supports **Stereo Pan (Dual)** mode with two draggable white `L` /
+  `R` endpoint dots (drag the knob to shift both) and **Balance** mode synced
+  with the Voice Pad's *Pan* axis, plus selectable `-3`, `-4.5` and `-6 dB` pan
+  laws via right-click (swap L/R, collapse to mono, reset, or type exact values).
+  Buses share the same compact `PAN` knob under `OUTPUT`, and each bus send has
+  its own **Pan** control inside the send popup.
 
 The value under each knob shows the setting, or "off". Bipolar knobs (`GAIN`
 and `PAN`) light neutrally from center; `HPF` and `LPF` rings are green while

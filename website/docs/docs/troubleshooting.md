@@ -216,9 +216,9 @@ The processing total alone doesn't measure the full trip to your headphones.
   equivalent of VoiceMeeter's WDM driver. Shared mode
   adds Windows' mixer, the device's sound effects and a bigger sync buffer.
 
-## Known limits (v1.0.11)
+## Known limits (v1.0.12)
 
-These limits apply to the [1.0.11 release](https://github.com/itzcaesar/OpenMix/releases/tag/v1.0.11).
+These limits apply to the [1.0.12 release](https://github.com/itzcaesar/OpenMix/releases/tag/v1.0.12).
 
 - **No virtual audio driver of its own yet**, so apps that need a
   microphone input from OpenMix need a virtual cable (VB-Audio Virtual
@@ -235,8 +235,10 @@ These limits apply to the [1.0.11 release](https://github.com/itzcaesar/OpenMix/
   plugin and stops it when you remove the last one. Plugin editors and state
   calls remain in OpenMix in both modes.
 - **The phone / WebSocket remote uses unencrypted LAN HTTP:** enable the
-  optional **6-digit Pairing PIN** in **Settings > Remote & Integrations** (automatically
-  embedded in the QR code URL; repeated wrong attempts from the same IP are
+  optional **6-digit Pairing PIN** in **Settings > Remote & Integrations** (the
+  browser strips `?pin=` from the URL, exchanges it at `POST /api/auth` for a
+  short-lived session token kept in `sessionStorage`, and revokes active tokens
+  when the PIN changes; repeated wrong attempts from the same IP are
   rate-limited with `429 Too Many Requests`) when on shared Wi-Fi, and only
   enable the remote on networks you trust. (Cross-origin browser requests are
   always refused, and the firewall allow rule applies to Private and Domain
