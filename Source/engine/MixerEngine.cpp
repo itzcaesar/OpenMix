@@ -3348,7 +3348,7 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
     if (load >= 50.0f) workerPool->underLoad = true;
     if (load <= 25.0f) workerPool->underLoad = false;
     const bool countBasicFx = workerPool->referenceDispatch || workerPool->underLoad
-                           || n > 128 || (n > 64 && sr > 48000.0);
+                           || n > 256 || (n > 64 && sr > 48000.0);
     int heavyStrips = 0;
     for (int s = 0; s < kNumStrips; ++s)
     {

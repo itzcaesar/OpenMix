@@ -60,10 +60,11 @@ PluginSandbox::PluginSandbox (std::function<void (int)> fault)
     : juce::Thread ("OpenMix plugin sandbox supervisor"), onPluginFault (std::move (fault))
 {
     const auto id = juce::Uuid().toString().removeCharacters ("{}-");
+    const auto pid = (juce::uint32) GetCurrentProcessId();
     mappingName = "Local\\OpenMixPluginAudio-" + id;
     eventName = "Local\\OpenMixPluginWake-" + id;
     configFile = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                     .getChildFile ("OpenMix").getChildFile ("sandbox-" + id + ".xml");
+                     .getChildFile ("OpenMix").getChildFile ("sandbox-" + juce::String (pid) + "-" + id + ".xml");
     configFile.getParentDirectory().createDirectory();
 
     mappingHandle = CreateFileMappingW (INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
@@ -617,6 +618,62 @@ PluginSandboxWorkerThread::PluginSandboxWorkerThread (juce::String mapping, juce
     : juce::Thread ("OpenMix plugin audio worker"), mappingName (std::move (mapping)),
       eventName (std::move (event)), configFile (std::move (config)), disabledSlots (disabledMask)
 {
+}
+
+int PluginSandbox::cleanupOrphanedConfigs()
+{
+    const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("OpenMix");
+    if (! dir.isDirectory())
+        return 0;
+
+    const DWORD myPid = GetCurrentProcessId();
+    const auto now = juce::Time::getCurrentTime();
+    int removed = 0;
+
+    for (const auto& entry : juce::RangedDirectoryIterator (dir, false, "sandbox-*.xml", juce::File::findFiles))
+    {
+        const auto file = entry.getFile();
+        const auto stem = file.getFileNameWithoutExtension();   // sandbox-<pid>-<uuid> or legacy sandbox-<uuid>
+        const auto rest = stem.fromFirstOccurrenceOf ("sandbox-", false, false);
+        const int dash = rest.indexOfChar ('-');
+        bool orphaned = false;
+
+        if (dash > 0)
+        {
+            const auto pidText = rest.substring (0, dash);
+            if (pidText.containsOnly ("0123456789"))
+            {
+                const juce::int64 rawPid = pidText.getLargeIntValue();
+                if (rawPid > 0 && rawPid <= 0xFFFFFFFFLL && (DWORD) rawPid != myPid)
+                {
+                    const DWORD pid = (DWORD) rawPid;
+                    HANDLE proc = OpenProcess (PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+                    if (proc == nullptr)
+                    {
+                        if (GetLastError() == ERROR_INVALID_PARAMETER)
+                            orphaned = true;
+                    }
+                    else
+                    {
+                        DWORD exitCode = 0;
+                        if (GetExitCodeProcess (proc, &exitCode) && exitCode != STILL_ACTIVE)
+                            orphaned = true;
+                        CloseHandle (proc);
+                    }
+                }
+            }
+        }
+        else if ((now - file.getLastModificationTime()).inHours() >= 24.0)
+        {
+            // Legacy sandbox-<uuid>.xml with no PID: only expire old files.
+            orphaned = true;
+        }
+
+        if (orphaned && file.deleteFile())
+            ++removed;
+    }
+
+    return removed;
 }
 
 void PluginSandboxWorkerThread::run()

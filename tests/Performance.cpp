@@ -417,10 +417,11 @@ int main (int argc, char **argv)
     }
     if (mode == "--compare")
     {
-        const int n = args.contains ("--128") ? 128 : 64;
+        const int n = args.contains ("--256") ? 256 : args.contains ("--128") ? 128 : 64;
+        const int rate = args.contains ("--44100") ? 44100 : 48000;
         for (int heavy : { 1, 2, 8 })
             for (bool reference : { ! args.contains ("--reverse"), args.contains ("--reverse") })
-                timing (n, heavy == 8 ? 8 : 4, heavy, heavy == 8 ? 8 : 3, 5000, true, 48000, reference, mmcss);
+                timing (n, heavy == 8 ? 8 : 4, heavy, heavy == 8 ? 8 : 3, 5000, true, rate, reference, mmcss);
         return 0;
     }
     if (mode == "--matrix")

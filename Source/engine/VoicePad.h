@@ -268,6 +268,7 @@ public:
     void prepare (double sampleRate, int maxBlockSize);
     void reset() noexcept;   // clears filter + echo state (audio thread safe, no allocation)
     void process (juce::AudioBuffer<float>& stereo, int numSamples) noexcept;
+    void processPan (juce::AudioBuffer<float>& stereo, int numSamples, bool includeWidth) noexcept;
 
 private:
     void updateVoiceFilters (float x, float y01) noexcept;

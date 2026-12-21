@@ -293,7 +293,7 @@ test('faders stay live during 3,000-track autosaves with a stalled phone', needs
 });
 
 test('phone Voice Pad readouts use the desktop editor units in every mode', () => {
-  const page = fs.readFileSync(path.resolve(__dirname, '../../Source/app/RemotePage.h'), 'utf8');
+  const page = fs.readFileSync(path.resolve(__dirname, '../../resources/remote/index.html'), 'utf8');
   const code = page.slice(page.indexOf('function readout('), page.indexOf('const LEGENDS='));
   const readout = new Function(code + ';return readout;')();
   const cases = [
@@ -315,7 +315,7 @@ test('phone Voice Pad readouts use the desktop editor units in every mode', () =
 });
 
 test('phone applies each channel lock independently and clears stale locks', () => {
-  const page = fs.readFileSync(path.resolve(__dirname, '../../Source/app/RemotePage.h'), 'utf8');
+  const page = fs.readFileSync(path.resolve(__dirname, '../../resources/remote/index.html'), 'utf8');
   const code = page.slice(page.indexOf('function syncLocks('), page.indexOf('function syncFxKeys('));
   const sync = new Function(code + ';return syncLocks;')();
   const controls = {};
@@ -332,7 +332,7 @@ test('phone applies each channel lock independently and clears stale locks', () 
 });
 
 test('phone mirrors individual FX controls and restores them when the desk changes', () => {
-  const page = fs.readFileSync(path.resolve(__dirname, '../../Source/app/RemotePage.h'), 'utf8');
+  const page = fs.readFileSync(path.resolve(__dirname, '../../resources/remote/index.html'), 'utf8');
   const code = page.slice(page.indexOf('function syncFxKeys('), page.indexOf('function syncStrip('));
   const sync = new Function('press', code + ';return syncFxKeys;')((button, on) => { button.on = on; });
   const buttons = ['eq', 'comp', 'lim', 'norm'].map(fx => ({ dataset: { fx } }));
@@ -349,7 +349,7 @@ test('phone mirrors individual FX controls and restores them when the desk chang
 });
 
 test('phone PIN retry cancels stale reconnects and ignores late poll replies', async () => {
-  const page = fs.readFileSync(path.resolve(__dirname, '../../Source/app/RemotePage.h'), 'utf8').replaceAll('\r', '');
+  const page = fs.readFileSync(path.resolve(__dirname, '../../resources/remote/index.html'), 'utf8').replaceAll('\r', '');
   const code = page.slice(page.indexOf('function startPolling()'), page.indexOf('\nconnectWs();poll();'));
   const sockets = [], retries = new Set();
   let resolvePoll, prompts = 0;
@@ -374,8 +374,24 @@ test('phone PIN retry cancels stale reconnects and ignores late poll replies', a
   assert.equal(prompts, 0);
 });
 
+test('phone surfaces rate-limit wait time on HTTP 429', async () => {
+  const page = fs.readFileSync(path.resolve(__dirname, '../../resources/remote/index.html'), 'utf8').replaceAll('\r', '');
+  const limitFn = page.slice(page.indexOf('function pinLimitMsg('), page.indexOf("$('pinForm').addEventListener"));
+  const pollCode = page.slice(page.indexOf('function startPolling()'), page.indexOf('\nconnectWs();poll();'));
+  let shown;
+  const run = new Function('fetch', 'showPin',
+    "let ws=null,pollTimer=null,reconnectTimer=null,state=null,pin='',failures=0;" +
+    "const location={host:'localhost'},setConn=()=>{},hidePin=()=>{},authHeaders=()=>({});" +
+    limitFn + '\n' + pollCode + ';return poll;')(
+    async () => ({ status: 429, headers: { get: k => k === 'Retry-After' ? '15' : null } }),
+    msg => { shown = msg; });
+  run();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(shown, 'Too many wrong PIN attempts. Try again in 15s.');
+});
+
 test('phone pads release the original page and pointer exactly once', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../../Source/app/RemotePage.h'), 'utf8').replaceAll('\r', '');
+  const source = fs.readFileSync(path.resolve(__dirname, '../../resources/remote/index.html'), 'utf8').replaceAll('\r', '');
   const script = source.match(/<script>([\s\S]*?)<\/script>/);
   assert.ok(script, 'embedded script is present');
   assert.doesNotThrow(() => new Function(script[1]), 'complete phone script parses');
@@ -415,7 +431,7 @@ test('phone pads release the original page and pointer exactly once', () => {
 });
 
 test('phone scrubber maps elapsed time back to the trimmed source at each playback speed', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../../Source/app/RemotePage.h'), 'utf8');
+  const source = fs.readFileSync(path.resolve(__dirname, '../../resources/remote/index.html'), 'utf8');
   const bind = source.slice(source.indexOf("bindSlider($('mdScrub')"), source.indexOf("$('mdPl').onchange"));
   const render = source.slice(source.indexOf('const dur=m.durationSec'), source.indexOf("press($('mdPlay')"));
   const state = { media: { trimStartSec: 10, positionSec: 20 } };

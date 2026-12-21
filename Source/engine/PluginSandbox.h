@@ -29,6 +29,9 @@ public:
     static constexpr const char* workerFlag = "--plugin-audio-worker";
     static constexpr int pipelineBlocks = 2;
 
+    // Removes stale sandbox-*.xml files in %TEMP%\OpenMix left behind by terminated processes.
+    static int cleanupOrphanedConfigs();
+
 private:
     friend class PluginSandboxWorkerThread;
     void run() override;

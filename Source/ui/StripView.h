@@ -9,7 +9,7 @@
 #include "ui/InsertRack.h"
 
 // One input channel strip, a narrow console column (top to bottom): INPUT (source, gain /
-// HPF / LPF knobs, polarity and mono), PROCESSING keys, INSERTS (VST3), SENDS (a key and
+// HPF / LPF / pan knobs, polarity and mono), PROCESSING keys, INSERTS (VST3), SENDS (a key and
 // a level knob per bus), the voice pad button, then the fader bay shared by every column:
 // fader + meter, M / S / SAFE, latency, and the coloured name plate at the bottom.
 // Presets live in the strip menu.
@@ -73,7 +73,7 @@ public:
     }
     bool isFolded() const noexcept { return Theme::isDeskFolded() || (collapsedMask & foldedBit) != 0; }
     bool isHidden (SectionBit s) const noexcept { return (collapsedMask & (int) s) != 0; }
-    static int foldedWidth() { return 92; }   // room for GAIN/HPF/LPF, SENDS, fader + meter
+    static int foldedWidth() { return 92; }   // room for GAIN/HPF/LPF/PAN (wrapped 2x2), SENDS, fader + meter
     static int foldedWidth (MixerEngine&);
 
     int getCollapsedMask() const noexcept { return collapsedMask; }
@@ -101,6 +101,8 @@ private:
     void updateSourceButton();
     void showStripMenu();
     juce::PopupMenu builtInMenu();
+    int trimKnobCount() const;
+    int trimSectionHeight (int rowWidth, int diameter) const;
     void layoutTrimKnobs (juce::Rectangle<int> row, int diameter);
     bool showPadButton() const { return strip.padEnabled.load() && (collapsedMask & ProcessorVisibility::pad) == 0; }
     void showIconBrowser();
@@ -146,7 +148,7 @@ private:
     TapeLabel tape { true };
     MenuDotsButton menuButton;
     ChipButton sourceButton;
-    DbSlider gainKnob, hpfKnob, lpfKnob;
+    DbSlider gainKnob, hpfKnob, lpfKnob, panKnob;
     StripKey invertButton { juce::String::fromUTF8 ("\xc3\x98") }, monoButton { "MONO" };
     std::array<StripKey, ProcessorVisibility::keyCount> processKeys;
     juce::String selectedPreset;
@@ -158,7 +160,7 @@ private:
     FaderSection faderSection;
 
     juce::Rectangle<int> inputLegend, processLegend, insertsLegend, sendsLegend,
-                         gainLabel, hpfLabel, lpfLabel, latencyArea,
+                         gainLabel, hpfLabel, lpfLabel, panLabel, latencyArea,
                          clipArea,          // the input CLIP lamp in the INPUT legend (click clears it)
                          abArea;            // the A/B compare key in the Processing legend
     bool clipShown = false;

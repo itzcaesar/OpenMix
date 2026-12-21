@@ -338,11 +338,11 @@ bool RemoteServer::allowThroughFirewall()
 {
    #ifdef _WIN32
     // Replace every rule for this exe (a dismissed Windows prompt leaves a Block rule, which beats
-    // any Allow) with one inbound Allow on all network profiles. Windows asks for admin (UAC).
+    // any Allow) with one inbound Allow on Private and Domain networks (keep Public Wi-Fi blocked).
     const auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName();
     const juce::String args = "/c netsh advfirewall firewall delete rule name=all program=\"" + exe + "\" >nul & "
                               "netsh advfirewall firewall add rule name=\"OpenMix Remote\" dir=in action=allow "
-                              "program=\"" + exe + "\" enable=yes profile=any";
+                              "program=\"" + exe + "\" enable=yes profile=private,domain";
     WCHAR sysDir[MAX_PATH] {};
     juce::String cmdExe = "cmd.exe";
     if (GetSystemDirectoryW (sysDir, MAX_PATH) > 0)
@@ -376,6 +376,10 @@ bool RemoteServer::start (int newPort, juce::String& error)
         return true;   // already serving there: connected phones stay connected
 
     stop();
+    {
+        const std::lock_guard<std::mutex> lk (pinLimitLock);
+        pinAttempts.clear();
+    }
     refreshCachedState();
     listener = std::make_unique<juce::StreamingSocket>();
     const juce::String address = AppSettings::hasTemporaryProfile() ? "127.0.0.1" : "0.0.0.0";
@@ -663,15 +667,98 @@ void RemoteServer::broadcastStateIfChanged()
     }
 }
 
-juce::String RemoteServer::httpResponse (int code, const juce::String& contentType, const juce::String& body) const
+std::string RemoteServer::peerAddress (const juce::StreamingSocket& socket)
+{
+    auto normalize = [] (juce::String ip) -> std::string
+    {
+        if (ip.startsWithIgnoreCase ("::ffff:") && ip.substring (7).containsChar ('.'))
+            ip = ip.substring (7);
+        return ip.isNotEmpty() ? ip.toStdString() : std::string ("unknown");
+    };
+   #ifdef _WIN32
+    sockaddr_storage addr {};
+    int addrLen = (int) sizeof (addr);
+    const SOCKET s = (SOCKET) socket.getRawSocketHandle();
+    if (s != INVALID_SOCKET && getpeername (s, reinterpret_cast<sockaddr*> (&addr), &addrLen) == 0)
+    {
+        char host[NI_MAXHOST] {};
+        if (getnameinfo (reinterpret_cast<const sockaddr*> (&addr), addrLen,
+                         host, (DWORD) sizeof (host), nullptr, 0, NI_NUMERICHOST) == 0)
+            return normalize (juce::String (host));
+    }
+   #endif
+    return normalize (socket.getHostName());
+}
+
+int RemoteServer::checkPinRateLimit (const std::string& ip)
+{
+    if (! AppSettings::get().wsRequirePin())
+        return 0;
+
+    const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    const std::lock_guard<std::mutex> lk (pinLimitLock);
+    const auto it = pinAttempts.find (ip);
+    if (it == pinAttempts.end() || it->second.blockedUntilSec <= now)
+        return 0;
+    return juce::jmax (1, (int) std::ceil (it->second.blockedUntilSec - now));
+}
+
+void RemoteServer::recordPinResult (const std::string& ip, bool ok)
+{
+    const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    const std::lock_guard<std::mutex> lk (pinLimitLock);
+    if (ok)
+    {
+        pinAttempts.erase (ip);
+        return;
+    }
+
+    auto it = pinAttempts.find (ip);
+    if (it == pinAttempts.end() && pinAttempts.size() >= kMaxPinTrackEntries)
+    {
+        // Prune idle entries first; if the table is still full, evict the oldest entry.
+        for (auto p = pinAttempts.begin(); p != pinAttempts.end();)
+        {
+            if (p->second.blockedUntilSec <= now && now - p->second.lastSeenSec > 600.0)
+                p = pinAttempts.erase (p);
+            else
+                ++p;
+        }
+        if (pinAttempts.size() >= kMaxPinTrackEntries)
+        {
+            auto oldest = pinAttempts.begin();
+            for (auto p = pinAttempts.begin(); p != pinAttempts.end(); ++p)
+                if (p->second.lastSeenSec < oldest->second.lastSeenSec)
+                    oldest = p;
+            if (oldest != pinAttempts.end())
+                pinAttempts.erase (oldest);
+        }
+    }
+
+    auto& entry = pinAttempts[ip];
+    entry.lastSeenSec = now;
+    ++entry.failures;
+    if (entry.failures >= kPinMaxFreeFailures)
+    {
+        const int shift = juce::jmin (entry.failures - kPinMaxFreeFailures, 6);
+        entry.blockedUntilSec = now + juce::jmin (300.0, 5.0 * (double) (1 << shift));
+    }
+}
+
+juce::String RemoteServer::httpResponse (int code, const juce::String& contentType, const juce::String& body,
+                                         int retryAfterSec) const
 {
     const juce::String status = code == 200 ? "OK"
                               : code == 401 ? "Unauthorized"
                               : code == 403 ? "Forbidden"
-                              : code == 404 ? "Not Found" : "Bad Request";
-    return "HTTP/1.1 " + juce::String (code) + " " + status + "\r\n"
-         + "Content-Type: " + contentType + "\r\n"
-         + "Cache-Control: no-store\r\n"
+                              : code == 404 ? "Not Found"
+                              : code == 429 ? "Too Many Requests" : "Bad Request";
+    juce::String headers = "HTTP/1.1 " + juce::String (code) + " " + status + "\r\n"
+                         + "Content-Type: " + contentType + "\r\n"
+                         + "Cache-Control: no-store\r\n";
+    if (retryAfterSec > 0)
+        headers += "Retry-After: " + juce::String (retryAfterSec) + "\r\n";
+    return headers
          + "Content-Length: " + juce::String (body.getNumBytesAsUTF8()) + "\r\n"
          + "Connection: close\r\n\r\n" + body;
 }
@@ -724,16 +811,32 @@ void RemoteServer::handleClient (std::shared_ptr<Client> client)
     const auto path = rawTarget.containsChar ('?') ? rawTarget.upToFirstOccurrenceOf ("?", false, false) : rawTarget;
     const auto query = rawTarget.containsChar ('?') ? rawTarget.fromFirstOccurrenceOf ("?", false, false) : juce::String();
     const auto providedPin = extractProvidedPin (head, query);
+    const auto peerIp = peerAddress (socket);
+    const bool pinRequired = AppSettings::get().wsRequirePin();
 
     // WebSocket upgrade.
     if (headerValue (head, "Upgrade").equalsIgnoreCase ("websocket"))
     {
-        if (! isPinAuthorized (providedPin))
+        if (pinRequired)
         {
-            const auto response = httpResponse (401, "application/json", "{\"error\":\"pin_required\"}");
-            const std::lock_guard<std::mutex> wl (client->sendLock);
-            writeAll (socket, response.toRawUTF8(), (int) response.getNumBytesAsUTF8());
-            return;
+            if (const int waitSec = checkPinRateLimit (peerIp); waitSec > 0)
+            {
+                const auto body = "{\"error\":\"too_many_attempts\",\"retryAfterSec\":" + juce::String (waitSec) + "}";
+                const auto response = httpResponse (429, "application/json", body, waitSec);
+                const std::lock_guard<std::mutex> wl (client->sendLock);
+                writeAll (socket, response.toRawUTF8(), (int) response.getNumBytesAsUTF8());
+                return;
+            }
+            if (! isPinAuthorized (providedPin))
+            {
+                if (providedPin.isNotEmpty())
+                    recordPinResult (peerIp, false);
+                const auto response = httpResponse (401, "application/json", "{\"error\":\"pin_required\"}");
+                const std::lock_guard<std::mutex> wl (client->sendLock);
+                writeAll (socket, response.toRawUTF8(), (int) response.getNumBytesAsUTF8());
+                return;
+            }
+            recordPinResult (peerIp, true);
         }
         const auto key = headerValue (head, "Sec-WebSocket-Key");
         if (key.isEmpty())
@@ -859,16 +962,33 @@ void RemoteServer::handleClient (std::shared_ptr<Client> client)
     // Plain HTTP.
     juce::String body, contentType = "text/plain";
     int code = 200;
+    const bool isApiPath = (path == "/api/state" || path == "/api/command" || path == "/api/media/art");
+    if (isApiPath && pinRequired)
+    {
+        if (const int waitSec = checkPinRateLimit (peerIp); waitSec > 0)
+        {
+            const auto limitBody = "{\"error\":\"too_many_attempts\",\"retryAfterSec\":" + juce::String (waitSec) + "}";
+            const auto response = httpResponse (429, "application/json", limitBody, waitSec);
+            const std::lock_guard<std::mutex> wl (client->sendLock);
+            writeAll (socket, response.toRawUTF8(), (int) response.getNumBytesAsUTF8());
+            return;
+        }
+        if (! isPinAuthorized (providedPin))
+        {
+            if (providedPin.isNotEmpty())
+                recordPinResult (peerIp, false);
+            const auto response = httpResponse (401, "application/json", "{\"error\":\"pin_required\"}");
+            const std::lock_guard<std::mutex> wl (client->sendLock);
+            writeAll (socket, response.toRawUTF8(), (int) response.getNumBytesAsUTF8());
+            return;
+        }
+        recordPinResult (peerIp, true);
+    }
+
     if (method == "GET" && path == "/")
     {
         body = phonePage();
         contentType = "text/html; charset=utf-8";
-    }
-    else if ((path == "/api/state" || path == "/api/command" || path == "/api/media/art") && ! isPinAuthorized (providedPin))
-    {
-        code = 401;
-        body = "{\"error\":\"pin_required\"}";
-        contentType = "application/json";
     }
     else if (method == "GET" && path == "/api/media/art")
     {
@@ -950,5 +1070,5 @@ void RemoteServer::handleClient (std::shared_ptr<Client> client)
 
 juce::String RemoteServer::phonePage()
 {
-    return juce::String::fromUTF8 (kRemotePageHtml);
+    return remotePageHtml();
 }

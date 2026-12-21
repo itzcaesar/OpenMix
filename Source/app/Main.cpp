@@ -571,6 +571,7 @@ public:
         logger.reset (juce::FileLogger::createDefaultAppLogger ("OpenMix", "openmix.log",
                                                                 "OpenMix " + getApplicationVersion() + " started"));
         juce::Logger::setCurrentLogger (logger.get());
+        PluginSandbox::cleanupOrphanedConfigs();
 
         juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
 

@@ -465,43 +465,7 @@ void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSample
     }
 
     // 4. Pan (stereo width + constant-power pan)
-    smPanX.setTargetValue (params.modeX[VoicePadParams::Pan].load());
-    smPanY.setTargetValue (toUnitY (params.modeY[VoicePadParams::Pan].load()));
-    const bool panBypass = std::abs (smPanX.getCurrentValue()) < 1.0e-4f
-                        && smPanY.getCurrentValue() < 1.0e-4f
-                        && ! smPanX.isSmoothing() && ! smPanY.isSmoothing();
-    if (! panBypass)
-    {
-        const bool panSteady = ! smPanX.isSmoothing();
-        const float steadyTheta = (smPanX.getCurrentValue() + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
-        const float steadyGl = std::cos (steadyTheta) * juce::MathConstants<float>::sqrt2;
-        const float steadyGr = std::sin (steadyTheta) * juce::MathConstants<float>::sqrt2;
-
-        for (int i = 0; i < numSamples; ++i)
-        {
-            const float x = smPanX.getNextValue();
-            const float width = 1.0f + smPanY.getNextValue();   // 1 .. 2
-
-            const float mid  = 0.5f * (L[i] + R[i]);
-            const float side = 0.5f * (L[i] - R[i]) * width;
-
-            float gl = steadyGl, gr = steadyGr;
-            if (! panSteady)
-            {
-                const float theta = (x + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
-                gl = std::cos (theta) * juce::MathConstants<float>::sqrt2;
-                gr = std::sin (theta) * juce::MathConstants<float>::sqrt2;
-            }
-
-            L[i] = (mid + side) * gl;
-            R[i] = (mid - side) * gr;
-        }
-    }
-    else
-    {
-        smPanX.skip (numSamples);
-        smPanY.skip (numSamples);
-    }
+    processPan (stereo, numSamples, true);
 
     // 5. Binaural 5.1/7.1 surround positioning (Woodworth spherical-head ITD + head-shadow ILD
     //    + front/rear pinna notch + juce::dsp::Convolution HRIR stage; transparent at home).
@@ -622,6 +586,53 @@ void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSample
         smBinX.skip (numSamples);
         smBinY.skip (numSamples);
         smBinMix.skip (numSamples);
+    }
+}
+
+void VoicePadProcessor::processPan (juce::AudioBuffer<float>& stereo, int numSamples, bool includeWidth) noexcept
+{
+    if (stereo.getNumChannels() < 2 || numSamples <= 0)
+        return;
+
+    float* L = stereo.getWritePointer (0);
+    float* R = stereo.getWritePointer (1);
+    smPanX.setTargetValue (params.modeX[VoicePadParams::Pan].load (std::memory_order_relaxed));
+    if (includeWidth)
+        smPanY.setTargetValue (toUnitY (params.modeY[VoicePadParams::Pan].load (std::memory_order_relaxed)));
+
+    const bool widthActive = includeWidth && (smPanY.getCurrentValue() >= 1.0e-4f || smPanY.isSmoothing());
+    const bool panBypass = std::abs (smPanX.getCurrentValue()) < 1.0e-4f && ! smPanX.isSmoothing() && ! widthActive;
+    if (panBypass)
+    {
+        smPanX.skip (numSamples);
+        if (includeWidth)
+            smPanY.skip (numSamples);
+        return;
+    }
+
+    const bool panSteady = ! smPanX.isSmoothing();
+    const float steadyTheta = (smPanX.getCurrentValue() + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
+    const float steadyGl = std::cos (steadyTheta) * juce::MathConstants<float>::sqrt2;
+    const float steadyGr = std::sin (steadyTheta) * juce::MathConstants<float>::sqrt2;
+
+    for (int i = 0; i < numSamples; ++i)
+    {
+        const float x = smPanX.getNextValue();
+        const float width = includeWidth ? (1.0f + smPanY.getNextValue()) : 1.0f;   // 1 .. 2
+
+        const float mid  = 0.5f * (L[i] + R[i]);
+        const float side = 0.5f * (L[i] - R[i]) * width;
+
+        float gl = steadyGl, gr = steadyGr;
+        if (! panSteady)
+        {
+            const float theta = (x + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
+            gl = std::cos (theta) * juce::MathConstants<float>::sqrt2;
+            gr = std::sin (theta) * juce::MathConstants<float>::sqrt2;
+        }
+
+        L[i] = (mid + side) * gl;
+        R[i] = (mid - side) * gr;
     }
 }
 

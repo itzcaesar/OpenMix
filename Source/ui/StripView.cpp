@@ -57,6 +57,14 @@ static juce::String hzText (double hz)
     return hz >= 1000.0 ? juce::String (hz / 1000.0, hz >= 10000.0 ? 0 : 1) + "k" : juce::String (juce::roundToInt (hz));
 }
 
+static juce::String panKnobText (double v)
+{
+    const int pct = juce::roundToInt (std::abs (v));
+    if (pct == 0)
+        return "0";
+    return (v < 0.0 ? "L" : "R") + juce::String (pct);
+}
+
 StripView::StripView (MixerEngine& e, int i)
     : engine (e), strip (e.getStrip (i)), index (i),
       inserts (e, strip.inserts),
@@ -142,6 +150,45 @@ StripView::StripView (MixerEngine& e, int i)
         forOtherSelected ([v] (StripView& o) { if (o.lpfKnob.isEnabled()) o.lpfKnob.setValue (v, juce::sendNotificationSync); });
     };
     addAndMakeVisible (lpfKnob);
+
+    // Pan (-100 left .. +100 right), synced with the Voice Pad's constant-power Pan X axis.
+    setupKnob (panKnob, -100.0, 100.0, 0.0, 0.0);
+    panKnob.setRange (-100.0, 100.0, 1.0);
+    panKnob.getProperties().set ("bipolar", true);
+    panKnob.keyStep = 5.0; panKnob.pageStep = 20.0;
+    panKnob.customRangeHint = "L -100 .. R +100%";
+    panKnob.textFromValueFunction = [] (double v)
+    {
+        const int pct = juce::roundToInt (std::abs (v));
+        return pct == 0 ? juce::String ("Center") : (v < 0.0 ? "L " : "R ") + juce::String (pct) + "%";
+    };
+    panKnob.valueFromTextFunction = [this] (const juce::String& s)
+    {
+        auto t = s.trim().toLowerCase();
+        if (t == "c" || t == "center" || t == "centre") return 0.0;
+        int dir = 0;
+        if (t.startsWith ("left"))       { dir = -1; t = t.substring (4).trimStart(); }
+        else if (t.startsWith ("right")) { dir =  1; t = t.substring (5).trimStart(); }
+        else if (t.startsWithChar ('l')) { dir = -1; t = t.substring (1).trimStart(); }
+        else if (t.startsWithChar ('r')) { dir =  1; t = t.substring (1).trimStart(); }
+        if (t.endsWithChar ('%')) t = t.dropLastCharacters (1).trimEnd();
+        t = t.trimCharactersAtStart ("+ ");
+        if (t.isEmpty() || ! t.containsOnly ("-0123456789.")) return panKnob.getValue();
+        const double v = t.getDoubleValue();
+        return std::isfinite (v) ? juce::jlimit (-100.0, 100.0, dir != 0 ? (double) dir * std::abs (v) : v)
+                                 : panKnob.getValue();
+    };
+    panKnob.setTooltip ("Pan left/right (synced with Voice Pad Pan). Drag, scroll, right-click to type a value, or double-click / Home for center.");
+    panKnob.onValueChange = [this]
+    {
+        if (! panKnob.isEnabled()) { refreshFromStrip(); return; }
+        const double v = panKnob.getValue();
+        const float px = (float) juce::jlimit (-1.0, 1.0, v / 100.0);
+        strip.pad.setModePosition (VoicePadParams::Pan, px, strip.pad.modeY[VoicePadParams::Pan].load());
+        repaint (panLabel);
+        forOtherSelected ([v] (StripView& o) { if (o.panKnob.isEnabled()) o.panKnob.setValue (v, juce::sendNotificationSync); });
+    };
+    addAndMakeVisible (panKnob);
 
     // Polarity invert and mono (also in the strip menu).
     makeLamp (invertButton, "key");
@@ -488,7 +535,8 @@ int StripView::requiredBayTop() const
         const int sendH = 20;
         const int knobD = 24;
         const int nSends = engine.getNumActiveBuses();
-        int topH = pad + 16 + 2 + 22 + 3 + (11 + knobD + 9) + divH;
+        const int trimH = trimSectionHeight (juce::jmax (1, getWidth() - 8), knobD);
+        int topH = pad + 16 + 2 + 22 + 3 + trimH + divH;
         if (! isHidden (HideSends) && nSends > 0)
             topH += legendH + 2 + nSends * sendH + divH;
         return topH;
@@ -503,7 +551,7 @@ int StripView::requiredBayTop() const
     int topH = 5;
     topH += 16 + 2 + 22;
     if (! isSectionCollapsed (SecTrim))
-        topH += gap + (11 + knobD + 9) + gap + keyH;
+        topH += gap + trimSectionHeight (juce::jmax (1, getWidth() - 10), knobD) + gap + keyH;
     topH += divH;
 
     const int rows = (ProcessorVisibility::stripKeyCount (collapsedMask) + 1) / 2;
@@ -564,6 +612,7 @@ void StripView::mouseDown (const juce::MouseEvent& e)
             if (gainLabel.contains (e.getPosition())) { if (gainKnob.isEnabled()) gainKnob.showCustomValueEditor(); return; }
             if (hpfLabel.contains  (e.getPosition())) { if (hpfKnob.isEnabled()) hpfKnob.showCustomValueEditor();  return; }
             if (lpfLabel.contains  (e.getPosition())) { if (lpfKnob.isEnabled()) lpfKnob.showCustomValueEditor();  return; }
+            if (panLabel.contains  (e.getPosition())) { if (panKnob.isEnabled()) panKnob.showCustomValueEditor();  return; }
         }
         if (latencyArea.contains (e.getPosition()))
         {
@@ -631,6 +680,7 @@ void StripView::mouseDoubleClick (const juce::MouseEvent& e)
         if (gainLabel.contains (e.getPosition())) { if (gainKnob.isEnabled()) gainKnob.showCustomValueEditor(); return; }
         if (hpfLabel.contains  (e.getPosition())) { if (hpfKnob.isEnabled()) hpfKnob.showCustomValueEditor();  return; }
         if (lpfLabel.contains  (e.getPosition())) { if (lpfKnob.isEnabled()) lpfKnob.showCustomValueEditor();  return; }
+        if (panLabel.contains  (e.getPosition())) { if (panKnob.isEnabled()) panKnob.showCustomValueEditor();  return; }
     }
 }
 
@@ -842,6 +892,7 @@ void StripView::refreshFromStrip()
     const bool fxEditable = ! strip.editLocked (ControlLocks::Processing);
     hpfKnob.setEnabled (fxEditable);
     lpfKnob.setEnabled (fxEditable);
+    panKnob.setEnabled (fxEditable);
     monoButton.setEnabled (fxEditable);
     invertButton.setEnabled (fxEditable);
     for (auto& key : processKeys) key.setEnabled (fxEditable);
@@ -857,6 +908,8 @@ void StripView::refreshFromStrip()
     lpfKnob.setTitle (name + " low-pass filter");
     lpfKnob.setValue (strip.fx.lpfOn.load() ? strip.fx.lpfHz.load() : 20000.0, juce::dontSendNotification);
     lpfKnob.getProperties().set ("off", ! strip.fx.lpfOn.load());
+    panKnob.setTitle (name + " pan");
+    panKnob.setValue (strip.pad.modeX[VoicePadParams::Pan].load() * 100.0, juce::dontSendNotification);
 
     invertButton.setToggleState (strip.invertPolarity.load(), juce::dontSendNotification);
     monoButton.setToggleState (strip.mono.load(), juce::dontSendNotification);
@@ -903,6 +956,16 @@ void StripView::tick()
     {
         padButton.setToggleState (padActive, juce::dontSendNotification);
         padButton.setTitle (displayName() + " voice pad" + (padActive ? ", active" : ""));
+    }
+
+    if (! panKnob.isMouseButtonDown())
+    {
+        const double panPct = std::round (strip.pad.modeX[VoicePadParams::Pan].load() * 100.0);
+        if (std::abs (panPct - panKnob.getValue()) >= 0.5)
+        {
+            panKnob.setValue (panPct, juce::dontSendNotification);
+            repaint (panLabel);
+        }
     }
 
     const double sr = engine.getSampleRate();
@@ -2009,6 +2072,8 @@ void StripView::paint (juce::Graphics& g)
         knobText (gainLabel, "GAIN", dbText (strip.gainDb.load()), false);
         knobText (hpfLabel, "HPF", strip.fx.hpfOn.load() ? hzText (strip.fx.hpfHz.load()) : juce::String ("off"), ! strip.fx.hpfOn.load());
         knobText (lpfLabel, "LPF", strip.fx.lpfOn.load() ? hzText (strip.fx.lpfHz.load()) : juce::String ("off"), ! strip.fx.lpfOn.load());
+        const double panPct = strip.pad.modeX[VoicePadParams::Pan].load() * 100.0;
+        knobText (panLabel, "PAN", panKnobText (panPct), std::abs (panPct) < 0.5);
     };
 
     if (isFolded())
@@ -2066,22 +2131,64 @@ void StripView::paint (juce::Graphics& g)
     g.drawText (latencyText, latencyArea, juce::Justification::centred);
 }
 
+int StripView::trimKnobCount() const
+{
+    return 2 + (int) ((collapsedMask & ProcessorVisibility::highPass) == 0)
+             + (int) ((collapsedMask & ProcessorVisibility::lowPass) == 0);
+}
+
+int StripView::trimSectionHeight (int rowWidth, int diameter) const
+{
+    const int count = trimKnobCount();
+    const int rowH = 11 + diameter + 9;
+    // Wrap 4 knobs onto 2x2 rows when narrow (e.g. folded / min-width strips).
+    const bool wrap = count > 3 && rowWidth < count * 27;
+    if (! wrap)
+        return 11 + juce::jmin (diameter, juce::jmax (20, rowWidth / juce::jmax (1, count) - 4)) + 9;
+    return rowH * 2 + 2;
+}
+
 void StripView::layoutTrimKnobs (juce::Rectangle<int> row, int diameter)
 {
     gainKnob.setVisible (true);
     hpfKnob.setVisible ((collapsedMask & ProcessorVisibility::highPass) == 0);
     lpfKnob.setVisible ((collapsedMask & ProcessorVisibility::lowPass) == 0);
-    int remaining = 1 + (int) hpfKnob.isVisible() + (int) lpfKnob.isVisible();
-    const auto place = [&] (DbSlider& knob, juce::Rectangle<int>& label)
+    panKnob.setVisible (true);
+
+    std::array<std::pair<DbSlider*, juce::Rectangle<int>*>, 4> items {};
+    int total = 0;
+    items[(size_t) total++] = { &gainKnob, &gainLabel };
+    if (hpfKnob.isVisible()) items[(size_t) total++] = { &hpfKnob, &hpfLabel };
+    if (lpfKnob.isVisible()) items[(size_t) total++] = { &lpfKnob, &lpfLabel };
+    items[(size_t) total++] = { &panKnob, &panLabel };
+    gainLabel = hpfLabel = lpfLabel = panLabel = {};
+
+    const bool wrap = total > 3 && row.getWidth() < total * 27;
+    const int colsPerRow = wrap ? 2 : total;
+    const int rowH = 11 + diameter + 9;
+    const int fitD = wrap ? diameter : juce::jmin (diameter, juce::jmax (20, row.getWidth() / juce::jmax (1, colsPerRow) - 4));
+
+    auto placeRow = [&] (juce::Rectangle<int> band, int start, int count)
     {
-        label = {};
-        if (! knob.isVisible()) return;
-        label = row.removeFromLeft (row.getWidth() / remaining--);
-        knob.setBounds (label.withTrimmedTop (11).withHeight (diameter).withSizeKeepingCentre (diameter, diameter));
+        int remaining = count;
+        for (int i = 0; i < count; ++i)
+        {
+            auto& [knob, label] = items[(size_t) (start + i)];
+            *label = band.removeFromLeft (band.getWidth() / remaining--);
+            knob->setBounds (label->withTrimmedTop (11).withHeight (fitD).withSizeKeepingCentre (fitD, fitD));
+        }
     };
-    place (gainKnob, gainLabel);
-    place (hpfKnob, hpfLabel);
-    place (lpfKnob, lpfLabel);
+
+    if (wrap)
+    {
+        placeRow (row.removeFromTop (rowH), 0, 2);
+        row.removeFromTop (2);
+        placeRow (row.removeFromTop (rowH), 2, total - 2);
+    }
+    else
+    {
+        placeRow (row, 0, total);
+    }
 }
 
 void StripView::resized()
@@ -2097,14 +2204,14 @@ void StripView::resized()
 
     if (isFolded())
     {
-        // Fold mode: CLIP + menu, GAIN/HPF/LPF knobs, SENDS, fader + meter, name plate and M key.
+        // Fold mode: CLIP + menu, GAIN/HPF/LPF/PAN knobs, SENDS, fader + meter, name plate and M key.
         for (auto* c : getChildren())
         {
             c->setBounds ({});
             if (c != &menuButton && c != &tape && c != &muteButton && c != &faderSection)
                 c->setVisible (false);
         }
-        inputLegend = processLegend = insertsLegend = sendsLegend = gainLabel = hpfLabel = lpfLabel = latencyArea = abArea = {};
+        inputLegend = processLegend = insertsLegend = sendsLegend = gainLabel = hpfLabel = lpfLabel = panLabel = latencyArea = abArea = {};
         auto f = getLocalBounds().reduced (4, 4);
         auto top = f.removeFromTop (16);
         menuButton.setBounds (top.removeFromRight (18));
@@ -2115,7 +2222,7 @@ void StripView::resized()
         f.removeFromTop (3);
 
         const int fKnobD = 24;
-        layoutTrimKnobs (f.removeFromTop (11 + fKnobD + 9), fKnobD);
+        layoutTrimKnobs (f.removeFromTop (trimSectionHeight (f.getWidth(), fKnobD)), fKnobD);
 
         f.removeFromTop (4);
         dividerYs.push_back (f.getY());
@@ -2174,7 +2281,7 @@ void StripView::resized()
     if (showTrim)
     {
         r.removeFromTop (gap);
-        layoutTrimKnobs (r.removeFromTop (11 + knobD + 9), knobD);
+        layoutTrimKnobs (r.removeFromTop (trimSectionHeight (r.getWidth(), knobD)), knobD);
         r.removeFromTop (gap);
         {
             auto row = r.removeFromTop (keyH);
@@ -2189,7 +2296,8 @@ void StripView::resized()
         gainKnob.setVisible (false);
         hpfKnob.setVisible (false);
         lpfKnob.setVisible (false);
-        gainLabel = hpfLabel = lpfLabel = {};
+        panKnob.setVisible (false);
+        gainLabel = hpfLabel = lpfLabel = panLabel = {};
     }
     addDivider();
 
@@ -2268,10 +2376,10 @@ void StripView::resized()
         {
             if (! engine.getBus (b).active.load())
                 continue;
-            auto row = r.removeFromTop (sendH);
-            sendKnobs[(size_t) b].setBounds (row.removeFromRight (sendH));
-            row.removeFromRight (3);
-            sendButtons[(size_t) b].setBounds (row.reduced (0, 1));
+            auto sendRow = r.removeFromTop (sendH);
+            sendKnobs[(size_t) b].setBounds (sendRow.removeFromRight (sendH));
+            sendRow.removeFromRight (3);
+            sendButtons[(size_t) b].setBounds (sendRow.reduced (0, 1));
         }
     }
     if (showPad)

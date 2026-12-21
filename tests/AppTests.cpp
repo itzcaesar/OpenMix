@@ -699,6 +699,48 @@ int main (int argc, char** argv)
         CHECK (std::abs (rms (0, 1, 300) - rms (0, 0, 300)) > 0.02f, "top Y should add the slapback echo");
     });
 
+    run ("ChannelStrip: strip pan stays active when Voice Pad is disabled while width stays bypassed", []
+    {
+        ChannelStrip strip;
+        strip.active.store (true);
+        strip.padEnabled.store (false);
+        strip.pad.setModePosition (VoicePadParams::Pan, -1.0f, 1.0f);   // hard left + max width requested
+        strip.prepare (48000.0, 256);
+
+        juce::AudioBuffer<float> out (2, 256), preOut (2, 256);
+        std::vector<float> inL (256), inR (256);
+        int sample = 0;
+        auto fillTone = [&]
+        {
+            for (int i = 0; i < 256; ++i, ++sample)
+            {
+                const float s = (float) std::sin (juce::MathConstants<double>::twoPi * 440.0 * sample / 48000.0);
+                inL[(size_t) i] = 0.2f * s;
+                inR[(size_t) i] = 0.1f * s;
+            }
+        };
+        for (int b = 0; b < 12; ++b)
+        {
+            fillTone();
+            strip.process (inL.data(), inR.data(), out, preOut, 256);
+        }
+
+        CHECK (out.getRMSLevel (0, 0, 256) > 0.1f, "hard-left pan muted left channel (got %.4f)", out.getRMSLevel (0, 0, 256));
+        CHECK (out.getRMSLevel (1, 0, 256) < 1.0e-4f, "hard-left pan leaked to right channel with pad disabled (got %.4f)", out.getRMSLevel (1, 0, 256));
+
+        strip.pad.setModePosition (VoicePadParams::Pan, 0.0f, 1.0f);    // centered, width ignored when pad disabled
+        for (int b = 0; b < 40; ++b)
+        {
+            fillTone();
+            strip.process (inL.data(), inR.data(), out, preOut, 256);
+        }
+
+        const float rmsL = out.getRMSLevel (0, 0, 256);
+        const float rmsR = out.getRMSLevel (1, 0, 256);
+        CHECK (std::abs (rmsL - 0.1414f) < 0.015f && std::abs (rmsR - 0.0707f) < 0.015f,
+               "stereo width should stay bypassed when Voice Pad is disabled (got rms %.4f, %.4f)", rmsL, rmsR);
+    });
+
     run ("VoicePad: all modules persist and stack across tab switches, home stays transparent", []
     {
         VoicePadParams params;
@@ -3023,6 +3065,27 @@ int main (int argc, char** argv)
     });
 #endif
 
+    run ("PluginSandbox: cleanupOrphanedConfigs removes dead-PID files only", []
+    {
+        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("OpenMix");
+        dir.createDirectory();
+        const auto deadFile = dir.getChildFile ("sandbox-999999999-testdead.xml");
+        const auto liveFile = dir.getChildFile ("sandbox-" + juce::String ((juce::uint32) GetCurrentProcessId()) + "-testlive.xml");
+        const auto legacyFile = dir.getChildFile ("sandbox-testlegacy.xml");
+        deadFile.replaceWithText ("<PluginSandbox/>");
+        liveFile.replaceWithText ("<PluginSandbox/>");
+        legacyFile.replaceWithText ("<PluginSandbox/>");
+
+        const int removed = PluginSandbox::cleanupOrphanedConfigs();
+        CHECK (removed >= 1, "expected dead-PID config to be removed");
+        CHECK (! deadFile.existsAsFile(), "dead-PID sandbox config survived cleanup");
+        CHECK (liveFile.existsAsFile(), "active-PID sandbox config was removed");
+        CHECK (legacyFile.existsAsFile(), "fresh legacy sandbox config was removed");
+
+        liveFile.deleteFile();
+        legacyFile.deleteFile();
+    });
+
     run ("Soundboard: stopping a pad fades out instead of cutting", []
     {
         const auto tmp = AppSettings::getLogFolder().getChildFile ("openmix-fade-test.wav");
@@ -5068,6 +5131,33 @@ int main (int argc, char** argv)
             CHECK (pageResp.startsWith ("HTTP/1.1 200") && pageResp.contains ("X-OpenMix-Pin"),
                    "expected Phone Remote 2.0 HTML on GET /?pin=619402");
 
+            // Empty PIN requests return 401 without tripping the lockout (phones poll before the user submits).
+            for (int attempt = 0; attempt < 6; ++attempt)
+            {
+                const auto empty = httpGet ("/api/state", {});
+                CHECK (empty.startsWith ("HTTP/1.1 401"),
+                       "expected 401 (not 429) on empty PIN attempt %d, got: %s", attempt + 1, empty.substring (0, 48).toRawUTF8());
+            }
+
+            // Five consecutive wrong non-empty PINs trigger per-IP lockout (429 + Retry-After), even for a valid PIN.
+            for (int attempt = 0; attempt < 5; ++attempt)
+            {
+                const auto bad = httpGet ("/api/state", "X-OpenMix-Pin: 000000\r\n");
+                CHECK (bad.startsWith ("HTTP/1.1 401"),
+                       "expected 401 on wrong PIN attempt %d, got: %s", attempt + 1, bad.substring (0, 48).toRawUTF8());
+            }
+            const auto limitedResp = httpGet ("/api/state", "X-OpenMix-Pin: 619402\r\n");
+            CHECK (limitedResp.startsWith ("HTTP/1.1 429") && limitedResp.contains ("Retry-After:")
+                   && limitedResp.contains ("too_many_attempts"),
+                   "expected 429 + Retry-After after 5 failed PIN attempts, got: %s",
+                   limitedResp.substring (0, 120).toRawUTF8());
+            const auto limitedWs = httpGet ("/ws?pin=619402",
+                                            "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                                            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n");
+            CHECK (limitedWs.startsWith ("HTTP/1.1 429") && limitedWs.contains ("Retry-After:"),
+                   "expected 429 on WebSocket upgrade during lockout, got: %s",
+                   limitedWs.substring (0, 120).toRawUTF8());
+
             server.stop();
         }
 
@@ -6469,7 +6559,7 @@ int main (int argc, char** argv)
         CHECK (mediaObj.getProperty ("sections", {}).isArray()
                && mediaObj.getProperty ("sections", {}).size() == 1,
                "remoteStateJson media missing track sections array");
-        const juce::String pageHtml (kRemotePageHtml);
+        const juce::String pageHtml = remotePageHtml();
         CHECK (pageHtml.contains ("view-md") && pageHtml.contains ("/openmix/media/playlist")
                && pageHtml.contains ("/openmix/media/section") && pageHtml.contains ("/api/media/art"),
                "RemotePage HTML missing Media Player remote controls/art/sections");

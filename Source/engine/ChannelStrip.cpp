@@ -907,14 +907,21 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
     // 3. VST3 / built-in inserts
     inserts.process (L, R, numSamples, latency);
 
-    // 4. VoicePad (unless turned off for this strip; it starts from a clean state when turned back on)
-    if (padEnabled.load (std::memory_order_relaxed))
+    // 4. VoicePad (unless turned off for this strip; pan still runs so the strip PAN knob always works)
+    const bool padOn = padEnabled.load (std::memory_order_relaxed);
+    if (padOn)
     {
         if (! padWasEnabled)
             padProcessor.reset();
         padProcessor.process (out, numSamples);
     }
-    padWasEnabled = padEnabled.load (std::memory_order_relaxed);
+    else
+    {
+        if (padWasEnabled)
+            padProcessor.reset();
+        padProcessor.processPan (out, numSamples, false);
+    }
+    padWasEnabled = padOn;
 
     // 4b. Built-in Reverb (runs post-inserts so pitch/dynamics track dry voice)
     const bool revOn = fx.reverbOn.load();

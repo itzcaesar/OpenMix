@@ -1497,17 +1497,23 @@ PhoneRemotePanel::PhoneRemotePanel (const juce::StringArray& urlsIn, bool runnin
     settingsButton.setVisible (openSettings != nullptr);
 
     makeClickable (firewallButton);
-    firewallButton.setTooltip ("Adds a Windows Firewall rule so phones on your network can reach OpenMix. Windows asks for admin.");
+    firewallButton.setTooltip ("Adds a Windows Firewall rule for Private and Domain networks so phones on trusted Wi-Fi can reach OpenMix. Windows asks for admin.");
     firewallButton.onClick = [this]
     {
-        RemoteServer::allowThroughFirewall();
+        const bool added = RemoteServer::allowThroughFirewall();
         const auto now = RemoteServer::getFirewallStatus();
         const bool ok = now == RemoteServer::FirewallStatus::allowed;
-        firewallButton.setButtonText (ok ? "Firewall allows OpenMix now" : "Not changed (admin declined?)");
-        firewallButton.setEnabled (! ok);
+        const bool publicOnly = added && now == RemoteServer::FirewallStatus::noRule;
+        firewallButton.setButtonText (ok ? "Firewall allows OpenMix now"
+                                    : publicOnly ? "Allowed on Private networks"
+                                                 : "Not changed (admin declined?)");
+        firewallButton.setEnabled (! ok && ! publicOnly);
         if (ok)
             hintLabel.setText ("Allowed. Reload the page on your phone. Still nothing? Check the phone is on the same network "
                                "(guest Wi-Fi and VPNs block it).", juce::dontSendNotification);
+        else if (publicOnly)
+            hintLabel.setText ("Allowed on Private and Domain networks. This network is set to Public — switch it to Private "
+                               "in Windows Settings so phones can connect.", juce::dontSendNotification);
     };
     addChildComponent (firewallButton);
     // Only offer it when Windows Firewall would actually stop a phone (unknown: offer it anyway).

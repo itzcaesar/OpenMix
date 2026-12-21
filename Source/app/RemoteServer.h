@@ -6,7 +6,9 @@
 
 #include <condition_variable>
 #include <mutex>
+#include <string>
 #include <thread>
+#include <unordered_map>
 
 // Phone / browser remote and WebSocket API. Off by default.
 //
@@ -40,8 +42,8 @@ public:
     static juce::StringArray getReachableUrls (int port);
     static juce::String getPrimaryUrl (int port);
 
-    // Adds an inbound Windows Firewall allow rule for this exe (UAC prompt). Without it a phone
-    // can't reach the server on a Public network. Returns false if declined or netsh failed.
+    // Adds an inbound Windows Firewall allow rule for this exe on Private and Domain networks
+    // (UAC prompt). Public Wi-Fi stays blocked. Returns false if declined or netsh failed.
     static bool allowThroughFirewall();
 
     // Whether Windows Firewall lets phones reach this exe on the active network (message thread;
@@ -82,6 +84,20 @@ private:
         int active = 0;
     };
 
+    static constexpr int kPinMaxFreeFailures = 5;
+    static constexpr size_t kMaxPinTrackEntries = 256;
+
+    struct PinAttempt
+    {
+        int failures = 0;
+        double blockedUntilSec = 0.0;
+        double lastSeenSec = 0.0;
+    };
+
+    int checkPinRateLimit (const std::string& ip);
+    void recordPinResult (const std::string& ip, bool ok);
+    static std::string peerAddress (const juce::StreamingSocket& socket);
+
     void listenLoop();
     void handleClient (std::shared_ptr<Client>);
     static bool originAllowed (const juce::String& head);
@@ -91,7 +107,8 @@ private:
     RemoteCallbacks makeSafeCallbacks (std::weak_ptr<Client> recipient = {}, int requestId = 0) const;
     bool sendText (Client&, const juce::String& text);
     void broadcast (const juce::String& full, const juce::String& compact);
-    juce::String httpResponse (int code, const juce::String& contentType, const juce::String& body) const;
+    juce::String httpResponse (int code, const juce::String& contentType, const juce::String& body,
+                               int retryAfterSec = 0) const;
     static juce::String phonePage();
 
     MixerEngine& engine;
@@ -106,6 +123,8 @@ private:
     std::thread listenerThread;
     std::mutex clientsLock;
     std::vector<std::shared_ptr<Client>> clients;
+    std::mutex pinLimitLock;
+    std::unordered_map<std::string, PinAttempt> pinAttempts;
     std::shared_ptr<ThreadCount> threads = std::make_shared<ThreadCount>();
     mutable std::mutex stateLock;
     juce::String cachedStateJson;
