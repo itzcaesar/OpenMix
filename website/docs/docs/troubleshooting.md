@@ -216,9 +216,9 @@ The processing total alone doesn't measure the full trip to your headphones.
   equivalent of VoiceMeeter's WDM driver. Shared mode
   adds Windows' mixer, the device's sound effects and a bigger sync buffer.
 
-## Known limits (v1.0.10)
+## Known limits (v1.0.11)
 
-These limits apply to the [1.0.10 release](https://github.com/itzcaesar/OpenMix/releases/tag/v1.0.10).
+These limits apply to the [1.0.11 release](https://github.com/itzcaesar/OpenMix/releases/tag/v1.0.11).
 
 - **No virtual audio driver of its own yet**, so apps that need a
   microphone input from OpenMix need a virtual cable (VB-Audio Virtual
@@ -236,8 +236,11 @@ These limits apply to the [1.0.10 release](https://github.com/itzcaesar/OpenMix/
   calls remain in OpenMix in both modes.
 - **The phone / WebSocket remote uses unencrypted LAN HTTP:** enable the
   optional **6-digit Pairing PIN** in **Settings > Remote & Integrations** (automatically
-  embedded in the QR code URL) when on shared Wi-Fi, and only enable the remote
-  on networks you trust. (Cross-origin browser requests are always refused.)
+  embedded in the QR code URL; repeated wrong attempts from the same IP are
+  rate-limited with `429 Too Many Requests`) when on shared Wi-Fi, and only
+  enable the remote on networks you trust. (Cross-origin browser requests are
+  always refused, and the firewall allow rule applies to Private and Domain
+  networks only.)
 - VST3 plugins have to start on the UI thread (a VST3 rule), so a slow
   plugin can pause the window briefly while it opens; its slot shows
   "Loading..." meanwhile.

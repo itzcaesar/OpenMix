@@ -69,17 +69,21 @@ Under it, the **source** picker:
 The picker shows **WAIT** if every assigned app is closed. An unplugged
 device gets a red edge and a message explaining the problem.
 
-Then three knobs:
+Then four knobs (wrapped 2×2 on narrow or folded strips):
 
 - **GAIN:** -24 to +24 dB. Double-click or Home for 0 dB.
 - **HPF:** a high-pass filter from 20 Hz to 1 kHz. All the way left is
   off. Use it to cut rumble and desk thumps (80 to 120 Hz suits most voices).
 - **LPF:** a low-pass filter from 1 kHz to 20 kHz. All the way right is off.
+- **PAN:** constant-power left/right pan (`L100` to `R100`, `0` at center),
+  synced with the Voice Pad's *Pan* axis and still active when the Voice Pad
+  is disabled. Double-click or Home for center, or right-click / double-click
+  its readout to type values such as `L 35`, `R50%` or `-35`.
 
-The value under each knob shows the setting, or "off". The knob's ring is
-green while it does something and grey while it is off. The filters sit
-before the EQ and switch on and off without clicks; the EQ panel has the
-same controls.
+The value under each knob shows the setting, or "off". Bipolar knobs (`GAIN`
+and `PAN`) light neutrally from center; `HPF` and `LPF` rings are green while
+active and grey while off. The filters sit before the EQ and switch on and
+off without clicks; the EQ panel has the same controls.
 
 **Ø** inverts the polarity, **MONO** sums the strip to mono.
 

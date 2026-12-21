@@ -7,15 +7,19 @@ or tablet on your local network (off by default).
     Enable **Require pairing PIN** in **Settings > Remote & Integrations** on shared Wi-Fi
     networks: OpenMix embeds `?pin=<6-digit PIN>` into the QR code so your phone
     pairs in one scan while unauthorized HTTP/WebSocket clients receive `401
-    Unauthorized` (and rotating the PIN disconnects existing WebSocket sessions
-    immediately). Cross-origin browser requests from other websites are always
-    refused, so an open tab cannot reach the mixer through `localhost`.
+    Unauthorized` (repeated wrong PIN attempts from the same IP are temporarily
+    rate-limited with `429 Too Many Requests`, and rotating the PIN disconnects
+    existing WebSocket sessions immediately). Cross-origin browser requests from
+    other websites are always refused, so an open tab cannot reach the mixer
+    through `localhost`.
 
 !!! tip "Phone can't open the link?"
     Windows Firewall blocks it on networks marked **Public**. The installer adds an
-    `OpenMix Remote` allow rule; on older installs click **Phone can't connect? Allow
-    through firewall** in the QR popup (Windows asks for admin once). Also check the
-    phone is on the same network as the PC: guest Wi-Fi and phone VPNs keep them apart.
+    `OpenMix Remote` allow rule for **Private and Domain** networks; on older
+    installs click **Phone can't connect? Allow through firewall** in the QR popup
+    (Windows asks for admin once). Keep trusted home Wi-Fi set to **Private** in
+    Windows Settings, and check the phone is on the same network as the PC: guest
+    Wi-Fi and phone VPNs keep them apart.
 
 ## Phone / browser UI and WebSocket API
 
