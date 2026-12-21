@@ -57,12 +57,24 @@ static juce::String hzText (double hz)
     return hz >= 1000.0 ? juce::String (hz / 1000.0, hz >= 10000.0 ? 0 : 1) + "k" : juce::String (juce::roundToInt (hz));
 }
 
-static juce::String panKnobText (double v)
+static juce::String panKnobText (int mode, double balPct, double leftPct, double rightPct)
 {
-    const int pct = juce::roundToInt (std::abs (v));
+    if (mode == ChannelStrip::PanDual)
+    {
+        if (std::abs (leftPct + 100.0) < 0.5 && std::abs (rightPct - 100.0) < 0.5)
+            return "0";
+        if (std::abs (leftPct) < 0.5 && std::abs (rightPct) < 0.5)
+            return "M";
+        if (leftPct >= 99.5 && rightPct <= -99.5)
+            return "X";
+        const double mid = (leftPct + rightPct) * 0.5;
+        const int pct = juce::roundToInt (std::abs (mid));
+        return pct == 0 ? juce::String ("0") : (mid < 0.0 ? "L" : "R") + juce::String (pct);
+    }
+    const int pct = juce::roundToInt (std::abs (balPct));
     if (pct == 0)
         return "0";
-    return (v < 0.0 ? "L" : "R") + juce::String (pct);
+    return (balPct < 0.0 ? "L" : "R") + juce::String (pct);
 }
 
 StripView::StripView (MixerEngine& e, int i)
@@ -151,42 +163,35 @@ StripView::StripView (MixerEngine& e, int i)
     };
     addAndMakeVisible (lpfKnob);
 
-    // Pan (-100 left .. +100 right), synced with the Voice Pad's constant-power Pan X axis.
-    setupKnob (panKnob, -100.0, 100.0, 0.0, 0.0);
-    panKnob.setRange (-100.0, 100.0, 1.0);
-    panKnob.getProperties().set ("bipolar", true);
-    panKnob.keyStep = 5.0; panKnob.pageStep = 20.0;
-    panKnob.customRangeHint = "L -100 .. R +100%";
-    panKnob.textFromValueFunction = [] (double v)
-    {
-        const int pct = juce::roundToInt (std::abs (v));
-        return pct == 0 ? juce::String ("Center") : (v < 0.0 ? "L " : "R ") + juce::String (pct) + "%";
-    };
-    panKnob.valueFromTextFunction = [this] (const juce::String& s)
-    {
-        auto t = s.trim().toLowerCase();
-        if (t == "c" || t == "center" || t == "centre") return 0.0;
-        int dir = 0;
-        if (t.startsWith ("left"))       { dir = -1; t = t.substring (4).trimStart(); }
-        else if (t.startsWith ("right")) { dir =  1; t = t.substring (5).trimStart(); }
-        else if (t.startsWithChar ('l')) { dir = -1; t = t.substring (1).trimStart(); }
-        else if (t.startsWithChar ('r')) { dir =  1; t = t.substring (1).trimStart(); }
-        if (t.endsWithChar ('%')) t = t.dropLastCharacters (1).trimEnd();
-        t = t.trimCharactersAtStart ("+ ");
-        if (t.isEmpty() || ! t.containsOnly ("-0123456789.")) return panKnob.getValue();
-        const double v = t.getDoubleValue();
-        return std::isfinite (v) ? juce::jlimit (-100.0, 100.0, dir != 0 ? (double) dir * std::abs (v) : v)
-                                 : panKnob.getValue();
-    };
-    panKnob.setTooltip ("Pan left/right (synced with Voice Pad Pan). Drag, scroll, right-click to type a value, or double-click / Home for center.");
-    panKnob.onValueChange = [this]
+    // Pan: GP Mix-Lite style Balance (single knob synced with Voice Pad Pan X) or Stereo Pan
+    // (dual independent L/R endpoint dots on the ring). Right-click for mode and pan law.
+    panKnob.setTooltip ("Stereo Pan: drag the white L/R dots to pan each channel left or right, or drag the knob to shift both. Right-click for Balance mode, pan law (-3 / -4.5 / -6 dB), swap L/R, or typed values.");
+    panKnob.onChange = [this] (int pMode, int pLaw, double balPct, double leftPct, double rightPct)
     {
         if (! panKnob.isEnabled()) { refreshFromStrip(); return; }
-        const double v = panKnob.getValue();
-        const float px = (float) juce::jlimit (-1.0, 1.0, v / 100.0);
-        strip.pad.setModePosition (VoicePadParams::Pan, px, strip.pad.modeY[VoicePadParams::Pan].load());
+        strip.panMode.store (pMode);
+        strip.panLaw.store (pLaw);
+        strip.panL.store ((float) juce::jlimit (-1.0, 1.0, leftPct / 100.0));
+        strip.panR.store ((float) juce::jlimit (-1.0, 1.0, rightPct / 100.0));
+        if (pMode == ChannelStrip::PanBalance)
+        {
+            const float px = (float) juce::jlimit (-1.0, 1.0, balPct / 100.0);
+            strip.pad.setModePosition (VoicePadParams::Pan, px, strip.pad.modeY[VoicePadParams::Pan].load());
+        }
         repaint (panLabel);
-        forOtherSelected ([v] (StripView& o) { if (o.panKnob.isEnabled()) o.panKnob.setValue (v, juce::sendNotificationSync); });
+        forOtherSelected ([pMode, pLaw, balPct, leftPct, rightPct] (StripView& o)
+        {
+            if (! o.panKnob.isEnabled()) return;
+            o.strip.panMode.store (pMode);
+            o.strip.panLaw.store (pLaw);
+            o.strip.panL.store ((float) juce::jlimit (-1.0, 1.0, leftPct / 100.0));
+            o.strip.panR.store ((float) juce::jlimit (-1.0, 1.0, rightPct / 100.0));
+            if (pMode == ChannelStrip::PanBalance)
+                o.strip.pad.setModePosition (VoicePadParams::Pan, (float) juce::jlimit (-1.0, 1.0, balPct / 100.0),
+                                             o.strip.pad.modeY[VoicePadParams::Pan].load());
+            o.panKnob.setState (pMode, pLaw, balPct, leftPct, rightPct);
+            o.repaint (o.panLabel);
+        });
     };
     addAndMakeVisible (panKnob);
 
@@ -612,7 +617,7 @@ void StripView::mouseDown (const juce::MouseEvent& e)
             if (gainLabel.contains (e.getPosition())) { if (gainKnob.isEnabled()) gainKnob.showCustomValueEditor(); return; }
             if (hpfLabel.contains  (e.getPosition())) { if (hpfKnob.isEnabled()) hpfKnob.showCustomValueEditor();  return; }
             if (lpfLabel.contains  (e.getPosition())) { if (lpfKnob.isEnabled()) lpfKnob.showCustomValueEditor();  return; }
-            if (panLabel.contains  (e.getPosition())) { if (panKnob.isEnabled()) panKnob.showCustomValueEditor();  return; }
+            if (panLabel.contains  (e.getPosition())) { if (panKnob.isEnabled()) panKnob.showMenu();  return; }
         }
         if (latencyArea.contains (e.getPosition()))
         {
@@ -680,7 +685,7 @@ void StripView::mouseDoubleClick (const juce::MouseEvent& e)
         if (gainLabel.contains (e.getPosition())) { if (gainKnob.isEnabled()) gainKnob.showCustomValueEditor(); return; }
         if (hpfLabel.contains  (e.getPosition())) { if (hpfKnob.isEnabled()) hpfKnob.showCustomValueEditor();  return; }
         if (lpfLabel.contains  (e.getPosition())) { if (lpfKnob.isEnabled()) lpfKnob.showCustomValueEditor();  return; }
-        if (panLabel.contains  (e.getPosition())) { if (panKnob.isEnabled()) panKnob.showCustomValueEditor();  return; }
+        if (panLabel.contains  (e.getPosition())) { if (panKnob.isEnabled()) panKnob.showValueEditor();  return; }
     }
 }
 
@@ -909,7 +914,9 @@ void StripView::refreshFromStrip()
     lpfKnob.setValue (strip.fx.lpfOn.load() ? strip.fx.lpfHz.load() : 20000.0, juce::dontSendNotification);
     lpfKnob.getProperties().set ("off", ! strip.fx.lpfOn.load());
     panKnob.setTitle (name + " pan");
-    panKnob.setValue (strip.pad.modeX[VoicePadParams::Pan].load() * 100.0, juce::dontSendNotification);
+    panKnob.setState (strip.panMode.load(), strip.panLaw.load(),
+                      strip.pad.modeX[VoicePadParams::Pan].load() * 100.0,
+                      strip.panL.load() * 100.0, strip.panR.load() * 100.0);
 
     invertButton.setToggleState (strip.invertPolarity.load(), juce::dontSendNotification);
     monoButton.setToggleState (strip.mono.load(), juce::dontSendNotification);
@@ -958,12 +965,19 @@ void StripView::tick()
         padButton.setTitle (displayName() + " voice pad" + (padActive ? ", active" : ""));
     }
 
-    if (! panKnob.isMouseButtonDown())
+    if (! panKnob.isDraggingAny())
     {
-        const double panPct = std::round (strip.pad.modeX[VoicePadParams::Pan].load() * 100.0);
-        if (std::abs (panPct - panKnob.getValue()) >= 0.5)
+        const int pMode = strip.panMode.load();
+        const int pLaw = strip.panLaw.load();
+        const double balPct = std::round (strip.pad.modeX[VoicePadParams::Pan].load() * 100.0);
+        const double lPct = std::round (strip.panL.load() * 100.0);
+        const double rPct = std::round (strip.panR.load() * 100.0);
+        if (pMode != panKnob.getMode() || pLaw != panKnob.getLaw()
+            || std::abs (balPct - panKnob.getBalance()) >= 0.5
+            || std::abs (lPct - panKnob.getLeft()) >= 0.5
+            || std::abs (rPct - panKnob.getRight()) >= 0.5)
         {
-            panKnob.setValue (panPct, juce::dontSendNotification);
+            panKnob.setState (pMode, pLaw, balPct, lPct, rPct);
             repaint (panLabel);
         }
     }
@@ -2072,8 +2086,14 @@ void StripView::paint (juce::Graphics& g)
         knobText (gainLabel, "GAIN", dbText (strip.gainDb.load()), false);
         knobText (hpfLabel, "HPF", strip.fx.hpfOn.load() ? hzText (strip.fx.hpfHz.load()) : juce::String ("off"), ! strip.fx.hpfOn.load());
         knobText (lpfLabel, "LPF", strip.fx.lpfOn.load() ? hzText (strip.fx.lpfHz.load()) : juce::String ("off"), ! strip.fx.lpfOn.load());
-        const double panPct = strip.pad.modeX[VoicePadParams::Pan].load() * 100.0;
-        knobText (panLabel, "PAN", panKnobText (panPct), std::abs (panPct) < 0.5);
+        const int pMode = strip.panMode.load();
+        const double balPct = strip.pad.modeX[VoicePadParams::Pan].load() * 100.0;
+        const double lPct = strip.panL.load() * 100.0;
+        const double rPct = strip.panR.load() * 100.0;
+        const bool panCentered = pMode == ChannelStrip::PanDual
+            ? (std::abs (lPct + 100.0) < 0.5 && std::abs (rPct - 100.0) < 0.5)
+            : std::abs (balPct) < 0.5;
+        knobText (panLabel, "PAN", panKnobText (pMode, balPct, lPct, rPct), panCentered);
     };
 
     if (isFolded())
@@ -2155,7 +2175,7 @@ void StripView::layoutTrimKnobs (juce::Rectangle<int> row, int diameter)
     lpfKnob.setVisible ((collapsedMask & ProcessorVisibility::lowPass) == 0);
     panKnob.setVisible (true);
 
-    std::array<std::pair<DbSlider*, juce::Rectangle<int>*>, 4> items {};
+    std::array<std::pair<juce::Component*, juce::Rectangle<int>*>, 4> items {};
     int total = 0;
     items[(size_t) total++] = { &gainKnob, &gainLabel };
     if (hpfKnob.isVisible()) items[(size_t) total++] = { &hpfKnob, &hpfLabel };

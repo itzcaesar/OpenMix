@@ -310,6 +310,30 @@ juce::String MixerEngine::selectAudioDriver (juce::AudioDeviceManager& dm, const
     return error;
 }
 
+void MixerEngine::ensureBusAlignLine (int b)
+{
+    if (! juce::isPositiveAndBelow (b, kNumBuses))
+        return;
+    const juce::ScopedLock sl (deviceManager.getAudioCallbackLock());
+    if (busAlignLine[(size_t) b] != nullptr)
+        return;
+    const double sr = juce::jmax (8000.0, currentSampleRate.load (std::memory_order_relaxed));
+    const int cap = juce::jmax (1, (int) std::ceil (sr * (Bus::maxAlignDelayMs * 0.001)) + maxBlock);
+    auto line = std::make_unique<DelayLine>();
+    line->prepare (cap);
+    busAlignLine[(size_t) b] = std::move (line);
+}
+
+void MixerEngine::setBusAlignDelayMs (int b, float ms)
+{
+    if (! juce::isPositiveAndBelow (b, kNumBuses))
+        return;
+    const float clamped = std::isfinite (ms) ? juce::jlimit (0.0f, Bus::maxAlignDelayMs, ms) : 0.0f;
+    if (clamped > 0.0f)
+        ensureBusAlignLine (b);
+    buses[(size_t) b].alignDelayMs.store (clamped, std::memory_order_relaxed);
+}
+
 void MixerEngine::rememberWorkingAudio()
 {
     auto* device = deviceManager.getCurrentAudioDevice();
@@ -1053,9 +1077,20 @@ void MixerEngine::removeBus (int b)
     bus.pad.reset();
     bus.padEnabled.store (true);
     busPad[(size_t) b].reset();
+    bus.panMode.store (ChannelStrip::PanDual);
+    bus.panLaw.store (ChannelStrip::PanLaw3dB);
+    bus.panL.store (-1.0f);
+    bus.panR.store (1.0f);
+    bus.alignDelayMs.store (0.0f);
+    bus.correlation.store (0.0f);
+    {
+        const juce::ScopedLock sl (deviceManager.getAudioCallbackLock());
+        busAlignLine[(size_t) b].reset();
+    }
     for (auto& s : strips)
     {
         s->busOn[b].store (false);
+        s->sendPan[b].store (0.0f);
         s->protectedBuses.fetch_and (~(1u << b));
         if (s->echoBus.load() == b) s->echoBus.store (-1);
     }
@@ -2755,6 +2790,17 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     {
         busGain[(size_t) b].reset (sr, 0.02);
         busGain[(size_t) b].setCurrentAndTargetValue (dbToGain (buses[(size_t) b].faderDb.load()));
+        busPanLSm[(size_t) b].reset (sr, 0.05);
+        busPanRSm[(size_t) b].reset (sr, 0.05);
+        busPanLSm[(size_t) b].setCurrentAndTargetValue (juce::jlimit (-1.0f, 1.0f, buses[(size_t) b].panL.load()));
+        busPanRSm[(size_t) b].setCurrentAndTargetValue (juce::jlimit (-1.0f, 1.0f, buses[(size_t) b].panR.load()));
+        if (buses[(size_t) b].alignDelayMs.load() > 0.0f)
+        {
+            const int cap = juce::jmax (1, (int) std::ceil (sr * (Bus::maxAlignDelayMs * 0.001)) + maxBlock);
+            if (busAlignLine[(size_t) b] == nullptr)
+                busAlignLine[(size_t) b] = std::make_unique<DelayLine>();
+            busAlignLine[(size_t) b]->prepare (cap);
+        }
         busLimiter[(size_t) b].prepare (sr);
         busNorm[(size_t) b].prepare (sr);
         busRmsL[(size_t) b].prepare (sr);
@@ -2787,11 +2833,18 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     for (int s = 0; s < kNumStrips; ++s)
     {
         strips[(size_t) s]->prepare (sr, maxBlock);
+        duckScHpf[(size_t) s].reset();
+        duckScLpf[(size_t) s].reset();
+        lastDuckScHpf[(size_t) s] = -1.0f;
+        lastDuckScLpf[(size_t) s] = -1.0f;
         for (int b = 0; b < kNumBuses; ++b)
         {
             auto& g = sendGain[(size_t) s][(size_t) b];
             g.reset (sr, 0.02);
             g.setCurrentAndTargetValue (0.0f);   // sends fade in on start
+            auto& sp = sendPanSm[(size_t) s][(size_t) b];
+            sp.reset (sr, 0.03);
+            sp.setCurrentAndTargetValue (juce::jlimit (-1.0f, 1.0f, strips[(size_t) s]->sendPan[b].load()));
         }
     }
     firstBlockDevice.store (device, std::memory_order_release);
@@ -2930,8 +2983,13 @@ void MixerEngine::processBusTask (int b, int n) noexcept
 
     if (! hasMonitorAudio[(size_t) b] && busSilentSamples[(size_t) b] > silentHold
         && bus.inserts.getNumPlugins() == 0
-        && ! bus.pad.gliding.load (std::memory_order_relaxed))
+        && ! bus.pad.gliding.load (std::memory_order_relaxed)
+        && bus.alignDelayMs.load (std::memory_order_relaxed) <= 0.0f)
     {
+        busPanLSm[(size_t) b].setTargetValue (juce::jlimit (-1.0f, 1.0f, bus.panL.load (std::memory_order_relaxed)));
+        busPanLSm[(size_t) b].skip (n);
+        busPanRSm[(size_t) b].setTargetValue (juce::jlimit (-1.0f, 1.0f, bus.panR.load (std::memory_order_relaxed)));
+        busPanRSm[(size_t) b].skip (n);
         busEqMix[(size_t) b].setTargetValue (bus.fx.eqOn.load (std::memory_order_relaxed) ? 1.0f : 0.0f);
         busEqMix[(size_t) b].skip (n);
         busCompMix[(size_t) b].setTargetValue (bus.fx.compOn.load (std::memory_order_relaxed) ? 1.0f : 0.0f);
@@ -3036,13 +3094,55 @@ void MixerEngine::processBusTask (int b, int n) noexcept
     {
         float* chans[2] { L, R };
         juce::AudioBuffer<float> busPair (chans, 2, n);
+        const bool useDualPan = bus.panMode.load (std::memory_order_relaxed) == ChannelStrip::PanDual;
         if (bus.padEnabled.load (std::memory_order_relaxed))
         {
             if (! bus.padWasEnabled)
                 busPad[(size_t) b].reset();   // start clean when switched back on
-            busPad[(size_t) b].process (busPair, n);
+            busPad[(size_t) b].process (busPair, n, ! useDualPan);
+        }
+        else if (! useDualPan)
+        {
+            if (bus.padWasEnabled)
+                busPad[(size_t) b].reset();
+            busPad[(size_t) b].processPan (busPair, n, false, true);
         }
         bus.padWasEnabled = bus.padEnabled.load (std::memory_order_relaxed);
+
+        busPanLSm[(size_t) b].setTargetValue (juce::jlimit (-1.0f, 1.0f, bus.panL.load (std::memory_order_relaxed)));
+        busPanRSm[(size_t) b].setTargetValue (juce::jlimit (-1.0f, 1.0f, bus.panR.load (std::memory_order_relaxed)));
+        if (useDualPan && (busPanLSm[(size_t) b].getCurrentValue() > -0.9999f
+                           || busPanRSm[(size_t) b].getCurrentValue() < 0.9999f
+                           || busPanLSm[(size_t) b].isSmoothing() || busPanRSm[(size_t) b].isSmoothing()))
+        {
+            const int law = juce::jlimit ((int) ChannelStrip::PanLaw3dB, (int) ChannelStrip::PanLaw6dB,
+                                          bus.panLaw.load (std::memory_order_relaxed));
+            const bool steady = ! busPanLSm[(size_t) b].isSmoothing() && ! busPanRSm[(size_t) b].isSmoothing();
+            float gLL = 1.0f, gLR = 0.0f, gRL = 0.0f, gRR = 1.0f;
+            if (steady)
+            {
+                omx::panLawGains (busPanLSm[(size_t) b].getCurrentValue(), law, gLL, gLR);
+                omx::panLawGains (busPanRSm[(size_t) b].getCurrentValue(), law, gRL, gRR);
+                busPanLSm[(size_t) b].skip (n);
+                busPanRSm[(size_t) b].skip (n);
+            }
+            for (int i = 0; i < n; ++i)
+            {
+                if (! steady)
+                {
+                    omx::panLawGains (busPanLSm[(size_t) b].getNextValue(), law, gLL, gLR);
+                    omx::panLawGains (busPanRSm[(size_t) b].getNextValue(), law, gRL, gRR);
+                }
+                const float l = L[i], r = R[i];
+                L[i] = l * gLL + r * gRL;
+                R[i] = l * gLR + r * gRR;
+            }
+        }
+        else
+        {
+            busPanLSm[(size_t) b].skip (n);
+            busPanRSm[(size_t) b].skip (n);
+        }
     }
 
     // Loudness normalisation, before the fader so the fader still trims the result.
@@ -3171,6 +3271,16 @@ void MixerEngine::processBusTask (int b, int n) noexcept
     auto& audible = hasMonitorAudio[idx] ? monitorMix : busBuffer;
     L = audible.getWritePointer (b * 2);
     R = audible.getWritePointer (b * 2 + 1);
+
+    // Optional per-bus output alignment delay (lazy-allocated when alignDelayMs > 0).
+    if (const float delayMs = bus.alignDelayMs.load (std::memory_order_relaxed); delayMs > 0.0f)
+    {
+        if (auto* line = busAlignLine[idx].get())
+        {
+            const int delaySamp = (int) std::lround (juce::jlimit (0.0f, Bus::maxAlignDelayMs, delayMs) * 0.001 * sr);
+            line->process (L, R, n, delaySamp);
+        }
+    }
 
     // RMS meters (sustained level, post-fader).
     bus.rmsL.store (busRmsL[(size_t) b].push (L, n));
@@ -3323,14 +3433,45 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
     }
 
     // Ducking: a strip gets quieter while its source strip had signal in the last block.
-    for (auto& st : strips)
+    for (int ds = 0; ds < kNumStrips; ++ds)
     {
+        auto& st = strips[(size_t) ds];
         const int src = st->fx.duckSource.load();
         float target = 1.0f;
         float scDb = -100.0f;
         if (juce::isPositiveAndBelow (src, kNumStrips) && strips[(size_t) src]->active.load())
         {
-            const float level = strips[(size_t) src]->sidechainLevel.load (std::memory_order_relaxed);
+            const float hpfHz = juce::jlimit (20.0f, 500.0f, st->fx.duckScHpfHz.load (std::memory_order_relaxed));
+            const float lpfHz = juce::jlimit (1000.0f, 20000.0f, st->fx.duckScLpfHz.load (std::memory_order_relaxed));
+            const bool filterSc = (hpfHz > 20.5f || lpfHz < 19990.0f);
+            float level = strips[(size_t) src]->sidechainLevel.load (std::memory_order_relaxed);
+            if (filterSc && st->fx.duckOn.load (std::memory_order_relaxed)
+                && stripBuffers[(size_t) src].getNumSamples() >= n)
+            {
+                auto& hp = duckScHpf[(size_t) ds];
+                auto& lp = duckScLpf[(size_t) ds];
+                if (std::abs (hpfHz - lastDuckScHpf[(size_t) ds]) > 0.1f)
+                {
+                    hp.setHighPass (sr, hpfHz, 0.7071);
+                    lastDuckScHpf[(size_t) ds] = hpfHz;
+                }
+                if (std::abs (lpfHz - lastDuckScLpf[(size_t) ds]) > 1.0f)
+                {
+                    lp.setLowPass (sr, lpfHz, 0.7071);
+                    lastDuckScLpf[(size_t) ds] = lpfHz;
+                }
+                const float* sL = stripBuffers[(size_t) src].getReadPointer (0);
+                const float* sR = stripBuffers[(size_t) src].getReadPointer (1);
+                float peak = 0.0f;
+                for (int i = 0; i < n; ++i)
+                {
+                    float v = 0.5f * (sL[i] + sR[i]);
+                    if (hpfHz > 20.5f)    v = hp.process (v, 0);
+                    if (lpfHz < 19990.0f) v = lp.process (v, 0);
+                    peak = std::max (peak, std::abs (v));
+                }
+                level = peak;
+            }
             scDb = juce::Decibels::gainToDecibels (level, -100.0f);
             if (st->fx.duckOn.load() && scDb > st->fx.duckThresholdDb.load())
                 target = juce::Decibels::decibelsToGain (st->fx.duckDepthDb.load());
@@ -3519,22 +3660,49 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
             const auto& src = direct ? directBuffers[(size_t) s] : usePre ? preBuffer : stripBuffer;
             const bool srcSilent = direct ? false : usePre ? preSilent : postSilent;
 
-            if (smoothing)
+            auto& sp = sendPanSm[(size_t) s][(size_t) b];
+            sp.setTargetValue (juce::jlimit (-1.0f, 1.0f, strip.sendPan[b].load (std::memory_order_relaxed)));
+            const bool panActive = std::abs (sp.getCurrentValue()) >= 1.0e-4f || sp.isSmoothing();
+
+            if (smoothing || panActive)
             {
                 const float startGain = g.getCurrentValue();
-                g.skip (n);
-                const float endGain = g.getCurrentValue();
+                const float endGain = smoothing ? g.skip (n) : startGain;
+                const float startPan = sp.getCurrentValue();
+                const float endPan = panActive ? sp.skip (n) : startPan;
                 if (! srcSilent)
                 {
-                    busBuffer.addFromWithRamp (b * 2,     0, src.getReadPointer (0), n, startGain, endGain);
-                    busBuffer.addFromWithRamp (b * 2 + 1, 0, src.getReadPointer (1), n, startGain, endGain);
+                    if (! panActive)
+                    {
+                        busBuffer.addFromWithRamp (b * 2,     0, src.getReadPointer (0), n, startGain, endGain);
+                        busBuffer.addFromWithRamp (b * 2 + 1, 0, src.getReadPointer (1), n, startGain, endGain);
+                    }
+                    else
+                    {
+                        auto panGain = [] (float p, float& gl, float& gr) noexcept
+                        {
+                            const float theta = (p + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
+                            gl = std::cos (theta) * juce::MathConstants<float>::sqrt2;
+                            gr = std::sin (theta) * juce::MathConstants<float>::sqrt2;
+                        };
+                        float gl0 = 1.0f, gr0 = 1.0f, gl1 = 1.0f, gr1 = 1.0f;
+                        panGain (startPan, gl0, gr0);
+                        panGain (endPan, gl1, gr1);
+                        busBuffer.addFromWithRamp (b * 2,     0, src.getReadPointer (0), n, startGain * gl0, endGain * gl1);
+                        busBuffer.addFromWithRamp (b * 2 + 1, 0, src.getReadPointer (1), n, startGain * gr0, endGain * gr1);
+                    }
                 }
             }
             else if (! srcSilent)
             {
+                sp.skip (n);
                 const float gainVal = g.getCurrentValue();
                 busBuffer.addFrom (b * 2,     0, src.getReadPointer (0), n, gainVal);
                 busBuffer.addFrom (b * 2 + 1, 0, src.getReadPointer (1), n, gainVal);
+            }
+            else
+            {
+                sp.skip (n);
             }
         }
     }

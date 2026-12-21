@@ -7,6 +7,7 @@
 #include "engine/CpuMeter.h"
 #include "engine/StripLogic.h"
 #include "dsp/DelayLine.h"
+#include "dsp/EqBands.h"
 #include "dsp/Dynamics.h"
 #include "dsp/Denoiser.h"
 #include "dsp/Loudness.h"
@@ -2793,6 +2794,55 @@ int main()
         const std::vector<std::string> two { "Microphone (2- USB Audio)", "Microphone (3- USB Audio)" };
         CHECK (omx::findRenamedEndpoint (two, "Microphone (USB Audio)") == -1, "guessed between two identical mics");
         CHECK (omx::findRenamedEndpoint (one, "Headset (USB Audio)") == -1, "matched a different device");
+    });
+
+    run ("Dual pan laws: endpoints preserve unity and center attenuates by -3, -4.5 and -6 dB", []
+    {
+        float gL = 0.0f, gR = 0.0f;
+        for (int law : { 0, 1, 2 })
+        {
+            omx::panLawGains (-1.0f, law, gL, gR);
+            CHECK (std::abs (gL - 1.0f) < 1.0e-5f && std::abs (gR) < 1.0e-5f, "law %d left endpoint wrong", law);
+            omx::panLawGains (1.0f, law, gL, gR);
+            CHECK (std::abs (gL) < 1.0e-5f && std::abs (gR - 1.0f) < 1.0e-5f, "law %d right endpoint wrong", law);
+        }
+        omx::panLawGains (0.0f, 0, gL, gR);
+        CHECK (std::abs (gL - 0.70710678f) < 1.0e-4f && std::abs (gL - gR) < 1.0e-5f, "-3 dB center wrong (%f)", gL);
+        omx::panLawGains (0.0f, 1, gL, gR);
+        CHECK (std::abs (gL - 0.59460355f) < 1.0e-4f && std::abs (gL - gR) < 1.0e-5f, "-4.5 dB center wrong (%f)", gL);
+        omx::panLawGains (0.0f, 2, gL, gR);
+        CHECK (std::abs (gL - 0.5f) < 1.0e-5f && std::abs (gL - gR) < 1.0e-5f, "-6 dB center wrong (%f)", gL);
+    });
+
+    run ("AutoEQ parser: parses preamp, filter shapes, skips OFF, caps at kEqBands and clamps", []
+    {
+        const std::string text =
+            "Preamp: -4.2 dB\n"
+            "Filter 1: ON LSC Fc 105 Hz Gain 3.5 dB Q 0.70\n"
+            "Filter 2: ON PK Fc 1000 Hz Gain -6.0 dB Q 2.50\n"
+            "Filter 3: OFF PK Fc 2000 Hz Gain 8.0 dB Q 1.00\n"
+            "Filter 4: ON HSC Fc 8000 Hz Gain -2.5 dB Q 0.71\n"
+            "Filter 5: ON LP Fc 16000 Hz\n"
+            "Filter 6: ON HP Fc 30 Hz\n"
+            "Filter 7: ON NO Fc 60 Hz Q 10.0\n"
+            "Filter 8: ON BP Fc 500 Hz Q 1.4\n"
+            "Filter 9: ON PK Fc 50000 Hz Gain 99.0 dB Q 99.0\n";
+        const auto p = omx::parseAutoEqText (text);
+        CHECK (p.hasPreamp && std::abs (p.preampDb - (-4.2f)) < 1.0e-3f, "preamp wrong: %f", p.preampDb);
+        CHECK (p.numBands == 8, "expected 8 enabled bands, got %d", p.numBands);
+        CHECK (p.bands[0].shape == omx::EqShape::LowShelf && std::abs (p.bands[0].hz - 105.0f) < 0.1f, "LSC failed");
+        CHECK (p.bands[1].shape == omx::EqShape::Bell && std::abs (p.bands[1].db - (-6.0f)) < 0.1f && std::abs (p.bands[1].q - 2.5f) < 0.05f, "PK failed");
+        CHECK (p.bands[2].shape == omx::EqShape::HighShelf && std::abs (p.bands[2].hz - 8000.0f) < 0.1f, "HSC (OFF skipped) failed");
+        CHECK (p.bands[3].shape == omx::EqShape::HighCut, "LP failed");
+        CHECK (p.bands[4].shape == omx::EqShape::LowCut, "HP failed");
+        CHECK (p.bands[5].shape == omx::EqShape::Notch, "NO failed");
+        CHECK (p.bands[6].shape == omx::EqShape::BandPass, "BP failed");
+        CHECK (p.bands[7].hz <= 30000.0f && p.bands[7].db <= omx::kEqMaxDb && p.bands[7].q <= omx::kEqMaxQ, "clamping failed");
+
+        std::string many = "Preamp: -1.0 dB\n";
+        for (int i = 0; i < 24; ++i)
+            many += "Filter " + std::to_string (i + 1) + ": ON PK Fc " + std::to_string (100 + i * 50) + " Hz Gain 1.0 dB Q 1.0\n";
+        CHECK (omx::parseAutoEqText (many).numBands == omx::kEqBands, "band cap failed");
     });
 
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);

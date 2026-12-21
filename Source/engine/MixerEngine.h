@@ -59,12 +59,26 @@ struct Bus
     ProcessingParams fx;
     PluginChain inserts;
 
+    // Strip-style Balance / Dual Stereo Pan (default Dual -1/+1 = bit-exact pass-through).
+    std::atomic<int>   panMode { ChannelStrip::PanDual };
+    std::atomic<int>   panLaw  { ChannelStrip::PanLaw3dB };
+    std::atomic<float> panL    { -1.0f };
+    std::atomic<float> panR    {  1.0f };
+
+    // Output alignment delay in ms (0..500); DelayLine allocates lazily only when > 0.
+    static constexpr float maxAlignDelayMs = 500.0f;
+    std::atomic<float> alignDelayMs { 0.0f };
+
+    // Live stereo phase correlation (-1..+1), updated by BusAnalysis on the UI timer.
+    std::atomic<float> correlation { 0.0f };
+
     int processingDelaySamples (double sampleRate) const noexcept
     {
         const int comp = fx.compOn.load() ? std::clamp ((int) std::lround (
             std::clamp (fx.compLookaheadMs.load(), 0.0f, 10.0f) * 0.001 * sampleRate),
             0, omx::Compressor::kMaxLookahead - 1) : 0;
-        return comp + inserts.latencySamples.load() + (tpLimitOn.load() ? omx::TruePeakLimiter::latency : 0);
+        const int align = (int) std::lround (std::clamp (alignDelayMs.load(), 0.0f, maxAlignDelayMs) * 0.001 * sampleRate);
+        return comp + inserts.latencySamples.load() + (tpLimitOn.load() ? omx::TruePeakLimiter::latency : 0) + align;
     }
     VoicePadParams pad;
     std::atomic<bool> padEnabled { true };   // off: the voice pad is bypassed on this bus (and its button hidden)
@@ -115,6 +129,9 @@ public:
     void start (const juce::XmlElement* savedDeviceState);
     static juce::String selectAudioDriver (juce::AudioDeviceManager&, const juce::String& driver);
     void rememberWorkingAudio();
+    // Lazy-allocates a bus alignment DelayLine off the audio thread before enabling delay.
+    void setBusAlignDelayMs (int bus, float ms);
+    void ensureBusAlignLine (int bus);
     bool canRestoreAudio() const { return previousDriver.isNotEmpty(); }
     juce::String restoreWorkingAudio();
 
@@ -564,7 +581,10 @@ private:
     std::array<AudioSafety::SafetyLimiter, kNumBuses> monitorLimiter;
     std::array<juce::SmoothedValue<float>, kNumBuses> busTpMix, monitorDimGain, monitorMonoMix;
     omx::Automixer<kNumStrips> automixer;
-    std::array<juce::SmoothedValue<float>, kNumBuses> busGain;
+    std::array<juce::SmoothedValue<float>, kNumBuses> busGain, busPanLSm, busPanRSm;
+    std::array<std::unique_ptr<DelayLine>, kNumBuses> busAlignLine;
+    std::array<Biquad, kNumStrips> duckScHpf, duckScLpf;
+    std::array<float, kNumStrips> lastDuckScHpf {}, lastDuckScLpf {};
     std::array<AudioSafety::SafetyLimiter, kNumBuses> busLimiter;
     std::array<omx::LoudnessNormaliser, kNumBuses> busNorm;
     std::array<omx::RmsMeter, kNumBuses> busRmsL;
@@ -577,7 +597,7 @@ private:
     std::array<bool, kNumBuses> busOutSilent {};
     std::array<juce::AudioBuffer<float>, kNumBuses> busDryBuffers;             // dry copy while fading
     juce::AudioBuffer<float> mixRecordBuffer;                                  // combined stereo mixdown for Recorder
-    std::array<std::array<juce::SmoothedValue<float>, kNumBuses>, kNumStrips> sendGain;
+    std::array<std::array<juce::SmoothedValue<float>, kNumBuses>, kNumStrips> sendGain, sendPanSm;
     std::array<std::array<juce::SmoothedValue<float>, kNumBuses>, kNumBuses> feedGain;   // [src][dst]
 
     struct AudioWorkerPool;

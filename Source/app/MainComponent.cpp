@@ -3,6 +3,7 @@
 #include "ui/AudioHealthPanel.h"
 #include <juce_opengl/juce_opengl.h>
 #include "ui/RoutingPanel.h"
+#include "ui/SetupWizard.h"
 #include "ui/Panels.h"
 #include "ui/UpdatePanel.h"
 #include "app/Session.h"
@@ -214,7 +215,13 @@ MainComponent::MainComponent()
         else
             bubble.show (text, getLocalPoint (nullptr, juce::Desktop::getMousePosition()));
     };
-    if (AppSettings::get().floatingValue ("hintsShown") != "1")
+    if (firstRun && ! AppSettings::get().setupWizardCompleted())
+        juce::Timer::callAfterDelay (600, [safe = juce::Component::SafePointer<MainComponent> (this)]
+        {
+            if (safe != nullptr)
+                safe->showSetupWizard();
+        });
+    else if (AppSettings::get().floatingValue ("hintsShown") != "1")
         juce::Timer::callAfterDelay (1500, [safe = juce::Component::SafePointer<MainComponent> (this)]
         {
             if (safe != nullptr)
@@ -530,6 +537,8 @@ MainComponent::~MainComponent()
         juce::Logger::writeToLog ("Could not save the working session backup.");
 
     // Close plugin editors and floating dialogs before the engine (and the plugins) go away.
+    if (setupWizardWindow != nullptr)
+        delete setupWizardWindow.getComponent();
     if (soundboardBrowserWindow != nullptr)
         delete soundboardBrowserWindow.getComponent();
     consoleView.setViewedComponent (nullptr, false);
@@ -549,6 +558,11 @@ void MainComponent::applyTheme()
         window->repaint();
     }
 
+    if (setupWizardWindow != nullptr)
+    {
+        setupWizardWindow->setBackgroundColour (Theme::p().window);
+        setupWizardWindow->sendLookAndFeelChange();
+    }
     if (soundboardBrowserWindow != nullptr)
     {
         soundboardBrowserWindow->setBackgroundColour (Theme::p().window);

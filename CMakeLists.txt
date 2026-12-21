@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(OpenMix VERSION 1.0.11 LANGUAGES C CXX)
+project(OpenMix VERSION 1.0.12 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -328,7 +328,8 @@ target_sources(OpenMix PRIVATE
     Source/ui/SettingsPanel.cpp
     Source/ui/TrayIcon.cpp
     Source/ui/AnalyserPanel.cpp
-    Source/ui/HotkeysPanel.cpp)
+    Source/ui/HotkeysPanel.cpp
+    Source/ui/SetupWizard.cpp)
 
 target_include_directories(OpenMix PRIVATE Source)
 if(OPENMIX_ENABLE_VST2)

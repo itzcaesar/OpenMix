@@ -148,7 +148,8 @@ private:
     TapeLabel tape { true };
     MenuDotsButton menuButton;
     ChipButton sourceButton;
-    DbSlider gainKnob, hpfKnob, lpfKnob, panKnob;
+    DbSlider gainKnob, hpfKnob, lpfKnob;
+    PanKnob panKnob;
     StripKey invertButton { juce::String::fromUTF8 ("\xc3\x98") }, monoButton { "MONO" };
     std::array<StripKey, ProcessorVisibility::keyCount> processKeys;
     juce::String selectedPreset;

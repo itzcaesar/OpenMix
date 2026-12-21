@@ -3,7 +3,13 @@
 // Layout and parameter definitions of the Pro-Q 4 parametric EQ on strips and buses
 // (plain C++, shared by the DSP, engine parameters, presets, session XML, and UI).
 
+#include <algorithm>
 #include <array>
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
+#include <sstream>
+#include <string>
 
 namespace omx
 {
@@ -218,5 +224,104 @@ namespace omx
             "9", "10", "11", "12", "13", "14", "15", "16"
         };
         return band >= 0 && band < kEqBands ? names[band] : "";
+    }
+
+    // Parsed AutoEQ / REW ParametricEQ.txt profile (pure C++, used by ProEqVisual + CoreTests).
+    struct AutoEqBand
+    {
+        EqShape shape = EqShape::Bell;
+        float hz = 1000.0f;
+        float db = 0.0f;
+        float q = kEqDefaultQ;
+    };
+
+    struct AutoEqProfile
+    {
+        bool hasPreamp = false;
+        float preampDb = 0.0f;
+        std::array<AutoEqBand, kEqBands> bands {};
+        int numBands = 0;
+    };
+
+    inline AutoEqProfile parseAutoEqText (const std::string& text)
+    {
+        AutoEqProfile out;
+        std::istringstream stream (text);
+        std::string line;
+        auto upper = [] (std::string s)
+        {
+            for (char& c : s) c = (char) std::toupper ((unsigned char) c);
+            return s;
+        };
+        auto parseNumberAfter = [&] (const std::string& uLine, const std::string& key, float& value) -> bool
+        {
+            const auto pos = uLine.find (key);
+            if (pos == std::string::npos) return false;
+            const char* p = uLine.c_str() + pos + key.size();
+            while (*p == ' ' || *p == '\t' || *p == ':') ++p;
+            char* end = nullptr;
+            const float v = std::strtof (p, &end);
+            if (end == p || ! std::isfinite (v)) return false;
+            value = v;
+            return true;
+        };
+
+        while (std::getline (stream, line))
+        {
+            const auto u = upper (line);
+            if (u.find ("PREAMP") != std::string::npos)
+            {
+                float preamp = 0.0f;
+                if (parseNumberAfter (u, "PREAMP", preamp))
+                {
+                    out.hasPreamp = true;
+                    out.preampDb = std::clamp (preamp, -kEqOutMaxDb, kEqOutMaxDb);
+                }
+                continue;
+            }
+            if (out.numBands >= kEqBands)
+                continue;
+            if (u.find ("FILTER") == std::string::npos || u.find (" ON ") == std::string::npos)
+                continue;
+
+            const auto onPos = u.find (" ON ") + 4;
+            const auto fcPos = u.find ("FC", onPos);
+            if (fcPos == std::string::npos) continue;
+            const auto typeTok = u.substr (onPos, fcPos - onPos);
+
+            AutoEqBand band;
+            if (typeTok.find ("LSC") != std::string::npos || typeTok.find ("LSH") != std::string::npos || typeTok.find ("LS ") != std::string::npos)
+                band.shape = EqShape::LowShelf;
+            else if (typeTok.find ("HSC") != std::string::npos || typeTok.find ("HSH") != std::string::npos || typeTok.find ("HS ") != std::string::npos)
+                band.shape = EqShape::HighShelf;
+            else if (typeTok.find ("LP") != std::string::npos)
+                band.shape = EqShape::HighCut;
+            else if (typeTok.find ("HP") != std::string::npos)
+                band.shape = EqShape::LowCut;
+            else if (typeTok.find ("NO") != std::string::npos)
+                band.shape = EqShape::Notch;
+            else if (typeTok.find ("BP") != std::string::npos)
+                band.shape = EqShape::BandPass;
+            else if (typeTok.find ("PK") != std::string::npos || typeTok.find ("PEQ") != std::string::npos)
+                band.shape = EqShape::Bell;
+            else
+                continue;
+
+            float hz = 0.0f;
+            if (! parseNumberAfter (u, "FC", hz)) continue;
+            band.hz = std::clamp (hz, 10.0f, 30000.0f);
+
+            float db = 0.0f;
+            if (eqShapeUsesGain (band.shape))
+                parseNumberAfter (u, "GAIN", db);
+            band.db = std::clamp (db, -kEqMaxDb, kEqMaxDb);
+
+            float q = (band.shape == EqShape::LowShelf || band.shape == EqShape::HighShelf) ? 0.707f : kEqDefaultQ;
+            parseNumberAfter (u, "Q ", q);
+            band.q = std::clamp (q, kEqMinQ, kEqMaxQ);
+
+            out.bands[(size_t) out.numBands++] = band;
+        }
+        return out;
     }
 }

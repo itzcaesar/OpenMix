@@ -1744,12 +1744,70 @@ void ProEqVisual::openPresetMenu()
     m.addItem (5, "Sibilance Tamer (Dyn)");
     m.addItem (6, "Tight Bass (Mid / Side)");
     m.addItem (7, "Radio / Telephone");
+    m.addSeparator();
+    m.addItem (100, "Import AutoEQ / REW (.txt)...");
 
     m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (barZones.presets.toNearestInt())),
         [safe = juce::Component::SafePointer<ProEqVisual> (this)] (int res)
         {
-            if (safe != nullptr && res > 0)
+            if (safe == nullptr || res <= 0)
+                return;
+            if (res == 100)
+                safe->importAutoEqFile();
+            else
                 safe->loadPresetIndex (res - 1);
+        });
+}
+
+void ProEqVisual::importAutoEqFile()
+{
+    fileChooser = std::make_unique<juce::FileChooser> ("Import AutoEQ / REW Parametric EQ",
+                                                       juce::File::getSpecialLocation (juce::File::userDocumentsDirectory),
+                                                       "*.txt");
+    juce::Component::SafePointer<ProEqVisual> safe (this);
+    fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe] (const juce::FileChooser& chooser)
+        {
+            if (safe == nullptr)
+                return;
+            const auto file = chooser.getResult();
+            if (! file.existsAsFile())
+                return;
+            const auto text = file.loadFileAsString();
+            const auto profile = omx::parseAutoEqText (text.toStdString());
+            if (profile.numBands == 0 && ! profile.hasPreamp)
+            {
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                        "No EQ filters found",
+                                                        "Expected AutoEQ or REW ParametricEQ.txt lines such as:\n"
+                                                        "Preamp: -4.2 dB\nFilter 1: ON PK Fc 105 Hz Gain -3.1 dB Q 1.41");
+                return;
+            }
+            safe->pushUndo();
+            safe->fx.resetEq();
+            safe->fx.eqOn.store (true);
+            if (profile.hasPreamp)
+                safe->fx.eqOutputGainDb.store (juce::jlimit (-omx::kEqOutMaxDb, omx::kEqOutMaxDb, profile.preampDb));
+            const int count = juce::jmin (profile.numBands, omx::kEqBands);
+            for (int b = 0; b < count; ++b)
+            {
+                const auto& band = profile.bands[(size_t) b];
+                const size_t sb = (size_t) b;
+                safe->fx.eqUsed[sb].store (true);
+                safe->fx.eqBandOn[sb].store (true);
+                safe->fx.eqShape[sb].store ((int) band.shape);
+                safe->fx.eqSlope[sb].store ((int) omx::EqSlope::dB12);
+                safe->fx.eqPlacement[sb].store ((int) omx::EqPlacement::Stereo);
+                safe->fx.eqHz[sb].store (juce::jlimit (omx::eqMinHz (b), omx::eqMaxHz (b), band.hz));
+                safe->fx.eqDb[sb].store (juce::jlimit (-omx::kEqMaxDb, omx::kEqMaxDb, band.db));
+                safe->fx.eqQ[sb].store (juce::jlimit (omx::kEqMinQ, omx::kEqMaxQ, band.q));
+                safe->fx.eqDynRangeDb[sb].store (0.0f);
+                safe->fx.eqDynAuto[sb].store (true);
+            }
+            safe->selectedBand = count > 0 ? 0 : kNone;
+            if (safe->notifyEdit)
+                safe->notifyEdit();
+            safe->repaint();
         });
 }
 

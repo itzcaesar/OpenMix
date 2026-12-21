@@ -35,11 +35,9 @@ struct BusAnalysis
     void push (const float* left, const float* right, int numSamples)
     {
         loudness.push (left, right, numSamples);
+        correlation.push (left, right, numSamples, sampleRate);
         if (activeAnalysers.load (std::memory_order_relaxed) > 0)
-        {
             truePeak.push (left, right, numSamples);
-            correlation.push (left, right, numSamples, sampleRate);
-        }
         const int cap = (int) history.size();
         const int mask = cap - 1;
         for (int i = 0; i < numSamples; ++i)

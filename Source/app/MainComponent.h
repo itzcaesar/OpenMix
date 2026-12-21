@@ -263,7 +263,9 @@ private:
     void offerExclusiveOutput();
     juce::StringArray exclusiveOffered;   // devices asked about this run
     void showShortcuts();
+    void showSetupWizard();
     void showFirstRunHints (int step = 0);
+    juce::Component::SafePointer<juce::DialogWindow> setupWizardWindow;
     DeskToast toast;
     ValueBubble bubble;
     juce::BubbleMessageComponent hint;

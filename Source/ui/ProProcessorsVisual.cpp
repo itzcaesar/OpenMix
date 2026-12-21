@@ -1781,11 +1781,16 @@ ProDuckVisual::ProDuckVisual (MixerEngine& e, ProcessingParams& p, std::function
                [] (float v) { return juce::String (juce::roundToInt (v)) + " ms"; }, {} });
     addPill ({ "RELEASE", &fx.duckReleaseMs, 20.0f, 1500.0f, 5.0f, 200.0f, 1.0f, true,
                [] (float v) { return juce::String (juce::roundToInt (v)) + " ms"; }, {} });
+    addPill ({ "SC HPF", &fx.duckScHpfHz, 20.0f, 500.0f, 1.0f, 20.0f, 1.0f, true,
+               [] (float v) { return v <= 20.5f ? juce::String ("Off") : juce::String (juce::roundToInt (v)) + " Hz"; }, {} });
+    addPill ({ "SC LPF", &fx.duckScLpfHz, 1000.0f, 20000.0f, 100.0f, 20000.0f, 1.0f, true,
+               [] (float v) { return v >= 19990.0f ? juce::String ("Off") : (v >= 1000.0f ? juce::String (v / 1000.0f, 1) + "k" : juce::String (juce::roundToInt (v)) + " Hz"); }, {} });
 }
 
 ProSuiteVisual::Snapshot ProDuckVisual::captureState() const
 {
-    return { fx.duckThresholdDb.load(), fx.duckDepthDb.load(), fx.duckAttackMs.load(), fx.duckHoldMs.load(), fx.duckReleaseMs.load() };
+    return { fx.duckThresholdDb.load(), fx.duckDepthDb.load(), fx.duckAttackMs.load(),
+             fx.duckHoldMs.load(), fx.duckReleaseMs.load(), fx.duckScHpfHz.load(), fx.duckScLpfHz.load() };
 }
 
 void ProDuckVisual::restoreState (const Snapshot& s)
@@ -1793,6 +1798,11 @@ void ProDuckVisual::restoreState (const Snapshot& s)
     if (s.size() < 5) return;
     fx.duckThresholdDb.store (s[0]); fx.duckDepthDb.store (s[1]);
     fx.duckAttackMs.store (s[2]); fx.duckHoldMs.store (s[3]); fx.duckReleaseMs.store (s[4]);
+    if (s.size() >= 7)
+    {
+        fx.duckScHpfHz.store (s[5]);
+        fx.duckScLpfHz.store (s[6]);
+    }
 }
 
 void ProDuckVisual::buildPresetsMenu (juce::PopupMenu& m)
@@ -1820,6 +1830,7 @@ void ProDuckVisual::resetToDefaults()
 {
     fx.duckThresholdDb.store (-40.0f); fx.duckDepthDb.store (-12.0f);
     fx.duckAttackMs.store (8.0f); fx.duckHoldMs.store (60.0f); fx.duckReleaseMs.store (200.0f);
+    fx.duckScHpfHz.store (20.0f); fx.duckScLpfHz.store (20000.0f);
 }
 
 void ProDuckVisual::tickTelemetry()

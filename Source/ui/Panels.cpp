@@ -916,12 +916,15 @@ void ProcessorPanel::rebuildUi (bool simple)
                 break;
 
             case Processor::Duck:
+                width = 430;
                 setVisual (std::make_unique<SimpleDuckVisual> (engine, fx, grFn, onVisualEdit), 156);
                 addKnob ({ "Depth", -40, 0, 0.5, " dB", fx.duckDepthDb });
                 addKnob ({ "Threshold", -80, 0, 0.5, " dB", fx.duckThresholdDb });
+                addKnob ({ "SC HPF", 20, 500, 1, " Hz", fx.duckScHpfHz, 120.0 });
+                addKnob ({ "SC LPF", 1000, 20000, 100, " Hz", fx.duckScLpfHz, 6000.0 });
                 setMeter (&fx.duckGain, "Ducking");
-                setHelp ("Turns this strip down while the trigger strip is louder than Threshold.");
-                height = 450;
+                setHelp ("Turns this strip down while the trigger strip is louder than Threshold. Use SC HPF/LPF to ignore rumble or hiss in the key.");
+                height = 460;
                 break;
 
             case Processor::Reverb:
@@ -992,9 +995,9 @@ void ProcessorPanel::rebuildUi (bool simple)
                 break;
 
             case Processor::Duck:
-                width = 640;
+                width = 700;
                 setVisual (std::make_unique<ProDuckVisual> (engine, fx, [&fx = fx] { return -juce::Decibels::gainToDecibels (fx.duckGain.exchange (1.0f), -80.0f); }, onVisualEdit), 324);
-                setHelp ("Turns this strip down while the trigger strip is loud. Attack, Hold and Release set how it dips, waits and recovers.");
+                setHelp ("Turns this strip down while the trigger strip is loud. Attack, Hold, Release and sidechain filters shape the trigger.");
                 height = 470;
                 break;
 
@@ -1382,6 +1385,7 @@ SendPanel::SendPanel (MixerEngine& e, int stripIndex, int busIndex)
       strip (e.getStrip (stripIndex)), bus (busIndex)
 {
     addKnob ({ "Level", -60, 12, 0.1, " dB", strip.sendDb[busIndex], -12.0 });
+    addKnob ({ "Pan", -100, 100, 1, " %", strip.sendPan[busIndex], 0.0, 100.0 });
 
     makeLamp (preButton, "accent");
     preButton.setToggleState (strip.sendPre[busIndex].load(), juce::dontSendNotification);

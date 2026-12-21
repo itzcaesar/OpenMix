@@ -513,6 +513,7 @@ void MainComponent::showSetupMenu()
     auto& settings = AppSettings::get();
     juce::PopupMenu menu;
     menu.addSectionHeader ("Audio Engine");
+    menu.addItem ("Setup wizard...", [this] { showSetupWizard(); });
     menu.addItem ("Audio device...", [this] { showAudioSettings(); });
     menu.addItem ("Preflight check...", [this] { runPreflight(); });
     menu.addItem ("Audio health...", [this] { showAudioHealth(); });

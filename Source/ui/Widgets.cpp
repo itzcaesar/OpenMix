@@ -827,6 +827,446 @@ void DbSlider::showCustomValueEditor()
 }
 
 //==============================================================================
+// PanKnob
+
+PanKnob::PanKnob()
+{
+    setWantsKeyboardFocus (true);
+    makeClickable (*this);
+}
+
+void PanKnob::setState (int newMode, int newLaw, double balancePct, double leftPct, double rightPct)
+{
+    const int m = juce::jlimit (0, 1, newMode);
+    const int l = juce::jlimit (0, 2, newLaw);
+    const double b  = juce::jlimit (-100.0, 100.0, balancePct);
+    const double pl = juce::jlimit (-100.0, 100.0, leftPct);
+    const double pr = juce::jlimit (-100.0, 100.0, rightPct);
+    if (m == mode && l == law
+        && std::abs (b - balance) < 0.01 && std::abs (pl - left) < 0.01 && std::abs (pr - right) < 0.01)
+        return;
+    mode = m;
+    law = l;
+    balance = b;
+    left = pl;
+    right = pr;
+    repaint();
+}
+
+juce::Point<float> PanKnob::knobCentre() const noexcept
+{
+    return getLocalBounds().toFloat().reduced (1.5f).getCentre();
+}
+
+float PanKnob::ringRadius() const noexcept
+{
+    const auto bounds = getLocalBounds().toFloat().reduced (1.5f);
+    const float radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
+    const float ringW = radius >= 12.0f ? 2.6f : 2.2f;
+    return radius - ringW * 0.5f;
+}
+
+float PanKnob::capRadius() const noexcept
+{
+    const auto bounds = getLocalBounds().toFloat().reduced (1.5f);
+    const float radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
+    const float ringW = radius >= 12.0f ? 2.6f : 2.2f;
+    return juce::jmax (3.0f, radius - ringW - 1.8f);
+}
+
+float PanKnob::valueToAngle (double pct) noexcept
+{
+    const float prop = (float) juce::jlimit (0.0, 1.0, (pct + 100.0) / 200.0);
+    return startAngle + prop * (endAngle - startAngle);
+}
+
+juce::Point<float> PanKnob::dotPos (double pct) const noexcept
+{
+    return knobCentre().getPointOnCircumference (ringRadius(), valueToAngle (pct));
+}
+
+PanKnob::Target PanKnob::hitTarget (juce::Point<float> p) const noexcept
+{
+    if (mode == 1)
+    {
+        const float dL = p.getDistanceFrom (dotPos (left));
+        const float dR = p.getDistanceFrom (dotPos (right));
+        const float hitR = 6.5f;
+        if (dL <= hitR || dR <= hitR)
+        {
+            if (dL <= dR)
+                return LeftDot;
+            return RightDot;
+        }
+    }
+    return Center;
+}
+
+juce::String PanKnob::formatPan (double pct)
+{
+    const int n = juce::roundToInt (std::abs (pct));
+    if (n == 0)
+        return "Center";
+    return (pct < 0.0 ? "L " : "R ") + juce::String (n) + "%";
+}
+
+void PanKnob::showBubble() const
+{
+    if (! DeskEvents::valueBubble)
+        return;
+    juce::String txt;
+    if (dragTarget == LeftDot)       txt = "L ch: " + formatPan (left);
+    else if (dragTarget == RightDot) txt = "R ch: " + formatPan (right);
+    else if (mode == 1)
+    {
+        auto shortFmt = [] (double v)
+        {
+            const int n = juce::roundToInt (std::abs (v));
+            return n == 0 ? juce::String ("C") : (v < 0.0 ? "L" : "R") + juce::String (n);
+        };
+        txt = shortFmt (left) + " · " + shortFmt (right);
+    }
+    else
+        txt = formatPan (balance);
+    DeskEvents::valueBubble (*const_cast<PanKnob*> (this), txt);
+}
+
+void PanKnob::notify()
+{
+    if (onChange)
+        onChange (mode, law, balance, left, right);
+}
+
+void PanKnob::resetAll()
+{
+    balance = 0.0;
+    left = -100.0;
+    right = 100.0;
+    notify();
+    repaint();
+}
+
+void PanKnob::paint (juce::Graphics& g)
+{
+    const auto& t = Theme::p();
+    const auto bounds = getLocalBounds().toFloat().reduced (1.5f);
+    const float radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
+    const auto centre = knobCentre();
+    const float ringW = radius >= 12.0f ? 2.6f : 2.2f;
+    const float ringR = ringRadius();
+    const float capR = capRadius();
+    const float alpha = isEnabled() ? 1.0f : 0.45f;
+
+    // Recessed full-travel ring.
+    juce::Path track;
+    track.addCentredArc (centre.x, centre.y, ringR, ringR, 0.0f, startAngle, endAngle, true);
+    g.setColour (t.meterWell.withMultipliedAlpha (alpha));
+    g.strokePath (track, juce::PathStrokeType (ringW, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
+
+    if (mode == 1)
+    {
+        const float aL = valueToAngle (left);
+        const float aR = valueToAngle (right);
+        const bool isDefault = std::abs (left + 100.0) < 0.5 && std::abs (right - 100.0) < 0.5;
+        if (std::abs (aR - aL) > 0.02f)
+        {
+            juce::Path spread;
+            spread.addCentredArc (centre.x, centre.y, ringR, ringR, 0.0f,
+                                  juce::jmin (aL, aR), juce::jmax (aL, aR), true);
+            g.setColour ((isDefault ? t.textDim.withAlpha (0.30f) : t.meterLow.withAlpha (0.85f)).withMultipliedAlpha (alpha));
+            g.strokePath (spread, juce::PathStrokeType (ringW, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
+        }
+    }
+    else
+    {
+        const float a = valueToAngle (balance);
+        if (std::abs (a) > 0.01f)
+        {
+            juce::Path val;
+            val.addCentredArc (centre.x, centre.y, ringR, ringR, 0.0f, juce::jmin (0.0f, a), juce::jmax (0.0f, a), true);
+            g.setColour (t.text.withMultipliedAlpha (alpha));
+            g.strokePath (val, juce::PathStrokeType (ringW, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
+        }
+    }
+
+    // Raised cap + center pointer line (straight up when centered).
+    const auto cap = juce::Rectangle<float> (capR * 2.0f, capR * 2.0f).withCentre (centre);
+    g.setGradientFill (juce::ColourGradient::vertical (t.raised.brighter (t.dark ? 0.12f : 0.4f).withMultipliedAlpha (alpha), cap.getY(),
+                                                       t.raised.darker (t.dark ? 0.12f : 0.06f).withMultipliedAlpha (alpha), cap.getBottom()));
+    g.fillEllipse (cap);
+    g.setColour (t.controlEdge.withMultipliedAlpha (0.6f * alpha));
+    g.drawEllipse (cap.reduced (0.5f), 1.0f);
+
+    const float pointerAngle = valueToAngle (mode == 1 ? (left + right) * 0.5 : balance);
+    g.setColour (t.text.withMultipliedAlpha (alpha));
+    g.drawLine ({ centre.getPointOnCircumference (capR * 0.22f, pointerAngle),
+                  centre.getPointOnCircumference (capR * 0.94f, pointerAngle) }, 1.8f);
+
+    // Green center detent dot at 12 o'clock (matches GP Mix-Lite pan pot).
+    const auto topDot = centre.getPointOnCircumference (ringR, 0.0f);
+    g.setColour (t.meterLow.withMultipliedAlpha (alpha));
+    g.fillEllipse (topDot.x - 1.5f, topDot.y - 1.5f, 3.0f, 3.0f);
+
+    // Draggable white L and R endpoint dots in Stereo Pan (Dual) mode.
+    if (mode == 1)
+    {
+        auto drawDot = [&] (double pct, Target which)
+        {
+            const auto pt = dotPos (pct);
+            const bool active = (dragTarget == which || hoverTarget == which);
+            const float r = active ? 2.8f : 2.1f;
+            g.setColour ((active ? t.accent : juce::Colours::white).withMultipliedAlpha (alpha));
+            g.fillEllipse (pt.x - r, pt.y - r, r * 2.0f, r * 2.0f);
+            g.setColour (juce::Colours::black.withAlpha ((t.dark ? 0.45f : 0.60f) * alpha));
+            g.drawEllipse (pt.x - r, pt.y - r, r * 2.0f, r * 2.0f, 0.9f);
+        };
+        if (hoverTarget == LeftDot || dragTarget == LeftDot)
+        {
+            drawDot (right, RightDot);
+            drawDot (left, LeftDot);
+        }
+        else
+        {
+            drawDot (left, LeftDot);
+            drawDot (right, RightDot);
+        }
+    }
+
+    if (hasKeyboardFocus (false))
+    {
+        g.setColour (t.focus);
+        g.drawEllipse (bounds.expanded (1.0f), 1.5f);
+    }
+}
+
+void PanKnob::mouseMove (const juce::MouseEvent& e)
+{
+    if (! isEnabled()) return;
+    const auto next = hitTarget (e.position);
+    if (next != hoverTarget)
+    {
+        hoverTarget = next;
+        repaint();
+    }
+}
+
+void PanKnob::mouseExit (const juce::MouseEvent&)
+{
+    if (hoverTarget != None)
+    {
+        hoverTarget = None;
+        repaint();
+    }
+}
+
+void PanKnob::mouseDown (const juce::MouseEvent& e)
+{
+    if (! isEnabled()) return;
+    if (e.mods.isPopupMenu())
+    {
+        showMenu();
+        return;
+    }
+    grabKeyboardFocus();
+    dragTarget = hitTarget (e.position);
+    dragStartPos = e.position;
+    dragStartBal = balance;
+    dragStartL = left;
+    dragStartR = right;
+    showBubble();
+    repaint();
+}
+
+void PanKnob::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! isEnabled() || dragTarget == None) return;
+    const double mult = e.mods.isShiftDown() ? 0.25 : 1.0;
+    const double delta = ((e.position.x - dragStartPos.x) + (dragStartPos.y - e.position.y)) * (200.0 / 150.0) * mult;
+
+    if (dragTarget == LeftDot)
+        left = std::round (juce::jlimit (-100.0, 100.0, dragStartL + delta));
+    else if (dragTarget == RightDot)
+        right = std::round (juce::jlimit (-100.0, 100.0, dragStartR + delta));
+    else if (mode == 1)
+    {
+        left  = std::round (juce::jlimit (-100.0, 100.0, dragStartL + delta));
+        right = std::round (juce::jlimit (-100.0, 100.0, dragStartR + delta));
+    }
+    else
+        balance = std::round (juce::jlimit (-100.0, 100.0, dragStartBal + delta));
+
+    notify();
+    showBubble();
+    repaint();
+}
+
+void PanKnob::mouseUp (const juce::MouseEvent&)
+{
+    if (dragTarget != None)
+    {
+        dragTarget = None;
+        if (DeskEvents::valueBubble) DeskEvents::valueBubble (*this, {});
+        repaint();
+    }
+}
+
+void PanKnob::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (! isEnabled() || e.mods.isPopupMenu()) return;
+    const auto hit = hitTarget (e.position);
+    if (mode == 1 && hit == LeftDot)
+        left = -100.0;
+    else if (mode == 1 && hit == RightDot)
+        right = 100.0;
+    else
+    {
+        balance = 0.0;
+        left = -100.0;
+        right = 100.0;
+    }
+    notify();
+    repaint();
+}
+
+void PanKnob::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    if (! isEnabled() || wheel.deltaY == 0.0f) return;
+    const double step = (wheel.deltaY > 0.0f ? 1.0 : -1.0) * (e.mods.isShiftDown() ? 1.0 : 5.0);
+    if (mode == 1)
+    {
+        left  = std::round (juce::jlimit (-100.0, 100.0, left + step));
+        right = std::round (juce::jlimit (-100.0, 100.0, right + step));
+    }
+    else
+        balance = std::round (juce::jlimit (-100.0, 100.0, balance + step));
+    notify();
+    repaint();
+}
+
+bool PanKnob::keyPressed (const juce::KeyPress& k)
+{
+    if (! isEnabled()) return false;
+    const double step = k.getModifiers().isShiftDown() ? 1.0 : 5.0;
+    double delta = 0.0;
+    if (k.isKeyCode (juce::KeyPress::upKey) || k.isKeyCode (juce::KeyPress::rightKey))       delta = step;
+    else if (k.isKeyCode (juce::KeyPress::downKey) || k.isKeyCode (juce::KeyPress::leftKey)) delta = -step;
+    else if (k.isKeyCode (juce::KeyPress::pageUpKey))                                        delta = 20.0;
+    else if (k.isKeyCode (juce::KeyPress::pageDownKey))                                      delta = -20.0;
+    else if (k.isKeyCode (juce::KeyPress::homeKey)) { resetAll(); return true; }
+    else return false;
+
+    if (mode == 1)
+    {
+        left  = std::round (juce::jlimit (-100.0, 100.0, left + delta));
+        right = std::round (juce::jlimit (-100.0, 100.0, right + delta));
+    }
+    else
+        balance = std::round (juce::jlimit (-100.0, 100.0, balance + delta));
+    notify();
+    repaint();
+    return true;
+}
+
+void PanKnob::showValueEditor()
+{
+    auto parseOne = [] (juce::String s, double& out) -> bool
+    {
+        s = s.trim().toLowerCase();
+        if (s.isEmpty()) return false;
+        if (s == "c" || s == "center" || s == "centre") { out = 0.0; return true; }
+        int dir = 0;
+        if (s.startsWith ("left"))       { dir = -1; s = s.substring (4).trimStart(); }
+        else if (s.startsWith ("right")) { dir =  1; s = s.substring (5).trimStart(); }
+        else if (s.startsWithChar ('l')) { dir = -1; s = s.substring (1).trimStart(); }
+        else if (s.startsWithChar ('r')) { dir =  1; s = s.substring (1).trimStart(); }
+        if (s.endsWithChar ('%')) s = s.dropLastCharacters (1).trimEnd();
+        s = s.trimCharactersAtStart ("+ ");
+        if (s.isEmpty() || ! s.containsOnly ("-0123456789.") || s == "-") return false;
+        const double v = s.getDoubleValue();
+        if (! std::isfinite (v)) return false;
+        out = juce::jlimit (-100.0, 100.0, dir != 0 ? (double) dir * std::abs (v) : v);
+        return true;
+    };
+
+    const juce::String curText = mode == 1
+        ? (formatPan (left) + ", " + formatPan (right))
+        : formatPan (balance);
+    const juce::String hint = mode == 1
+        ? "L -100 .. R +100%  (or 'L50, R20')"
+        : "L -100 .. R +100%";
+
+    juce::Component::SafePointer<PanKnob> safe (this);
+    showCustomValuePopup (
+        this, getScreenBounds(), getTitle().isNotEmpty() ? getTitle() : juce::String ("Pan"), curText, hint,
+        [safe, parseOne] (const juce::String& text)
+        {
+            if (safe == nullptr) return;
+            auto t = text.trim();
+            if (safe->mode == 1 && (t.containsChar (',') || t.containsChar ('/')))
+            {
+                const char* sep = t.containsChar (',') ? "," : "/";
+                double pl = safe->left, pr = safe->right;
+                if (parseOne (t.upToFirstOccurrenceOf (sep, false, false), pl)
+                    && parseOne (t.fromFirstOccurrenceOf (sep, false, false), pr))
+                {
+                    safe->left = std::round (pl);
+                    safe->right = std::round (pr);
+                    safe->notify();
+                    safe->repaint();
+                }
+                return;
+            }
+            double v = 0.0;
+            if (! parseOne (t, v)) return;
+            if (safe->mode == 1)
+            {
+                const double shift = v - (safe->left + safe->right) * 0.5;
+                safe->left  = std::round (juce::jlimit (-100.0, 100.0, safe->left + shift));
+                safe->right = std::round (juce::jlimit (-100.0, 100.0, safe->right + shift));
+            }
+            else
+                safe->balance = std::round (v);
+            safe->notify();
+            safe->repaint();
+        },
+        [safe] { if (safe != nullptr) safe->resetAll(); });
+}
+
+void PanKnob::showMenu()
+{
+    juce::PopupMenu menu;
+    menu.addSectionHeader (mode == 1
+        ? ("Stereo Pan (L: " + formatPan (left) + ", R: " + formatPan (right) + ")")
+        : ("Balance (" + formatPan (balance) + ")"));
+    menu.addItem ("Balance (single knob)", true, mode == 0, [this]
+    {
+        mode = 0;
+        notify();
+        repaint();
+    });
+    menu.addItem ("Stereo Pan (dual L / R)", true, mode == 1, [this]
+    {
+        mode = 1;
+        notify();
+        repaint();
+    });
+    menu.addSeparator();
+    menu.addSectionHeader ("Pan law");
+    menu.addItem ("-3 dB (constant power)", true, law == 0, [this] { law = 0; notify(); repaint(); });
+    menu.addItem ("-4.5 dB",                true, law == 1, [this] { law = 1; notify(); repaint(); });
+    menu.addItem ("-6 dB (linear)",         true, law == 2, [this] { law = 2; notify(); repaint(); });
+    menu.addSeparator();
+    menu.addItem ("Set value...", [this] { showValueEditor(); });
+    if (mode == 1)
+    {
+        menu.addItem ("Swap L / R", [this] { std::swap (left, right); notify(); repaint(); });
+        menu.addItem ("Collapse to mono (C)", [this] { left = 0.0; right = 0.0; notify(); repaint(); });
+    }
+    menu.addItem ("Reset pan", [this] { resetAll(); });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withDeletionCheck (*this).withMousePosition());
+}
+
+//==============================================================================
 // FaderSection
 
 FaderSection::FaderSection (std::atomic<float>& peakL, std::atomic<float>& peakR,

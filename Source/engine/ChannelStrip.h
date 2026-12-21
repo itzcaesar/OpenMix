@@ -49,7 +49,7 @@ struct ControlLocks
         if (key == "mute") return has (Mute);
         if (key == "solo") return has (Solo);
         if (key == "gain") return has (Gain);
-        if (key == "send" || key == "sendlevel") return has (Routing);
+        if (key == "send" || key == "sendlevel" || key == "sendpan") return has (Routing);
         return has (Processing);
     }
 };
@@ -206,6 +206,8 @@ struct ProcessingParams
     std::atomic<float> duckAttackMs { 8.0f };
     std::atomic<float> duckHoldMs { 60.0f };
     std::atomic<float> duckReleaseMs { 200.0f };
+    std::atomic<float> duckScHpfHz { 20.0f };      // 20..500 Hz (20 = off)
+    std::atomic<float> duckScLpfHz { 20000.0f };   // 1k..20k Hz (20k = off)
 
     // Built-in stereo reverb (post-inserts, pre-limiter).
     std::atomic<bool>  reverbOn { false };
@@ -554,12 +556,22 @@ public:
     std::atomic<bool>  mono     { false };
     std::atomic<bool>  invertPolarity { false };
 
+    // Strip pan: Balance (single knob, synced with Voice Pad Pan X) or Dual / Stereo Pan
+    // (independent L and R channel positions across the stereo field, GP Mix-Lite style).
+    enum PanMode : int { PanBalance = 0, PanDual = 1 };
+    enum PanLaw  : int { PanLaw3dB = 0, PanLaw45dB = 1, PanLaw6dB = 2 };
+    std::atomic<int>   panMode { PanDual };
+    std::atomic<int>   panLaw  { PanLaw3dB };
+    std::atomic<float> panL    { -1.0f };
+    std::atomic<float> panR    {  1.0f };
+
     // Session policy, independent of scenes, presets and mix history. One bit per bus slot.
     std::atomic<unsigned> protectedBuses { 0 };
     bool protects (int b) const noexcept { return (protectedBuses.load() & (1u << b)) != 0; }
     void setSend (int b, bool on) noexcept { busOn[b].store (on && ! protects (b)); }
     std::atomic<bool>  busOn[kNumBuses] {};
     std::atomic<float> sendDb[kNumBuses] {};      // send level, 0 dB = unity
+    std::atomic<float> sendPan[kNumBuses] {};     // per-send pan, -1 left .. +1 right (0 = unchanged)
     std::atomic<bool>  sendPre[kNumBuses] {};     // pre-fader send (independent of the fader)
 
     VoicePadParams   pad;
@@ -633,7 +645,7 @@ private:
     omx::Denoiser::Model denoiseWasModel = omx::Denoiser::Model::RNNoise;
 
     DelayLine alignLine;                            // strip-level latency alignment
-    juce::SmoothedValue<float> inGain, muteGain, faderGain, duckGain;
+    juce::SmoothedValue<float> inGain, muteGain, faderGain, duckGain, smPanL, smPanR;
     float duckEnvGain = 1.0f, duckHoldDepth = 1.0f;
     int duckHoldCount = 0;
 

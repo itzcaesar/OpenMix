@@ -265,7 +265,7 @@ void VoicePadProcessor::updateBinauralFilters (float lat, float fbk) noexcept
     binPinnaRim.setHighShelf   (fs, 4200.0,      -4.5 * rearAmt + 1.6 * frontAmt);
 }
 
-void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSamples) noexcept
+void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSamples, bool includePanX) noexcept
 {
     if (numSamples <= 0 || fs <= 0.0)
         return;
@@ -465,7 +465,7 @@ void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSample
     }
 
     // 4. Pan (stereo width + constant-power pan)
-    processPan (stereo, numSamples, true);
+    processPan (stereo, numSamples, true, includePanX);
 
     // 5. Binaural 5.1/7.1 surround positioning (Woodworth spherical-head ITD + head-shadow ILD
     //    + front/rear pinna notch + juce::dsp::Convolution HRIR stage; transparent at home).
@@ -589,35 +589,38 @@ void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSample
     }
 }
 
-void VoicePadProcessor::processPan (juce::AudioBuffer<float>& stereo, int numSamples, bool includeWidth) noexcept
+void VoicePadProcessor::processPan (juce::AudioBuffer<float>& stereo, int numSamples, bool includeWidth, bool includePanX) noexcept
 {
     if (stereo.getNumChannels() < 2 || numSamples <= 0)
         return;
 
     float* L = stereo.getWritePointer (0);
     float* R = stereo.getWritePointer (1);
-    smPanX.setTargetValue (params.modeX[VoicePadParams::Pan].load (std::memory_order_relaxed));
+    if (includePanX)
+        smPanX.setTargetValue (params.modeX[VoicePadParams::Pan].load (std::memory_order_relaxed));
     if (includeWidth)
         smPanY.setTargetValue (toUnitY (params.modeY[VoicePadParams::Pan].load (std::memory_order_relaxed)));
 
+    const bool panActive = includePanX && (std::abs (smPanX.getCurrentValue()) >= 1.0e-4f || smPanX.isSmoothing());
     const bool widthActive = includeWidth && (smPanY.getCurrentValue() >= 1.0e-4f || smPanY.isSmoothing());
-    const bool panBypass = std::abs (smPanX.getCurrentValue()) < 1.0e-4f && ! smPanX.isSmoothing() && ! widthActive;
-    if (panBypass)
+    if (! panActive && ! widthActive)
     {
-        smPanX.skip (numSamples);
+        if (includePanX)
+            smPanX.skip (numSamples);
         if (includeWidth)
             smPanY.skip (numSamples);
         return;
     }
 
-    const bool panSteady = ! smPanX.isSmoothing();
-    const float steadyTheta = (smPanX.getCurrentValue() + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
+    const bool panSteady = ! includePanX || ! smPanX.isSmoothing();
+    const float steadyTheta = includePanX ? ((smPanX.getCurrentValue() + 1.0f) * juce::MathConstants<float>::pi * 0.25f)
+                                          : juce::MathConstants<float>::pi * 0.25f;
     const float steadyGl = std::cos (steadyTheta) * juce::MathConstants<float>::sqrt2;
     const float steadyGr = std::sin (steadyTheta) * juce::MathConstants<float>::sqrt2;
 
     for (int i = 0; i < numSamples; ++i)
     {
-        const float x = smPanX.getNextValue();
+        const float x = includePanX ? smPanX.getNextValue() : 0.0f;
         const float width = includeWidth ? (1.0f + smPanY.getNextValue()) : 1.0f;   // 1 .. 2
 
         const float mid  = 0.5f * (L[i] + R[i]);

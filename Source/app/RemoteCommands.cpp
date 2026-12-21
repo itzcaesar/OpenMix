@@ -34,6 +34,21 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
         else if (p[2] == "solo")        strip.solo.store (v > 0.5f);
         else if (p[2] == "mono")        strip.mono.store (v > 0.5f);
         else if (p[2] == "invert")      strip.invertPolarity.store (v > 0.5f);
+        else if (p[2] == "pan")
+        {
+            const float target = juce::jlimit (-1.0f, 1.0f, v);
+            if (strip.panMode.load() == ChannelStrip::PanBalance)
+                strip.pad.setModePosition (VoicePadParams::Pan, target, strip.pad.modeY[VoicePadParams::Pan].load());
+            else
+            {
+                strip.panL.store (juce::jlimit (-1.0f, 1.0f, target * 2.0f - 1.0f));
+                strip.panR.store (juce::jlimit (-1.0f, 1.0f, target * 2.0f + 1.0f));
+            }
+        }
+        else if (p[2] == "panl")        strip.panL.store (juce::jlimit (-1.0f, 1.0f, v));
+        else if (p[2] == "panr")        strip.panR.store (juce::jlimit (-1.0f, 1.0f, v));
+        else if (p[2] == "panmode")     strip.panMode.store (juce::jlimit ((int) ChannelStrip::PanBalance, (int) ChannelStrip::PanDual, (int) std::lround (v)));
+        else if (p[2] == "panlaw")      strip.panLaw.store (juce::jlimit ((int) ChannelStrip::PanLaw3dB, (int) ChannelStrip::PanLaw6dB, (int) std::lround (v)));
         else if (p[2] == "fx" && p.size() >= 4)
         {
             const bool on = v > 0.5f;
@@ -60,6 +75,12 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
         {
             if (const int b = busIndexFromName (engine, p[3]); b >= 0 && engine.blockedDestination (s, b) < 0)
                 strip.sendDb[b].store (juce::jlimit (-60.0f, 12.0f, v));
+            else changed = false;
+        }
+        else if (p[2] == "sendpan" && p.size() >= 4)
+        {
+            if (const int b = busIndexFromName (engine, p[3]); b >= 0 && engine.blockedDestination (s, b) < 0)
+                strip.sendPan[b].store (juce::jlimit (-1.0f, 1.0f, v));
             else changed = false;
         }
         else if (p[2] == "pad" && p.size() >= 4)
@@ -109,6 +130,21 @@ bool applyRemoteCommand (MixerEngine& engine, const juce::String& path, float v,
         else if (p[2] == "mute")     bus.mute.store (v > 0.5f);
         else if (p[2] == "norm")     bus.normOn.store (v > 0.5f);
         else if (p[2] == "truepeak") bus.tpLimitOn.store (v > 0.5f);
+        else if (p[2] == "pan")
+        {
+            const float target = juce::jlimit (-1.0f, 1.0f, v);
+            if (bus.panMode.load() == ChannelStrip::PanBalance)
+                bus.pad.setModePosition (VoicePadParams::Pan, target, bus.pad.modeY[VoicePadParams::Pan].load());
+            else
+            {
+                bus.panL.store (juce::jlimit (-1.0f, 1.0f, target * 2.0f - 1.0f));
+                bus.panR.store (juce::jlimit (-1.0f, 1.0f, target * 2.0f + 1.0f));
+            }
+        }
+        else if (p[2] == "panl")     bus.panL.store (juce::jlimit (-1.0f, 1.0f, v));
+        else if (p[2] == "panr")     bus.panR.store (juce::jlimit (-1.0f, 1.0f, v));
+        else if (p[2] == "panmode")  bus.panMode.store (juce::jlimit ((int) ChannelStrip::PanBalance, (int) ChannelStrip::PanDual, (int) std::lround (v)));
+        else if (p[2] == "panlaw")   bus.panLaw.store (juce::jlimit ((int) ChannelStrip::PanLaw3dB, (int) ChannelStrip::PanLaw6dB, (int) std::lround (v)));
         else if (p[2] == "fx" && p.size() >= 4)
         {
             if      (p[3] == "eq")   bus.fx.eqOn.store (v > 0.5f);
@@ -350,6 +386,18 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters, RemoteMed
         o->setProperty ("mono", strip.mono.load());
         o->setProperty ("invert", strip.invertPolarity.load());
         {
+            const int pm = strip.panMode.load();
+            const float pl = strip.panL.load();
+            const float pr = strip.panR.load();
+            o->setProperty ("panMode", pm);
+            o->setProperty ("panLaw", strip.panLaw.load());
+            o->setProperty ("panL", (double) pl);
+            o->setProperty ("panR", (double) pr);
+            o->setProperty ("pan", (double) (pm == ChannelStrip::PanBalance
+                                                ? strip.pad.modeX[VoicePadParams::Pan].load()
+                                                : 0.5f * (pl + pr)));
+        }
+        {
             juce::DynamicObject::Ptr fx = new juce::DynamicObject();
             fx->setProperty ("hpf",   strip.fx.hpfOn.load());
             fx->setProperty ("lpf",   strip.fx.lpfOn.load());
@@ -380,6 +428,7 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters, RemoteMed
             so->setProperty ("on", blocked < 0 && strip.busOn[b].load());
             so->setProperty ("blockedBy", blocked >= 0 ? juce::String (kBusNames[blocked]) : juce::String());
             so->setProperty ("db", (double) strip.sendDb[b].load());
+            so->setProperty ("pan", (double) strip.sendPan[b].load());
             sends.add (juce::var (so.get()));
         }
         o->setProperty ("sends", sends);
@@ -413,6 +462,18 @@ juce::String remoteStateJson (MixerEngine& engine, bool includeMeters, RemoteMed
         o->setProperty ("mute", bus.mute.load());
         o->setProperty ("eqOn", bus.fx.eqOn.load());
         o->setProperty ("compOn", bus.fx.compOn.load());
+        {
+            const int pm = bus.panMode.load();
+            const float pl = bus.panL.load();
+            const float pr = bus.panR.load();
+            o->setProperty ("panMode", pm);
+            o->setProperty ("panLaw", bus.panLaw.load());
+            o->setProperty ("panL", (double) pl);
+            o->setProperty ("panR", (double) pr);
+            o->setProperty ("pan", (double) (pm == ChannelStrip::PanBalance
+                                                ? bus.pad.modeX[VoicePadParams::Pan].load()
+                                                : 0.5f * (pl + pr)));
+        }
         if (includeMeters)
         {
             o->setProperty ("peakDb", (double) juce::Decibels::gainToDecibels (juce::jmax (bus.peakL.load(), bus.peakR.load()), -100.0f));

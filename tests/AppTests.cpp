@@ -703,6 +703,7 @@ int main (int argc, char** argv)
     {
         ChannelStrip strip;
         strip.active.store (true);
+        strip.panMode.store (ChannelStrip::PanBalance);
         strip.padEnabled.store (false);
         strip.pad.setModePosition (VoicePadParams::Pan, -1.0f, 1.0f);   // hard left + max width requested
         strip.prepare (48000.0, 256);
@@ -739,6 +740,101 @@ int main (int argc, char** argv)
         const float rmsR = out.getRMSLevel (1, 0, 256);
         CHECK (std::abs (rmsL - 0.1414f) < 0.015f && std::abs (rmsR - 0.0707f) < 0.015f,
                "stereo width should stay bypassed when Voice Pad is disabled (got rms %.4f, %.4f)", rmsL, rmsR);
+    });
+
+    run ("ChannelStrip: dual stereo pan routes L and R independently, avoids double-pan, pans direct monitor, and round-trips", []
+    {
+        ChannelStrip strip;
+        strip.active.store (true);
+        strip.panMode.store (ChannelStrip::PanDual);
+        strip.panLaw.store (ChannelStrip::PanLaw6dB);
+        strip.panL.store (-1.0f);
+        strip.panR.store (1.0f);
+        // VoicePad Pan X must NOT double-pan while strip is in Dual Stereo Pan mode.
+        strip.pad.setModePosition (VoicePadParams::Pan, 1.0f, -1.0f);
+        strip.prepare (48000.0, 256);
+
+        juce::AudioBuffer<float> out (2, 256), preOut (2, 256), directOut (2, 256);
+        std::vector<float> inL (256), inR (256);
+        int sample = 0;
+        auto fillStereo = [&]
+        {
+            for (int i = 0; i < 256; ++i, ++sample)
+            {
+                const float s = (float) std::sin (juce::MathConstants<double>::twoPi * 440.0 * sample / 48000.0);
+                inL[(size_t) i] = 0.4f * s;
+                inR[(size_t) i] = 0.1f * s;
+            }
+        };
+        for (int b = 0; b < 12; ++b)
+        {
+            fillStereo();
+            strip.process (inL.data(), inR.data(), out, preOut, 256, nullptr, &directOut);
+        }
+        CHECK (std::abs (out.getRMSLevel (0, 0, 256) - 0.2828f) < 0.02f
+            && std::abs (out.getRMSLevel (1, 0, 256) - 0.0707f) < 0.02f,
+               "Dual pan default (-1, +1) should pass stereo through cleanly without VoicePad double-pan (got %.4f, %.4f)",
+               out.getRMSLevel (0, 0, 256), out.getRMSLevel (1, 0, 256));
+
+        // Full L/R swap (L -> +1, R -> -1) must swap both main output and direct monitor tap.
+        strip.panL.store (1.0f);
+        strip.panR.store (-1.0f);
+        for (int b = 0; b < 40; ++b)
+        {
+            fillStereo();
+            strip.process (inL.data(), inR.data(), out, preOut, 256, nullptr, &directOut);
+        }
+        CHECK (std::abs (out.getRMSLevel (0, 0, 256) - 0.0707f) < 0.015f
+            && std::abs (out.getRMSLevel (1, 0, 256) - 0.2828f) < 0.015f,
+               "Dual pan L/R swap failed (got %.4f, %.4f)", out.getRMSLevel (0, 0, 256), out.getRMSLevel (1, 0, 256));
+        CHECK (std::abs (directOut.getRMSLevel (0, 0, 256) - 0.0707f) < 0.015f
+            && std::abs (directOut.getRMSLevel (1, 0, 256) - 0.2828f) < 0.015f,
+               "Direct monitor did not follow dual pan swap (got %.4f, %.4f)",
+               directOut.getRMSLevel (0, 0, 256), directOut.getRMSLevel (1, 0, 256));
+
+        // Collapse to center mono (0, 0) with -6 dB linear law: (0.4 + 0.1) * 0.5 = 0.25 amp (0.1768 rms) on both sides.
+        strip.panL.store (0.0f);
+        strip.panR.store (0.0f);
+        for (int b = 0; b < 40; ++b)
+        {
+            fillStereo();
+            strip.process (inL.data(), inR.data(), out, preOut, 256);
+        }
+        CHECK (std::abs (out.getRMSLevel (0, 0, 256) - 0.1768f) < 0.015f
+            && std::abs (out.getRMSLevel (1, 0, 256) - 0.1768f) < 0.015f,
+               "Dual pan center collapse (-6 dB linear) wrong (got %.4f, %.4f)",
+               out.getRMSLevel (0, 0, 256), out.getRMSLevel (1, 0, 256));
+
+        // Session round-trip preserves panMode, panLaw, panL, panR.
+        MixerEngine eng;
+        auto& s0 = eng.getStrip (0);
+        s0.active.store (true);
+        s0.panMode.store (ChannelStrip::PanDual);
+        s0.panLaw.store (ChannelStrip::PanLaw45dB);
+        s0.panL.store (-0.35f);
+        s0.panR.store (0.65f);
+        auto xml = Session::createSessionXml (eng, false);
+        CHECK (xml != nullptr, "createSessionXml returned null");
+        MixerEngine loaded;
+        Session::apply (*xml, loaded, false);
+        CHECK (loaded.getStrip (0).panMode.load() == ChannelStrip::PanDual
+            && loaded.getStrip (0).panLaw.load() == ChannelStrip::PanLaw45dB
+            && std::abs (loaded.getStrip (0).panL.load() + 0.35f) < 1.0e-4f
+            && std::abs (loaded.getStrip (0).panR.load() - 0.65f) < 1.0e-4f,
+               "Session round-trip lost dual pan settings");
+
+        // Backward compat: an older session with VoicePad Pan X set and no panMode attribute stays in Balance mode.
+        if (auto* stXml = xml->getChildByName ("Strip"))
+        {
+            stXml->removeAttribute ("panMode");
+            stXml->removeAttribute ("panL");
+            stXml->removeAttribute ("panR");
+            stXml->setAttribute ("padModeX1", 0.5);
+        }
+        MixerEngine legacy;
+        Session::apply (*xml, legacy, false);
+        CHECK (legacy.getStrip (0).panMode.load() == ChannelStrip::PanBalance,
+               "Legacy session with VoicePad Pan X should stay in Balance mode");
     });
 
     run ("VoicePad: all modules persist and stack across tab switches, home stays transparent", []
@@ -7355,6 +7451,227 @@ int main (int argc, char** argv)
 
         mp.stop();
         tmpWav.deleteFile();
+    });
+
+    run ("Groups 1/3/4: sendPan, bus pan/align delay, filtered ducking, RemoteCommands pan & /api/auth token", []
+    {
+        // 1. Per-send pan isolation + bus Dual pan swap + lazy output alignment delay
+        {
+            MixerEngine engine;
+            engine.prepareOffline (48000.0, 256);
+            auto& s0 = engine.getStrip (0);
+            s0.active.store (true);
+            s0.sourceType.store ((int) SourceType::Main);
+            s0.inputChannel.store (0);
+            s0.inputChannelRight.store (1);
+            s0.setSend (0, true);
+            s0.sendDb[0].store (0.0f);
+            s0.sendPan[0].store (-1.0f);   // hard left to A1
+
+            auto& bus0 = engine.getBus (0);
+            bus0.active.store (true);
+            bus0.target.store ((int) BusTarget::MainPair);
+            bus0.outputPair.store (0);
+            CHECK (bus0.processingDelaySamples (48000.0) == 0, "default bus alignment delay should be 0");
+
+            std::vector<float> inL (256), inR (256), outL (256), outR (256);
+            for (int i = 0; i < 256; ++i)
+                inL[(size_t) i] = inR[(size_t) i] = 0.25f * std::sin (2.0f * 3.14159265f * 440.0f * i / 48000.0f);
+            const float* ins[] { inL.data(), inR.data() };
+            float* outs[] { outL.data(), outR.data() };
+            for (int b = 0; b < 30; ++b)
+                engine.processOfflineBlock (ins, 2, outs, 2, 256);
+            float magL = 0.0f, magR = 0.0f;
+            for (int i = 0; i < 256; ++i)
+            {
+                magL = std::max (magL, std::abs (outL[(size_t) i]));
+                magR = std::max (magR, std::abs (outR[(size_t) i]));
+            }
+            CHECK (magL > 0.15f && magR < 0.01f, "sendPan=-1 should route to L only (L=%.4f R=%.4f)", magL, magR);
+
+            // Bus Dual pan swap routes L to R
+            s0.sendPan[0].store (0.0f);
+            bus0.panMode.store (ChannelStrip::PanDual);
+            bus0.panL.store (1.0f);
+            bus0.panR.store (1.0f);
+            for (int b = 0; b < 30; ++b)
+                engine.processOfflineBlock (ins, 2, outs, 2, 256);
+            magL = 0.0f; magR = 0.0f;
+            for (int i = 0; i < 256; ++i)
+            {
+                magL = std::max (magL, std::abs (outL[(size_t) i]));
+                magR = std::max (magR, std::abs (outR[(size_t) i]));
+            }
+            CHECK (magR > 0.15f && magL < 0.01f, "bus Dual pan (+1/+1) should route to R only (L=%.4f R=%.4f)", magL, magR);
+
+            // Bus alignment delay (10 ms = 480 samples at 48 kHz)
+            bus0.panL.store (-1.0f);
+            bus0.panR.store (1.0f);
+            engine.setBusAlignDelayMs (0, 10.0f);
+            CHECK (bus0.processingDelaySamples (48000.0) == 480, "10 ms align delay should report 480 samples");
+            std::vector<float> zero (256, 0.0f);
+            const float* zins[] { zero.data(), zero.data() };
+            for (int b = 0; b < 6; ++b)
+                engine.processOfflineBlock (zins, 2, outs, 2, 256);
+            std::fill (inL.begin(), inL.end(), 0.0f);
+            std::fill (inR.begin(), inR.end(), 0.0f);
+            inL[0] = inR[0] = 0.5f;
+            std::vector<float> captured;
+            for (int b = 0; b < 6; ++b)
+            {
+                engine.processOfflineBlock (b == 0 ? ins : zins, 2, outs, 2, 256);
+                captured.insert (captured.end(), outL.begin(), outL.end());
+            }
+            int peakAt = 0;
+            for (size_t i = 1; i < captured.size(); ++i)
+                if (std::abs (captured[i]) > std::abs (captured[(size_t) peakAt])) peakAt = (int) i;
+            // Strip + bus offline path introduces 1 block (256) via bus strip-buffer lag or direct 0..256; verify delay >= 480.
+            CHECK (peakAt >= 475, "alignDelayMs=10 ms impulse arrived too early at sample %d", peakAt);
+        }
+
+        // 2. Sidechain-filtered ducking ignores 60 Hz rumble, triggers on 1 kHz voice
+        {
+            MixerEngine engine;
+            engine.prepareOffline (48000.0, 256);
+            auto& src = engine.getStrip (0);
+            auto& dst = engine.getStrip (1);
+            src.active.store (true);
+            src.sourceType.store ((int) SourceType::Main);
+            src.inputChannel.store (0);
+            src.inputChannelRight.store (1);
+            dst.active.store (true);
+            dst.sourceType.store ((int) SourceType::Main);
+            dst.inputChannel.store (2);
+            dst.inputChannelRight.store (3);
+            dst.fx.duckOn.store (true);
+            dst.fx.duckSource.store (0);
+            dst.fx.duckThresholdDb.store (-24.0f);
+            dst.fx.duckDepthDb.store (-18.0f);
+            dst.fx.duckScHpfHz.store (350.0f);
+            dst.fx.duckScLpfHz.store (5000.0f);
+
+            std::vector<float> rumble (256), voice (256), zero (256, 0.0f), outL (256), outR (256);
+            float* outs[] { outL.data(), outR.data() };
+            for (int blk = 0; blk < 20; ++blk)
+            {
+                for (int i = 0; i < 256; ++i)
+                    rumble[(size_t) i] = 0.5f * std::sin (2.0f * 3.14159265f * 60.0f * (blk * 256 + i) / 48000.0f);
+                const float* ins[] { rumble.data(), rumble.data(), zero.data(), zero.data() };
+                engine.processOfflineBlock (ins, 4, outs, 2, 256);
+            }
+            CHECK (dst.duckTarget.load() > 0.9f, "duckScHpfHz=350 should ignore 60 Hz rumble (target=%.3f)", dst.duckTarget.load());
+
+            for (int blk = 0; blk < 20; ++blk)
+            {
+                for (int i = 0; i < 256; ++i)
+                    voice[(size_t) i] = 0.5f * std::sin (2.0f * 3.14159265f * 1000.0f * (blk * 256 + i) / 48000.0f);
+                const float* ins[] { voice.data(), voice.data(), zero.data(), zero.data() };
+                engine.processOfflineBlock (ins, 4, outs, 2, 256);
+            }
+            CHECK (dst.duckTarget.load() < 0.25f, "duckScHpfHz=350 should trigger on 1 kHz voice (target=%.3f)", dst.duckTarget.load());
+        }
+
+        // 3. RemoteCommands pan/sendpan + ControlLocks + Session round-trip
+        {
+            MixerEngine engine;
+            engine.getStrip (0).active.store (true);
+            engine.getStrip (0).fx.duckScHpfHz.store (180.0f);
+            engine.getStrip (0).fx.duckScLpfHz.store (6000.0f);
+            CHECK (applyRemoteCommand (engine, "/openmix/strip/1/sendpan/A1", -0.75f), "strip sendpan failed");
+            CHECK (applyRemoteCommand (engine, "/openmix/strip/1/panl", -0.4f), "strip panl failed");
+            CHECK (applyRemoteCommand (engine, "/openmix/strip/1/panr", 0.8f), "strip panr failed");
+            CHECK (applyRemoteCommand (engine, "/openmix/strip/1/panlaw", 2.0f), "strip panlaw failed");
+            CHECK (applyRemoteCommand (engine, "/openmix/bus/A1/pan", 0.5f), "bus pan failed");
+            CHECK (applyRemoteCommand (engine, "/openmix/bus/A1/panlaw", 1.0f), "bus panlaw failed");
+            engine.setBusAlignDelayMs (0, 22.5f);
+
+            const auto json = juce::JSON::parse (remoteStateJson (engine, false));
+            CHECK (std::abs ((float) json["strips"][0]["panL"] - (-0.4f)) < 1.0e-3f
+                && std::abs ((float) json["strips"][0]["panR"] - 0.8f) < 1.0e-3f
+                && std::abs ((float) json["strips"][0]["sends"][0]["pan"] - (-0.75f)) < 1.0e-3f
+                && std::abs ((float) json["buses"][0]["pan"] - 0.5f) < 1.0e-3f,
+                   "pan/sendpan missing from remoteStateJson");
+
+            // ControlLocks::Routing blocks sendpan
+            engine.getStrip (0).controls.mask.store (ControlLocks::Routing);
+            CHECK (! applyRemoteCommand (engine, "/openmix/strip/1/sendpan/A1", 0.25f),
+                   "ControlLocks::Routing should block sendpan");
+            engine.getStrip (0).controls.mask.store (0);
+
+            const auto xml = Session::createSessionXml (engine, false);
+            MixerEngine restored;
+            Session::apply (*xml, restored, false);
+            CHECK (std::abs (restored.getStrip (0).sendPan[0].load() - (-0.75f)) < 1.0e-3f
+                && std::abs (restored.getStrip (0).fx.duckScHpfHz.load() - 180.0f) < 0.5f
+                && std::abs (restored.getStrip (0).fx.duckScLpfHz.load() - 6000.0f) < 1.0f
+                && restored.getBus (0).panLaw.load() == ChannelStrip::PanLaw45dB
+                && std::abs (restored.getBus (0).alignDelayMs.load() - 22.5f) < 0.1f,
+                   "Session round-trip failed for Groups 1/3 fields");
+        }
+
+        // 4. RemoteServer POST /api/auth session token issue, header auth, and PIN-rotation invalidation
+        {
+            auto& settings = AppSettings::get();
+            const bool origReq = settings.wsRequirePin();
+            const auto origPin = settings.wsPin();
+            settings.setWsRequirePin (true);
+            settings.setWsPin ("123456");
+
+            MixerEngine engine;
+            RemoteServer server (engine);
+            juce::String err;
+            CHECK (server.start (0, err), "RemoteServer::start failed: %s", err.toRawUTF8());
+            const int port = server.getPort();
+
+            auto httpReq = [port] (const juce::String& method, const juce::String& path,
+                                   const juce::String& extraHeaders, const juce::String& body) -> juce::String
+            {
+                juce::StreamingSocket s;
+                if (! s.connect ("127.0.0.1", port, 1500))
+                    return {};
+                juce::String req = method + " " + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + juce::String (port) + "\r\n";
+                if (extraHeaders.isNotEmpty())
+                    req += extraHeaders;
+                if (body.isNotEmpty())
+                    req += "Content-Type: application/json\r\nContent-Length: " + juce::String (body.getNumBytesAsUTF8()) + "\r\n";
+                req += "\r\n" + body;
+                s.write (req.toRawUTF8(), (int) req.getNumBytesAsUTF8());
+                juce::String resp;
+                char buf[2048];
+                while (s.waitUntilReady (true, 1500) == 1)
+                {
+                    const int n = s.read (buf, (int) sizeof (buf), false);
+                    if (n <= 0) break;
+                    resp += juce::String::fromUTF8 (buf, n);
+                }
+                return resp;
+            };
+
+            const auto unauth = httpReq ("GET", "/api/state", {}, {});
+            CHECK (unauth.startsWith ("HTTP/1.1 401"), "unauthenticated /api/state should return 401");
+
+            const auto authResp = httpReq ("POST", "/api/auth", {}, "{\"pin\":\"123456\"}");
+            CHECK (authResp.startsWith ("HTTP/1.1 200"), "POST /api/auth with right PIN should return 200");
+            const auto authBody = authResp.fromFirstOccurrenceOf ("\r\n\r\n", false, false);
+            const auto authJson = juce::JSON::parse (authBody);
+            const auto tok = authJson["token"].toString();
+            CHECK (tok.length() >= 16, "expected random session token, got '%s'", tok.toRawUTF8());
+
+            const auto withTok = httpReq ("GET", "/api/state", "X-OpenMix-Token: " + tok + "\r\n", {});
+            CHECK (withTok.startsWith ("HTTP/1.1 200"), "session token should authorize /api/state");
+
+            const auto withBearer = httpReq ("GET", "/api/state", "Authorization: Bearer " + tok + "\r\n", {});
+            CHECK (withBearer.startsWith ("HTTP/1.1 200"), "Bearer session token should authorize /api/state");
+
+            // Rotate PIN -> issued token is immediately rejected
+            settings.setWsPin ("654321");
+            const auto afterRotate = httpReq ("GET", "/api/state", "X-OpenMix-Token: " + tok + "\r\n", {});
+            CHECK (afterRotate.startsWith ("HTTP/1.1 401"), "rotating PIN must revoke existing session tokens");
+
+            server.stop();
+            settings.setWsRequirePin (origReq);
+            settings.setWsPin (origPin);
+        }
     });
 
     std::printf (failures == 0 ? "\nAll tests passed\n" : "\n%d check(s) failed\n", failures);

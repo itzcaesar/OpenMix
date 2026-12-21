@@ -51,6 +51,10 @@ void ChannelStrip::prepare (double newSampleRate, int maxBlockSize)
     for (auto* g : { &inGain, &muteGain, &faderGain })
         g->reset (sampleRate, 0.02);
     duckGain.reset (sampleRate, 0.05);
+    smPanL.reset (sampleRate, 0.05);
+    smPanR.reset (sampleRate, 0.05);
+    smPanL.setCurrentAndTargetValue (juce::jlimit (-1.0f, 1.0f, panL.load()));
+    smPanR.setCurrentAndTargetValue (juce::jlimit (-1.0f, 1.0f, panR.load()));
     inGain.setCurrentAndTargetValue (dbToGain (gainDb.load()));
     muteGain.setCurrentAndTargetValue (mute.load() ? 0.0f : 1.0f);
     faderGain.setCurrentAndTargetValue (0.0f);   // fade in on start
@@ -92,6 +96,10 @@ void ChannelStrip::resetToDefaults()
     soloSafe.store (false);
     mono.store (false);
     invertPolarity.store (false);
+    panMode.store (PanDual);
+    panLaw.store (PanLaw3dB);
+    panL.store (-1.0f);
+    panR.store (1.0f);
     syncDelayMs.store (0.0f);
     directMonitor.store (false);
     echoBus.store (-1);
@@ -106,6 +114,7 @@ void ChannelStrip::resetToDefaults()
     {
         busOn[b].store (b == 0);
         sendDb[b].store (0.0f);
+        sendPan[b].store (0.0f);
         sendPre[b].store (false);
     }
     pad.reset();
@@ -182,6 +191,7 @@ void ProcessingParams::copyToPreset (omx::StripPreset& p) const
     p.duckOn = duckOn.load();             p.duckSource = duckSource.load();
     p.duckDepthDb = duckDepthDb.load();   p.duckThresholdDb = duckThresholdDb.load();
     p.duckAttackMs = duckAttackMs.load(); p.duckHoldMs = duckHoldMs.load(); p.duckReleaseMs = duckReleaseMs.load();
+    p.duckScHpfHz = duckScHpfHz.load();   p.duckScLpfHz = duckScLpfHz.load();
     p.reverbOn = reverbOn.load();         p.reverbRoom = reverbRoom.load();
     p.reverbDamp = reverbDamp.load();     p.reverbPreDelayMs = reverbPreDelayMs.load();
     p.reverbWidth = reverbWidth.load();   p.reverbMix = reverbMix.load();
@@ -199,6 +209,8 @@ omx::StripPreset ChannelStrip::savePreset() const
     omx::StripPreset p;
     p.gainDb = gainDb.load();   p.faderDb = faderDb.load();
     p.mono = mono.load();       p.invertPolarity = invertPolarity.load();
+    p.panMode = panMode.load(); p.panLaw = panLaw.load();
+    p.panL = panL.load();       p.panR = panR.load();
     p.soloSafe = soloSafe.load();
 
     fx.copyToPreset (p);
@@ -207,6 +219,7 @@ omx::StripPreset ChannelStrip::savePreset() const
     {
         p.busOn[(size_t) b] = busOn[b].load();
         p.sendDb[(size_t) b] = sendDb[b].load();
+        p.sendPan[(size_t) b] = sendPan[b].load();
         p.sendPre[(size_t) b] = sendPre[b].load();
     }
 
@@ -322,6 +335,10 @@ int ChannelStrip::loadPreset (const omx::StripPreset& p, juce::AudioPluginFormat
 {
     gainDb.store (p.gainDb);   faderDb.store (p.faderDb);
     mono.store (p.mono);       invertPolarity.store (p.invertPolarity);
+    panMode.store (juce::jlimit ((int) PanBalance, (int) PanDual, p.panMode));
+    panLaw.store (juce::jlimit ((int) PanLaw3dB, (int) PanLaw6dB, p.panLaw));
+    panL.store (juce::jlimit (-1.0f, 1.0f, p.panL));
+    panR.store (juce::jlimit (-1.0f, 1.0f, p.panR));
     soloSafe.store (p.soloSafe);
 
     loadProcessing (p);
@@ -331,11 +348,14 @@ int ChannelStrip::loadPreset (const omx::StripPreset& p, juce::AudioPluginFormat
     fx.duckAttackMs.store (juce::jlimit (1.0f, 100.0f, p.duckAttackMs));
     fx.duckHoldMs.store (juce::jlimit (0.0f, 500.0f, p.duckHoldMs));
     fx.duckReleaseMs.store (juce::jlimit (20.0f, 1500.0f, p.duckReleaseMs));
+    fx.duckScHpfHz.store (juce::jlimit (20.0f, 500.0f, p.duckScHpfHz));
+    fx.duckScLpfHz.store (juce::jlimit (1000.0f, 20000.0f, p.duckScLpfHz));
 
     for (int b = 0; b < kNumBuses; ++b)
     {
         setSend (b, p.busOn[(size_t) b]);
         sendDb[b].store (p.sendDb[(size_t) b]);
+        sendPan[b].store (juce::jlimit (-1.0f, 1.0f, p.sendPan[(size_t) b]));
         sendPre[b].store (p.sendPre[(size_t) b]);
     }
 
@@ -668,6 +688,39 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
     {
         directOut->copyFrom (0, 0, out, 0, 0, numSamples);
         directOut->copyFrom (1, 0, out, 1, 0, numSamples);
+        const int pm = panMode.load (std::memory_order_relaxed);
+        const int law = juce::jlimit ((int) PanLaw3dB, (int) PanLaw6dB, panLaw.load (std::memory_order_relaxed));
+        float* dL = directOut->getWritePointer (0);
+        float* dR = directOut->getWritePointer (1);
+        if (pm == PanDual)
+        {
+            const float pl = juce::jlimit (-1.0f, 1.0f, panL.load (std::memory_order_relaxed));
+            const float pr = juce::jlimit (-1.0f, 1.0f, panR.load (std::memory_order_relaxed));
+            if (pl > -0.9999f || pr < 0.9999f)
+            {
+                float gLL = 1.0f, gLR = 0.0f, gRL = 0.0f, gRR = 1.0f;
+                omx::panLawGains (pl, law, gLL, gLR);
+                omx::panLawGains (pr, law, gRL, gRR);
+                for (int i = 0; i < numSamples; ++i)
+                {
+                    const float l = dL[i], r = dR[i];
+                    dL[i] = l * gLL + r * gRL;
+                    dR[i] = l * gLR + r * gRR;
+                }
+            }
+        }
+        else
+        {
+            const float px = juce::jlimit (-1.0f, 1.0f, pad.modeX[VoicePadParams::Pan].load (std::memory_order_relaxed));
+            if (std::abs (px) >= 1.0e-4f)
+            {
+                const float theta = (px + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
+                const float gl = std::cos (theta) * juce::MathConstants<float>::sqrt2;
+                const float gr = std::sin (theta) * juce::MathConstants<float>::sqrt2;
+                juce::FloatVectorOperations::multiply (dL, gl, numSamples);
+                juce::FloatVectorOperations::multiply (dR, gr, numSamples);
+            }
+        }
     }
 
     // Work from the raw mic, ahead of the gate, noise removal and compression.
@@ -727,6 +780,10 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
         duckGain.setTargetValue ((fx.duckOn.load() ? duckTarget.load() : 1.0f)
                                  * (automix.load() ? automixTarget.load (std::memory_order_relaxed) : 1.0f));
         duckGain.skip (numSamples);
+        smPanL.setTargetValue (juce::jlimit (-1.0f, 1.0f, panL.load (std::memory_order_relaxed)));
+        smPanL.skip (numSamples);
+        smPanR.setTargetValue (juce::jlimit (-1.0f, 1.0f, panR.load (std::memory_order_relaxed)));
+        smPanR.skip (numSamples);
         muteGain.setTargetValue (mute.load() ? 0.0f : 1.0f);
         muteGain.skip (numSamples);
         faderGain.setTargetValue (dbToGain (faderDb.load() + groupDb.load (std::memory_order_relaxed)));
@@ -907,21 +964,58 @@ void ChannelStrip::process (const float* inL, const float* inR, juce::AudioBuffe
     // 3. VST3 / built-in inserts
     inserts.process (L, R, numSamples, latency);
 
-    // 4. VoicePad (unless turned off for this strip; pan still runs so the strip PAN knob always works)
+    // 4. VoicePad (unless turned off for this strip; strip pan always runs, without double-panning in Dual mode)
     const bool padOn = padEnabled.load (std::memory_order_relaxed);
+    const int curPanMode = panMode.load (std::memory_order_relaxed);
+    const bool useDualPan = (curPanMode == PanDual);
     if (padOn)
     {
         if (! padWasEnabled)
             padProcessor.reset();
-        padProcessor.process (out, numSamples);
+        padProcessor.process (out, numSamples, ! useDualPan);
     }
     else
     {
         if (padWasEnabled)
             padProcessor.reset();
-        padProcessor.processPan (out, numSamples, false);
+        if (! useDualPan)
+            padProcessor.processPan (out, numSamples, false, true);
     }
     padWasEnabled = padOn;
+
+    // 4a. Dual / Stereo Pan (independent L and R placement across the stereo field, GP Mix-Lite style).
+    smPanL.setTargetValue (juce::jlimit (-1.0f, 1.0f, panL.load (std::memory_order_relaxed)));
+    smPanR.setTargetValue (juce::jlimit (-1.0f, 1.0f, panR.load (std::memory_order_relaxed)));
+    if (useDualPan && (smPanL.getCurrentValue() > -0.9999f || smPanR.getCurrentValue() < 0.9999f
+                       || smPanL.isSmoothing() || smPanR.isSmoothing()))
+    {
+        const int law = juce::jlimit ((int) PanLaw3dB, (int) PanLaw6dB, panLaw.load (std::memory_order_relaxed));
+        const bool steady = ! smPanL.isSmoothing() && ! smPanR.isSmoothing();
+        float gLL = 1.0f, gLR = 0.0f, gRL = 0.0f, gRR = 1.0f;
+        if (steady)
+        {
+            omx::panLawGains (smPanL.getCurrentValue(), law, gLL, gLR);
+            omx::panLawGains (smPanR.getCurrentValue(), law, gRL, gRR);
+            smPanL.skip (numSamples);
+            smPanR.skip (numSamples);
+        }
+        for (int i = 0; i < numSamples; ++i)
+        {
+            if (! steady)
+            {
+                omx::panLawGains (smPanL.getNextValue(), law, gLL, gLR);
+                omx::panLawGains (smPanR.getNextValue(), law, gRL, gRR);
+            }
+            const float l = L[i], r = R[i];
+            L[i] = l * gLL + r * gRL;
+            R[i] = l * gLR + r * gRR;
+        }
+    }
+    else
+    {
+        smPanL.skip (numSamples);
+        smPanR.skip (numSamples);
+    }
 
     // 4b. Built-in Reverb (runs post-inserts so pitch/dynamics track dry voice)
     const bool revOn = fx.reverbOn.load();

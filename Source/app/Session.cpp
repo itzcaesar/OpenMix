@@ -285,6 +285,8 @@ static void writeProcessing (juce::XmlElement& element, const omx::StripPreset& 
     element.setAttribute ("duckAttack", p.duckAttackMs);
     element.setAttribute ("duckHold", p.duckHoldMs);
     element.setAttribute ("duckRelease", p.duckReleaseMs);
+    element.setAttribute ("duckScHpf", p.duckScHpfHz);
+    element.setAttribute ("duckScLpf", p.duckScLpfHz);
     element.setAttribute ("reverbOn", p.reverbOn);
     element.setAttribute ("reverbRoom", p.reverbRoom);
     element.setAttribute ("reverbDamp", p.reverbDamp);
@@ -448,6 +450,8 @@ static void loadProcessing (const juce::XmlElement* e, ProcessingParams& fx)
     fx.duckAttackMs.store (juce::jlimit (1.0f, 100.0f, f ("duckAttack", 8.0f)));
     fx.duckHoldMs.store (juce::jlimit (0.0f, 500.0f, f ("duckHold", 60.0f)));
     fx.duckReleaseMs.store (juce::jlimit (20.0f, 1500.0f, f ("duckRelease", 200.0f)));
+    fx.duckScHpfHz.store (juce::jlimit (20.0f, 500.0f, f ("duckScHpf", 20.0f)));
+    fx.duckScLpfHz.store (juce::jlimit (1000.0f, 20000.0f, f ("duckScLpf", 20000.0f)));
     fx.reverbOn.store (e->getBoolAttribute ("reverbOn"));
     fx.reverbRoom.store (juce::jlimit (0.0f, 1.0f, f ("reverbRoom", 0.45)));
     fx.reverbDamp.store (juce::jlimit (0.0f, 1.0f, f ("reverbDamp", 0.50)));
@@ -631,6 +635,10 @@ static void saveStripPresetXml (juce::XmlElement& parent, const juce::String& na
     e->setAttribute ("fader", p.faderDb);
     e->setAttribute ("mono", p.mono);
     e->setAttribute ("invertPolarity", p.invertPolarity);
+    e->setAttribute ("panMode", p.panMode);
+    e->setAttribute ("panLaw", p.panLaw);
+    e->setAttribute ("panL", p.panL);
+    e->setAttribute ("panR", p.panR);
     e->setAttribute ("soloSafe", p.soloSafe);
     e->setAttribute ("padX", p.padX);
     e->setAttribute ("padY", p.padY);
@@ -660,6 +668,7 @@ static void saveStripPresetXml (juce::XmlElement& parent, const juce::String& na
         const juce::String bus (kBusNames[b]);
         e->setAttribute ("bus" + bus, p.busOn[(size_t) b]);
         e->setAttribute ("send" + bus, p.sendDb[(size_t) b]);
+        e->setAttribute ("pan" + bus, p.sendPan[(size_t) b]);
         e->setAttribute ("pre" + bus, p.sendPre[(size_t) b]);
     }
 
@@ -705,6 +714,13 @@ static bool loadStripPresetXml (const juce::XmlElement& e, juce::String& name, o
         p.padModeX[(size_t) m] = f ("padModeX" + juce::String (m), defX);
         p.padModeY[(size_t) m] = f ("padModeY" + juce::String (m), defY);
     }
+    p.panMode = e.hasAttribute ("panMode")
+              ? juce::jlimit ((int) ChannelStrip::PanBalance, (int) ChannelStrip::PanDual, e.getIntAttribute ("panMode", ChannelStrip::PanDual))
+              : (std::abs (p.padModeX[(size_t) VoicePadParams::Pan]) > 1.0e-4f
+                     ? (int) ChannelStrip::PanBalance : (int) ChannelStrip::PanDual);
+    p.panLaw = juce::jlimit ((int) ChannelStrip::PanLaw3dB, (int) ChannelStrip::PanLaw6dB, e.getIntAttribute ("panLaw", ChannelStrip::PanLaw3dB));
+    p.panL = juce::jlimit (-1.0f, 1.0f, f ("panL", -1.0));
+    p.panR = juce::jlimit (-1.0f, 1.0f, f ("panR", 1.0));
     for (int sn = 0; sn < VoicePadParams::numSnapshots; ++sn)
     {
         const juce::String pre ("padSnap" + juce::String (sn));
@@ -721,6 +737,7 @@ static bool loadStripPresetXml (const juce::XmlElement& e, juce::String& name, o
         const juce::String bus (kBusNames[b]);
         p.busOn[(size_t) b] = e.getBoolAttribute ("bus" + bus, b == 0);
         p.sendDb[(size_t) b] = f ("send" + bus, 0.0);
+        p.sendPan[(size_t) b] = juce::jlimit (-1.0f, 1.0f, f ("pan" + bus, 0.0));
         p.sendPre[(size_t) b] = e.getBoolAttribute ("pre" + bus, false);
     }
 
@@ -791,6 +808,8 @@ static bool loadStripPresetXml (const juce::XmlElement& e, juce::String& name, o
         p.duckAttackMs = juce::jlimit (1.0f, 100.0f, (float) fx->getDoubleAttribute ("duckAttack", 8.0));
         p.duckHoldMs = juce::jlimit (0.0f, 500.0f, (float) fx->getDoubleAttribute ("duckHold", 60.0));
         p.duckReleaseMs = juce::jlimit (20.0f, 1500.0f, (float) fx->getDoubleAttribute ("duckRelease", 200.0));
+        p.duckScHpfHz = juce::jlimit (20.0f, 500.0f, (float) fx->getDoubleAttribute ("duckScHpf", 20.0));
+        p.duckScLpfHz = juce::jlimit (1000.0f, 20000.0f, (float) fx->getDoubleAttribute ("duckScLpf", 20000.0));
         p.reverbOn = fx->getBoolAttribute ("reverbOn");
         p.reverbRoom = juce::jlimit (0.0f, 1.0f, (float) fx->getDoubleAttribute ("reverbRoom", 0.45));
         p.reverbDamp = juce::jlimit (0.0f, 1.0f, (float) fx->getDoubleAttribute ("reverbDamp", 0.50));
@@ -904,6 +923,10 @@ static void writeStripSettings (juce::XmlElement& xs, ChannelStrip& strip, Proce
     xs.setAttribute ("soloSafe", strip.soloSafe.load());
     xs.setAttribute ("mono", strip.mono.load());
     xs.setAttribute ("invertPolarity", strip.invertPolarity.load());
+    xs.setAttribute ("panMode", strip.panMode.load());
+    xs.setAttribute ("panLaw", strip.panLaw.load());
+    xs.setAttribute ("panL", strip.panL.load());
+    xs.setAttribute ("panR", strip.panR.load());
     xs.setAttribute ("syncDelayMs", strip.syncDelayMs.load());
     xs.setAttribute ("directMonitor", strip.directMonitor.load());
     xs.setAttribute ("automix", strip.automix.load());
@@ -918,6 +941,7 @@ static void writeStripSettings (juce::XmlElement& xs, ChannelStrip& strip, Proce
         const juce::String bus (kBusNames[b]);
         xs.setAttribute ("bus" + bus, strip.busOn[b].load());
         xs.setAttribute ("send" + bus, strip.sendDb[b].load());
+        xs.setAttribute ("pan" + bus, strip.sendPan[b].load());
         xs.setAttribute ("pre" + bus, strip.sendPre[b].load());
     }
 
@@ -954,12 +978,21 @@ static void readStripSettings (const juce::XmlElement& xs, ChannelStrip& strip, 
     strip.padEnabled.store (xs.getBoolAttribute ("padEnabled", true));
     strip.locked.store (xs.getBoolAttribute ("locked", false));
     readPadXml (xs, strip.pad);
+    const int defaultPanMode = std::abs (strip.pad.modeX[VoicePadParams::Pan].load()) > 1.0e-4f
+                             ? (int) ChannelStrip::PanBalance : (int) ChannelStrip::PanDual;
+    strip.panMode.store (juce::jlimit ((int) ChannelStrip::PanBalance, (int) ChannelStrip::PanDual,
+                                       xs.getIntAttribute ("panMode", defaultPanMode)));
+    strip.panLaw.store (juce::jlimit ((int) ChannelStrip::PanLaw3dB, (int) ChannelStrip::PanLaw6dB,
+                                      xs.getIntAttribute ("panLaw", ChannelStrip::PanLaw3dB)));
+    strip.panL.store (juce::jlimit (-1.0f, 1.0f, (float) xs.getDoubleAttribute ("panL", -1.0)));
+    strip.panR.store (juce::jlimit (-1.0f, 1.0f, (float) xs.getDoubleAttribute ("panR", 1.0)));
 
     for (int b = 0; b < kNumBuses; ++b)
     {
         const juce::String bus (kBusNames[b]);
         strip.setSend (b, xs.getBoolAttribute ("bus" + bus, b == 0));
         strip.sendDb[b].store ((float) xs.getDoubleAttribute ("send" + bus, 0.0));
+        strip.sendPan[b].store (juce::jlimit (-1.0f, 1.0f, (float) xs.getDoubleAttribute ("pan" + bus, 0.0)));
         strip.sendPre[b].store (xs.getBoolAttribute ("pre" + bus, false));
     }
 
@@ -1104,12 +1137,17 @@ std::unique_ptr<juce::XmlElement> Session::captureScene (MixerEngine& engine)
         x->setAttribute ("soloSafe", strip.soloSafe.load());
         x->setAttribute ("mono", strip.mono.load());
         x->setAttribute ("invertPolarity", strip.invertPolarity.load());
+        x->setAttribute ("panMode", strip.panMode.load());
+        x->setAttribute ("panLaw", strip.panLaw.load());
+        x->setAttribute ("panL", strip.panL.load());
+        x->setAttribute ("panR", strip.panR.load());
         writePadXml (*x, strip.pad);
         for (int b = 0; b < kNumBuses; ++b)
         {
             const juce::String bus (kBusNames[b]);
             x->setAttribute ("bus" + bus, strip.busOn[b].load());
             x->setAttribute ("send" + bus, strip.sendDb[b].load());
+            x->setAttribute ("pan" + bus, strip.sendPan[b].load());
             x->setAttribute ("pre" + bus, strip.sendPre[b].load());
         }
         saveProcessing (*x, strip.fx);
@@ -1126,6 +1164,11 @@ std::unique_ptr<juce::XmlElement> Session::captureScene (MixerEngine& engine)
         x->setAttribute ("normOn", bus.normOn.load());
         x->setAttribute ("normTarget", bus.normTargetLufs.load());
         x->setAttribute ("tpLimit", bus.tpLimitOn.load());
+        x->setAttribute ("panMode", bus.panMode.load());
+        x->setAttribute ("panLaw", bus.panLaw.load());
+        x->setAttribute ("panL", bus.panL.load());
+        x->setAttribute ("panR", bus.panR.load());
+        x->setAttribute ("alignDelayMs", bus.alignDelayMs.load());
         writePadXml (*x, bus.pad);
         writeFeedsXml (*x, bus);
         saveProcessing (*x, bus.fx);
@@ -1177,6 +1220,7 @@ void Session::applyScene (const juce::XmlElement& root, MixerEngine& engine, int
                 const juce::String bus (kBusNames[b]);
                 strip.setSend (b, x->getBoolAttribute ("bus" + bus, strip.busOn[b].load()));
                 strip.sendDb[b].store ((float) x->getDoubleAttribute ("send" + bus, strip.sendDb[b].load()));
+                strip.sendPan[b].store (juce::jlimit (-1.0f, 1.0f, (float) x->getDoubleAttribute ("pan" + bus, strip.sendPan[b].load())));
                 strip.sendPre[b].store (x->getBoolAttribute ("pre" + bus, strip.sendPre[b].load()));
             }
         if (processing)
@@ -1184,6 +1228,12 @@ void Session::applyScene (const juce::XmlElement& root, MixerEngine& engine, int
             strip.mono.store (x->getBoolAttribute ("mono", strip.mono.load()));
             strip.invertPolarity.store (x->getBoolAttribute ("invertPolarity", strip.invertPolarity.load()));
             readPadXml (*x, strip.pad);
+            strip.panMode.store (juce::jlimit ((int) ChannelStrip::PanBalance, (int) ChannelStrip::PanDual,
+                                               x->getIntAttribute ("panMode", strip.panMode.load())));
+            strip.panLaw.store (juce::jlimit ((int) ChannelStrip::PanLaw3dB, (int) ChannelStrip::PanLaw6dB,
+                                              x->getIntAttribute ("panLaw", strip.panLaw.load())));
+            strip.panL.store (juce::jlimit (-1.0f, 1.0f, (float) x->getDoubleAttribute ("panL", strip.panL.load())));
+            strip.panR.store (juce::jlimit (-1.0f, 1.0f, (float) x->getDoubleAttribute ("panR", strip.panR.load())));
             loadProcessing (x->getChildByName ("Processing"), strip.fx);
             loadSlots (*x, strip.inserts);
         }
@@ -1206,6 +1256,14 @@ void Session::applyScene (const juce::XmlElement& root, MixerEngine& engine, int
             bus.normOn.store (x->getBoolAttribute ("normOn", bus.normOn.load()));
             bus.normTargetLufs.store ((float) x->getDoubleAttribute ("normTarget", bus.normTargetLufs.load()));
             bus.tpLimitOn.store (x->getBoolAttribute ("tpLimit", bus.tpLimitOn.load()));
+            bus.panMode.store (juce::jlimit ((int) ChannelStrip::PanBalance, (int) ChannelStrip::PanDual,
+                                             x->getIntAttribute ("panMode", bus.panMode.load())));
+            bus.panLaw.store (juce::jlimit ((int) ChannelStrip::PanLaw3dB, (int) ChannelStrip::PanLaw6dB,
+                                            x->getIntAttribute ("panLaw", bus.panLaw.load())));
+            bus.panL.store (juce::jlimit (-1.0f, 1.0f, (float) x->getDoubleAttribute ("panL", bus.panL.load())));
+            bus.panR.store (juce::jlimit (-1.0f, 1.0f, (float) x->getDoubleAttribute ("panR", bus.panR.load())));
+            if (x->hasAttribute ("alignDelayMs"))
+                engine.setBusAlignDelayMs (b, (float) x->getDoubleAttribute ("alignDelayMs", bus.alignDelayMs.load()));
             readPadXml (*x, bus.pad);
             loadProcessing (x->getChildByName ("Processing"), bus.fx);
             loadSlots (*x, bus.inserts);
@@ -1664,6 +1722,11 @@ static std::unique_ptr<juce::XmlElement> captureSession (MixerEngine& engine, bo
         xb->setAttribute ("normTarget", bus.normTargetLufs.load());
         xb->setAttribute ("tpLimit", bus.tpLimitOn.load());
         xb->setAttribute ("tpCeiling", bus.tpCeilingDb.load());
+        xb->setAttribute ("panMode", bus.panMode.load());
+        xb->setAttribute ("panLaw", bus.panLaw.load());
+        xb->setAttribute ("panL", bus.panL.load());
+        xb->setAttribute ("panR", bus.panR.load());
+        xb->setAttribute ("alignDelayMs", bus.alignDelayMs.load());
         xb->setAttribute ("talkback", engine.talkbackBus[(size_t) b].load());
         xb->setAttribute ("output", bus.outputPair.load());
         xb->setAttribute ("target", bus.target.load());
@@ -1933,6 +1996,17 @@ void Session::apply (const juce::XmlElement& root, MixerEngine& engine, bool loa
         engine.talkbackBus[(size_t) b].store (xb->getBoolAttribute ("talkback", false));
         bus.normTargetLufs.store ((float) xb->getDoubleAttribute ("normTarget", -14.0));
         readPadXml (*xb, bus.pad);
+        {
+            const int defaultBusPanMode = std::abs (bus.pad.modeX[VoicePadParams::Pan].load()) > 1.0e-4f
+                                        ? (int) ChannelStrip::PanBalance : (int) ChannelStrip::PanDual;
+            bus.panMode.store (juce::jlimit ((int) ChannelStrip::PanBalance, (int) ChannelStrip::PanDual,
+                                             xb->getIntAttribute ("panMode", defaultBusPanMode)));
+            bus.panLaw.store (juce::jlimit ((int) ChannelStrip::PanLaw3dB, (int) ChannelStrip::PanLaw6dB,
+                                            xb->getIntAttribute ("panLaw", ChannelStrip::PanLaw3dB)));
+            bus.panL.store (juce::jlimit (-1.0f, 1.0f, (float) xb->getDoubleAttribute ("panL", -1.0)));
+            bus.panR.store (juce::jlimit (-1.0f, 1.0f, (float) xb->getDoubleAttribute ("panR", 1.0)));
+            engine.setBusAlignDelayMs (b, (float) xb->getDoubleAttribute ("alignDelayMs", 0.0));
+        }
         loadProcessing (xb->getChildByName ("Processing"), bus.fx);
         if (loadPlugins)
             loadChain (*xb, bus.inserts, engine);

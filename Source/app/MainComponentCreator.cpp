@@ -12,6 +12,7 @@
 #include "ui/TrayIcon.h"
 #include "ui/HotkeysPanel.h"
 #include "ui/SoundboardBrowser.h"
+#include "ui/SetupWizard.h"
 #include "engine/AppCapture.h"
 #include <cstring>
 #include <thread>
@@ -67,6 +68,37 @@ void MainComponent::setDeskFolded (bool folded)
     for (auto& b : console->buses)  { b->resized(); b->repaint(); }
     resized();
     console->relayout();   // after the window layout, so the columns slide to their new widths
+}
+
+void MainComponent::showSetupWizard()
+{
+    if (setupWizardWindow != nullptr)
+    {
+        setupWizardWindow->toFront (true);
+        return;
+    }
+    juce::Component::SafePointer<MainComponent> safe (this);
+    auto wizard = std::make_unique<SetupWizard> (engine, [safe]
+    {
+        if (safe == nullptr)
+            return;
+        if (safe->setupWizardWindow != nullptr)
+            delete safe->setupWizardWindow.getComponent();
+        if (safe->console != nullptr)
+        {
+            for (auto& s : safe->console->strips) s->refreshFromStrip();
+            for (auto& b : safe->console->buses)  b->refreshFromBus();
+        }
+        safe->updateStatus();
+    });
+    juce::DialogWindow::LaunchOptions o;
+    o.dialogTitle = "OpenMix Setup Wizard";
+    o.dialogBackgroundColour = Theme::p().window;
+    o.content.setOwned (wizard.release());
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = false;
+    o.resizable = false;
+    setupWizardWindow = o.launchAsync();
 }
 
 void MainComponent::showShortcuts()

@@ -14,8 +14,10 @@
  #include <iphlpapi.h>
  #include <shellapi.h>
  #include <netfw.h>
+ #include <bcrypt.h>
  #pragma comment (lib, "ole32.lib")
  #pragma comment (lib, "oleaut32.lib")
+ #pragma comment (lib, "bcrypt.lib")
 #endif
 
 // SHA-1, for the WebSocket handshake (RFC 6455). JUCE 9 no longer ships a
@@ -144,6 +146,20 @@ namespace
         return diff == 0;
     }
 
+    juce::String extractProvidedToken (const juce::String& head, const juce::String& query)
+    {
+        auto token = headerValue (head, "X-OpenMix-Token");
+        if (token.isEmpty())
+        {
+            const auto auth = headerValue (head, "Authorization");
+            if (auth.startsWithIgnoreCase ("Bearer "))
+                token = auth.substring (7).trim();
+        }
+        if (token.isEmpty())
+            token = queryParam (query, "token");
+        return token.trim();
+    }
+
     juce::String extractProvidedPin (const juce::String& head, const juce::String& query)
     {
         auto pin = headerValue (head, "X-OpenMix-Pin");
@@ -164,6 +180,20 @@ namespace
             return true;
         const auto expected = AppSettings::get().wsPin();
         return expected.isNotEmpty() && constantTimeEquals (providedPin, expected);
+    }
+
+    juce::String generateRandomHexToken()
+    {
+        uint8_t bytes[16] {};
+       #ifdef _WIN32
+        if (BCryptGenRandom (nullptr, bytes, (ULONG) sizeof (bytes), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
+       #endif
+        {
+            auto& rng = juce::Random::getSystemRandom();
+            for (auto& b : bytes)
+                b = (uint8_t) rng.nextInt (256);
+        }
+        return juce::String::toHexString (bytes, (int) sizeof (bytes), 0);
     }
 }
 
@@ -380,6 +410,7 @@ bool RemoteServer::start (int newPort, juce::String& error)
         const std::lock_guard<std::mutex> lk (pinLimitLock);
         pinAttempts.clear();
     }
+    clearAuthTokens();
     refreshCachedState();
     listener = std::make_unique<juce::StreamingSocket>();
     const juce::String address = AppSettings::hasTemporaryProfile() ? "127.0.0.1" : "0.0.0.0";
@@ -434,6 +465,7 @@ void RemoteServer::stop()
         std::unique_lock<std::mutex> lk (threads->lock);
         threads->done.wait (lk, [this] { return threads->active == 0; });
     }
+    clearAuthTokens();
     listener.reset();
 }
 
@@ -602,8 +634,11 @@ void RemoteServer::broadcast (const juce::String& full, const juce::String& comp
     for (const auto& c : clients)
     {
         if (! c->isWebSocket) continue;
+        const bool ok = ! requirePin
+                     || (c->authToken.isNotEmpty() && isAuthTokenValid (c->authToken, expectedPin))
+                     || (expectedPin.isNotEmpty() && c->authPin.isNotEmpty() && constantTimeEquals (c->authPin, expectedPin));
         const std::lock_guard<std::mutex> guard (c->queueLock);
-        if (requirePin && ! constantTimeEquals (c->authPin, expectedPin))
+        if (! ok)
         {
             c->revoked = true;
             c->pendingState.clear();
@@ -745,6 +780,66 @@ void RemoteServer::recordPinResult (const std::string& ip, bool ok)
     }
 }
 
+juce::String RemoteServer::issueAuthToken (const juce::String& currentPin)
+{
+    const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    const auto token = generateRandomHexToken();
+    const std::lock_guard<std::mutex> lk (authTokenLock);
+    for (auto it = authTokens.begin(); it != authTokens.end();)
+    {
+        if (it->second.expiresAtSec <= now || ! constantTimeEquals (it->second.createdPin, currentPin))
+            it = authTokens.erase (it);
+        else
+            ++it;
+    }
+    if (authTokens.size() >= kMaxAuthTokens)
+    {
+        auto oldest = authTokens.begin();
+        for (auto it = authTokens.begin(); it != authTokens.end(); ++it)
+            if (it->second.expiresAtSec < oldest->second.expiresAtSec)
+                oldest = it;
+        if (oldest != authTokens.end())
+            authTokens.erase (oldest);
+    }
+    authTokens[token.toStdString()] = { currentPin, now + kAuthTokenTtlSec };
+    return token;
+}
+
+bool RemoteServer::isAuthTokenValid (const juce::String& token, const juce::String& currentPin)
+{
+    if (token.isEmpty() || currentPin.isEmpty())
+        return false;
+    const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    const std::lock_guard<std::mutex> lk (authTokenLock);
+    const auto it = authTokens.find (token.toStdString());
+    if (it == authTokens.end())
+        return false;
+    if (it->second.expiresAtSec <= now || ! constantTimeEquals (it->second.createdPin, currentPin))
+    {
+        authTokens.erase (it);
+        return false;
+    }
+    return true;
+}
+
+void RemoteServer::clearAuthTokens()
+{
+    const std::lock_guard<std::mutex> lk (authTokenLock);
+    authTokens.clear();
+}
+
+bool RemoteServer::isClientAuthorized (const Client& client)
+{
+    if (! AppSettings::get().wsRequirePin())
+        return true;
+    const auto expected = AppSettings::get().wsPin();
+    if (expected.isEmpty())
+        return false;
+    if (client.authToken.isNotEmpty() && isAuthTokenValid (client.authToken, expected))
+        return true;
+    return client.authPin.isNotEmpty() && constantTimeEquals (client.authPin, expected);
+}
+
 juce::String RemoteServer::httpResponse (int code, const juce::String& contentType, const juce::String& body,
                                          int retryAfterSec) const
 {
@@ -810,9 +905,15 @@ void RemoteServer::handleClient (std::shared_ptr<Client> client)
     const auto rawTarget = firstLine.fromFirstOccurrenceOf (" ", false, false).upToFirstOccurrenceOf (" ", false, false);
     const auto path = rawTarget.containsChar ('?') ? rawTarget.upToFirstOccurrenceOf ("?", false, false) : rawTarget;
     const auto query = rawTarget.containsChar ('?') ? rawTarget.fromFirstOccurrenceOf ("?", false, false) : juce::String();
+    const auto providedToken = extractProvidedToken (head, query);
     const auto providedPin = extractProvidedPin (head, query);
     const auto peerIp = peerAddress (socket);
     const bool pinRequired = AppSettings::get().wsRequirePin();
+    const auto expectedPin = pinRequired ? AppSettings::get().wsPin() : juce::String();
+    const bool tokenOk = ! pinRequired || (providedToken.isNotEmpty() && isAuthTokenValid (providedToken, expectedPin));
+    const bool pinOk = ! pinRequired || (expectedPin.isNotEmpty() && providedPin.isNotEmpty() && constantTimeEquals (providedPin, expectedPin));
+    const bool reqAuthorized = ! pinRequired || tokenOk || pinOk;
+    const bool hasCredential = providedToken.isNotEmpty() || providedPin.isNotEmpty();
 
     // WebSocket upgrade.
     if (headerValue (head, "Upgrade").equalsIgnoreCase ("websocket"))
@@ -827,9 +928,9 @@ void RemoteServer::handleClient (std::shared_ptr<Client> client)
                 writeAll (socket, response.toRawUTF8(), (int) response.getNumBytesAsUTF8());
                 return;
             }
-            if (! isPinAuthorized (providedPin))
+            if (! reqAuthorized)
             {
-                if (providedPin.isNotEmpty())
+                if (hasCredential)
                     recordPinResult (peerIp, false);
                 const auto response = httpResponse (401, "application/json", "{\"error\":\"pin_required\"}");
                 const std::lock_guard<std::mutex> wl (client->sendLock);
@@ -855,7 +956,8 @@ void RemoteServer::handleClient (std::shared_ptr<Client> client)
         }
         {
             const std::lock_guard<std::mutex> guard (clientsLock);
-            client->authPin = providedPin;
+            client->authToken = tokenOk ? providedToken : juce::String();
+            client->authPin = pinOk ? providedPin : juce::String();
             client->compact = juce::StringArray::fromTokens (query, "&", "").contains ("compact=1");
             client->isWebSocket = true;
         }
@@ -931,7 +1033,7 @@ void RemoteServer::handleClient (std::shared_ptr<Client> client)
             if (opcode != 1)
                 continue;
 
-            if (! isPinAuthorized (client->authPin))
+            if (! isClientAuthorized (*client))
             {
                 sendText (*client, "{\"type\":\"auth_error\"}");
                 break;
@@ -973,9 +1075,9 @@ void RemoteServer::handleClient (std::shared_ptr<Client> client)
             writeAll (socket, response.toRawUTF8(), (int) response.getNumBytesAsUTF8());
             return;
         }
-        if (! isPinAuthorized (providedPin))
+        if (! reqAuthorized)
         {
-            if (providedPin.isNotEmpty())
+            if (hasCredential)
                 recordPinResult (peerIp, false);
             const auto response = httpResponse (401, "application/json", "{\"error\":\"pin_required\"}");
             const std::lock_guard<std::mutex> wl (client->sendLock);
@@ -985,7 +1087,72 @@ void RemoteServer::handleClient (std::shared_ptr<Client> client)
         recordPinResult (peerIp, true);
     }
 
-    if (method == "GET" && path == "/")
+    if (method == "POST" && path == "/api/auth")
+    {
+        contentType = "application/json";
+        if (pinRequired)
+        {
+            if (const int waitSec = checkPinRateLimit (peerIp); waitSec > 0)
+            {
+                const auto limitBody = "{\"error\":\"too_many_attempts\",\"retryAfterSec\":" + juce::String (waitSec) + "}";
+                const auto response = httpResponse (429, "application/json", limitBody, waitSec);
+                const std::lock_guard<std::mutex> wl (client->sendLock);
+                writeAll (socket, response.toRawUTF8(), (int) response.getNumBytesAsUTF8());
+                return;
+            }
+            const int contentLength = headerValue (head, "Content-Length").getIntValue();
+            if (contentLength > 4096)
+            {
+                code = 400;
+                body = "{\"error\":\"bad_request\"}";
+            }
+            else
+            {
+                if (contentLength > 0)
+                {
+                    while ((int) bodyBytes.size() < contentLength)
+                    {
+                        if (socket.waitUntilReady (true, 5000) != 1)
+                            break;
+                        char buf[1024];
+                        const int n = socket.read (buf, juce::jmin ((int) sizeof (buf), contentLength - (int) bodyBytes.size()), false);
+                        if (n <= 0) break;
+                        bodyBytes.append (buf, (size_t) n);
+                    }
+                }
+                juce::String candidatePin = providedPin;
+                if (contentLength > 0)
+                {
+                    const auto jsonBody = juce::String::fromUTF8 (bodyBytes.data(), juce::jmin ((int) bodyBytes.size(), contentLength));
+                    juce::var parsed;
+                    if (! juce::JSON::parse (jsonBody, parsed).failed() && parsed.isObject())
+                    {
+                        if (auto* obj = parsed.getDynamicObject(); obj != nullptr && obj->hasProperty ("pin"))
+                            candidatePin = obj->getProperty ("pin").toString().trim();
+                    }
+                }
+                if (isPinAuthorized (candidatePin))
+                {
+                    recordPinResult (peerIp, true);
+                    const auto tok = issueAuthToken (expectedPin);
+                    body = "{\"token\":\"" + tok + "\",\"authRequired\":true,\"expiresInSec\":"
+                         + juce::String ((int) kAuthTokenTtlSec) + "}";
+                }
+                else
+                {
+                    if (candidatePin.isNotEmpty())
+                        recordPinResult (peerIp, false);
+                    code = 401;
+                    body = "{\"error\":\"pin_required\"}";
+                }
+            }
+        }
+        else
+        {
+            body = "{\"token\":\"\",\"authRequired\":false,\"expiresInSec\":0}";
+        }
+    }
+    else if (method == "GET" && path == "/")
     {
         body = phonePage();
         contentType = "text/html; charset=utf-8";

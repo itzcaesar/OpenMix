@@ -262,12 +262,14 @@ const MODE_NAMES=['1x','Restart','Loop','Hold'];
 const $=id=>document.getElementById(id);
 let ws=null,state=null,pollTimer=null,reconnectTimer=null,activeDrag=null,sbPage=0,selTarget='strip:1',snapArm='',failures=0;
 const openFx=new Set();
-let pin=(()=>{
+let pin='',pendingPin='',token=(()=>{
+  try{localStorage.removeItem('omx_pin');}catch(_){}
   const u=new URL(location.href),qp=u.searchParams.get('pin');
-  if(qp){localStorage.setItem('omx_pin',qp);u.searchParams.delete('pin');history.replaceState(null,'',u.pathname+u.search);}
-  return localStorage.getItem('omx_pin')||'';
+  if(qp){pendingPin=qp;u.searchParams.delete('pin');history.replaceState(null,'',u.pathname+u.search);}
+  try{return sessionStorage.getItem('omx_token')||'';}catch(_){return '';}
 })();
-function authHeaders(){const h={'Content-Type':'application/json'};if(pin)h['X-OpenMix-Pin']=pin;return h;}
+function setToken(t){token=t||'';try{if(token)sessionStorage.setItem('omx_token',token);else sessionStorage.removeItem('omx_token');}catch(_){}}
+function authHeaders(){const h={'Content-Type':'application/json'};if(token)h['X-OpenMix-Token']=token;else if(pin)h['X-OpenMix-Pin']=pin;return h;}
 function showPin(msg){
   if(pollTimer){clearInterval(pollTimer);pollTimer=null;}
   clearTimeout(reconnectTimer);reconnectTimer=null;
@@ -280,9 +282,18 @@ function pinLimitMsg(r){
   const s=parseInt(r.headers&&r.headers.get('Retry-After'),10)||0;
   return s>0?('Too many wrong PIN attempts. Try again in '+s+'s.'):'Too many wrong PIN attempts. Try again shortly.';
 }
+function exchangePin(rawPin){
+  return fetch('/api/auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin:rawPin})}).then(r=>{
+    if(r.status===429){showPin(pinLimitMsg(r));return false;}
+    if(r.status===401){setToken('');showPin('Wrong PIN. Check Settings, Remote & Integrations.');return false;}
+    if(!r.ok)return false;
+    return r.json().then(j=>{setToken(j.token||'');pin='';hidePin();return true;});
+  }).catch(()=>false);
+}
 $('pinForm').addEventListener('submit',e=>{
-  e.preventDefault();pin=$('pinInput').value.trim();localStorage.setItem('omx_pin',pin);hidePin();
-  connectWs();poll();
+  e.preventDefault();
+  const entered=$('pinInput').value.trim();$('pinInput').value='';
+  exchangePin(entered).then(ok=>{if(ok){connectWs();poll();}});
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('pinDlg').hidden)hidePin();});
 
@@ -349,7 +360,7 @@ function syncFader(el,key,db){
 const FX=[['hpf','HPF'],['lpf','LPF'],['nr','NR'],['gate','Gate'],['eq','EQ'],['comp','Comp'],['deess','DS'],['duck','Duck'],['rev','Rev'],['lim','Lim']];
 function syncLocks(el,channel){
   const mask=channel.controlLocks||0;
-  for(const [selector,bit] of [['.fdr,.fdb,.nudge',1],['.mute',2],['[data-fx],.kmono,.inv',8],['.gn,.gdb',32],['.solo',64]]){
+  for(const [selector,bit] of [['.fdr,.fdb,.nudge',1],['.mute',2],['[data-fx],.kmono,.inv,.pmode,.plaw,.ppan,.ppanl,.ppanr',8],['.gn,.gdb',32],['.solo',64]]){
     el.querySelectorAll(selector).forEach(control=>control.disabled=!!(mask&bit));
   }
 }
@@ -366,6 +377,8 @@ function syncFxKeys(el,channel){
   });
   return active;
 }
+function fmtPan(v){const p=Math.round((v||0)*100);return p===0?'C':(p<0?'L'+(-p):'R'+p);}
+const LAW_NAMES=['-3 dB','-4.5 dB','-6 dB'];
 function syncStrip(parent,st){
   const key='s'+st.index,base='/openmix/strip/'+st.index;
   let el=parent.querySelector('[data-k="'+key+'"]');
@@ -376,11 +389,20 @@ function syncStrip(parent,st){
       +'<div class="keys"><button class="mute">Mute</button><button class="solo">Solo</button><button class="kmono">Mono</button>'
       +'<button class="inv" aria-label="Invert polarity">Ø</button><button class="fxb" aria-expanded="false">FX</button></div>'
       +'<div class="fx" hidden><div class="row"><label class="lbl" for="g'+key+'">Gain</label><input id="g'+key+'" type="range" class="gn grow" min="-24" max="24" step="0.5"><button class="db gdb" aria-label="'+n+' gain, tap for 0 dB"></button></div>'
+      +'<div class="row" style="margin-top:4px"><span class="lbl">Pan</span><button class="pmode" style="min-height:36px;font-size:12px">Dual</button><button class="plaw" style="min-height:36px;font-size:12px">-3 dB</button><span class="grow"></span><button class="db pv" style="min-height:36px" aria-label="Reset pan">C</button></div>'
+      +'<div class="row pbal" hidden><label class="lbl">Bal</label><input type="range" class="ppan grow" min="-1" max="1" step="0.01" aria-label="'+n+' pan balance"></div>'
+      +'<div class="row pdual"><label class="lbl">L / R</label><input type="range" class="ppanl grow" min="-1" max="1" step="0.01" aria-label="'+n+' pan left"><input type="range" class="ppanr grow" min="-1" max="1" step="0.01" aria-label="'+n+' pan right"></div>'
       +'<div class="keys">'+FX.map(k=>'<button data-fx="'+k[0]+'" aria-pressed="false">'+k[1]+'</button>').join('')+'</div></div>'
       +'</div><div class="plate"><span></span></div>';
     wireFader(el,key,base);
     bindSlider(el.querySelector('.gn'),key+'g',v=>{cmd(base+'/gain',v);el.querySelector('.gdb').textContent=fmtDb(v);});
     el.querySelector('.gdb').onclick=()=>cmd(base+'/gain',0);
+    el.querySelector('.pmode').onclick=()=>cmd(base+'/panmode',el.dataset.pm==='1'?0:1);
+    el.querySelector('.plaw').onclick=()=>cmd(base+'/panlaw',((parseInt(el.dataset.pl,10)||0)+1)%3);
+    el.querySelector('.pv').onclick=()=>{if(el.dataset.pm==='0')cmd(base+'/pan',0);else{cmd(base+'/panl',-1);cmd(base+'/panr',1);}};
+    bindSlider(el.querySelector('.ppan'),key+'p',v=>{cmd(base+'/pan',v);el.querySelector('.pv').textContent=fmtPan(v);});
+    bindSlider(el.querySelector('.ppanl'),key+'pl',v=>{cmd(base+'/panl',v);el.querySelector('.pv').textContent=fmtPan(v)+' / '+fmtPan(parseFloat(el.querySelector('.ppanr').value));});
+    bindSlider(el.querySelector('.ppanr'),key+'pr',v=>{cmd(base+'/panr',v);el.querySelector('.pv').textContent=fmtPan(parseFloat(el.querySelector('.ppanl').value))+' / '+fmtPan(v);});
     el.querySelector('.mute').onclick=()=>toggle(base+'/mute',el.dataset.mute==='1');
     el.querySelector('.solo').onclick=()=>toggle(base+'/solo',el.dataset.solo==='1');
     el.querySelector('.kmono').onclick=()=>toggle(base+'/mono',el.dataset.mono==='1');
@@ -393,6 +415,17 @@ function syncStrip(parent,st){
     parent.appendChild(el);
   }
   el.dataset.mute=st.mute?'1':'0';el.dataset.solo=st.solo?'1':'0';el.dataset.mono=st.mono?'1':'0';el.dataset.inv=st.invert?'1':'0';
+  const pm=st.panMode??1,plaw=st.panLaw??0,panL=st.panL??-1,panR=st.panR??1,panBal=st.pan??0;
+  el.dataset.pm=String(pm);el.dataset.pl=String(plaw);
+  el.querySelector('.pmode').textContent=pm===1?'Dual':'Bal';
+  el.querySelector('.plaw').textContent=LAW_NAMES[plaw]||'-3 dB';
+  el.querySelector('.pbal').hidden=pm!==0;
+  el.querySelector('.pdual').hidden=pm!==1;
+  setSlider(el.querySelector('.ppan'),key+'p',panBal);
+  setSlider(el.querySelector('.ppanl'),key+'pl',panL);
+  setSlider(el.querySelector('.ppanr'),key+'pr',panR);
+  if(activeDrag!==key+'p'&&activeDrag!==key+'pl'&&activeDrag!==key+'pr')
+    el.querySelector('.pv').textContent=pm===0?fmtPan(panBal):(fmtPan(panL)+' / '+fmtPan(panR));
   const col=st.colourHex?('#'+st.colourHex):PLATE[((st.colour||0)%PLATE.length+PLATE.length)%PLATE.length],pl=el.querySelector('.plate');
   pl.style.background=col;pl.style.color=textOn(col);pl.querySelector('span').textContent=st.name;
   syncFader(el,key,st.faderDb);
@@ -543,18 +576,25 @@ function renderPad(){
       if(!row){
         const n=esc(sn.displayName||sn.bus);
         row=document.createElement('div');row.className='send';row.dataset.k=k;
-        row.innerHTML='<button aria-pressed="false">'+n+'</button><input type="range" min="-60" max="12" step="0.5" aria-label="Send level to '+n+'"><button class="db" aria-label="Send level to '+n+', tap for 0 dB"></button>';
+        row.innerHTML='<button aria-pressed="false">'+n+'</button><input type="range" min="-60" max="12" step="0.5" aria-label="Send level to '+n+'"><button class="db" aria-label="Send level to '+n+', tap for 0 dB"></button>'
+          +'<div class="row" style="grid-column:1/-1;margin:-4px 0 6px"><span class="lbl">Pan</span><input type="range" class="span grow" min="-1" max="1" step="0.01" aria-label="Send pan to '+n+'"><button class="db spv" style="min-height:34px" aria-label="Reset send pan to '+n+'">C</button></div>';
         row.children[0].onclick=()=>toggle(base+'/send/'+sn.bus,row.dataset.on==='1');
         row.children[2].onclick=()=>cmd(base+'/sendlevel/'+sn.bus,0);
         bindSlider(row.children[1],k,v=>{cmd(base+'/sendlevel/'+sn.bus,v);row.children[2].textContent=fmtDb(v);});
+        row.querySelector('.spv').onclick=()=>cmd(base+'/sendpan/'+sn.bus,0);
+        bindSlider(row.querySelector('.span'),k+'_p',v=>{cmd(base+'/sendpan/'+sn.bus,v);row.querySelector('.spv').textContent=fmtPan(v);});
         div.appendChild(row);
       }
       row.dataset.on=sn.on?'1':'0';press(row.children[0],sn.on);
       row.children[0].textContent=(sn.displayName||sn.bus)+(sn.blockedBy?' (locked)':'');
       row.title=sn.blockedBy?'Protected from '+sn.blockedBy+' in the routing matrix':'';
-      for(const control of row.children)control.disabled=!!sn.blockedBy;
+      for(let ci=0;ci<3;ci++)row.children[ci].disabled=!!sn.blockedBy;
+      row.querySelector('.span').disabled=!!sn.blockedBy;
+      row.querySelector('.spv').disabled=!!sn.blockedBy;
       setSlider(row.children[1],k,sn.db);
       if(activeDrag!==k)row.children[2].textContent=fmtDb(sn.db);
+      setSlider(row.querySelector('.span'),k+'_p',sn.pan??0);
+      if(activeDrag!==k+'_p')row.querySelector('.spv').textContent=fmtPan(sn.pan??0);
     });
   }
   if(padOn){
@@ -663,7 +703,8 @@ function renderMedia(){
   $('mdSub').textContent=m.artist||(m.hasVideo?'Video track':((m.tracks&&m.tracks.length)?'Ready':'Load media in OpenMix'));
   const art=$('mdArt');
   if(m.hasArt&&m.trackId){
-    const src='/api/media/art?t='+encodeURIComponent(m.trackId)+(pin?'&pin='+encodeURIComponent(pin):'');
+    const authQ=token?('&token='+encodeURIComponent(token)):(pin?'&pin='+encodeURIComponent(pin):'');
+    const src='/api/media/art?t='+encodeURIComponent(m.trackId)+authQ;
     if(art.dataset.src!==src){art.dataset.src=src;art.src=src;}
     art.hidden=false;
   }else{art.hidden=true;art.removeAttribute('src');art.dataset.src='';}
@@ -763,7 +804,8 @@ function connectWs(){
     ws=null;
   }
   try{
-    ws=new WebSocket('ws://'+location.host+'/ws?compact=1'+(pin?'&pin='+encodeURIComponent(pin):''));
+    const authQ=(typeof token!=='undefined'&&token)?('&token='+encodeURIComponent(token)):(pin?'&pin='+encodeURIComponent(pin):'');
+    ws=new WebSocket('ws://'+location.host+'/ws?compact=1'+authQ);
     ws.onopen=()=>{failures=0;hidePin();setConn('ok','Live');if(pollTimer){clearInterval(pollTimer);pollTimer=null;}};
     ws.onmessage=e=>{
       const m=JSON.parse(e.data);
@@ -785,5 +827,9 @@ function connectWs(){
     ws.onerror=()=>startPolling();
   }catch(_){startPolling();}
 }
-connectWs();poll();
+function startRemote(){
+  if(pendingPin){const qp=pendingPin;pendingPin='';exchangePin(qp).then(ok=>{if(ok){connectWs();poll();}});}
+  else{connectWs();poll();}
+}
+startRemote();
 </script></body></html>

@@ -350,7 +350,7 @@ test('phone mirrors individual FX controls and restores them when the desk chang
 
 test('phone PIN retry cancels stale reconnects and ignores late poll replies', async () => {
   const page = fs.readFileSync(path.resolve(__dirname, '../../resources/remote/index.html'), 'utf8').replaceAll('\r', '');
-  const code = page.slice(page.indexOf('function startPolling()'), page.indexOf('\nconnectWs();poll();'));
+  const code = page.slice(page.indexOf('function startPolling()'), page.indexOf('\nstartRemote();'));
   const sockets = [], retries = new Set();
   let resolvePoll, prompts = 0;
   const connection = new Function('WebSocket', 'setTimeout', 'clearTimeout', 'fetch', 'showPin',
@@ -377,7 +377,7 @@ test('phone PIN retry cancels stale reconnects and ignores late poll replies', a
 test('phone surfaces rate-limit wait time on HTTP 429', async () => {
   const page = fs.readFileSync(path.resolve(__dirname, '../../resources/remote/index.html'), 'utf8').replaceAll('\r', '');
   const limitFn = page.slice(page.indexOf('function pinLimitMsg('), page.indexOf("$('pinForm').addEventListener"));
-  const pollCode = page.slice(page.indexOf('function startPolling()'), page.indexOf('\nconnectWs();poll();'));
+  const pollCode = page.slice(page.indexOf('function startPolling()'), page.indexOf('\nstartRemote();'));
   let shown;
   const run = new Function('fetch', 'showPin',
     "let ws=null,pollTimer=null,reconnectTimer=null,state=null,pin='',failures=0;" +

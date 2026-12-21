@@ -14,6 +14,9 @@ public:
     bool startMinimized() const               { return props->getBoolValue ("startMinimized", false); }
     void setStartMinimized (bool b)           { props->setValue ("startMinimized", b); props->saveIfNeeded(); }
 
+    bool setupWizardCompleted() const         { return props->getBoolValue ("setupWizardCompleted", false); }
+    void setSetupWizardCompleted (bool b)     { props->setValue ("setupWizardCompleted", b); props->saveIfNeeded(); }
+
     // Closing the window keeps OpenMix (and your audio) running in the tray.
     bool closeToTray() const                  { return props->getBoolValue ("closeToTray", true); }
     void setCloseToTray (bool b)              { props->setValue ("closeToTray", b); props->saveIfNeeded(); }

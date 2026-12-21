@@ -48,6 +48,24 @@ BusView::BusView (MixerEngine& e, int i)
     targetButton.onClick = [this] { showTargetMenu(); };
     addAndMakeVisible (targetButton);
 
+    panKnob.setTitle ("Bus " + engine.getBusName (i) + " pan");
+    panKnob.setTooltip ("Stereo Pan: drag the white L/R dots to pan each channel left or right, or drag the knob to shift both. Right-click for Balance mode, pan law (-3 / -4.5 / -6 dB), swap L/R, or typed values.");
+    panKnob.onChange = [this] (int pMode, int pLaw, double balPct, double leftPct, double rightPct)
+    {
+        if (! panKnob.isEnabled()) { refreshFromBus(); return; }
+        bus.panMode.store (pMode);
+        bus.panLaw.store (pLaw);
+        bus.panL.store ((float) juce::jlimit (-1.0, 1.0, leftPct / 100.0));
+        bus.panR.store ((float) juce::jlimit (-1.0, 1.0, rightPct / 100.0));
+        if (pMode == ChannelStrip::PanBalance)
+        {
+            const float px = (float) juce::jlimit (-1.0, 1.0, balPct / 100.0);
+            bus.pad.setModePosition (VoicePadParams::Pan, px, bus.pad.modeY[VoicePadParams::Pan].load());
+        }
+        repaint (panValueArea);
+    };
+    addAndMakeVisible (panKnob);
+
     makeLamp (muteButton, "mutekey");
     muteButton.setClickingTogglesState (true);
     muteButton.setTitle ("Mute bus " + engine.getBusName (i));
@@ -275,7 +293,7 @@ int BusView::requiredBayTop() const
     const int rows = (int) hasKeys() + (int) showPadButton();
 
     int topH = 5;
-    topH += 16 + 2 + 22 + divH;
+    topH += 16 + 2 + 22 + 4 + 30 + divH;
     int sections = 0;
     const auto add = [&] (SectionBit hide, SectionBit sec, int body)
     {
@@ -568,6 +586,35 @@ void BusView::showCustomDimLevelPopup()
         });
 }
 
+void BusView::showCustomAlignDelayPopup()
+{
+    const auto anchorRect = menuButton.getScreenBounds();
+    juce::Component::SafePointer<BusView> safe (this);
+    showCustomValuePopup (
+        this, anchorRect,
+        "Bus " + busName() + " output delay",
+        juce::String (bus.alignDelayMs.load(), 1) + " ms",
+        "0 .. 500 ms",
+        [safe] (const juce::String& txt)
+        {
+            if (safe == nullptr)
+                return;
+            const auto t = txt.trim();
+            const float ms = t.equalsIgnoreCase ("off") ? 0.0f : juce::jlimit (0.0f, Bus::maxAlignDelayMs, t.getFloatValue());
+            safe->engine.setBusAlignDelayMs (safe->index, ms);
+            Session::save (safe->engine);
+            safe->repaint (safe->latencyArea);
+        },
+        [safe]
+        {
+            if (safe == nullptr)
+                return;
+            safe->engine.setBusAlignDelayMs (safe->index, 0.0f);
+            Session::save (safe->engine);
+            safe->repaint (safe->latencyArea);
+        });
+}
+
 void BusView::drainAnalysis()
 {
     const double sr = engine.getSampleRate();
@@ -664,6 +711,23 @@ void BusView::tick()
         repaint (latencyArea);
     }
 
+    if (! panKnob.isDraggingAny())
+    {
+        const int pm = bus.panMode.load();
+        const int pl = bus.panLaw.load();
+        const double bPct = (double) bus.pad.modeX[VoicePadParams::Pan].load() * 100.0;
+        const double lPct = (double) bus.panL.load() * 100.0;
+        const double rPct = (double) bus.panR.load() * 100.0;
+        if (panKnob.getMode() != pm || panKnob.getLaw() != pl
+            || std::abs (panKnob.getBalance() - bPct) > 0.05
+            || std::abs (panKnob.getLeft() - lPct) > 0.05
+            || std::abs (panKnob.getRight() - rPct) > 0.05)
+        {
+            panKnob.setState (pm, pl, bPct, lPct, rPct);
+            repaint (panValueArea);
+        }
+    }
+
     drainAnalysis();
     if (++analysisTicks % 10 == 0)
     {
@@ -674,6 +738,15 @@ void BusView::tick()
         {
             lastLoudnessText = nextLoudness;
             repaint (loudnessValueArea);
+        }
+        const float corr = juce::jlimit (-1.0f, 1.0f, (float) analysis->correlation.value());
+        bus.correlation.store (corr, std::memory_order_relaxed);
+        const auto nextCorr = (corr > 0.05f ? "+" : "") + juce::String (corr, 1);
+        if (nextCorr != lastCorrText || (corr < 0.0f) != (lastCorrVal < 0.0f))
+        {
+            lastCorrText = nextCorr;
+            lastCorrVal = corr;
+            repaint (spectrumLegend);
         }
     }
     if (spectrum.isVisible() && analysisTicks % 3 == 0)
@@ -937,6 +1010,13 @@ void BusView::showBusMenu()
         });
         menu.addItem ("True-peak ceiling...", fxEditable, false, [this] { showCustomTpCeilingPopup(); });
     }
+    {
+        const float delayMs = bus.alignDelayMs.load();
+        menu.addItem (delayMs > 0.05f
+                          ? ("Output delay (" + juce::String (delayMs, 1) + " ms)...")
+                          : juce::String ("Output delay..."),
+                      fxEditable, delayMs > 0.05f, [this] { showCustomAlignDelayPopup(); });
+    }
     menu.addItem ("Talkback goes to this bus", ! bus.controls.has (ControlLocks::Routing) && engine.talkbackStrip.load() >= 0,
                   engine.talkbackBus[(size_t) index].load(), [this]
     {
@@ -1115,6 +1195,10 @@ void BusView::refreshFromBus()
     monButton.setEnabled (! bus.controls.has (ControlLocks::Routing)
                           && (monitor < 0 || ! engine.getBus (monitor).controls.has (ControlLocks::Routing)));
     const bool fxEditable = ! bus.controls.has (ControlLocks::Processing);
+    panKnob.setEnabled (fxEditable);
+    panKnob.setState (bus.panMode.load(), bus.panLaw.load(),
+                      (double) bus.pad.modeX[VoicePadParams::Pan].load() * 100.0,
+                      (double) bus.panL.load() * 100.0, (double) bus.panR.load() * 100.0);
     eqKey.setEnabled (fxEditable);
     compKey.setEnabled (fxEditable);
     padButton.setEnabled (fxEditable);
@@ -1354,8 +1438,47 @@ void BusView::paint (juce::Graphics& g)
     legend ("Processing", processLegend,  SecProcessing, procActive);
     legend ("Insert",     insertsLegend,  SecInserts,    insActive);
     legend ("Analyser",   spectrumLegend, SecAnalyser,   false);
+    if (! spectrumLegend.isEmpty() && ! isSectionCollapsed (SecAnalyser) && lastCorrText.isNotEmpty() && spectrumLegend.getWidth() >= 86)
+    {
+        g.setFont (Theme::mono (9.0f));
+        g.setColour (lastCorrVal < 0.0f ? t.mute : t.textFaint);
+        g.drawText (lastCorrText, spectrumLegend.withTrimmedRight (2), juce::Justification::centredRight);
+    }
     legend ("Limiter",    limiterLegend,  SecLimiter,    limActive);
     legend ("Loudness",   loudnessLegend, SecLoudness,   loudActive);
+
+    if (! panLabelArea.isEmpty())
+    {
+        g.setFont (Theme::ui (9.0f, true));
+        g.setColour (t.textFaint);
+        g.drawText ("PAN", panLabelArea, juce::Justification::centredLeft);
+
+        const int pm = panKnob.getMode();
+        const double b = panKnob.getBalance(), l = panKnob.getLeft(), r = panKnob.getRight();
+        const bool isDef = pm == ChannelStrip::PanBalance
+                             ? (std::abs (b) < 0.5)
+                             : (std::abs (l + 100.0) < 0.5 && std::abs (r - 100.0) < 0.5);
+        auto fmt1 = [] (double v)
+        {
+            const int iv = juce::roundToInt (v);
+            return iv == 0 ? juce::String ("0") : (iv < 0 ? "L" + juce::String (-iv) : "R" + juce::String (iv));
+        };
+        juce::String readout;
+        if (pm == ChannelStrip::PanBalance)
+            readout = fmt1 (b);
+        else if (isDef)
+            readout = "0";
+        else if (std::abs (l - r) < 0.5)
+            readout = std::abs (l) < 0.5 ? juce::String ("M") : fmt1 (l);
+        else if (std::abs (l - 100.0) < 0.5 && std::abs (r + 100.0) < 0.5)
+            readout = "X";
+        else
+            readout = fmt1 (l) + " " + fmt1 (r);
+
+        g.setFont (Theme::mono (9.5f));
+        g.setColour (isDef ? t.textFaint : t.text);
+        g.drawText (readout, panValueArea, juce::Justification::centredLeft);
+    }
 
     g.setColour (t.line);
     for (const int y : dividerYs)
@@ -1466,7 +1589,7 @@ void BusView::resized()
             if (c != &menuButton && c != &tape && c != &muteButton && c != &faderSection)
                 c->setVisible (false);
         }
-        outputLegend = limiterLegend = grHeadArea = grTrackArea = tpBadgeArea = limiterSectionArea = loudnessLegend
+        outputLegend = panLabelArea = panValueArea = limiterLegend = grHeadArea = grTrackArea = tpBadgeArea = limiterSectionArea = loudnessLegend
             = loudnessValueArea = processLegend = insertsLegend = latencyArea = spectrumLegend = {};
         auto f = getLocalBounds().reduced (4, 4);
         menuButton.setBounds (f.removeFromTop (16).removeFromRight (18));
@@ -1511,6 +1634,15 @@ void BusView::resized()
     r.removeFromTop (2);
     targetButton.setVisible (true);
     targetButton.setBounds (r.removeFromTop (22));
+    r.removeFromTop (4);
+    {
+        auto panRow = r.removeFromTop (30);
+        panKnob.setVisible (true);
+        panKnob.setBounds (panRow.removeFromLeft (30));
+        panRow.removeFromLeft (6);
+        panLabelArea = panRow.removeFromTop (12);
+        panValueArea = panRow;
+    }
     addDivider();
 
     // Parts switched off in "Show on this bus" take no space, header and divider included.

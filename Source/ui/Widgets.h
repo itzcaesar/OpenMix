@@ -91,6 +91,63 @@ public:
 };
 
 //==============================================================================
+// Compact GP Mix-Lite style pan knob: one rotary control that supports both
+// Balance (single L/R knob) and Stereo Pan / Dual (independent draggable L and R
+// endpoint dots on the ring, plus dragging the center shifts the whole stereo image).
+class PanKnob : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    PanKnob();
+
+    void setState (int mode, int law, double balancePct, double leftPct, double rightPct);
+    int getMode() const noexcept       { return mode; }
+    int getLaw() const noexcept        { return law; }
+    double getBalance() const noexcept { return balance; }
+    double getLeft() const noexcept    { return left; }
+    double getRight() const noexcept   { return right; }
+    bool isDraggingAny() const noexcept { return dragTarget != None; }
+
+    void showMenu();
+    void showValueEditor();
+    void resetAll();
+
+    void paint (juce::Graphics&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    bool keyPressed (const juce::KeyPress&) override;
+
+    // Fired on any user edit; StripView writes to ChannelStrip and propagates to selected strips.
+    std::function<void (int mode, int law, double balancePct, double leftPct, double rightPct)> onChange;
+
+private:
+    enum Target { None, Center, LeftDot, RightDot };
+    static constexpr float startAngle = -2.3561945f;   // -135 deg
+    static constexpr float endAngle   =  2.3561945f;   // +135 deg
+
+    juce::Point<float> knobCentre() const noexcept;
+    float ringRadius() const noexcept;
+    float capRadius() const noexcept;
+    static float valueToAngle (double pct) noexcept;
+    juce::Point<float> dotPos (double pct) const noexcept;
+    Target hitTarget (juce::Point<float> p) const noexcept;
+    void notify();
+    void showBubble() const;
+    static juce::String formatPan (double pct);
+
+    int mode = 1;       // 0 = Balance, 1 = Dual (Stereo Pan)
+    int law = 0;        // 0 = -3 dB, 1 = -4.5 dB, 2 = -6 dB
+    double balance = 0.0, left = -100.0, right = 100.0;
+    double dragStartBal = 0.0, dragStartL = -100.0, dragStartR = 100.0;
+    juce::Point<float> dragStartPos;
+    Target dragTarget = None, hoverTarget = None;
+};
+
+//==============================================================================
 // Fader + printed dB scale + meter, the bottom of every strip and bus.
 class FaderSection : public juce::Component
 {

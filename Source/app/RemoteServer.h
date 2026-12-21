@@ -72,7 +72,7 @@ private:
         juce::StringArray replies;
         bool isWebSocket = false, compact = false, revoked = false;
         juce::uint64 sentRevision = UINT64_MAX, pendingRevision = UINT64_MAX;
-        juce::String authPin;
+        juce::String authPin, authToken;
     };
 
     // Connection threads still running. Shared with the threads themselves, so the last
@@ -86,6 +86,8 @@ private:
 
     static constexpr int kPinMaxFreeFailures = 5;
     static constexpr size_t kMaxPinTrackEntries = 256;
+    static constexpr size_t kMaxAuthTokens = 64;
+    static constexpr double kAuthTokenTtlSec = 12.0 * 3600.0;
 
     struct PinAttempt
     {
@@ -94,8 +96,18 @@ private:
         double lastSeenSec = 0.0;
     };
 
+    struct AuthToken
+    {
+        juce::String createdPin;
+        double expiresAtSec = 0.0;
+    };
+
     int checkPinRateLimit (const std::string& ip);
     void recordPinResult (const std::string& ip, bool ok);
+    juce::String issueAuthToken (const juce::String& currentPin);
+    bool isAuthTokenValid (const juce::String& token, const juce::String& currentPin);
+    void clearAuthTokens();
+    bool isClientAuthorized (const Client& client);
     static std::string peerAddress (const juce::StreamingSocket& socket);
 
     void listenLoop();
@@ -125,6 +137,8 @@ private:
     std::vector<std::shared_ptr<Client>> clients;
     std::mutex pinLimitLock;
     std::unordered_map<std::string, PinAttempt> pinAttempts;
+    std::mutex authTokenLock;
+    std::unordered_map<std::string, AuthToken> authTokens;
     std::shared_ptr<ThreadCount> threads = std::make_shared<ThreadCount>();
     mutable std::mutex stateLock;
     juce::String cachedStateJson;

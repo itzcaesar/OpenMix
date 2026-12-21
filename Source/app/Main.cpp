@@ -381,6 +381,8 @@ private:
         {
             const int sw = v->isFolded() ? StripView::foldedWidth (engine) : 124;
             v->setBounds (x, 8, sw, 900);
+            v->resized();
+            v->repaint();
             x += sw + 6;
         }
         x += 12;
@@ -388,6 +390,8 @@ private:
         {
             const int bw = v->isFolded() ? BusView::foldedWidth (engine) : 128;
             v->setBounds (x, 8, bw, 900);
+            v->resized();
+            v->repaint();
             x += bw + 6;
         }
         desk.setSize (x + 2, 916);

@@ -16,6 +16,7 @@
 #include "dsp/EqBands.h"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -99,10 +100,38 @@ namespace omx
         std::string stateBase64;  // optional Base64 plugin state from getStateInformation()
     };
 
+    // Pan laws for dual / stereo pan: 0 = -3 dB (constant power), 1 = -4.5 dB, 2 = -6 dB (linear).
+    inline void panLawGains (float pan, int law, float& gL, float& gR) noexcept
+    {
+        const float u = std::clamp ((pan + 1.0f) * 0.5f, 0.0f, 1.0f);
+        if (u <= 0.0f) { gL = 1.0f; gR = 0.0f; return; }
+        if (u >= 1.0f) { gL = 0.0f; gR = 1.0f; return; }
+        constexpr float halfPi = 1.5707963267948966f;
+        if (law == 2)
+        {
+            gL = 1.0f - u;
+            gR = u;
+        }
+        else if (law == 1)
+        {
+            const float c = std::max (0.0f, std::cos (u * halfPi));
+            const float s = std::max (0.0f, std::sin (u * halfPi));
+            gL = std::pow (c, 1.5f);
+            gR = std::pow (s, 1.5f);
+        }
+        else
+        {
+            gL = std::max (0.0f, std::cos (u * halfPi));
+            gR = std::max (0.0f, std::sin (u * halfPi));
+        }
+    }
+
     struct StripPreset
     {
         float gainDb = 0.0f, faderDb = 0.0f;
         bool mono = false, invertPolarity = false, soloSafe = false;
+        int panMode = 1, panLaw = 0;   // 0 = Balance, 1 = Dual (Stereo Pan); 0 = -3 dB, 1 = -4.5 dB, 2 = -6 dB
+        float panL = -1.0f, panR = 1.0f;
 
         // Built-in processing (mirrors ProcessingParams; HPF/LPF included).
         bool denoiseOn = false;   float denoiseAmount = 1.0f; int denoiseModel = 0;
@@ -141,6 +170,7 @@ namespace omx
         bool duckOn = false;      int duckSource = -1;   // strip index, -1 = none
         float duckDepthDb = -12.0f, duckThresholdDb = -40.0f;
         float duckAttackMs = 8.0f, duckHoldMs = 60.0f, duckReleaseMs = 200.0f;
+        float duckScHpfHz = 20.0f, duckScLpfHz = 20000.0f;
         bool reverbOn = false;    float reverbRoom = 0.45f, reverbDamp = 0.50f, reverbPreDelayMs = 15.0f, reverbWidth = 1.0f, reverbMix = 0.20f;
         float reverbBrightness = 0.0f, reverbHpfHz = 120.0f;
         bool limiterOn = false;   float limiterDriveDb = 0.0f, limiterCeilingDb = -1.0f, limiterReleaseMs = 100.0f;
@@ -151,6 +181,7 @@ namespace omx
         // Bus sends (busOn / level / pre-fader), indexed as kBusNames.
         std::array<bool,  kPresetNumBuses> busOn  { true, false, false, false, false, false, false, false };
         std::array<float, kPresetNumBuses> sendDb {};
+        std::array<float, kPresetNumBuses> sendPan {};
         std::array<bool,  kPresetNumBuses> sendPre {};
 
         // VoicePad (x = pan/tone, y, mode + per-mode saved coordinates + 4 snapshot slots + glide).

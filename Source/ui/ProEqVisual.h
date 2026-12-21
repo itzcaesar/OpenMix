@@ -112,6 +112,7 @@ private:
     void openSlopeMenu();
     void openStereoMenu();
     void openPresetMenu();
+    void importAutoEqFile();
     void openAnalyzerMenu();
     void openCharacterMenu();
     void openBandContextMenu (int band);
@@ -189,6 +190,7 @@ private:
     // Inline numeric editor
     std::unique_ptr<juce::TextEditor> inlineEditor;
     HitZone inlineEditZone = HitZone::None;
+    std::unique_ptr<juce::FileChooser> fileChooser;
 
     // 4096-pt FFT analyzer state
     juce::dsp::FFT rtaFft { kFftOrder };
