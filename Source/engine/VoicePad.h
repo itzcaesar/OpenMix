@@ -363,9 +363,6 @@ private:
     void showCustomAxisPopup (bool isYAxis);
     void showCustomGlidePopup();
     void timerCallback() override;
-    juce::String readout() const;
-    std::pair<juce::String, juce::String> readoutLabels() const;
-    std::pair<juce::String, juce::String> readoutValues() const;
 
     VoicePadParams& params;
     juce::String ownerTitle;

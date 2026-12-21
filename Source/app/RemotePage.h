@@ -464,27 +464,22 @@ for(let i=0;i<4;i++)$('sn'+i).onclick=()=>{
   cmd(padPath()+(saved?'/snapshot':'/save'),i+1);
 };
 function readout(mode,x,y){
-  const y01=(y+1)*0.5;
+  // Keep these units in sync with the desktop Voice Pad's editable fields.
+  const round=v=>Number(v.toFixed(2)),height=(y+1)*50,amount=round(Math.abs(x)*100);
   if(mode===0){
-    const t=x<-0.06?'Lo '+Math.round(-x*100)+'%':x>0.06?'Hi '+Math.round(x*100)+'%':'Flat';
-    return ['TONE TILT',t,y01<=0.5?'BRIGHTNESS':'SLAPBACK ECHO',Math.round((y01<=0.5?y01:y01-0.5)*200)+'%'];
+    const t=amount===0?'Flat':(x<0?'Lo ':'Hi ')+amount+'%';
+    return ['TONE TILT',t,y<=0?'BRIGHTNESS':'SLAPBACK ECHO',round((y<=0?y+1:y)*100)+'%'];
   }
-  const pan=Math.round(x*100),pTxt=pan===0?'Center':(pan<0?'L ':'R ')+Math.abs(pan);
-  if(mode===2){
-    const u=(x+1)*0.5,v=y01;
-    const w=[[1-u,1-v,'Warm'],[u,1-v,'Bright'],[1-u,v,'Radio'],[u,v,'Close']].map(c=>[c[0]*c[1],c[2]]).sort((a,b)=>b[0]-a[0]);
-    return ['PRIMARY',w[0][1]+' '+Math.round(w[0][0]*100)+'%','SECONDARY',w[1][1]+' '+Math.round(w[1][0]*100)+'%'];
-  }
-  if(mode===3)return ['PLACEMENT',pTxt,'ROOM DISTANCE',Math.round(y01*100)+'%'];
+  const pTxt=amount===0?'Center':(x<0?'L ':'R ')+amount+'%';
+  if(mode===2)return ['LEFT TO RIGHT',round((x+1)*50)+'%','BOTTOM TO TOP',round(height)+'%'];
+  if(mode===3)return ['PLACEMENT',pTxt,'ROOM DISTANCE',round(height)+'%'];
   if(mode===4){
-    const fr=-y,mag=Math.hypot(x,fr);
-    if(mag<0.08)return ['AZIMUTH','In-head','SURROUND STAGE','Center'];
-    const deg=Math.round(Math.atan2(x,fr)*180/Math.PI),ad=Math.abs(deg);
-    const az=ad<=4?'Center 0°':ad>=176?'Rear 180°':(deg<0?'L ':'R ')+ad+'°';
-    const sp=ad<=18?'C':ad<=62?(deg<0?'FL':'FR'):ad<=118?(deg<0?'SL':'SR'):ad<=165?(deg<0?'RL':'RR'):'RC';
-    return ['AZIMUTH',az,'SURROUND STAGE',sp+' · '+(fr>0.25?'Front':fr<-0.25?'Rear':'Side')];
+    const dist=Math.max(Math.abs(x),Math.abs(y)),a=dist===0?0:Math.abs(Math.atan2(x,-y)*180/Math.PI);
+    const deg=round(a),az=(deg===0||deg===180?'':x<0?'L ':'R ')+deg+'°';
+    const sp=dist===0?'CENTER':a<=18?'C':a<=62?(x<0?'FL':'FR'):a<=118?(x<0?'SL':'SR'):a<=165?(x<0?'RL':'RR'):'RC';
+    return ['AZIMUTH',az,'DISTANCE / '+sp,round(dist*100)+'%'];
   }
-  return ['PAN',pTxt,'STEREO WIDTH',Math.round(100+y01*100)+'%'];
+  return ['PAN',pTxt,'STEREO WIDTH',round(100+height)+'%'];
 }
 const LEGENDS={0:['','SLAPBACK ECHO','','LO','','HI'],1:['','WIDE','','LEFT','','RIGHT'],2:['RADIO','','CLOSE MIC','WARM','','BRIGHT'],
   3:['','DISTANT ROOM','','LEFT','','RIGHT'],4:['REAR L','REAR','REAR R','FRONT L','CENTER','FRONT R']};

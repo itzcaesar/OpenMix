@@ -60,45 +60,33 @@ PluginChain::~PluginChain()
     }
 }
 
+std::unique_ptr<PluginSandbox> PluginChain::createSandbox()
+{
+    return std::make_unique<PluginSandbox> ([this] (int slot)
+    {
+        if (juce::isPositiveAndBelow (slot, kNumSlots)
+            && ! slotFault[(size_t) slot].exchange (true, std::memory_order_acq_rel))
+            faultCount.fetch_add (1, std::memory_order_relaxed);
+    });
+}
+
 void PluginChain::setSandboxEnabled (bool enabled)
 {
-   #if defined (OPENMIX_DISABLE_PLUGINCHAIN_SANDBOX)
-    juce::ignoreUnused (enabled);
-    return;
-   #else
     if (enabled == sandboxEnabled.load (std::memory_order_acquire))
         return;
 
+    // The preference survives an empty chain. Create IPC and the supervisor
+    // only for occupied chains, and retire the old supervisor outside slotLock.
+    auto next = enabled && getNumPlugins() > 0 ? createSandbox() : nullptr;
+    {
+        const juce::ScopedLock sl (slotLock);
+        sandbox.swap (next);
+        sandboxWasActive = false;
+        sandboxFullSync.store (true, std::memory_order_release);
+        sandboxEnabled.store (enabled, std::memory_order_release);
+    }
     if (enabled)
-    {
-        auto next = std::make_unique<PluginSandbox> ([this] (int slot)
-        {
-            if (! juce::isPositiveAndBelow (slot, kNumSlots))
-                return;
-            if (! slotFault[(size_t) slot].exchange (true, std::memory_order_acq_rel))
-                faultCount.fetch_add (1, std::memory_order_relaxed);
-        });
-        {
-            const juce::ScopedLock sl (slotLock);
-            sandbox = std::move (next);
-            sandboxWasActive = false;
-            sandboxFullSync.store (true, std::memory_order_release);
-            sandboxEnabled.store (true, std::memory_order_release);
-        }
         configureSandbox();
-    }
-    else
-    {
-        std::unique_ptr<PluginSandbox> old;
-        {
-            const juce::ScopedLock sl (slotLock);
-            sandboxEnabled.store (false, std::memory_order_release);
-            sandboxWasActive = false;
-            old = std::move (sandbox);
-        }
-        // Destroy old sandbox outside slotLock so the audio callback isn't stalled.
-    }
-   #endif
 }
 
 uint64_t PluginChain::getPluginStateRevision (int slot) const noexcept
@@ -106,6 +94,16 @@ uint64_t PluginChain::getPluginStateRevision (int slot) const noexcept
     return juce::isPositiveAndBelow (slot, kNumSlots)
         ? stateRevisions[(size_t) slot].load (std::memory_order_relaxed)
         : 0;
+}
+
+int PluginChain::maxSlotDelay() const noexcept
+{
+    return juce::jmax (1, (int) (sampleRate * 0.5) + blockSize);
+}
+
+int PluginChain::maxChainDelay() const noexcept
+{
+    return kNumSlots * maxSlotDelay() + PluginSandbox::pipelineBlocks * blockSize;
 }
 
 void PluginChain::prepare (double newSampleRate, int maxBlockSize)
@@ -120,9 +118,8 @@ void PluginChain::prepare (double newSampleRate, int maxBlockSize)
         inProcessDry.setSize (2, maxBlockSize);
         fallbackDry.setSize (2, maxBlockSize);
         inProcessMidi.ensureSize (256);
-        const int maxPluginLatency = juce::jmax (1, (int) (sampleRate * 0.5) + maxBlockSize);
-        editFallback.prepare (kNumSlots * maxPluginLatency + 2 * maxBlockSize);
-        for (auto& d : inProcessMixDelay)    d.prepare (maxPluginLatency);
+        if (getNumPlugins() > 0)
+            editFallback.prepare (maxChainDelay());
         transitions.fill ({});
 
         sandboxWasActive = false;
@@ -132,6 +129,7 @@ void PluginChain::prepare (double newSampleRate, int maxBlockSize)
         {
             if (slots[(size_t) i] != nullptr)
             {
+                inProcessMixDelay[(size_t) i].prepare (maxSlotDelay());
                 preparePlugin (*slots[(size_t) i]);
                 pluginLatencies[(size_t) i].store (juce::jmax (0, slots[(size_t) i]->getLatencySamples()), std::memory_order_relaxed);
                 cachePluginParameters (i);
@@ -209,7 +207,7 @@ void PluginChain::cachePluginParameters (int slot)
 
 void PluginChain::configureSandbox()
 {
-    if (sandbox == nullptr || ! sandboxEnabled.load (std::memory_order_acquire))
+    if (! sandboxEnabled.load (std::memory_order_acquire))
         return;
 
     const juce::ScopedLock sl (slotLock);
@@ -289,6 +287,18 @@ void PluginChain::installPlugin (int slot, std::unique_ptr<juce::AudioPluginInst
     preparePlugin (*instance);
     const int newLatency = juce::jmax (0, instance->getLatencySamples());
 
+    // Allocate before publishing an occupied slot. Even zero-latency plugins
+    // need dry history if they change latency while the audio is running.
+    DelayLine mixDelay, fallback;
+    mixDelay.prepare (maxSlotDelay());
+    std::unique_ptr<PluginSandbox> firstSandbox;
+    if (getNumPlugins() == 0)
+    {
+        fallback.prepare (maxChainDelay());
+        if (isSandboxEnabled())
+            firstSandbox = createSandbox();
+    }
+
     std::unique_ptr<juce::AudioPluginInstance> old;
     std::unique_ptr<SlotListener> oldListener;
     {
@@ -307,8 +317,14 @@ void PluginChain::installPlugin (int slot, std::unique_ptr<juce::AudioPluginInst
         slotMix[(size_t) slot].store (1.0f);
         slotFault[(size_t) slot].store (false);
         transitions[(size_t) slot] = {};
+        std::swap (inProcessMixDelay[(size_t) slot], mixDelay);
+        if (getNumPlugins() == 0)
+        {
+            sandbox = std::move (firstSandbox);
+            const juce::SpinLock::ScopedLockType guard (fallbackLock);
+            std::swap (editFallback, fallback);
+        }
         if (old == nullptr) occupied.fetch_add (1, std::memory_order_release);
-        inProcessMixDelay[(size_t) slot].clear();
     }
 
     if (old != nullptr)
@@ -322,6 +338,8 @@ void PluginChain::removePlugin (int slot)
     if (! juce::isPositiveAndBelow (slot, kNumSlots))
         return;
 
+    DelayLine retiredSlot, retiredFallback;
+    std::unique_ptr<PluginSandbox> retiredSandbox;
     std::unique_ptr<juce::AudioPluginInstance> old;
     std::unique_ptr<SlotListener> oldListener;
     {
@@ -356,10 +374,13 @@ void PluginChain::removePlugin (int slot)
         transitions[kNumSlots - 1] = {};
         if (old != nullptr && occupied.fetch_sub (1, std::memory_order_release) == 1)
         {
+            retiredSandbox = std::move (sandbox);
             sandboxWasActive = false;
             latencySamples.store (0, std::memory_order_relaxed);
+            const juce::SpinLock::ScopedLockType guard (fallbackLock);
+            std::swap (editFallback, retiredFallback);
         }
-        inProcessMixDelay[kNumSlots - 1].clear();
+        std::swap (inProcessMixDelay.back(), retiredSlot);
     }
 
     if (old != nullptr)
@@ -423,21 +444,28 @@ void PluginChain::process (float* L, float* R, int numSamples, int& latency) noe
         return;
     }
     const auto previous = latencySamples.load (std::memory_order_relaxed);
-    // Audio-thread-owned, independent of slot mutations. Never wait for an editor.
     const bool delayed = previous > 0 && numSamples <= fallbackDry.getNumSamples();
     const juce::ScopedTryLock sl (slotLock);
     if (! sl.isLocked())
     {
         if (delayed)
         {
-            editFallback.process (L, R, numSamples, previous);
-            latency += previous;
+            // The final plugin may be leaving the chain. Never wait for an edit.
+            const juce::SpinLock::ScopedTryLockType guard (fallbackLock);
+            if (guard.isLocked() && getNumPlugins() > 0)
+            {
+                editFallback.process (L, R, numSamples, previous);
+                latency += previous;
+            }
         }
         return;
     }
 
-    if (sandboxEnabled.load (std::memory_order_acquire) && sandbox != nullptr)
-        processSandboxed (L, R, numSamples, latency);
+    if (isSandboxEnabled())
+    {
+        if (sandbox != nullptr)
+            processSandboxed (L, R, numSamples, latency);
+    }
     else
     {
         if (delayed) omx::captureDry (editFallback, fallbackDry, L, R, numSamples, previous);

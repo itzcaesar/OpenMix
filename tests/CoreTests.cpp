@@ -792,6 +792,30 @@ int main()
                 return;
             }
 
+            // Start from a cold worker. The dry signal must survive multiple wraps
+            // of its short history, including a reset while the model is loading.
+            if (rate == 48000.0)
+            {
+                constexpr auto model = omx::Denoiser::Model::DeepFilterNet;
+                const int delay = dn.getLatency (model);
+                std::vector<float> l (block), r (block);
+                for (int pass = 0; pass < 2; ++pass)
+                {
+                    for (int start = 0; start < 4 * delay; start += block)
+                    {
+                        for (int i = 0; i < block; ++i)
+                            l[i] = r[i] = (start + i + 1) / 16384.0f;
+                        dn.process (l.data(), r.data(), block, 0.0f, false, model);
+                        for (int i = 0; i < block; ++i)
+                        {
+                            const float expected = start + i < delay ? 0.0f : (start + i + 1 - delay) / 16384.0f;
+                            CHECK (l[i] == expected && r[i] == expected, "cold dry history at %d", start + i);
+                        }
+                    }
+                    dn.reset();
+                }
+            }
+
             const auto t0 = std::chrono::steady_clock::now();
             int64_t played = 0;
             float amount = 0.0f;

@@ -61,9 +61,11 @@
 // Only the test process replaces ordinary C++ allocation. Count on the
 // calling audio thread inside a warmed callback, never during setup or IO.
 static thread_local int* callbackAllocations = nullptr;
+static thread_local size_t* allocatedBytes = nullptr;
 void* operator new (size_t bytes)
 {
     if (callbackAllocations) ++*callbackAllocations;
+    if (allocatedBytes) *allocatedBytes += bytes;
     if (auto* p = std::malloc (bytes ? bytes : 1)) return p;
     throw std::bad_alloc();
 }
@@ -75,6 +77,11 @@ void operator delete[] (void* p, size_t) noexcept { std::free (p); }
 
 struct RecoveryHarness
 {
+    static void setCallbackLoad (MixerEngine& e, float percent)
+    {
+        e.cpuMeter.reset();
+        e.cpuMeter.addSample (percent / (100.0 * omx::CpuMeter::kAlpha), 1.0);
+    }
     struct Input : ExternalSource { bool isHealthy() const override { return true; } };
     static void start (MixerEngine& e, juce::AudioIODevice* d) { e.audioDeviceAboutToStart (d); }
     static auto& lock (ChannelStrip& s) { return s.sourceLock; }
@@ -367,6 +374,8 @@ int main (int argc, char** argv)
         struct Result { bool done = false; juce::File dir; juce::String error; };
         auto r = std::make_shared<Result>();
         rb.save ([r] (juce::File dir, juce::String err) { *r = { true, dir, err }; });
+        rb.configure (48000, 0);
+        CHECK (! rb.isEnabled(), "replay did not stop during export");
         rb.configure (44100, 1);
         rb.configure (48000, 1);
         for (int i = 0; i < 500 && ! r->done; ++i)
@@ -383,6 +392,38 @@ int main (int argc, char** argv)
         CHECK (reader && reader->lengthInSamples == 48000 && reader->read (&out, 0, 48000, 0, true, true)
                && std::abs (out.getSample (0, 0) - 0.24f) < 0.001f
                && std::abs (out.getSample (1, 47999) - 0.71999f) < 0.001f, "wrong frame range after wrap");
+    });
+
+    run ("Replay: disabling and restarting during an audio push is safe", []
+    {
+        ReplayBuffer replay;
+        replay.configure (48000, 0.1);
+        std::atomic<bool> done { false };
+        std::atomic<int> pushes { 0 };
+        int allocations = 0;
+        std::thread audio ([&]
+        {
+            float samples[128] {};
+            callbackAllocations = &allocations;
+            while (! done.load())
+            {
+                replay.push (samples, samples, 128);
+                replay.pushBus (0, samples, samples, 128);
+                ++pushes;
+            }
+            callbackAllocations = nullptr;
+        });
+        while (pushes.load() == 0) std::this_thread::yield();
+        for (int i = 0; i < 50; ++i)
+        {
+            replay.configure (48000, 0.1, {{ "Phones", ReplayBuffer::StemTarget::Bus, 0 }});
+            replay.prepareAfterRestart (44100);
+            replay.configure (44100, 0);
+            replay.configure (48000, 0.1);
+        }
+        done.store (true);
+        audio.join();
+        CHECK (allocations == 0 && replay.isEnabled() && ! replay.isMultiTrack(), "audio push allocated or replay state lost");
     });
 
     run ("ASIO: two strips can share the same DAW output and restore it from session", []
@@ -563,6 +604,69 @@ int main (int argc, char** argv)
         pad.setModeAndSync (VoicePadParams::Pan);
         CHECK (std::abs (pad.x.load() - (-0.45f)) < 1e-5f && std::abs (pad.y.load() - 0.25f) < 1e-5f,
                "Pan position was not saved");
+    });
+
+    run ("VoicePad: the puck, parameter cards and custom editor round-trip the same positions", []
+    {
+        VoicePadParams pad;
+        VoicePadComponent view (pad, "Mic");
+        auto click = [&] (float x, float y, bool right)
+        {
+            const auto now = juce::Time::getCurrentTime();
+            const juce::MouseEvent e (juce::Desktop::getInstance().getMainMouseSource(), { x, y },
+                juce::ModifierKeys (right ? juce::ModifierKeys::rightButtonModifier : juce::ModifierKeys::leftButtonModifier),
+                0, 0, 0, 0, 0, &view, &view, now, { x, y }, now, 1, false);
+            view.mouseDown (e);
+            view.mouseUp (e);
+        };
+        auto edit = [&] (bool vertical, juce::String initial, juce::String entry, float x, float y)
+        {
+            click (view.getWidth() * (vertical ? 0.75f : 0.25f), (float) view.getHeight() - 65, true);
+            auto* popup = dynamic_cast<juce::CallOutBox*> (juce::Component::getCurrentlyModalComponent());
+            juce::TextEditor* field = nullptr;
+            if (popup != nullptr)
+                for (auto* child : popup->getChildComponent (0)->getChildren())
+                    if (auto* ed = dynamic_cast<juce::TextEditor*> (child)) field = ed;
+            CHECK (field != nullptr, "no custom value editor");
+            if (field == nullptr) return;
+            CHECK (field->getText() == initial && view.getDescription().contains (field->getTitle() + " " + initial),
+                   "expected %s, editor showed %s, cards showed %s", initial.toRawUTF8(),
+                   field->getText().toRawUTF8(), view.getDescription().toRawUTF8());
+            field->setText (entry, false);
+            field->onReturnKey();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+            CHECK (std::abs (pad.x.load() - x) < 1.0e-6f && std::abs (pad.y.load() - y) < 1.0e-6f,
+                   "%s placed the puck at %.7f, %.7f instead of %.7f, %.7f", entry.toRawUTF8(),
+                   pad.x.load(), pad.y.load(), x, y);
+        };
+
+        pad.setPosition (-0.35f, -0.25f);
+        view.refreshFromParams();
+        edit (true, "75%", "50%", -0.35f, -0.5f);
+        edit (false, "Lo 35%", "Hi 2.5%", 0.025f, -0.5f);
+        edit (false, "Hi 2.5%", "Lo 35%", -0.35f, -0.5f);
+        edit (true, "50%", "100", -0.35f, 0);
+        view.keyPressed (juce::KeyPress (juce::KeyPress::upKey));
+        edit (true, "10%", "75", -0.35f, 0.75f);
+        edit (true, "75%", "invalid", -0.35f, 0.75f);
+
+        pad.setModeAndSync (VoicePadParams::Color);
+        // Default travel area is [36.5, 287.5] x [106.5, 303.5].
+        click (224.75f, 303.5f - 197.0f * 2.0f / 3.0f, false);
+        edit (true, "66.67%", "66.67%", 0.5f, 1.0f / 3.0f);
+        edit (false, "75%", "0%", -1, 1.0f / 3.0f);
+        edit (true, "66.67%", "100%", -1, 1);
+        pad.setModeAndSync (VoicePadParams::Pan);
+        view.refreshFromParams();
+        edit (true, "100%", "175%", 0, 0.5f);
+        edit (false, "Center", "L 20", -0.2f, 0.5f);
+        pad.setModeAndSync (VoicePadParams::Space);
+        view.refreshFromParams();
+        edit (true, "0%", "25%", 0, -0.5f);
+        pad.setModeAndSync (VoicePadParams::Binaural);
+        view.refreshFromParams();
+        edit (false, juce::String::fromUTF8 ("0\xc2\xb0"), "R 45", 1, -1);
+        edit (true, "100%", "50%", 0.5f, -0.5f);
     });
 
     run ("VoicePad: Voice mode matches Voice Color Panel EQ and slapback echo", []
@@ -2577,6 +2681,25 @@ int main (int argc, char** argv)
         }
     });
 
+    run ("Denoiser: defer DeepFilterNet queues and keep the first callback allocation-free", []
+    {
+        size_t bytes = 0;
+        allocatedBytes = &bytes;
+        omx::Denoiser denoiser;
+        denoiser.prepare (48000, 128);
+        allocatedBytes = nullptr;
+        CHECK (bytes < 128 * 1024, "unused denoiser allocated %zu bytes", bytes);
+        CHECK (! denoiser.isDeepFilterNetReady(), "model started without audio");
+        float l[480] {}, r[480] {};
+        int allocations = 0;
+        callbackAllocations = &allocations;
+        denoiser.process (l, r, 480, 1.0f, false, omx::Denoiser::Model::DeepFilterNet);
+        denoiser.reset();
+        callbackAllocations = nullptr;
+        CHECK (allocations == 0, "starting denoising allocated on the audio thread");
+        // Destruction can coincide with the first worker start.
+    });
+
     run ("PluginChain: moving and removing keep each plugin's bypass and mix", []
     {
         struct Dummy : juce::AudioPluginInstance
@@ -2619,6 +2742,24 @@ int main (int argc, char** argv)
         CHECK (chain.getNumPlugins() == 2 && chain.getPlugin (0)->getName() == "c", "remove packs");
         CHECK (chain.slotMix[0].load() == 0.25f && chain.slotBypass[1].load(), "settings move up with plugins");
         CHECK (chain.slotMix[2].load() == 1.0f && ! chain.slotBypass[2].load(), "freed slot is reset");
+
+        chain.removeAllPlugins();
+        int allocations = 0;
+        callbackAllocations = &allocations;
+        chain.setSandboxEnabled (true);
+        callbackAllocations = nullptr;
+        CHECK (chain.isSandboxEnabled() && allocations == 0, "empty chain allocated a sandbox");
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            chain.installPlugin (0, std::make_unique<Dummy> ("isolated"));
+            int latency = 0;
+            float l[64] {}, r[64] {};
+            chain.process (l, r, 64, latency);
+            CHECK (latency == 64 * PluginSandbox::pipelineBlocks, "first insert bypassed isolation");
+            chain.removePlugin (0);
+            CHECK (chain.isSandboxEnabled() && chain.latencySamples.load() == 0, "lost empty chain preference");
+        }
+        chain.setSandboxEnabled (false);
     });
 
     run ("PluginChain: in-process audio runs zero IPC latency, blends mix, and isolates NaN faults", []
@@ -2668,7 +2809,11 @@ int main (int argc, char** argv)
         };
         {
             PluginChain chain;
+            size_t bytes = 0;
+            allocatedBytes = &bytes;
             chain.prepare (48000, 64);
+            allocatedBytes = nullptr;
+            CHECK (bytes < 65536, "empty chain allocated %zu bytes of delay storage", bytes);
             chain.installPlugin (0, std::make_unique<GainOrNanPlugin> (2.0f));
             float l[64], r[64];
             auto process = [&]
@@ -2696,6 +2841,34 @@ int main (int argc, char** argv)
             chain.removeAllPlugins();
             process();
             CHECK (l[0] == 0.125f && r[63] == -0.125f && chain.latencySamples.load() == 0, "empty chain changed audio");
+        }
+        {
+            PluginChain editing;
+            editing.prepare (48000, 128);
+            std::atomic<bool> done { false }, invalid { false };
+            std::atomic<int> blocks { 0 };
+            std::thread audio ([&]
+            {
+                float left[128] {}, right[128] {};
+                while (! done.load())
+                {
+                    int latency = 0;
+                    editing.process (left, right, 128, latency);
+                    if ((latency != 0 && latency != 191) || left[96] != 0 || right[96] != 0)
+                        invalid.store (true);
+                    ++blocks;
+                }
+            });
+            for (int i = 0; i < 40; ++i)
+            {
+                editing.installPlugin (0, std::make_unique<DelayedIdentity> (191));
+                const int first = blocks.load();
+                while (blocks.load() - first < 4) std::this_thread::yield();
+                editing.removePlugin (0);
+            }
+            done.store (true);
+            audio.join();
+            CHECK (! invalid.load() && editing.getNumPlugins() == 0, "last insert removal corrupted audio or latency");
         }
         for (int n : { 0, 64, 191, 256 })
         {
@@ -5575,7 +5748,7 @@ int main (int argc, char** argv)
 
     run ("Short native DSP blocks avoid worker handoffs and preserve every output sample", []
     {
-        auto render = [] (bool reference)
+        auto render = [] (bool reference, int rate)
         {
             auto e = std::make_unique<MixerEngine>();
             for (int b = 0; b < kNumBuses; ++b)
@@ -5597,7 +5770,7 @@ int main (int argc, char** argv)
                 for (int b = 0; b < kNumBuses; ++b)
                     strip.busOn[b].store (true);
             }
-            e->prepareOffline (48000, 128);
+            e->prepareOffline (rate, 128);
             juce::AudioBuffer<float> in (1, 128), out (2 * kNumBuses, 128);
             std::vector<float> audio;
             bool dispatched = false;
@@ -5610,13 +5783,21 @@ int main (int argc, char** argv)
                 for (int i = 0; i < n; ++i)
                     in.setSample (0, i, 0.045f * std::sin (0.03f * (float) (i + j * 64)));
                 MixerEngine::OfflineTiming stats;
+                // Simulate a sustained load and its recovery independently of test host speed.
+                const float load = j == 84 ? 55.0f : j == 85 ? 40.0f : 10.0f;
+                RecoveryHarness::setCallbackLoad (*e, load);
                 e->processOfflineBlock (in.getArrayOfReadPointers(), 1, out.getArrayOfWritePointers(),
                                         out.getNumChannels(), n, &stats, reference);
                 if (j < 64 && ! reference)
                     CHECK (stats.workers == 0, "unexpected short-block worker dispatch");
                 if (j == 64)
                     dispatched = stats.workers > 0;
-                if (j == 80 && stats.workers > 0)
+                if (j >= 80 && ! reference)
+                {
+                    const bool parallel = rate > 48000 || j == 84 || j == 85;
+                    CHECK ((stats.workers > 0) == (parallel && dispatched), "unexpected dispatch at %d Hz, block %d", rate, j);
+                }
+                if (j == 80 && reference && stats.workers > 0)
                     CHECK (dispatched, "costly reverb did not use the available workers at 64 frames");
                 for (int ch = 0; ch < out.getNumChannels(); ++ch)
                     audio.insert (audio.end(), out.getReadPointer (ch), out.getReadPointer (ch) + n);
@@ -5624,8 +5805,8 @@ int main (int argc, char** argv)
             CHECK (out.getMagnitude (0, 128) > 0.01f, "silent scheduling fixture");
             return audio;
         };
-        const auto reference = render (true);
-        CHECK (reference == render (false), "scheduling changed rendered samples");
+        for (int rate : { 48000, 96000 })
+            CHECK (render (true, rate) == render (false, rate), "scheduling changed rendered samples at %d Hz", rate);
     });
 
     run ("Strip & output bus colours, custom ARGB, 36 icons, WCAG contrast, session & remote sync", []

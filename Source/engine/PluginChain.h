@@ -47,10 +47,13 @@ public:
 
 private:
     struct SlotListener;
+    int maxSlotDelay() const noexcept;
+    int maxChainDelay() const noexcept;
     void preparePlugin (juce::AudioPluginInstance&);
     void attachListeners (int slot);
     void detachListeners (int slot);
     void cachePluginParameters (int slot);
+    std::unique_ptr<PluginSandbox> createSandbox();
     void configureSandbox();
     void processInProcess (float* L, float* R, int numSamples, int& latency) noexcept;
     void processSandboxed (float* L, float* R, int numSamples, int& latency) noexcept;
@@ -64,6 +67,7 @@ private:
     std::array<std::array<std::atomic<uint64_t>, 16>, kNumSlots> dirtyParamWords {};
     juce::CriticalSection slotLock;
     std::atomic<int> occupied { 0 };
+    juce::SpinLock fallbackLock;  // protects the dry tap when the callback cannot take slotLock
     DelayLine editFallback;
     juce::AudioBuffer<float> fallbackDry;
 

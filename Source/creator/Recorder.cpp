@@ -470,11 +470,23 @@ void ReplayBuffer::configure (double sampleRate, double newSeconds, std::vector<
     configuredSeconds = newSeconds;
     configuredStems = multiStems;
 
+    // Unpublish the old bank before dropping its rings. A push that already
+    // claimed it can finish, and exports own references to the rings they read.
+    auto publish = [this] (int next)
+    {
+        const int previous = activeSlot.exchange (next, std::memory_order_seq_cst);
+        if (previous < 0) return;
+        auto& retired = slots[(size_t) previous];
+        while (retired.users.load (std::memory_order_seq_cst) != 0)
+            juce::Thread::yield();
+        retired.stems.clear();
+    };
+
     if (newSeconds <= 0.0 || sampleRate <= 0.0)
     {
         multiTrack.store (false, std::memory_order_release);
         enabled.store (false, std::memory_order_release);
-        activeSlot.store (-1, std::memory_order_release);
+        publish (-1);
         return;
     }
 
@@ -485,19 +497,14 @@ void ReplayBuffer::configure (double sampleRate, double newSeconds, std::vector<
     const int next = (cur == 0) ? 1 : 0;
     auto& slot = slots[(size_t) next];
 
-    // Two quick reconfigures make `next` the slot the audio thread was writing a moment ago: wait for any
-    // in-flight push to leave it before reallocating its rings (at most one audio block).
-    while (slot.users.load (std::memory_order_seq_cst) != 0)
-        juce::Thread::yield();
-
     slot.keepSamples = juce::jmax (1, (int) std::llround (sampleRate * effSeconds));
     const int totalCap = slot.keepSamples + kGuardSamples;
     slot.rate = sampleRate;
     slot.isMulti = useMulti;
 
+    slot.stems.clear();
     if (useMulti)
     {
-        slot.stems.clear();
         slot.stems.reserve (multiStems.size());
         for (const auto& t : multiStems)
         {
@@ -515,13 +522,10 @@ void ReplayBuffer::configure (double sampleRate, double newSeconds, std::vector<
         }
     }
     else
-    {
-        slot.stems.clear();
         slot.stems.push_back (std::make_shared<StemRing> (totalCap));
-    }
 
     multiTrack.store (useMulti, std::memory_order_release);
-    activeSlot.store (next, std::memory_order_seq_cst);
+    publish (next);
     enabled.store (true, std::memory_order_release);
 }
 

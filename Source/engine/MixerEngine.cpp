@@ -21,6 +21,7 @@ struct MixerEngine::AudioWorkerPool
     static constexpr int maxWorkers = 7;
     OfflineTiming* timing = nullptr;
     bool referenceDispatch = false;
+    bool underLoad = false;   // audio thread only
 
     using TaskFn = void (*) (void* ctx, int item) noexcept;
 
@@ -2703,6 +2704,7 @@ void MixerEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     exclusiveStartup.start (sr, maxBlock, exclusive ? device->getDefaultBufferSize() : 0,
                             juce::Time::getMillisecondCounter());
     cpuMeter.reset();
+    workerPool->underLoad = false;
     intervalPeakPct.store (0.0f);
     cpuUsagePercent.store (0.0f);
     worstMicros.store (0);
@@ -3339,9 +3341,14 @@ void MixerEngine::processChunk (const float* const* inputs, int numInputs,
 
     std::array<int, kNumStrips> activeStrips {};
     int numActiveStrips = 0;
-    // At 64 frames, dispatch and cache handoffs can cost more than running
-    // EQ, gate and compression inline. Still parallelise expensive effects.
-    const bool countBasicFx = n > 64 || workerPool->referenceDispatch;
+    // Short EQ, gate and compressor jobs often cost less than waking a worker.
+    // Share them again when the smoothed callback time consumes half the period.
+    // The lower return threshold keeps marginal loads from toggling every block.
+    const float load = cpuMeter.getPercent();
+    if (load >= 50.0f) workerPool->underLoad = true;
+    if (load <= 25.0f) workerPool->underLoad = false;
+    const bool countBasicFx = workerPool->referenceDispatch || workerPool->underLoad
+                           || n > 128 || (n > 64 && sr > 48000.0);
     int heavyStrips = 0;
     for (int s = 0; s < kNumStrips; ++s)
     {

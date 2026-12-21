@@ -18,10 +18,8 @@
 
 #include <atomic>
 #include <array>
-#include <condition_variable>
 #include <cstdint>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -79,10 +77,12 @@ namespace omx
         };
 
         static constexpr uint64_t deepFrameQueueSize = 64;
-        static constexpr uint64_t deepDryHistorySize = 64;
+        // Dry playback only looks back by the worker lead and at most three
+        // frames of model latency. Keep one extra frame for the current input.
+        static constexpr uint64_t deepDryHistorySize = deepFilterLeadFrames + 3 + 1;
 
         void runFrame (int numCh, float amount, Model model) noexcept;   // frame48 -> blend48
-        void ensureDeepFilterThreadStarted() noexcept;
+        void startDeepFilterWorker() noexcept;
         void signalDeepFilterWorker() noexcept;
         void enqueueDeepFilterFrame (int numCh) noexcept;
         void loadDeepFilterOutputFrame (float amount, uint64_t target) noexcept;   // frame target -> blend
@@ -102,7 +102,7 @@ namespace omx
 
         // DeepFilterNet C-API inference runs away from the audio callback. Bounded SPSC
         // frame queues keep the callback allocation-free and let the worker absorb model jitter.
-        // Heap-allocated once at construction so callers can construct Denoiser on normal stacks.
+        // Only the short dry history is needed until the first DeepFilterNet frame.
         std::unique_ptr<DeepFrame[]> deepInputQueue;
         std::unique_ptr<DeepFrame[]> deepOutputQueue;
         std::unique_ptr<DeepFrame[]> deepDryHistory;
@@ -111,7 +111,6 @@ namespace omx
         std::atomic<uint64_t> deepGeneration { 0 };
         std::atomic<bool> deepFilterReady { false }, deepFilterFailed { false };
         std::atomic<bool> deepFilterStop { false };
-        std::atomic<bool> deepFilterThreadStarted { false };
         std::atomic<float> deepFilterVoice { 0.0f };
         std::atomic<int> deepFilterModelLatency48k { deepFilterDefaultModelLatency48k };
         std::atomic<int> deepDesiredChannels { 0 };
@@ -124,10 +123,8 @@ namespace omx
         uint64_t deepLoadedFrame = ~(uint64_t) 0;   // frame now in blend (48 kHz path)
         uint32_t deepModelRevision = 0;   // installed model this audio state was built for
         std::thread deepFilterThread;
-        std::mutex deepFilterStartMutex;
+        void* deepFilterStartWait = nullptr;
         void* deepFilterWakeEvent = nullptr;
-        std::mutex deepFilterWaitMutex;
-        std::condition_variable deepFilterWake;
 
         // Resampling path (sample rates other than 48 kHz)
         bool resampling = false;

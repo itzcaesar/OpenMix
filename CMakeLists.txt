@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(OpenMix VERSION 1.0.9 LANGUAGES C CXX)
+project(OpenMix VERSION 1.0.10 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -360,7 +360,6 @@ if(OPENMIX_BUILD_TESTS)
     target_include_directories(OpenMixAppTests PRIVATE Source)
     target_compile_definitions(OpenMixAppTests PRIVATE
         ${OPENMIX_COMMON_COMPILE_DEFS}
-        OPENMIX_DISABLE_PLUGINCHAIN_SANDBOX=1
         OPENMIX_ENABLE_SANDBOX_TEST_HOOKS=1
         JUCE_MODAL_LOOPS_PERMITTED=1)   # tests run the message loop to deliver async callbacks
     target_precompile_headers(OpenMixAppTests PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/Source/pch/OpenMixPch.h>")

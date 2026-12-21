@@ -292,6 +292,28 @@ test('faders stay live during 3,000-track autosaves with a stalled phone', needs
   observer.close();
 });
 
+test('phone Voice Pad readouts use the desktop editor units in every mode', () => {
+  const page = fs.readFileSync(path.resolve(__dirname, '../../Source/app/RemotePage.h'), 'utf8');
+  const code = page.slice(page.indexOf('function readout('), page.indexOf('const LEGENDS='));
+  const readout = new Function(code + ';return readout;')();
+  const cases = [
+    [0, -0.35, -0.25, 'Lo 35%', 'BRIGHTNESS', '75%'],
+    [0, 0.025, -0.5, 'Hi 2.5%', 'BRIGHTNESS', '50%'],
+    [0, 0, 0, 'Flat', 'BRIGHTNESS', '100%'],
+    [0, 0.5, 0.25, 'Hi 50%', 'SLAPBACK ECHO', '25%'],
+    [1, -0.2, 0.5, 'L 20%', 'STEREO WIDTH', '175%'],
+    [1, 0, 1, 'Center', 'STEREO WIDTH', '200%'],
+    [2, 0.5, 1 / 3, '75%', 'BOTTOM TO TOP', '66.67%'],
+    [2, -1, 1, '0%', 'BOTTOM TO TOP', '100%'],
+    [3, 1, -0.5, 'R 100%', 'ROOM DISTANCE', '25%'],
+    [4, 0.5, -0.5, 'R 45°', 'DISTANCE / FR', '50%'],
+    [4, 0, 0, '0°', 'DISTANCE / CENTER', '0%'],
+    [4, 0, 1, '180°', 'DISTANCE / RC', '100%'],
+  ];
+  for (const [mode, x, y, ...expected] of cases)
+    assert.deepEqual(readout(mode, x, y).slice(1), expected);
+});
+
 test('phone applies each channel lock independently and clears stale locks', () => {
   const page = fs.readFileSync(path.resolve(__dirname, '../../Source/app/RemotePage.h'), 'utf8');
   const code = page.slice(page.indexOf('function syncLocks('), page.indexOf('function syncFxKeys('));

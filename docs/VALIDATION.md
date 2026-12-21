@@ -31,12 +31,13 @@ Run timing comparisons one at a time on the same power profile.
 $probe = "./build/OpenMixPerformance_artefacts/Release/OpenMixPerformance.exe"
 & $probe --compare
 & $probe --compare --reverse
+& $probe --compare --128 --audio-thread
 & $probe --matrix
 & $probe --matrix --audio-thread
 & $probe --soak
 ```
 
-- `--compare` renders identical 64-frame mixes using the old worker threshold
+- `--compare` renders identical mixes at 64 frames (128 with `--128`) using the old worker threshold
   (`reference=1`) and the current policy (`reference=0`). Reverse the order
   for the second run. The one-processed-strip case uses no workers in either
   mode and serves as a control. App tests compare the actual sample streams.

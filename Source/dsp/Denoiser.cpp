@@ -1,13 +1,11 @@
 #include "dsp/Denoiser.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
-#include <condition_variable>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <limits>
-#include <mutex>
 #include <string>
 
 #ifndef OPENMIX_DEEPFILTERNET_ENABLED
@@ -136,19 +134,38 @@ namespace omx
     }
 
     Denoiser::Denoiser()
-        : deepInputQueue (std::make_unique<DeepFrame[]> (deepFrameQueueSize)),
-          deepOutputQueue (std::make_unique<DeepFrame[]> (deepFrameQueueSize)),
-          deepDryHistory (std::make_unique<DeepFrame[]> (deepDryHistorySize))
+        : deepDryHistory (std::make_unique<DeepFrame[]> (deepDryHistorySize))
     {
         refreshDeepFilterNetAvailability();
        #if defined(_WIN32) && OPENMIX_DEEPFILTERNET_ENABLED
         deepFilterWakeEvent = CreateEventW (nullptr, FALSE, FALSE, nullptr);
+        // Windows multiplexes these one-shot waits. The first frame signals the
+        // same event as subsequent frames, without creating a thread on the mixer.
+        if (deepFilterWakeEvent != nullptr)
+            deepFilterStartWait = CreateThreadpoolWait ([] (PTP_CALLBACK_INSTANCE, void* context, PTP_WAIT, TP_WAIT_RESULT)
+            {
+                static_cast<Denoiser*> (context)->startDeepFilterWorker();
+            }, this, nullptr);
+        if (deepFilterStartWait != nullptr)
+            SetThreadpoolWait (static_cast<PTP_WAIT> (deepFilterStartWait), deepFilterWakeEvent, nullptr);
+        else
+            deepFilterFailed.store (true, std::memory_order_release);
        #endif
     }
 
     Denoiser::~Denoiser()
     {
         deepFilterStop.store (true, std::memory_order_release);
+       #if defined(_WIN32) && OPENMIX_DEEPFILTERNET_ENABLED
+        // A first frame can race shutdown. Finish or cancel the start callback
+        // before touching the thread or closing its event.
+        if (auto wait = static_cast<PTP_WAIT> (deepFilterStartWait))
+        {
+            SetThreadpoolWait (wait, nullptr, nullptr);
+            WaitForThreadpoolWaitCallbacks (wait, TRUE);
+            CloseThreadpoolWait (wait);
+        }
+       #endif
         signalDeepFilterWorker();
         if (deepFilterThread.joinable())
             deepFilterThread.join();
@@ -164,20 +181,20 @@ namespace omx
                 rnnoise_destroy (s);
     }
 
-    void Denoiser::ensureDeepFilterThreadStarted() noexcept
+    void Denoiser::startDeepFilterWorker() noexcept
     {
-        if (deepFilterThreadStarted.load (std::memory_order_acquire))
+        if (deepFilterStop.load (std::memory_order_acquire))
             return;
-        std::lock_guard<std::mutex> lock (deepFilterStartMutex);
-        if (! deepFilterThreadStarted.load (std::memory_order_relaxed) && ! deepFilterStop.load (std::memory_order_acquire))
+        try
         {
-            try { deepFilterThread = std::thread ([this] { deepFilterWorkerLoop(); }); }
-            catch (const std::system_error&)
-            {
-                deepFilterFailed.store (true, std::memory_order_release);
-                return;
-            }
-            deepFilterThreadStarted.store (true, std::memory_order_release);
+            // The worker publishes the queues to the callback with deepFilterReady.
+            deepInputQueue = std::make_unique<DeepFrame[]> (deepFrameQueueSize);
+            deepOutputQueue = std::make_unique<DeepFrame[]> (deepFrameQueueSize);
+            deepFilterThread = std::thread ([this] { deepFilterWorkerLoop(); });
+        }
+        catch (const std::exception&)
+        {
+            deepFilterFailed.store (true, std::memory_order_release);
         }
     }
 
@@ -185,12 +202,8 @@ namespace omx
     {
        #if defined(_WIN32) && OPENMIX_DEEPFILTERNET_ENABLED
         if (deepFilterWakeEvent != nullptr)
-        {
             SetEvent (static_cast<HANDLE> (deepFilterWakeEvent));
-            return;
-        }
        #endif
-        deepFilterWake.notify_one();
     }
 
     bool Denoiser::isAvailable (Model model) const noexcept
@@ -240,10 +253,6 @@ namespace omx
 
     void Denoiser::prepare (double sampleRate, int maxBlockSize)
     {
-       #if defined(_WIN32) && OPENMIX_DEEPFILTERNET_ENABLED
-        // Construct the waiting thread here. Model loading remains demand-driven.
-        ensureDeepFilterThreadStarted();
-       #endif
         // The worker only gets real time between audio callbacks, so the slack is at least one
         // block; 3 ms covers its usual 1 ms per frame plus waking up.
         deepSlack = std::clamp (std::max (maxBlockSize, 144), 1, frameSize);
@@ -550,20 +559,7 @@ namespace omx
 
             if (read >= write && ! needPreload)
             {
-                if (deepFilterWakeEvent != nullptr)
-                {
-                    WaitForSingleObject (static_cast<HANDLE> (deepFilterWakeEvent), wantedChannels == 0 ? INFINITE : 50);
-                }
-                else
-                {
-                    std::unique_lock<std::mutex> lock (deepFilterWaitMutex);
-                    deepFilterWake.wait_for (lock, std::chrono::milliseconds (50), [this]
-                    {
-                        return deepFilterStop.load (std::memory_order_acquire)
-                            || deepInputRead.load (std::memory_order_relaxed)
-                                 < deepInputWrite.load (std::memory_order_acquire);
-                    });
-                }
+                WaitForSingleObject (static_cast<HANDLE> (deepFilterWakeEvent), wantedChannels == 0 ? INFINITE : 50);
                 continue;
             }
 

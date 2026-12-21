@@ -1,7 +1,9 @@
 #include "engine/VoicePad.h"
 #include "ui/Theme.h"
 #include "ui/Widgets.h"
+#include <charconv>
 #include <cmath>
+#include <cstring>
 #include <mutex>
 
 //==============================================================================
@@ -626,6 +628,135 @@ void VoicePadProcessor::process (juce::AudioBuffer<float>& stereo, int numSample
 //==============================================================================
 // UI
 
+namespace
+{
+    // The cards and the editor use the same scale, including the two halves of Voice Y.
+    struct PadAxis
+    {
+        enum Kind { percent, tilt, pan, brightness, echo, width, azimuth, radius };
+
+        juce::String label;
+        Kind kind;
+        float value;
+
+        static juce::String number (float v)
+        {
+            return juce::String (v, 2).trimCharactersAtEnd ("0").trimCharactersAtEnd (".");
+        }
+
+        juce::String text() const
+        {
+            const auto amount = number (std::abs (value));
+            if (kind == tilt)
+                return amount == "0" ? juce::String ("Flat") : (value < 0 ? "Lo " : "Hi ") + amount + "%";
+            if (kind == pan || kind == azimuth)
+            {
+                const auto unit = kind == azimuth ? juce::String::fromUTF8 ("\xc2\xb0") : juce::String ("%");
+                if (amount == "0") return kind == pan ? juce::String ("Center") : "0" + unit;
+                if (kind == azimuth && amount == "180") return amount + unit;
+                return (value < 0 ? "L " : "R ") + amount + unit;
+            }
+            return amount + "%";
+        }
+
+        juce::String hint() const
+        {
+            if (kind == tilt) return "Lo -100 .. Hi +100%";
+            if (kind == pan) return "L -100 .. R +100%";
+            if (kind == width) return "100 .. 200 %";
+            if (kind == azimuth) return juce::String::fromUTF8 ("-180 .. +180\xc2\xb0");
+            return "0 .. 100 %";
+        }
+
+        bool apply (const juce::String& input, juce::Point<float>& pos, bool vertical) const
+        {
+            auto t = input.trim();
+            if (t.equalsIgnoreCase (text())) return false;  // don't quantise a dragged or recalled point
+            t = t.toLowerCase();
+            const bool directional = kind == tilt || kind == pan || kind == azimuth;
+            if (directional && (t == "flat" || t == "center")) t = "0";
+
+            int direction = 0;
+            if (directional)
+                for (auto prefix : { "left", "right", "lo", "hi", "l", "r" })
+                    if (t.startsWith (prefix))
+                    {
+                        direction = prefix[0] == 'l' ? -1 : 1;
+                        t = t.substring ((int) std::strlen (prefix)).trimStart();
+                        break;
+                    }
+
+            if (t.endsWithChar (kind == azimuth ? 0xb0 : '%')) t = t.dropLastCharacters (1).trimEnd();
+            if (t.startsWith ("+-")) return false;
+            if (t.startsWithChar ('+')) t = t.substring (1);
+            const auto* first = t.toRawUTF8();
+            const auto* last = first + t.getNumBytesAsUTF8();
+            float v = 0;
+            const auto result = std::from_chars (first, last, v, std::chars_format::fixed);
+            if (result.ec != std::errc() || result.ptr != last || ! std::isfinite (v)) return false;
+            if (direction != 0) v = (float) direction * std::abs (v);
+
+            if (kind == azimuth)
+            {
+                const float angle = juce::degreesToRadians (juce::jlimit (-180.0f, 180.0f, v));
+                const juce::Point<float> ray { std::sin (angle), -std::cos (angle) };
+                const float distance = distanceFromCentre (pos);
+                pos = ray * ((distance > 0 ? distance : 1.0f) / distanceFromCentre (ray));
+            }
+            else if (kind == radius)
+            {
+                const float oldDistance = distanceFromCentre (pos);
+                const float newDistance = juce::jlimit (0.0f, 100.0f, v) / 100.0f;
+                pos = oldDistance > 0 ? (pos / oldDistance) * newDistance : juce::Point<float> (0, -newDistance);
+            }
+            else
+            {
+                const float pct = juce::jlimit (0.0f, 100.0f, kind == width ? v - 100.0f : v);
+                if (directional)             pos.x = juce::jlimit (-100.0f, 100.0f, v) / 100.0f;
+                else if (kind == brightness) pos.y = pct / 100.0f - 1.0f;
+                else if (kind == echo)       pos.y = pct / 100.0f;
+                else (vertical ? pos.y : pos.x) = pct / 50.0f - 1.0f;
+            }
+            return true;
+        }
+
+        // Fraction of the way from the listener to the pad edge on this bearing.
+        static float distanceFromCentre (juce::Point<float> p)
+        {
+            return juce::jmax (std::abs (p.x), std::abs (p.y));
+        }
+    };
+
+    std::pair<PadAxis, PadAxis> padAxes (int mode, float x, float y)
+    {
+        const float height = (y + 1.0f) * 50.0f;
+        if (mode == VoicePadParams::Voice)
+            return { { "TONE TILT", PadAxis::tilt, x * 100.0f },
+                     y <= 0 ? PadAxis { "BRIGHTNESS", PadAxis::brightness, (y + 1.0f) * 100.0f }
+                            : PadAxis { "SLAPBACK ECHO", PadAxis::echo, y * 100.0f } };
+
+        if (mode == VoicePadParams::Color)
+            return { { "LEFT TO RIGHT", PadAxis::percent, (x + 1.0f) * 50.0f },
+                     { "BOTTOM TO TOP", PadAxis::percent, height } };
+
+        if (mode == VoicePadParams::Binaural)
+        {
+            const float dist = PadAxis::distanceFromCentre ({ x, y });
+            const float angle = dist > 0 ? juce::radiansToDegrees (std::atan2 (x, -y)) : 0.0f;
+            const float a = std::abs (angle);
+            const char* speaker = dist == 0 ? "CENTER" : a <= 18 ? "C" : a <= 62 ? (x < 0 ? "FL" : "FR")
+                                : a <= 118 ? (x < 0 ? "SL" : "SR") : a <= 165 ? (x < 0 ? "RL" : "RR") : "RC";
+            return { { "AZIMUTH", PadAxis::azimuth, angle },
+                     { juce::String ("DISTANCE / ") + speaker, PadAxis::radius, dist * 100.0f } };
+        }
+
+        if (mode == VoicePadParams::Space)
+            return { { "PLACEMENT", PadAxis::pan, x * 100.0f }, { "ROOM DISTANCE", PadAxis::percent, height } };
+
+        return { { "PAN", PadAxis::pan, x * 100.0f }, { "STEREO WIDTH", PadAxis::width, 100.0f + height } };
+    }
+}
+
 VoicePadComponent::VoicePadComponent (VoicePadParams& p, const juce::String& ownerName)
     : params (p), ownerTitle (ownerName)
 {
@@ -752,8 +883,7 @@ void VoicePadComponent::timerCallback()
     const float curY = params.y.load (std::memory_order_relaxed);
     const int curMode = params.mode.load (std::memory_order_relaxed);
     const int curSnap = params.activeSnapshot.load (std::memory_order_relaxed);
-    const bool extChanged = std::abs (curX - lastTimerX) > 1.0e-4f
-                         || std::abs (curY - lastTimerY) > 1.0e-4f
+    const bool extChanged = curX != lastTimerX || curY != lastTimerY
                          || curMode != lastTimerMode
                          || curSnap != lastTimerSnap;
 
@@ -843,7 +973,8 @@ void VoicePadComponent::refreshFromParams()
     else
         glideBox.setText (juce::String (gSec, 2) + " s", juce::dontSendNotification);
 
-    setDescription (readout());
+    const auto [a, b] = padAxes (m, lastTimerX, lastTimerY);
+    setDescription (a.label + " " + a.text() + "  " + b.label + " " + b.text());
     repaint();
 }
 
@@ -904,7 +1035,7 @@ void VoicePadComponent::resized()
 void VoicePadComponent::paintOverChildren (juce::Graphics& g)
 {
     const auto& t = Theme::p();
-    const int activeMode = params.mode.load();
+    const int activeMode = lastTimerMode;
     juce::TextButton* buttons[VoicePadParams::numModes] {
         &voiceButton, &panButton, &colorButton, &spaceButton, &binauralButton
     };
@@ -940,99 +1071,12 @@ juce::Rectangle<float> VoicePadComponent::travelArea() const
     return padArea().reduced (24.0f, 24.0f);
 }
 
-std::pair<juce::String, juce::String> VoicePadComponent::readoutLabels() const
-{
-    switch (params.mode.load())
-    {
-        case VoicePadParams::Voice:
-        {
-            const float y01 = (params.y.load() + 1.0f) * 0.5f;
-            return { "TONE TILT", y01 <= 0.5f ? "BRIGHTNESS" : "SLAPBACK ECHO" };
-        }
-        case VoicePadParams::Color:    return { "PRIMARY",   "SECONDARY" };
-        case VoicePadParams::Space:    return { "PLACEMENT", "ROOM DISTANCE" };
-        case VoicePadParams::Binaural: return { "AZIMUTH",   "SURROUND STAGE" };
-        default:                       return { "PAN",       "STEREO WIDTH" };
-    }
-}
-
-std::pair<juce::String, juce::String> VoicePadComponent::readoutValues() const
-{
-    const float x = params.x.load();
-    const float y = params.y.load();
-    const float y01 = (y + 1.0f) * 0.5f;
-    const int m = params.mode.load();
-
-    if (m == VoicePadParams::Voice)
-    {
-        const juce::String tone = x < -0.06f ? "Lo " + juce::String (juce::roundToInt (-x * 100.0f)) + "%"
-                                : x >  0.06f ? "Hi " + juce::String (juce::roundToInt (x * 100.0f)) + "%"
-                                             : "Flat";
-        const juce::String fx = y01 <= 0.5f ? juce::String (juce::roundToInt (y01 * 200.0f)) + "%"
-                                            : juce::String (juce::roundToInt ((y01 - 0.5f) * 200.0f)) + "%";
-        return { tone, fx };
-    }
-
-    if (m == VoicePadParams::Binaural)
-    {
-        const float front = -y;
-        const float mag = std::hypot (x, front);
-        if (mag < 0.08f)
-            return { "In-head", "Center (0%)" };
-
-        const float deg = std::atan2 (x, front) * (180.0f / juce::MathConstants<float>::pi);
-        const int iDeg = juce::roundToInt (deg);
-        const int absDeg = std::abs (iDeg);
-        const juce::String azText = absDeg <= 4 ? juce::String::fromUTF8 ("Center (0\xc2\xb0)")
-                                  : absDeg >= 176 ? juce::String::fromUTF8 ("Rear (180\xc2\xb0)")
-                                  : (iDeg < 0 ? "L " : "R ") + juce::String (absDeg) + juce::String::fromUTF8 ("\xc2\xb0");
-
-        juce::String spk;
-        if      (absDeg <= 18)  spk = "C";
-        else if (absDeg <= 62)  spk = iDeg < 0 ? "FL" : "FR";
-        else if (absDeg <= 118) spk = iDeg < 0 ? "SL" : "SR";
-        else if (absDeg <= 165) spk = iDeg < 0 ? "RL" : "RR";
-        else                    spk = "RC";
-
-        const juce::String hemi = front > 0.25f ? "Front" : (front < -0.25f ? "Rear" : "Side");
-        return { azText, spk + juce::String::fromUTF8 (" \xc2\xb7 ") + hemi };
-    }
-
-    const int pan = juce::roundToInt (x * 100.0f);
-    const juce::String panText = pan == 0 ? juce::String ("Center") : (pan < 0 ? "L " : "R ") + juce::String (std::abs (pan));
-
-    if (m == VoicePadParams::Color)
-    {
-        const float u = (x + 1.0f) * 0.5f, v = y01;
-        const float w[4] { (1 - u) * (1 - v), u * (1 - v), (1 - u) * v, u * v };
-        const char* names[4] { "Warm", "Bright", "Radio", "Close" };
-        int a = 0;
-        for (int i = 1; i < 4; ++i) if (w[i] > w[a]) a = i;
-        int b = a == 0 ? 1 : 0;
-        for (int i = 0; i < 4; ++i) if (i != a && w[i] > w[b]) b = i;
-        return { juce::String (names[a]) + " " + juce::String (juce::roundToInt (w[a] * 100)) + "%",
-                 juce::String (names[b]) + " " + juce::String (juce::roundToInt (w[b] * 100)) + "%" };
-    }
-
-    if (m == VoicePadParams::Space)
-        return { panText, juce::String (juce::roundToInt (y01 * 100.0f)) + "%" };
-
-    return { panText, juce::String (juce::roundToInt (100.0f + y01 * 100.0f)) + "%" };
-}
-
-juce::String VoicePadComponent::readout() const
-{
-    const auto [lblA, lblB] = readoutLabels();
-    const auto [valA, valB] = readoutValues();
-    return lblA + " " + valA + "  " + lblB + " " + valB;
-}
-
 void VoicePadComponent::paint (juce::Graphics& g)
 {
     const auto& t = Theme::p();
     const auto area = padArea();
     const auto inner = travelArea();
-    const int padMode = params.mode.load();
+    const int padMode = lastTimerMode;
 
     // Header title
     {
@@ -1069,14 +1113,13 @@ void VoicePadComponent::paint (juce::Graphics& g)
             continue;
         const float fx = inner.getX() + inner.getWidth() * (float) i * 0.25f;
         const float fy = inner.getY() + inner.getHeight() * (float) i * 0.25f;
-        g.fillRect (std::round (fx), inner.getY(), 1.0f, inner.getHeight());
-        g.fillRect (inner.getX(), std::round (fy), inner.getWidth(), 1.0f);
+        g.fillRect (fx - 0.5f, inner.getY(), 1.0f, inner.getHeight());
+        g.fillRect (inner.getX(), fy - 0.5f, inner.getWidth(), 1.0f);
     }
 
     g.setColour (t.line.withAlpha (0.72f));
-    g.fillRect (std::round (inner.getCentreX()), inner.getY(), 1.0f, inner.getHeight());
-    if (padMode != VoicePadParams::Color)
-        g.fillRect (inner.getX(), std::round (inner.getCentreY()), inner.getWidth(), 1.0f);
+    g.fillRect (inner.getCentreX() - 0.5f, inner.getY(), 1.0f, inner.getHeight());
+    g.fillRect (inner.getX(), inner.getCentreY() - 0.5f, inner.getWidth(), 1.0f);
 
     // Subtle home-origin marker at (0, -1)
     {
@@ -1101,10 +1144,10 @@ void VoicePadComponent::paint (juce::Graphics& g)
     else if (padMode == VoicePadParams::Binaural)
     {
         // Subtle 7.1 surround ring + virtual speaker nodes inside the travel box
-        const float ringR = juce::jmin (inner.getWidth(), inner.getHeight()) * 0.46f;
+        const float ringX = inner.getWidth() * 0.46f, ringY = inner.getHeight() * 0.46f;
         const float cx = inner.getCentreX(), cy = inner.getCentreY();
         g.setColour (t.line.withAlpha (0.42f));
-        g.drawEllipse (cx - ringR, cy - ringR, ringR * 2.0f, ringR * 2.0f, 1.0f);
+        g.drawEllipse (cx - ringX, cy - ringY, ringX * 2.0f, ringY * 2.0f, 1.0f);
         g.drawEllipse (cx - 4.0f, cy - 4.0f, 8.0f, 8.0f, 1.0f);   // listener head origin
 
         static constexpr float kAnglesDeg[7] { 0.0f, -30.0f, 30.0f, -90.0f, 90.0f, -145.0f, 145.0f };
@@ -1112,8 +1155,8 @@ void VoicePadComponent::paint (juce::Graphics& g)
         for (float deg : kAnglesDeg)
         {
             const float rad = deg * (juce::MathConstants<float>::pi / 180.0f);
-            const float sx = cx + std::sin (rad) * ringR;
-            const float sy = cy + std::cos (rad) * ringR;   // 0 deg = Front (bottom)
+            const float sx = cx + std::sin (rad) * ringX;
+            const float sy = cy + std::cos (rad) * ringY;   // 0 deg = Front (bottom)
             g.fillEllipse (sx - 2.3f, sy - 2.3f, 4.6f, 4.6f);
         }
 
@@ -1148,15 +1191,15 @@ void VoicePadComponent::paint (juce::Graphics& g)
     }
 
     // Puck + active crosshair projection lines
-    const float px = juce::jmap (params.x.load(), -1.0f, 1.0f, inner.getX(), inner.getRight());
-    const float py = juce::jmap (params.y.load(), -1.0f, 1.0f, inner.getBottom(), inner.getY());
+    const float px = juce::jmap (lastTimerX, -1.0f, 1.0f, inner.getX(), inner.getRight());
+    const float py = juce::jmap (lastTimerY, -1.0f, 1.0f, inner.getBottom(), inner.getY());
     const bool active = params.isModeActive (padMode);
 
     if (active || dragging)
     {
         g.setColour (t.accent.withAlpha (dragging ? 0.30f : 0.14f));
-        g.fillRect (std::round (px), inner.getY(), 1.0f, inner.getHeight());
-        g.fillRect (inner.getX(), std::round (py), inner.getWidth(), 1.0f);
+        g.fillRect (px - 0.5f, inner.getY(), 1.0f, inner.getHeight());
+        g.fillRect (inner.getX(), py - 0.5f, inner.getWidth(), 1.0f);
     }
 
     const float r = dragging ? 9.0f : 8.0f;
@@ -1180,8 +1223,7 @@ void VoicePadComponent::paint (juce::Graphics& g)
     // Bottom parameter readout cards (outside the pad so labels never collide with the puck)
     if (! readoutRowArea.isEmpty())
     {
-        const auto [lblA, lblB] = readoutLabels();
-        const auto [valA, valB] = readoutValues();
+        const auto [a, b] = padAxes (padMode, lastTimerX, lastTimerY);
 
         auto row = readoutRowArea;
         const int cellW = (row.getWidth() - 8) / 2;
@@ -1207,8 +1249,8 @@ void VoicePadComponent::paint (juce::Graphics& g)
             g.drawText (val, innerCell, juce::Justification::centredLeft, true);
         };
 
-        drawCell (cellA, lblA, valA);
-        drawCell (cellB, lblB, valB);
+        drawCell (cellA, a.label, a.text());
+        drawCell (cellB, b.label, b.text());
     }
 }
 
@@ -1222,7 +1264,9 @@ void VoicePadComponent::setFromMouse (juce::Point<float> pos)
 
 void VoicePadComponent::nudge (float dx, float dy)
 {
-    params.setPosition (params.x.load() + dx, params.y.load() + dy);
+    // Repeated arrow steps must land on the brightness/echo boundary exactly.
+    const float y = params.y.load() + dy;
+    params.setPosition (params.x.load() + dx, dy != 0 && std::abs (y) < 1.0e-6f ? 0.0f : y);
     refreshFromParams();
 }
 
@@ -1270,49 +1314,38 @@ void VoicePadComponent::showCustomGlidePopup()
 
 void VoicePadComponent::showCustomAxisPopup (bool isYAxis)
 {
-    const auto [lblA, lblB] = readoutLabels();
+    const auto axes = padAxes (lastTimerMode, lastTimerX, lastTimerY);
+    const auto& axis = isYAxis ? axes.second : axes.first;
     auto row = readoutRowArea;
-    const int cellW = (row.getWidth() - 8) / 2;
-    auto cellA = row.removeFromLeft (cellW);
+    const auto first = row.removeFromLeft ((row.getWidth() - 8) / 2);
     row.removeFromLeft (8);
-    auto cellB = row;
-    const auto targetRect = localAreaToGlobal (isYAxis ? cellB : cellA);
-
-    const float curNorm = isYAxis ? (params.y.load() + 1.0f) * 50.0f : params.x.load() * 100.0f;
-    const juce::String heading = (isYAxis ? lblB : lblA) + (isYAxis ? " (0..100%)" : " (-100..+100%)");
-    const juce::String hint    = isYAxis ? "0 .. 100 %" : "-100 .. +100 %";
-    const juce::String initTxt = juce::String (juce::roundToInt (curNorm)) + "%";
 
     juce::Component::SafePointer<VoicePadComponent> safe (this);
     showCustomValuePopup (
-        this, targetRect, heading, initTxt, hint,
-        [safe, isYAxis] (const juce::String& txt)
+        this, localAreaToGlobal (isYAxis ? row : first), axis.label, axis.text(), axis.hint(),
+        [safe, mode = lastTimerMode, axis, isYAxis] (const juce::String& txt)
         {
-            if (safe == nullptr) return;
-            const auto t = txt.trim();
-            float pct = t.trimCharactersAtStart ("+LlRr ").getFloatValue();
-            if (! isYAxis && (t.startsWithIgnoreCase ("L") || t.startsWithIgnoreCase ("lo")))
-                pct = -std::abs (pct);
-            else if (! isYAxis && (t.startsWithIgnoreCase ("R") || t.startsWithIgnoreCase ("hi")))
-                pct = std::abs (pct);
-
-            if (isYAxis)
+            if (safe == nullptr || safe->params.mode.load() != mode) return;
+            juce::Point<float> pos { safe->params.x.load(), safe->params.y.load() };
+            if (axis.apply (txt, pos, isYAxis))
             {
-                const float ny = juce::jlimit (-1.0f, 1.0f, (pct / 50.0f) - 1.0f);
-                safe->params.setPosition (safe->params.x.load(), ny);
+                safe->params.setPosition (pos.x, pos.y);
+                safe->refreshFromParams();
             }
-            else
-            {
-                const float nx = juce::jlimit (-1.0f, 1.0f, pct / 100.0f);
-                safe->params.setPosition (nx, safe->params.y.load());
-            }
-            safe->refreshFromParams();
         },
-        [safe, isYAxis]
+        [safe, mode = lastTimerMode, isYAxis]
         {
-            if (safe == nullptr) return;
-            if (isYAxis) safe->params.setPosition (safe->params.x.load(), -1.0f);
-            else         safe->params.setPosition (0.0f, safe->params.y.load());
+            if (safe == nullptr || safe->params.mode.load() != mode) return;
+            juce::Point<float> pos { safe->params.x.load(), safe->params.y.load() };
+            if (mode == VoicePadParams::Binaural)
+            {
+                const auto distance = PadAxis::distanceFromCentre (pos);
+                if (isYAxis && distance > 0) pos /= distance;
+                else pos = { 0, isYAxis ? -1.0f : -distance };
+            }
+            else if (isYAxis) pos.y = -1.0f;
+            else              pos.x = 0.0f;
+            safe->params.setPosition (pos.x, pos.y);
             safe->refreshFromParams();
         });
 }
